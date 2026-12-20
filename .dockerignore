@@ -1,0 +1,10 @@
+**
+!backend/
+!backend/app/
+!backend/app/**
+!backend/requirements.txt
+!data/
+!data/raw/
+!data/raw/*.csv
+**/__pycache__
+**/.env*
