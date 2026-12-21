@@ -278,3 +278,45 @@ def test_directory_and_history_summary_projections_exclude_sensitive_columns(
     assert "resolution_text" not in history_sql
     assert "citizen_feedback" not in history_sql
 
+
+def test_identity_map_does_not_attach_full_history_to_summary(read_only_session):
+    session = read_only_session
+    grievance_id = session.scalar(
+        select(HistoricalGrievance.grievance_id).limit(1)
+    )
+    assert grievance_id
+
+    repository = HistoricalGrievanceRepository(session)
+    full = repository.get_by_id(grievance_id)
+    assert full is not None
+    summary_first = repository.list_paginated(
+        HistoricalGrievanceFilters(resolved=full.resolution_date is not None),
+        PaginationRequest(page=1, page_size=5),
+    )
+    assert summary_first.items
+    summary_again = repository.list_paginated(
+        pagination=PaginationRequest(page=1, page_size=5),
+    )
+    assert all(
+        hasattr(item, "grievance_id")
+        and not hasattr(item, "complaint_text")
+        and not hasattr(item, "resolution_text")
+        and not hasattr(item, "citizen_feedback")
+        for item in summary_again.items
+    )
+
+
+def test_department_identity_map_does_not_attach_contact_fields(read_only_session):
+    session = read_only_session
+    department_id = session.scalar(select(Department.department_id).limit(1))
+    assert department_id
+
+    full = session.get(Department, department_id)
+    assert full is not None
+    summary = DepartmentRepository(session).get_by_id(department_id)
+    assert summary is not None
+    assert not hasattr(summary, "contact_email_demo")
+    assert not hasattr(summary, "contact_channel")
+    assert not hasattr(summary, "mock_webhook_id")
+    assert not hasattr(summary, "notes")
+

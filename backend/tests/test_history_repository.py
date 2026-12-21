@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from datetime import date
 from decimal import Decimal
 
@@ -7,6 +8,7 @@ from sqlalchemy.exc import OperationalError
 
 from backend.app.models import Taluka
 from backend.app.repositories import (
+    HistoricalGrievanceSummary,
     HistoricalGrievanceFilters,
     HistoricalGrievanceRepository,
     RepositoryDatabaseError,
@@ -43,6 +45,7 @@ def test_paginated_combined_filters_share_count_predicates_and_hide_text():
     session = FakeSession(
         scalar_results=[0],
         scalars_results=[[Taluka(name="Mukhed")], []],
+        execute_results=[FakeResult(values=[])],
     )
     page = HistoricalGrievanceRepository(session).list_paginated(filters)
     count_sql = str(session.statements[1].compile(dialect=postgresql.dialect())).lower()
@@ -57,9 +60,15 @@ def test_paginated_combined_filters_share_count_predicates_and_hide_text():
 
 
 def test_resolved_and_unresolved_conditions():
-    resolved_session = FakeSession(scalar_results=[1], scalars_results=[[object()]])
+    resolved_session = FakeSession(
+        scalar_results=[1],
+        execute_results=[FakeResult(values=[])],
+    )
     HistoricalGrievanceRepository(resolved_session).get_resolved_cases()
-    unresolved_session = FakeSession(scalar_results=[0], scalars_results=[[]])
+    unresolved_session = FakeSession(
+        scalar_results=[0],
+        execute_results=[FakeResult(values=[])],
+    )
     HistoricalGrievanceRepository(unresolved_session).get_unresolved_cases()
     resolved_sql = str(resolved_session.statements[0].compile(dialect=postgresql.dialect()))
     unresolved_sql = str(unresolved_session.statements[0].compile(dialect=postgresql.dialect()))
@@ -68,7 +77,10 @@ def test_resolved_and_unresolved_conditions():
 
 
 def test_date_range_is_inclusive_and_rejects_reversed_range():
-    session = FakeSession(scalar_results=[0], scalars_results=[[]])
+    session = FakeSession(
+        scalar_results=[0],
+        execute_results=[FakeResult(values=[])],
+    )
     HistoricalGrievanceRepository(session).get_by_date_range(
         date(2026, 1, 1),
         date(2026, 1, 31),
@@ -141,6 +153,7 @@ def test_evidence_candidates_are_bounded_and_require_current_and_history_flags()
     assert "citizen_feedback" not in sql
     assert "limit" in sql
     assert "CANARY" not in repr(evidence[0])
+    assert "resolution_text ~ '[^[:space:]]'" in sql
     with pytest.raises(RepositoryValidationError):
         HistoricalGrievanceRepository(FakeSession()).list_evidence_candidates(limit=True)
 
@@ -156,4 +169,55 @@ def test_database_failure_does_not_become_empty_result_or_leak_details():
     with pytest.raises(RepositoryDatabaseError) as error:
         HistoricalGrievanceRepository(session).count()
     assert "CANARY" not in str(error.value)
+
+
+def test_historical_summary_is_immutable_and_excludes_free_text():
+    summary = HistoricalGrievanceSummary(
+        grievance_id="G1",
+        category_id="C1",
+        category="Category",
+        subcategory="Subcategory",
+        department_id="D1",
+        broad_location_taluka="Mukhed",
+        broad_location_locality=None,
+        submission_date=date(2026, 1, 1),
+        resolution_date=date(2026, 1, 2),
+        status="Resolved",
+        priority="LOW",
+        sla_days=3,
+        sensitive=False,
+        identity_hiding=False,
+        ai_auto_closed=False,
+        data_origin="SYNTHETIC_DEMO",
+    )
+    serialized = asdict(summary)
+    assert not hasattr(summary, "complaint_text")
+    assert not hasattr(summary, "resolution_text")
+    assert not hasattr(summary, "citizen_feedback")
+    assert not any(
+        name in serialized
+        for name in ("complaint_text", "resolution_text", "citizen_feedback")
+    )
+    assert "G1" in repr(summary)
+    with pytest.raises(Exception):
+        summary.status = "Changed"
+
+
+@pytest.mark.parametrize(
+    ("value", "meaningful"),
+    [
+        (None, False),
+        ("", False),
+        ("   ", False),
+        ("\t\t", False),
+        ("\n\n", False),
+        (" \t\n ", False),
+        ("Resolved", True),
+        ("निवेदन पूर्ण", True),
+        ("तक्रार निवारली", True),
+        ("  Resolved \n", True),
+    ],
+)
+def test_resolution_whitespace_predicate_fixture_cases(value, meaningful):
+    assert (bool(value and value.strip())) is meaningful
 

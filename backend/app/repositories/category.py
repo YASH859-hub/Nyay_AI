@@ -1,12 +1,33 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload, load_only
+from sqlalchemy.orm import Session
 
 from ..models import Department, GrievanceCategory
 from ._support import one_or_none, paginated, require_text, scalar
 from .filters import CategoryFilters, apply_category_filters
 from .pagination import PaginatedResult, PaginationRequest
+from ._support import rows_all
+from .department import DepartmentSummary
+
+
+@dataclass(frozen=True, slots=True)
+class CategoryWithDepartment:
+    category_id: str
+    category: str
+    subcategory: str
+    responsible_department_id: str
+    responsible_department: str
+    default_assignee: str
+    sla_days: int
+    sensitive: bool
+    identity_hiding: bool
+    default_priority: str
+    auto_resolution_allowed: bool
+    policy_note: str
+    department: DepartmentSummary
 
 
 class CategoryRepository:
@@ -76,20 +97,41 @@ class CategoryRepository:
         )
         return self.list_all(filters, pagination)
 
-    def get_with_department(self, category_id: str) -> GrievanceCategory | None:
+    def get_with_department(self, category_id: str) -> CategoryWithDepartment | None:
         category_id = require_text(category_id, "category_id")
         statement = (
-            select(GrievanceCategory)
-            .options(
-                joinedload(GrievanceCategory.department).load_only(
-                    Department.department_id,
-                    Department.department_name,
-                    raiseload=True,
-                )
+            select(
+                GrievanceCategory.category_id,
+                GrievanceCategory.category,
+                GrievanceCategory.subcategory,
+                GrievanceCategory.responsible_department_id,
+                GrievanceCategory.responsible_department,
+                GrievanceCategory.default_assignee,
+                GrievanceCategory.sla_days,
+                GrievanceCategory.sensitive,
+                GrievanceCategory.identity_hiding,
+                GrievanceCategory.default_priority,
+                GrievanceCategory.auto_resolution_allowed,
+                GrievanceCategory.policy_note,
+                Department.department_id,
+                Department.department_name,
+                Department.service_scope,
+                Department.jurisdiction_type,
+                Department.jurisdiction_mapping,
+                Department.is_real_contact,
+            )
+            .join(
+                Department,
+                Department.department_id == GrievanceCategory.responsible_department_id,
             )
             .where(GrievanceCategory.category_id == category_id)
         )
-        return one_or_none(self._session, statement)
+        rows = rows_all(self._session, statement.limit(2))
+        if not rows:
+            return None
+        row = rows[0]
+        department = DepartmentSummary(*row[12:18])
+        return CategoryWithDepartment(*row[0:12], department)
 
     def exists(self, category_id: str) -> bool:
         category_id = require_text(category_id, "category_id")

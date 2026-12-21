@@ -4,9 +4,12 @@ from .filters import CategoryFilters, HistoricalGrievanceFilters
 from .history import (
     HistoricalEvidenceCandidate,
     HistoricalGrievanceRepository,
+    HistoricalGrievanceSummary,
     ResolutionStatistics,
     SLAStatistics,
 )
+from .department import DepartmentSummary, DepartmentWithCategories
+from .category import CategoryWithDepartment
 from .pagination import (
     PaginatedResult,
     PaginationRequest,
@@ -22,6 +25,10 @@ __all__ = [
     "HistoricalEvidenceCandidate",
     "HistoricalGrievanceFilters",
     "HistoricalGrievanceRepository",
+    "HistoricalGrievanceSummary",
+    "DepartmentSummary",
+    "DepartmentWithCategories",
+    "CategoryWithDepartment",
     "PaginatedResult",
     "PaginationRequest",
     "RepositoryDatabaseError",

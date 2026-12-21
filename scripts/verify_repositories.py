@@ -391,7 +391,7 @@ def _run(output: TextIO) -> int:
             .where(
                 HistoricalGrievance.resolution_date.is_not(None),
                 HistoricalGrievance.resolution_text.is_not(None),
-                func.length(func.btrim(HistoricalGrievance.resolution_text)) > 0,
+                text("resolution_text ~ '[^[:space:]]'"),
                 HistoricalGrievance.sensitive.is_(False),
                 HistoricalGrievance.identity_hiding.is_(False),
                 GrievanceCategory.sensitive.is_(False),

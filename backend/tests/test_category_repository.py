@@ -70,7 +70,7 @@ def test_department_relationship_is_eager_and_projection_is_minimal():
     CategoryRepository(session).get_with_department("C_DYNAMIC")
     sql = str(_compiled(session.statements[0])).lower()
     assert "join app.department_directory" in sql
-    assert "department_directory_1.department_id" in sql
+    assert "app.department_directory.department_id" in sql
     assert "contact_email_demo" not in sql
     assert "mock_grievance_history" not in sql
 

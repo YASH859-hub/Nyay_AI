@@ -4,8 +4,8 @@ import datetime
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
-from sqlalchemy import Numeric, cast, func, literal, select
-from sqlalchemy.orm import Session, load_only
+from sqlalchemy import Numeric, cast, func, literal, select, text
+from sqlalchemy.orm import Session
 
 from ..models import Department, GrievanceCategory, HistoricalGrievance, Taluka
 from ._support import one_or_none, paginated, require_text, row_one, rows_all, scalar
@@ -15,6 +15,7 @@ from .pagination import (
     PaginatedResult,
     PaginationRequest,
     RepositoryValidationError,
+    execute_projected_page,
 )
 from .taluka import TalukaRepository
 
@@ -37,6 +38,26 @@ class SLAStatistics:
     within_sla_cases: int
     historical_breach_percentage: Decimal | None
     average_delay_days_for_late_cases: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalGrievanceSummary:
+    grievance_id: str
+    category_id: str
+    category: str
+    subcategory: str
+    department_id: str
+    broad_location_taluka: str
+    broad_location_locality: str | None
+    submission_date: datetime.date
+    resolution_date: datetime.date | None
+    status: str
+    priority: str
+    sla_days: int
+    sensitive: bool
+    identity_hiding: bool
+    ai_auto_closed: bool
+    data_origin: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,8 +149,7 @@ class HistoricalGrievanceRepository:
     ):
         validated = self._validated_filters(filters)
         statement = (
-            select(HistoricalGrievance)
-            .options(load_only(*_SUMMARY_COLUMNS, raiseload=True))
+            select(*_SUMMARY_COLUMNS)
             .where(*history_conditions(validated))
             .order_by(
                 HistoricalGrievance.submission_date.desc(),
@@ -155,16 +175,22 @@ class HistoricalGrievanceRepository:
         self,
         filters: HistoricalGrievanceFilters | None = None,
         pagination: PaginationRequest | None = None,
-    ) -> PaginatedResult[HistoricalGrievance]:
+    ) -> PaginatedResult[HistoricalGrievanceSummary]:
         statement, count_statement = self._list_statement(filters)
-        return paginated(self._session, statement, count_statement, pagination)
+        return execute_projected_page(
+            self._session,
+            statement,
+            count_statement,
+            pagination or PaginationRequest(),
+            HistoricalGrievanceSummary,
+        )
 
     def get_by_category(
         self,
         category_id: str,
         pagination: PaginationRequest | None = None,
         filters: HistoricalGrievanceFilters | None = None,
-    ) -> PaginatedResult[HistoricalGrievance]:
+    ) -> PaginatedResult[HistoricalGrievanceSummary]:
         merged = _merge_filter(
             filters,
             category_id=require_text(category_id, "category_id"),
@@ -176,7 +202,7 @@ class HistoricalGrievanceRepository:
         department_id: str,
         pagination: PaginationRequest | None = None,
         filters: HistoricalGrievanceFilters | None = None,
-    ) -> PaginatedResult[HistoricalGrievance]:
+    ) -> PaginatedResult[HistoricalGrievanceSummary]:
         merged = _merge_filter(
             filters,
             department_id=require_text(department_id, "department_id"),
@@ -188,7 +214,7 @@ class HistoricalGrievanceRepository:
         taluka_name: str,
         pagination: PaginationRequest | None = None,
         filters: HistoricalGrievanceFilters | None = None,
-    ) -> PaginatedResult[HistoricalGrievance]:
+    ) -> PaginatedResult[HistoricalGrievanceSummary]:
         taluka = TalukaRepository(self._session).get_by_name(
             require_text(taluka_name, "taluka_name")
         )
@@ -201,7 +227,7 @@ class HistoricalGrievanceRepository:
         self,
         filters: HistoricalGrievanceFilters | None = None,
         pagination: PaginationRequest | None = None,
-    ) -> PaginatedResult[HistoricalGrievance]:
+    ) -> PaginatedResult[HistoricalGrievanceSummary]:
         return self.list_paginated(
             _merge_filter(filters, resolved=True),
             pagination,
@@ -211,7 +237,7 @@ class HistoricalGrievanceRepository:
         self,
         filters: HistoricalGrievanceFilters | None = None,
         pagination: PaginationRequest | None = None,
-    ) -> PaginatedResult[HistoricalGrievance]:
+    ) -> PaginatedResult[HistoricalGrievanceSummary]:
         return self.list_paginated(
             _merge_filter(filters, resolved=False),
             pagination,
@@ -223,7 +249,7 @@ class HistoricalGrievanceRepository:
         end_date: datetime.date,
         pagination: PaginationRequest | None = None,
         filters: HistoricalGrievanceFilters | None = None,
-    ) -> PaginatedResult[HistoricalGrievance]:
+    ) -> PaginatedResult[HistoricalGrievanceSummary]:
         date_filter = HistoricalGrievanceFilters(
             submission_date_from=start_date,
             submission_date_to=end_date,
@@ -365,7 +391,7 @@ class HistoricalGrievanceRepository:
         conditions.extend((
             HistoricalGrievance.resolution_date.is_not(None),
             HistoricalGrievance.resolution_text.is_not(None),
-            func.length(func.btrim(HistoricalGrievance.resolution_text)) > 0,
+            text("resolution_text ~ '[^[:space:]]'"),
             HistoricalGrievance.sensitive.is_(False),
             HistoricalGrievance.identity_hiding.is_(False),
             GrievanceCategory.sensitive.is_(False),

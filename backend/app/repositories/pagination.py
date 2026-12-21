@@ -87,3 +87,25 @@ def execute_page(
     except SQLAlchemyError:
         raise RepositoryDatabaseError("Database query failed.") from None
     return build_page(request, int(total), items)
+
+
+def execute_projected_page(
+    session: Session,
+    statement: Select,
+    count_statement: Select,
+    request: PaginationRequest,
+    projector,
+) -> PaginatedResult:
+    """Execute and project explicit column selections instead of ORM entities."""
+    try:
+        with session.no_autoflush:
+            total = session.scalar(count_statement)
+            if total is None:
+                raise RuntimeError("The repository count query returned no result.")
+            rows = session.execute(
+                statement.limit(request.page_size).offset(request.offset)
+            ).all()
+            items = tuple(projector(*row) for row in rows)
+    except SQLAlchemyError:
+        raise RepositoryDatabaseError("Database query failed.") from None
+    return build_page(request, int(total), items)

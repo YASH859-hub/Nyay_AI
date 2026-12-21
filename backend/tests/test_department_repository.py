@@ -12,9 +12,12 @@ from backend.tests.repository_fakes import FakeResult, FakeSession
 
 
 def test_lookup_name_exact_and_trimmed():
-    department = object()
-    session = FakeSession(scalars_results=[[department]])
-    assert DepartmentRepository(session).get_by_name("  Exact Name ") is department
+    session = FakeSession(execute_results=[FakeResult(values=[(
+        "D1", "Exact Name", "Scope", "Taluka", "Mukhed", False,
+    )])])
+    department = DepartmentRepository(session).get_by_name("  Exact Name ")
+    assert department is not None
+    assert department.department_name == "Exact Name"
     statement = session.statements[0]
     assert statement.whereclause.right.value == "Exact Name"
 
@@ -64,14 +67,17 @@ def test_get_by_taluka_uses_exact_master_and_returns_paged_matches():
     session = FakeSession(
         scalars_results=[
             ["Mukhed", "Mudkhed"],
-            [department_a, department_b],
         ],
         execute_results=[
             FakeResult(values=[
                 ("D1", "District-wide", "All 2 sample talukas: Mukhed; Mudkhed"),
             ("D2", "Taluka-specific", "Mukhed"),
             ("D3", "Taluka-specific", "Mudkhed"),
-            ])
+            ]),
+            FakeResult(values=[
+                ("D1", "Department A", "Scope", "District-wide", "All 2 sample talukas: Mukhed; Mudkhed", False),
+                ("D2", "Department B", "Scope", "Taluka-specific", "Mukhed", False),
+            ]),
         ],
         scalar_results=[2],
     )
@@ -79,7 +85,7 @@ def test_get_by_taluka_uses_exact_master_and_returns_paged_matches():
         " mukhed ",
         PaginationRequest(page=1, page_size=2),
     )
-    assert result.items == (department_a, department_b)
+    assert tuple(item.department_id for item in result.items) == ("D1", "D2")
     assert result.total == 2
     final_sql = str(session.statements[-1].compile(dialect=postgresql.dialect()))
     assert "D1" not in final_sql and "D2" not in final_sql
@@ -102,7 +108,12 @@ def test_get_with_categories_avoids_history_and_contact_columns():
 
 
 def test_department_list_is_deterministic_and_bounded():
-    session = FakeSession(scalar_results=[3], scalars_results=[[Department]])
+    session = FakeSession(
+        scalar_results=[3],
+        execute_results=[FakeResult(values=[(
+            "D1", "Department", "Scope", "Taluka", "Mukhed", False,
+        )])],
+    )
     result = DepartmentRepository(session).list_all(PaginationRequest(page=2, page_size=2))
     sql = str(session.statements[1].compile(dialect=postgresql.dialect())).lower()
     assert "order by app.department_directory.department_id" in sql

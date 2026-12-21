@@ -176,3 +176,13 @@ WHERE namespace.nspname = 'app'
       'talukas'
   )
 ORDER BY relation.relname;
+
+-- 21. Evidence text predicate, including whitespace-only cases.
+SELECT
+    COUNT(*) FILTER (
+        WHERE resolution_date IS NOT NULL
+          AND resolution_text ~ '[^[:space:]]'
+          AND NOT sensitive
+          AND NOT identity_hiding
+    ) AS eligible_history_rows
+FROM app.mock_grievance_history;

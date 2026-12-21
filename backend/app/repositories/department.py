@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, load_only, selectinload
+from sqlalchemy.orm import Session
 
-from ..models import Department, Taluka
+from ..models import Department, GrievanceCategory, Taluka
 from ._support import (
     one_or_none,
     paginated,
@@ -19,6 +20,7 @@ from .pagination import (
     PaginatedResult,
     PaginationRequest,
     RepositoryValidationError,
+    execute_projected_page,
 )
 from .taluka import normalize_name
 
@@ -29,6 +31,27 @@ _DISTRICT_MAPPING = re.compile(
 _LIST_SEPARATOR = re.compile(r"[;,|]")
 _DISTRICT_TYPES = {"district-wide"}
 _TALUKA_TYPES = {"taluka", "taluka-specific"}
+
+
+@dataclass(frozen=True, slots=True)
+class DepartmentSummary:
+    department_id: str
+    department_name: str
+    service_scope: str
+    jurisdiction_type: str
+    jurisdiction_mapping: str
+    is_real_contact: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DepartmentWithCategories:
+    department_id: str
+    department_name: str
+    service_scope: str
+    jurisdiction_type: str
+    jurisdiction_mapping: str
+    is_real_contact: bool
+    categories: tuple[str, ...]
 
 
 def _normalized_token(value: str) -> str:
@@ -104,47 +127,52 @@ class DepartmentRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def get_by_id(self, department_id: str) -> Department | None:
+    def get_by_id(self, department_id: str) -> DepartmentSummary | None:
         department_id = require_text(department_id, "department_id")
-        statement = (
-            select(Department)
-            .options(load_only(*self._safe_columns, raiseload=True))
-            .where(Department.department_id == department_id)
+        statement = select(*self._safe_columns).where(
+            Department.department_id == department_id
         )
-        return one_or_none(self._session, statement)
+        row = rows_all(self._session, statement.limit(2))
+        if not row:
+            return None
+        if len(row) > 1:
+            raise RepositoryValidationError("Department lookup returned multiple records.")
+        return DepartmentSummary(*row[0])
 
-    def get_by_name(self, department_name: str) -> Department | None:
+    def get_by_name(self, department_name: str) -> DepartmentSummary | None:
         department_name = require_text(department_name, "department_name")
-        statement = (
-            select(Department)
-            .options(load_only(*self._safe_columns, raiseload=True))
-            .where(Department.department_name == department_name)
-            .limit(2)
-        )
-        matches = scalars_all(self._session, statement)
+        statement = select(*self._safe_columns).where(
+            Department.department_name == department_name
+        ).limit(2)
+        matches = rows_all(self._session, statement)
         if len(matches) > 1:
             raise RepositoryValidationError(
                 "Exact department name lookup returned multiple records."
             )
-        return matches[0] if matches else None
+        return DepartmentSummary(*matches[0]) if matches else None
 
     def list_all(
         self,
         pagination: PaginationRequest | None = None,
-    ) -> PaginatedResult[Department]:
+    ) -> PaginatedResult[DepartmentSummary]:
         statement = (
-            select(Department)
-            .options(load_only(*self._safe_columns, raiseload=True))
+            select(*self._safe_columns)
             .order_by(Department.department_id)
         )
         count_statement = select(func.count()).select_from(Department)
-        return paginated(self._session, statement, count_statement, pagination)
+        return execute_projected_page(
+            self._session,
+            statement,
+            count_statement,
+            pagination or PaginationRequest(),
+            DepartmentSummary,
+        )
 
     def get_by_taluka(
         self,
         taluka_name: str,
         pagination: PaginationRequest | None = None,
-    ) -> PaginatedResult[Department]:
+    ) -> PaginatedResult[DepartmentSummary]:
         requested = normalize_name(taluka_name, "taluka_name")
         talukas = scalars_all(
             self._session,
@@ -188,8 +216,7 @@ class DepartmentRepository:
 
             return build_page(request, 0, ())
         statement = (
-            select(Department)
-            .options(load_only(*self._safe_columns, raiseload=True))
+            select(*self._safe_columns)
             .where(Department.department_id.in_(matched_ids))
             .order_by(Department.department_id)
         )
@@ -198,19 +225,31 @@ class DepartmentRepository:
             .select_from(Department)
             .where(Department.department_id.in_(matched_ids))
         )
-        return paginated(self._session, statement, count_statement, request)
-
-    def get_with_categories(self, department_id: str) -> Department | None:
-        department_id = require_text(department_id, "department_id")
-        statement = (
-            select(Department)
-            .options(
-                load_only(*self._safe_columns, raiseload=True),
-                selectinload(Department.categories),
-            )
-            .where(Department.department_id == department_id)
+        return execute_projected_page(
+            self._session,
+            statement,
+            count_statement,
+            request,
+            DepartmentSummary,
         )
-        return one_or_none(self._session, statement)
+
+    def get_with_categories(self, department_id: str) -> DepartmentWithCategories | None:
+        department_id = require_text(department_id, "department_id")
+        department_row = rows_all(
+            self._session,
+            select(*self._safe_columns).where(
+                Department.department_id == department_id
+            ).limit(2),
+        )
+        if not department_row:
+            return None
+        category_rows = rows_all(
+            self._session,
+            select(GrievanceCategory.category_id)
+            .where(GrievanceCategory.responsible_department_id == department_id)
+            .order_by(GrievanceCategory.category_id),
+        )
+        return DepartmentWithCategories(*department_row[0], tuple(row[0] for row in category_rows))
 
     def exists(self, department_id: str) -> bool:
         department_id = require_text(department_id, "department_id")

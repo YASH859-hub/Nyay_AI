@@ -55,6 +55,17 @@ use `session.no_autoflush`; they do not flush pending changes or issue writes.
   methods explicitly eager-load the relevant department data.
 - Historical list methods load summary columns only; complaint text,
   resolution text, and citizen feedback are not part of those projections.
+  These methods return immutable `HistoricalGrievanceSummary` dataclasses
+  built from explicit column selections, not partially loaded ORM entities.
+  SQLAlchemy's identity map is therefore unable to reattach excluded free
+  text to a summary instance after a full record was loaded in the same
+  session. `get_by_id()` remains the explicitly trusted internal full-record
+  lookup and must not be serialized publicly.
+  - Department lookup, pagination, taluka routing, and category join methods
+  use immutable contact-free projections. Department contact placeholders
+  are never loaded into those objects. The category join projection exposes
+  only the approved department directory fields alongside category policy
+  metadata.
   `get_by_id()` intentionally returns a complete ORM record and is restricted
   to trusted internal consumers that have a concrete need for full synthetic
   history. Do not serialize that ORM object or send free text to a model.
@@ -62,6 +73,10 @@ use `session.no_autoflush`; they do not flush pending changes or issue writes.
   current category sensitivity/identity-hiding flags. It includes complaint
   and resolution text for trusted internal evidence workflows; callers must
   redact/minimize that text before any model use and must preserve provenance.
+  Meaningful resolution text requires PostgreSQL
+  `resolution_text ~ '[^[:space:]]'`, so NULL, empty strings, spaces, tabs,
+  newlines, and mixed whitespace are excluded rather than accepted by
+  `btrim()` alone.
   The result object's representation omits those text fields.
 - Directory contact columns are placeholders only. The repository has no
   messaging, webhook, or contact operation.
