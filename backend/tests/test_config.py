@@ -59,7 +59,14 @@ def test_secrets_are_redacted_from_settings_repr():
         assert sensitive not in output
 
 
-def test_missing_database_url_fails_explicitly():
+def test_missing_database_url_fails_explicitly(monkeypatch):
+    for key in (
+        "DATABASE_URL",
+        "SUPABASE_DATABASE_URL",
+        "POSTGRES_URL",
+        "POSTGRESQL_URL",
+    ):
+        monkeypatch.delenv(key, raising=False)
     settings = Settings(_env_file=None)
     connection.dispose_engine()
     try:
