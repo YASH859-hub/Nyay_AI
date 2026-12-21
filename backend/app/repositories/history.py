@@ -75,6 +75,19 @@ class HistoricalEvidenceCandidate:
     resolution_text: str = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class HistoricalEvidenceMetadata:
+    grievance_id: str
+    category_id: str
+    category: str
+    subcategory: str
+    broad_location_taluka: str
+    submission_date: datetime.date
+    resolution_date: datetime.date
+    sla_days: int
+    priority: str
+
+
 _SUMMARY_COLUMNS = (
     HistoricalGrievance.grievance_id,
     HistoricalGrievance.category_id,
@@ -424,3 +437,47 @@ class HistoricalGrievanceRepository:
         )
         rows = rows_all(self._session, statement)
         return tuple(HistoricalEvidenceCandidate(*row) for row in rows)
+
+    def list_evidence_metadata(
+        self,
+        filters: HistoricalGrievanceFilters | None = None,
+        limit: int = 20,
+    ) -> tuple[HistoricalEvidenceMetadata, ...]:
+        """Return restricted evidence references without complaint or resolution text."""
+        limit = _validate_limit(limit)
+        validated = self._validated_filters(filters)
+        conditions = list(history_conditions(validated))
+        conditions.extend((
+            HistoricalGrievance.resolution_date.is_not(None),
+            HistoricalGrievance.resolution_text.is_not(None),
+            text("resolution_text ~ '[^[:space:]]'"),
+            HistoricalGrievance.sensitive.is_(False),
+            HistoricalGrievance.identity_hiding.is_(False),
+            GrievanceCategory.sensitive.is_(False),
+            GrievanceCategory.identity_hiding.is_(False),
+        ))
+        statement = (
+            select(
+                HistoricalGrievance.grievance_id,
+                HistoricalGrievance.category_id,
+                HistoricalGrievance.category,
+                HistoricalGrievance.subcategory,
+                HistoricalGrievance.broad_location_taluka,
+                HistoricalGrievance.submission_date,
+                HistoricalGrievance.resolution_date,
+                HistoricalGrievance.sla_days,
+                HistoricalGrievance.priority,
+            )
+            .join(
+                GrievanceCategory,
+                GrievanceCategory.category_id == HistoricalGrievance.category_id,
+            )
+            .where(*conditions)
+            .order_by(
+                HistoricalGrievance.submission_date.desc(),
+                HistoricalGrievance.grievance_id.desc(),
+            )
+            .limit(limit)
+        )
+        rows = rows_all(self._session, statement)
+        return tuple(HistoricalEvidenceMetadata(*row) for row in rows)

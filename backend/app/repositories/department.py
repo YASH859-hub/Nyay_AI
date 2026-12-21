@@ -233,6 +233,46 @@ class DepartmentRepository:
             DepartmentSummary,
         )
 
+    def department_covers_taluka(
+        self,
+        department_id: str,
+        taluka_name: str,
+    ) -> bool:
+        """Return jurisdiction membership without pagination or contact-field access."""
+        department_id = require_text(department_id, "department_id")
+        requested = normalize_name(taluka_name, "taluka_name")
+        talukas = scalars_all(
+            self._session,
+            select(Taluka.name).order_by(Taluka.name),
+        )
+        canonical = [
+            name
+            for name in talukas
+            if _normalized_token(name) == requested.casefold()
+        ]
+        if not canonical:
+            raise RepositoryValidationError("The requested taluka is not in the master.")
+        if len(canonical) != 1:
+            raise RepositoryValidationError(
+                "Taluka lookup is ambiguous after normalization."
+            )
+        row = rows_all(
+            self._session,
+            select(
+                Department.jurisdiction_type,
+                Department.jurisdiction_mapping,
+            ).where(Department.department_id == department_id).limit(2),
+        )
+        if not row:
+            return False
+        jurisdiction_type, jurisdiction_mapping = row[0]
+        covered = _parse_mapping(
+            jurisdiction_type,
+            jurisdiction_mapping,
+            tuple(talukas),
+        )
+        return canonical[0].casefold() in covered
+
     def get_with_categories(self, department_id: str) -> DepartmentWithCategories | None:
         department_id = require_text(department_id, "department_id")
         department_row = rows_all(
