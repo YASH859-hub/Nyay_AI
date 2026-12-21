@@ -3,6 +3,7 @@ from .department import DepartmentRepository
 from .filters import CategoryFilters, HistoricalGrievanceFilters
 from .history import (
     HistoricalEvidenceCandidate,
+    HistoricalEvidenceMetadata,
     HistoricalGrievanceRepository,
     HistoricalGrievanceSummary,
     ResolutionStatistics,
@@ -23,6 +24,7 @@ __all__ = [
     "CategoryRepository",
     "DepartmentRepository",
     "HistoricalEvidenceCandidate",
+    "HistoricalEvidenceMetadata",
     "HistoricalGrievanceFilters",
     "HistoricalGrievanceRepository",
     "HistoricalGrievanceSummary",
