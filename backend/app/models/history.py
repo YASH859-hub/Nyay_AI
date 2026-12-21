@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Integer, Text
+from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Index, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..database.base import Base
@@ -31,6 +31,8 @@ class HistoricalGrievance(Base):
             "sla_days > 0",
             name="mock_grievance_history_sla_days_check",
         ),
+        Index("history_category_date", "category_id", "resolution_date"),
+        Index("history_department", "department_id"),
         {"schema": "app"},
     )
 

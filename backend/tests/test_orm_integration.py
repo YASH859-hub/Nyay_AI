@@ -2,7 +2,7 @@ import os
 
 import pytest
 from sqlalchemy import func, select, text
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from backend.app.core.config import get_settings
 from backend.app.database.connection import dispose_engine
@@ -49,7 +49,15 @@ def test_bounded_relationship_loading():
         connection.execute(text("SET TRANSACTION READ ONLY"))
         category = session.execute(
             select(GrievanceCategory)
-            .options(selectinload(GrievanceCategory.department))
+            .options(
+                load_only(
+                    GrievanceCategory.category_id,
+                    GrievanceCategory.responsible_department_id,
+                ),
+                selectinload(GrievanceCategory.department).load_only(
+                    Department.department_id
+                ),
+            )
             .limit(1)
         ).scalar_one()
         assert category.department is not None
@@ -57,9 +65,19 @@ def test_bounded_relationship_loading():
         history = session.execute(
             select(HistoricalGrievance)
             .options(
-                selectinload(HistoricalGrievance.category_master),
-                selectinload(HistoricalGrievance.department),
-                selectinload(HistoricalGrievance.taluka),
+                load_only(
+                    HistoricalGrievance.grievance_id,
+                    HistoricalGrievance.category_id,
+                    HistoricalGrievance.department_id,
+                    HistoricalGrievance.broad_location_taluka,
+                ),
+                selectinload(HistoricalGrievance.category_master).load_only(
+                    GrievanceCategory.category_id
+                ),
+                selectinload(HistoricalGrievance.department).load_only(
+                    Department.department_id
+                ),
+                selectinload(HistoricalGrievance.taluka).load_only(Taluka.name),
             )
             .limit(1)
         ).scalar_one()

@@ -79,6 +79,12 @@ erDiagram
 Relationships use `back_populates`, no delete-orphan behavior, and `lazy="raise"`
 to prevent accidental bulk collection loading.
 
+Verification relationship reads use `load_only()` projections for identifiers
+and foreign keys. The taluka-to-history collection is checked with a count query
+instead of materializing a full collection. SQL instrumentation records statement
+text only (never parameters) and verifies sensitive complaint, feedback, and
+placeholder contact columns are absent from those relationship reads.
+
 ## Safe read-only queries
 
 Use the existing synchronous session factory and explicit read-only
@@ -105,12 +111,20 @@ For a relationship, request bounded data and an explicit loading strategy:
 
 ```python
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
-from backend.app.models import GrievanceCategory
+from sqlalchemy.orm import load_only, selectinload
+from backend.app.models import Department, GrievanceCategory
 
 category = session.execute(
     select(GrievanceCategory)
-    .options(selectinload(GrievanceCategory.department))
+    .options(
+        load_only(
+            GrievanceCategory.category_id,
+            GrievanceCategory.responsible_department_id,
+        ),
+        selectinload(GrievanceCategory.department).load_only(
+            Department.department_id
+        ),
+    )
     .limit(1)
 ).scalar_one()
 ```
@@ -143,6 +157,13 @@ $env:RUN_DB_INTEGRATION_TESTS="true"
 uv run --no-project python -m pytest backend/tests -v -m "integration"
 Remove-Item Env:RUN_DB_INTEGRATION_TESTS
 ```
+
+The ORM verifier compares required index columns and ordering, uniqueness,
+PostgreSQL access method, expressions, and predicates. It compares unique and
+check constraints semantically and treats additional valid database indexes as
+warnings. PostgreSQL-managed primary-key backing indexes are checked through the
+primary-key constraint; unique-constraint backing indexes are matched to the
+mapped unique constraint.
 
 ## Limitations and security
 
