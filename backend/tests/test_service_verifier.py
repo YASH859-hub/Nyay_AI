@@ -5,6 +5,7 @@ from scripts.verify_services import (
     _report_excludes,
     _safe_report,
     _independent_metrics_match,
+    _pagination_metadata_match,
 )
 
 
@@ -50,3 +51,35 @@ def test_independent_metrics_reject_zero_and_incorrect_results():
     assert _independent_metrics_match(incorrect, expected)
     incorrect.average_resolution_days = 0
     assert not _independent_metrics_match(incorrect, expected)
+
+
+def test_pagination_metadata_fault_injection():
+    from types import SimpleNamespace
+    correct = SimpleNamespace(
+        page=2,
+        page_size=20,
+        total_items=800,
+        total_pages=40,
+        has_next=True,
+        has_previous=True,
+        items=tuple(range(20)),
+    )
+    assert _pagination_metadata_match(correct, 800, 2, 20)
+    for field, value in (
+        ("total_pages", 1),
+        ("has_next", False),
+        ("has_previous", False),
+        ("total_items", 799),
+        ("page", 1),
+    ):
+        changed = SimpleNamespace(
+            page=correct.page,
+            page_size=correct.page_size,
+            total_items=correct.total_items,
+            total_pages=correct.total_pages,
+            has_next=correct.has_next,
+            has_previous=correct.has_previous,
+            items=correct.items,
+        )
+        setattr(changed, field, value)
+        assert not _pagination_metadata_match(changed, 800, 2, 20)

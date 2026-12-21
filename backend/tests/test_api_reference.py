@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
@@ -177,6 +178,22 @@ def test_openapi_and_cors_smoke():
     )
     assert preflight.status_code == 200
 
+    for path in (
+        "/api/v1/categories",
+        "/api/v1/departments",
+        "/api/v1/departments/{department_id}/categories",
+        "/api/v1/talukas",
+    ):
+        parameters = openapi.json()["paths"][path]["get"]["parameters"]
+        by_name = {parameter["name"]: parameter["schema"] for parameter in parameters}
+        assert by_name["page"]["type"] == "integer"
+        assert by_name["page"]["minimum"] == 1
+        assert by_name["page"]["default"] == 1
+        assert by_name["page_size"]["type"] == "integer"
+        assert by_name["page_size"]["minimum"] == 1
+        assert by_name["page_size"]["maximum"] == 100
+        assert by_name["page_size"]["default"] == 20
+
 
 def test_query_validation_rejects_unknown_repeated_and_invalid_pagination():
     client = TestClient(app)
@@ -187,3 +204,59 @@ def test_query_validation_rejects_unknown_repeated_and_invalid_pagination():
     assert client.get("/api/v1/categories?policy_note=x").status_code == 422
     assert client.get("/api/v1/talukas/validate").status_code == 422
     assert client.get("/api/v1/talukas/validate?name=%20%20").status_code == 422
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/v1/categories?department_id=%20",
+        "/api/v1/categories?department_id=%20%20",
+        "/api/v1/categories?department_id=%09",
+        "/api/v1/categories?department_id=",
+        "/api/v1/departments?taluka_name=%20",
+        "/api/v1/talukas/validate?name=%20",
+        "/api/v1/categories/%20",
+        "/api/v1/departments/%20",
+        "/api/v1/categories/C1?foo=x",
+        "/api/v1/departments/D1?foo=x",
+    ],
+)
+def test_whitespace_and_detail_query_parameters_are_validated(url):
+    client = TestClient(app)
+    assert client.get(url).status_code == 422
+
+
+def test_allowed_filter_with_surrounding_whitespace_is_normalized():
+    app.dependency_overrides[get_category_service] = lambda: FakeCategoryService()
+    try:
+        client = TestClient(app)
+        response = client.get("/api/v1/categories?department_id=%20D010%20")
+        assert response.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_cors_on_unexpected_error_and_denied_origin():
+    class BrokenCategoryService:
+        def list_categories(self, filters=None, pagination=None):
+            raise RuntimeError("CANARY_INTERNAL")
+
+    app.dependency_overrides[get_category_service] = lambda: BrokenCategoryService()
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+        allowed = client.get(
+            "/api/v1/categories",
+            headers={"Origin": "http://localhost:5173"},
+        )
+        assert allowed.status_code == 500
+        assert allowed.headers.get("access-control-allow-origin") == "http://localhost:5173"
+        assert "CANARY_INTERNAL" not in allowed.text
+
+        denied = client.get(
+            "/api/v1/categories",
+            headers={"Origin": "https://unapproved.example"},
+        )
+        assert denied.status_code == 500
+        assert "access-control-allow-origin" not in denied.headers
+    finally:
+        app.dependency_overrides.clear()

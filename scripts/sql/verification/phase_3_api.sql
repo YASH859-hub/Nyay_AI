@@ -100,4 +100,43 @@ WHERE relnamespace = 'app'::regnamespace
   )
 ORDER BY relname;
 
+-- 12. Pagination metadata.
+SELECT COUNT(*) AS category_total,
+       CEIL(COUNT(*)::numeric / 20) AS category_pages
+FROM app.grievance_category_master;
+
+SELECT COUNT(*) AS department_total,
+       CEIL(COUNT(*)::numeric / 20) AS department_pages
+FROM app.department_directory;
+
+SELECT COUNT(*) AS taluka_total,
+       CEIL(COUNT(*)::numeric / 20) AS taluka_pages
+FROM app.talukas;
+
+-- 13. Ordered first and second category pages.
+SELECT category_id
+FROM app.grievance_category_master
+ORDER BY category_id
+LIMIT 5 OFFSET 0;
+
+SELECT category_id
+FROM app.grievance_category_master
+ORDER BY category_id
+LIMIT 5 OFFSET 5;
+
+-- 14. Dynamic department category membership.
+SELECT c.category_id
+FROM app.grievance_category_master AS c
+WHERE c.responsible_department_id = (
+    SELECT department_id
+    FROM app.department_directory
+    WHERE department_id IN (
+        SELECT responsible_department_id
+        FROM app.grievance_category_master
+    )
+    ORDER BY department_id
+    LIMIT 1
+)
+ORDER BY c.category_id;
+
 ROLLBACK;

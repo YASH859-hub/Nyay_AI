@@ -13,7 +13,9 @@ from ...services import TalukaService
 from ..dependencies import (
     get_pagination,
     get_taluka_service,
-    validate_reference_query,
+    validate_taluka_list_query,
+    validate_taluka_validation_query,
+    validate_taluka_name,
 )
 
 router = APIRouter(prefix="/talukas", tags=["Talukas"])
@@ -28,9 +30,9 @@ router = APIRouter(prefix="/talukas", tags=["Talukas"])
 def list_talukas(
     request: Request,
     pagination: Annotated[PaginationParams, Depends(get_pagination)],
+    _: Annotated[None, Depends(validate_taluka_list_query)],
     service: Annotated[TalukaService, Depends(get_taluka_service)] = None,
 ) -> PaginatedApiResponse[PublicTalukaSummary]:
-    validate_reference_query(request, {"page", "page_size"})
     page = service.list_talukas(pagination)
     items = tuple(PublicTalukaSummary(name=item.name) for item in page.items)
     return PaginatedApiResponse(
@@ -52,13 +54,10 @@ def list_talukas(
 )
 def validate_taluka(
     request: Request,
-    name: Annotated[
-        str,
-        Query(min_length=1, max_length=200),
-    ],
+    _: Annotated[None, Depends(validate_taluka_validation_query)],
+    name: Annotated[str, Depends(validate_taluka_name)],
     service: Annotated[TalukaService, Depends(get_taluka_service)],
 ) -> TalukaValidationResponse:
-    validate_reference_query(request, {"name"})
     result = service.validate_taluka(name)
     return TalukaValidationResponse(
         name=result.name,

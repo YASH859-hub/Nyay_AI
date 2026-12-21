@@ -526,7 +526,29 @@
         "operationId": "listCategories",
         "parameters": [
           {
-            "description": "Optional responsible department identifier.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
             "in": "query",
             "name": "department_id",
             "required": false,
@@ -541,28 +563,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional responsible department identifier.",
               "title": "Department Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": "1",
-              "title": "Page",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "default": "20",
-              "title": "Page Size",
-              "type": "string"
             }
           }
         ],
@@ -674,6 +675,29 @@
         "parameters": [
           {
             "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
             "name": "taluka_name",
             "required": false,
             "schema": {
@@ -688,26 +712,6 @@
                 }
               ],
               "title": "Taluka Name"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": "1",
-              "title": "Page",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "default": "20",
-              "title": "Page Size",
-              "type": "string"
             }
           }
         ],
@@ -843,9 +847,10 @@
             "name": "page",
             "required": false,
             "schema": {
-              "default": "1",
+              "default": 1,
+              "minimum": 1,
               "title": "Page",
-              "type": "string"
+              "type": "integer"
             }
           },
           {
@@ -853,9 +858,11 @@
             "name": "page_size",
             "required": false,
             "schema": {
-              "default": "20",
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
               "title": "Page Size",
-              "type": "string"
+              "type": "integer"
             }
           }
         ],
@@ -968,9 +975,10 @@
             "name": "page",
             "required": false,
             "schema": {
-              "default": "1",
+              "default": 1,
+              "minimum": 1,
               "title": "Page",
-              "type": "string"
+              "type": "integer"
             }
           },
           {
@@ -978,9 +986,11 @@
             "name": "page_size",
             "required": false,
             "schema": {
-              "default": "20",
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
               "title": "Page Size",
-              "type": "string"
+              "type": "integer"
             }
           }
         ],

@@ -15,7 +15,10 @@ from ..dependencies import (
     get_category_service,
     get_department_service,
     get_pagination,
-    validate_reference_query,
+    validate_department_list_query,
+    validate_department_categories_query,
+    validate_department_taluka_filter,
+    reject_detail_query,
 )
 
 router = APIRouter(prefix="/departments", tags=["Departments"])
@@ -31,13 +34,13 @@ router = APIRouter(prefix="/departments", tags=["Departments"])
 def list_departments(
     request: Request,
     pagination: Annotated[PaginationParams, Depends(get_pagination)],
+    _: Annotated[None, Depends(validate_department_list_query)],
     taluka_name: Annotated[
         str | None,
-        Query(min_length=1, max_length=200),
+        Depends(validate_department_taluka_filter),
     ] = None,
     service: Annotated[DepartmentService, Depends(get_department_service)] = None,
 ) -> PaginatedApiResponse[PublicDepartmentSummary]:
-    validate_reference_query(request, {"page", "page_size", "taluka_name"})
     if taluka_name is not None:
         page = service.get_departments_by_taluka(taluka_name, pagination)
     else:
@@ -70,9 +73,14 @@ def list_departments(
 )
 def get_department(
     department_id: Annotated[str, Path(min_length=1, max_length=100)],
+    _: Annotated[None, Depends(reject_detail_query)],
     service: Annotated[DepartmentService, Depends(get_department_service)],
 ) -> PublicDepartmentDetail:
-    item = service.get_department(department_id)
+    normalized = department_id.strip()
+    if not normalized or any(char.isspace() for char in normalized):
+        from ...services.exceptions import ServiceValidationError
+        raise ServiceValidationError("department_id is invalid.")
+    item = service.get_department(normalized)
     return PublicDepartmentDetail(
         department_id=item.department_id,
         department_name=item.department_name,
@@ -93,6 +101,7 @@ def list_department_categories(
     department_id: Annotated[str, Path(min_length=1, max_length=100)],
     request: Request,
     pagination: Annotated[PaginationParams, Depends(get_pagination)],
+    _: Annotated[None, Depends(validate_department_categories_query)],
     department_service: Annotated[
         DepartmentService,
         Depends(get_department_service),
@@ -102,7 +111,6 @@ def list_department_categories(
         Depends(get_category_service),
     ],
 ) -> PaginatedApiResponse[PublicCategorySummary]:
-    validate_reference_query(request, {"page", "page_size"})
     department_service.get_department(department_id)
     page = category_service.get_categories_by_department(
         department_id,

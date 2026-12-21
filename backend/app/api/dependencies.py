@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..core.exceptions import DatabaseConfigurationError
-from ..database.session import get_session_factory
+from ..database.session import get_db, get_session_factory
 from ..repositories import (
     CategoryRepository,
     DepartmentRepository,
@@ -19,17 +19,6 @@ from ..services import (
 )
 from ..schemas.common import PaginationParams
 from ..services.exceptions import ServiceValidationError
-
-
-def get_db():
-    session = get_session_factory()()
-    try:
-        yield session
-    except BaseException:
-        session.rollback()
-        raise
-    finally:
-        session.close()
 
 
 def get_reference_db():
@@ -102,8 +91,8 @@ def get_department_service(
 
 def get_pagination(
     request: Request,
-    page: str = Query(default="1"),
-    page_size: str = Query(default="20"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginationParams:
     for name in ("page", "page_size"):
         if len(request.query_params.getlist(name)) > 1:
@@ -132,6 +121,64 @@ def validate_reference_query(
             raise ServiceValidationError(
                 f"{name} must not be repeated."
             )
+
+
+def validate_category_department_filter(
+    department_id: str | None = Query(default=None, min_length=1, max_length=100),
+) -> str | None:
+    if department_id is None:
+        return None
+    normalized = department_id.strip()
+    if not normalized:
+        raise ServiceValidationError("department_id must not be blank.")
+    return normalized
+
+
+def validate_department_taluka_filter(
+    taluka_name: str | None = Query(default=None, min_length=1, max_length=200),
+) -> str | None:
+    if taluka_name is None:
+        return None
+    normalized = taluka_name.strip()
+    if not normalized:
+        raise ServiceValidationError("taluka_name must not be blank.")
+    return normalized
+
+
+def validate_taluka_name(
+    name: str = Query(min_length=1, max_length=200),
+) -> str:
+    normalized = name.strip()
+    if not normalized:
+        raise ServiceValidationError("name must not be blank.")
+    return normalized
+
+
+def reject_detail_query(request: Request) -> None:
+    if request.query_params:
+        raise ServiceValidationError(
+            "Unsupported query parameters are not allowed."
+        )
+
+
+def validate_category_list_query(request: Request) -> None:
+    validate_reference_query(request, {"page", "page_size", "department_id"})
+
+
+def validate_department_list_query(request: Request) -> None:
+    validate_reference_query(request, {"page", "page_size", "taluka_name"})
+
+
+def validate_department_categories_query(request: Request) -> None:
+    validate_reference_query(request, {"page", "page_size"})
+
+
+def validate_taluka_list_query(request: Request) -> None:
+    validate_reference_query(request, {"page", "page_size"})
+
+
+def validate_taluka_validation_query(request: Request) -> None:
+    validate_reference_query(request, {"name"})
 
 
 __all__ = [

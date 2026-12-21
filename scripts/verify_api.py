@@ -51,6 +51,23 @@ def _status(output: TextIO, label: str, result: bool | None) -> None:
     print(f"{label:<35} {state}", file=output)
 
 
+def _registered_method_path_pairs(application) -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+    for route in application.routes:
+        if hasattr(route, "path") and hasattr(route, "methods"):
+            for method in route.methods:
+                pairs.add((method, route.path))
+        elif hasattr(route, "original_router"):
+            for child in route.original_router.routes:
+                path = getattr(child, "path", "")
+                methods = getattr(child, "methods", set())
+                prefix = getattr(route, "include_context", None)
+                del prefix
+                for method in methods:
+                    pairs.add((method, path))
+    return pairs
+
+
 def verify_api() -> int:
     output = io.StringIO()
     results = VerificationResults()
@@ -73,7 +90,18 @@ def verify_api() -> int:
     }
     results.record(
         "unique_routes",
-        required_paths.issubset(openapi["paths"].keys()),
+        required_paths.issubset(openapi["paths"].keys())
+        and all(
+            len([
+                route
+                for route in app.routes
+                if getattr(route, "path", None) == path
+            ]) <= 1
+            for path in (
+                "/health",
+                "/api/v1/policy/preview",
+            )
+        ),
     )
     operation_ids = []
     for path_item in openapi["paths"].values():
@@ -109,11 +137,26 @@ def verify_api() -> int:
         )
 
         second_category = client.get("/api/v1/categories?page=2&page_size=5")
+        independent_second_categories = session.execute(text("""
+            SELECT category_id
+            FROM app.grievance_category_master
+            ORDER BY category_id
+            LIMIT 5 OFFSET 5
+        """)).scalars().all()
         results.record(
             "category_pagination",
             second_category.status_code == 200
             and second_category.json()["page"] == 2
-            and second_category.json()["page_size"] == 5,
+            and second_category.json()["page_size"] == 5
+            and second_category.json()["total_items"] == category_count
+            and second_category.json()["total_pages"]
+            == (category_count + 4) // 5
+            and second_category.json()["has_next"]
+            == (2 < (category_count + 4) // 5)
+            and second_category.json()["has_previous"] is True
+            and [
+                item["category_id"] for item in second_category.json()["items"]
+            ] == independent_second_categories,
         )
 
         category_id = session.scalar(
@@ -153,6 +196,17 @@ def verify_api() -> int:
             department_categories = client.get(
                 f"/api/v1/departments/{department_id}/categories"
             )
+            independent_department_category_ids = session.execute(
+                select(GrievanceCategory.category_id)
+                .where(
+                    GrievanceCategory.responsible_department_id == department_id
+                )
+                .order_by(GrievanceCategory.category_id)
+            ).scalars().all()
+            department_category_ids = [
+                item["category_id"]
+                for item in department_categories.json().get("items", [])
+            ]
             results.record(
                 "department_detail",
                 department_detail.status_code == 200
@@ -160,7 +214,9 @@ def verify_api() -> int:
             )
             results.record(
                 "department_categories",
-                department_categories.status_code == 200,
+                department_categories.status_code == 200
+                and department_category_ids
+                == independent_department_category_ids,
             )
         else:
             results.record("department_detail", None)
@@ -194,6 +250,10 @@ def verify_api() -> int:
             department_response.text,
             taluka_response.text,
         ))
+        category_detail_keys = set(detail.json().keys()) if category_id else set()
+        department_detail_keys = (
+            set(department_detail.json().keys()) if department_id else set()
+        )
         results.record(
             "public_projections",
             not any(
@@ -206,6 +266,31 @@ def verify_api() -> int:
                     "identity_hiding",
                     "complaint_text",
                 )
+            )
+            and (
+                category_detail_keys
+                == {
+                    "category_id",
+                    "category",
+                    "subcategory",
+                    "responsible_department_id",
+                    "responsible_department",
+                    "sla_days",
+                }
+                if category_id
+                else True
+            )
+            and (
+                department_detail_keys
+                == {
+                    "department_id",
+                    "department_name",
+                    "service_scope",
+                    "jurisdiction_type",
+                    "jurisdiction_mapping",
+                }
+                if department_id
+                else True
             ),
         )
     except DatabaseConfigurationError:

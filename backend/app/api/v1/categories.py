@@ -14,7 +14,9 @@ from ...services import CategoryService
 from ..dependencies import (
     get_category_service,
     get_pagination,
-    validate_reference_query,
+    validate_category_department_filter,
+    validate_category_list_query,
+    reject_detail_query,
 )
 
 router = APIRouter(prefix="/categories", tags=["Categories"])
@@ -29,17 +31,13 @@ router = APIRouter(prefix="/categories", tags=["Categories"])
 def list_categories(
     request: Request,
     pagination: Annotated[PaginationParams, Depends(get_pagination)],
+    _: Annotated[None, Depends(validate_category_list_query)],
     department_id: Annotated[
         str | None,
-        Query(
-            min_length=1,
-            max_length=100,
-            description="Optional responsible department identifier.",
-        ),
+        Depends(validate_category_department_filter),
     ] = None,
     service: Annotated[CategoryService, Depends(get_category_service)] = None,
 ) -> PaginatedApiResponse[PublicCategorySummary]:
-    validate_reference_query(request, {"page", "page_size", "department_id"})
     filters = (
         CategoryFilterParams(responsible_department_id=department_id)
         if department_id is not None
@@ -81,13 +79,15 @@ def get_category(
         Path(min_length=1, max_length=100),
     ],
     request: Request,
+    _: Annotated[None, Depends(reject_detail_query)],
     service: Annotated[CategoryService, Depends(get_category_service)],
 ) -> PublicCategoryDetail:
     del request
-    if " " in category_id.strip() or not category_id.strip():
+    normalized = category_id.strip()
+    if not normalized or any(char.isspace() for char in normalized):
         from ...services.exceptions import ServiceValidationError
         raise ServiceValidationError("category_id is invalid.")
-    item = service.get_category(category_id)
+    item = service.get_category(normalized)
     return PublicCategoryDetail(
         category_id=item.category_id,
         category=item.category,
