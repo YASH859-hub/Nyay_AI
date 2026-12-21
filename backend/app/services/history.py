@@ -8,6 +8,7 @@ from ..repositories import (
     RepositoryValidationError,
 )
 from ..schemas.common import PaginatedResponse
+from ..schemas.common import PaginationParams
 from ..schemas.history import (
     EvidenceMetadataResponse,
     HistoricalGrievanceFilterParams,
@@ -16,6 +17,7 @@ from ..schemas.history import (
     ResolutionStatisticsResponse,
     SLAStatisticsResponse,
 )
+from ._support import repository_pagination
 from .exceptions import (
     ServiceDataIntegrityError,
     ServiceUnavailableError,
@@ -75,10 +77,13 @@ class HistoricalGrievanceService:
     def list_history_summaries(
         self,
         filters: HistoricalGrievanceFilterParams | None = None,
-        pagination: PaginationRequest | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
     ) -> PaginatedResponse[HistoricalGrievanceSummaryResponse]:
         try:
-            page = self._history.list_paginated(self._filters(filters), pagination)
+            page = self._history.list_paginated(
+                self._filters(filters),
+                repository_pagination(pagination),
+            )
         except RepositoryValidationError as exc:
             raise ServiceValidationError("Historical filters or pagination are invalid.") from None
         except RepositoryDatabaseError:
@@ -97,7 +102,7 @@ class HistoricalGrievanceService:
     def get_history_by_category(
         self,
         category_id: str,
-        pagination: PaginationRequest | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
         filters: HistoricalGrievanceFilterParams | None = None,
     ):
         if not isinstance(category_id, str) or not category_id.strip():
@@ -105,7 +110,7 @@ class HistoricalGrievanceService:
         try:
             page = self._history.get_by_category(
                 category_id.strip(),
-                pagination,
+                repository_pagination(pagination),
                 self._filters(filters),
             )
         except RepositoryValidationError as exc:
@@ -117,7 +122,7 @@ class HistoricalGrievanceService:
     def get_history_by_department(
         self,
         department_id: str,
-        pagination: PaginationRequest | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
         filters: HistoricalGrievanceFilterParams | None = None,
     ):
         if not isinstance(department_id, str) or not department_id.strip():
@@ -125,7 +130,7 @@ class HistoricalGrievanceService:
         try:
             page = self._history.get_by_department(
                 department_id.strip(),
-                pagination,
+                repository_pagination(pagination),
                 self._filters(filters),
             )
         except RepositoryValidationError as exc:
@@ -137,7 +142,7 @@ class HistoricalGrievanceService:
     def get_history_by_taluka(
         self,
         taluka_name: str,
-        pagination: PaginationRequest | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
         filters: HistoricalGrievanceFilterParams | None = None,
     ):
         if not isinstance(taluka_name, str) or not taluka_name.strip():
@@ -145,7 +150,7 @@ class HistoricalGrievanceService:
         try:
             page = self._history.get_by_taluka(
                 taluka_name.strip(),
-                pagination,
+                repository_pagination(pagination),
                 self._filters(filters),
             )
         except RepositoryValidationError as exc:
@@ -169,11 +174,14 @@ class HistoricalGrievanceService:
     def get_resolved_cases(
         self,
         filters: HistoricalGrievanceFilterParams | None = None,
-        pagination: PaginationRequest | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
     ):
         try:
             return self._page(
-                self._history.get_resolved_cases(self._filters(filters), pagination)
+                self._history.get_resolved_cases(
+                    self._filters(filters),
+                    repository_pagination(pagination),
+                )
             )
         except RepositoryValidationError as exc:
             raise ServiceValidationError("Historical filters are invalid.") from None
@@ -183,11 +191,14 @@ class HistoricalGrievanceService:
     def get_unresolved_cases(
         self,
         filters: HistoricalGrievanceFilterParams | None = None,
-        pagination: PaginationRequest | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
     ):
         try:
             return self._page(
-                self._history.get_unresolved_cases(self._filters(filters), pagination)
+                self._history.get_unresolved_cases(
+                    self._filters(filters),
+                    repository_pagination(pagination),
+                )
             )
         except RepositoryValidationError as exc:
             raise ServiceValidationError("Historical filters are invalid.") from None
@@ -198,7 +209,7 @@ class HistoricalGrievanceService:
         self,
         start_date: datetime.date,
         end_date: datetime.date,
-        pagination: PaginationRequest | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
         filters: HistoricalGrievanceFilterParams | None = None,
     ):
         if type(start_date) is not datetime.date or type(end_date) is not datetime.date:
@@ -209,7 +220,7 @@ class HistoricalGrievanceService:
             page = self._history.get_by_date_range(
                 start_date,
                 end_date,
-                pagination,
+                repository_pagination(pagination),
                 self._filters(filters),
             )
         except RepositoryValidationError as exc:

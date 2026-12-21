@@ -96,6 +96,18 @@ def _report_excludes(report: str, forbidden: tuple[str | None, ...]) -> bool:
     return all(not value or value not in report for value in forbidden)
 
 
+def _independent_metrics_match(actual, expected) -> bool:
+    return (
+        actual.total_cases == expected["total"]
+        and actual.completed_cases == expected["completed"]
+        and actual.incomplete_cases == expected["incomplete"]
+        and actual.average_resolution_days == expected["average_duration"]
+        and actual.median_resolution_days == expected["median_duration"]
+        and actual.minimum_resolution_days == expected["minimum_duration"]
+        and actual.maximum_resolution_days == expected["maximum_duration"]
+    )
+
+
 def _capture_statement(statements: list[str]):
     def capture(connection, cursor, statement, parameters, context, executemany):
         del connection, cursor, parameters, context, executemany
@@ -176,9 +188,30 @@ def verify_services() -> int:
         if category_id:
             policy = category_service.get_policy_context(category_id)
             routing = category_service.get_routing_context(category_id)
+            independent_policy = session.execute(
+                select(
+                    GrievanceCategory.sensitive,
+                    GrievanceCategory.identity_hiding,
+                    GrievanceCategory.auto_resolution_allowed,
+                    GrievanceCategory.responsible_department_id,
+                ).where(GrievanceCategory.category_id == category_id)
+            ).one()
+            independent_department = session.scalar(
+                select(Department.department_name).select_from(
+                    Department
+                ).join(
+                    GrievanceCategory,
+                    GrievanceCategory.responsible_department_id
+                    == Department.department_id,
+                ).where(GrievanceCategory.category_id == category_id)
+            )
             results.record(
                 "category_policy",
                 policy.category_id == category_id
+                and policy.sensitive == independent_policy.sensitive
+                and policy.identity_hiding == independent_policy.identity_hiding
+                and policy.auto_resolution_allowed
+                == independent_policy.auto_resolution_allowed
                 and policy.is_auto_resolution_candidate == (
                     policy.auto_resolution_allowed
                     and not policy.sensitive
@@ -188,7 +221,13 @@ def verify_services() -> int:
             results.record(
                 "category_routing",
                 routing.responsible_department_id
-                == routing.department.department_id,
+                == independent_policy.responsible_department_id
+                and routing.department.department_id
+                == independent_policy.responsible_department_id
+                and (
+                    independent_department is None
+                    or routing.responsible_department == independent_department
+                ),
             )
         else:
             results.record("category_policy", None)
@@ -228,21 +267,88 @@ def verify_services() -> int:
 
         resolution = history_service.get_resolution_statistics()
         sla = history_service.get_sla_statistics()
+        independent_metrics = session.execute(text("""
+            SELECT COUNT(*) AS total,
+                   COUNT(*) FILTER (WHERE resolution_date IS NOT NULL) AS completed,
+                   COUNT(*) FILTER (WHERE resolution_date IS NULL) AS incomplete,
+                   COUNT(*) FILTER (
+                       WHERE resolution_date IS NOT NULL
+                         AND resolution_date - submission_date > sla_days
+                   ) AS late,
+                   COUNT(*) FILTER (
+                       WHERE resolution_date IS NOT NULL
+                         AND resolution_date - submission_date <= sla_days
+                   ) AS within_sla,
+                   CAST(
+                       COUNT(*) FILTER (
+                           WHERE resolution_date IS NOT NULL
+                             AND resolution_date - submission_date > sla_days
+                       ) * 100.00
+                       / NULLIF(COUNT(*) FILTER (
+                           WHERE resolution_date IS NOT NULL
+                       ), 0) AS NUMERIC(5, 2)
+                   ) AS breach_percentage,
+                   CAST(AVG(resolution_date - submission_date) FILTER (
+                       WHERE resolution_date IS NOT NULL
+                   ) AS NUMERIC(12, 2)) AS average_duration,
+                   CAST(PERCENTILE_CONT(0.5) WITHIN GROUP (
+                       ORDER BY resolution_date - submission_date
+                   ) FILTER (WHERE resolution_date IS NOT NULL)
+                       AS NUMERIC(12, 2)) AS median_duration,
+                   MIN(resolution_date - submission_date) FILTER (
+                       WHERE resolution_date IS NOT NULL
+                   ) AS minimum_duration,
+                   MAX(resolution_date - submission_date) FILTER (
+                       WHERE resolution_date IS NOT NULL
+                   ) AS maximum_duration,
+                   CAST(AVG(
+                       resolution_date - submission_date - sla_days
+                   ) FILTER (
+                       WHERE resolution_date IS NOT NULL
+                         AND resolution_date - submission_date > sla_days
+                   ) AS NUMERIC(12, 2)) AS average_delay
+            FROM app.mock_grievance_history
+        """)).mappings().one()
         results.record(
             "resolution_statistics",
             resolution.completed_cases + resolution.incomplete_cases
-            == resolution.total_cases,
+            == resolution.total_cases
+            and _independent_metrics_match(resolution, independent_metrics),
         )
         results.record(
             "sla_statistics",
-            sla.late_cases + sla.within_sla_cases == sla.completed_cases,
+            sla.late_cases + sla.within_sla_cases == sla.completed_cases
+            and sla.completed_cases == independent_metrics["completed"]
+            and sla.late_cases == independent_metrics["late"]
+            and sla.within_sla_cases == independent_metrics["within_sla"]
+            and sla.historical_breach_percentage
+            == independent_metrics["breach_percentage"]
+            and sla.average_delay_days_for_late_cases
+            == independent_metrics["average_delay"],
         )
 
         evidence = history_service.get_evidence_metadata(limit=5)
         evidence_dump = [item.model_dump_json() for item in evidence]
+        expected_evidence = session.execute(text("""
+            SELECT h.grievance_id
+            FROM app.mock_grievance_history AS h
+            JOIN app.grievance_category_master AS c
+              ON c.category_id = h.category_id
+            WHERE h.resolution_date IS NOT NULL
+              AND h.resolution_text IS NOT NULL
+              AND h.resolution_text ~ '[^[:space:]]'
+              AND NOT h.sensitive
+              AND NOT h.identity_hiding
+              AND NOT c.sensitive
+              AND NOT c.identity_hiding
+            ORDER BY h.submission_date DESC, h.grievance_id DESC
+            LIMIT 5
+        """)).scalars().all()
         results.record(
             "evidence_metadata",
-            all(
+            tuple(item.grievance_id for item in evidence)
+            == tuple(expected_evidence)
+            and all(
                 "complaint_text" not in text
                 and "resolution_text" not in text
                 for text in evidence_dump
@@ -250,10 +356,18 @@ def verify_services() -> int:
         )
 
         summary = history_service.list_history_summaries()
+        independent_summary = session.execute(text("""
+            SELECT grievance_id
+            FROM app.mock_grievance_history
+            ORDER BY submission_date DESC, grievance_id DESC
+            LIMIT 20 OFFSET 0
+        """)).scalars().all()
         results.record(
             "pagination_metadata",
             summary.total_items >= len(summary.items)
-            and summary.page == 1,
+            and summary.page == 1
+            and tuple(item.grievance_id for item in summary.items)
+            == tuple(independent_summary),
         )
 
         first_summary = history_service.list_history_summaries()

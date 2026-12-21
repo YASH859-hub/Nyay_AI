@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from .department import DepartmentSummary
 
@@ -17,11 +17,11 @@ class CategoryDetail(BaseModel):
     subcategory: str = Field(min_length=1)
     responsible_department_id: str = Field(min_length=1, max_length=100)
     responsible_department: str = Field(min_length=1)
-    sla_days: int = Field(gt=0)
+    sla_days: StrictInt = Field(gt=0)
     default_priority: str = Field(min_length=1)
-    sensitive: bool
-    identity_hiding: bool
-    auto_resolution_allowed: bool
+    sensitive: StrictBool
+    identity_hiding: StrictBool
+    auto_resolution_allowed: StrictBool
 
 
 class CategoryFilterParams(BaseModel):
@@ -37,11 +37,11 @@ class CategoryPolicyContext(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     category_id: str = Field(min_length=1, max_length=100)
     responsible_department_id: str = Field(min_length=1, max_length=100)
-    sla_days: int = Field(gt=0)
+    sla_days: StrictInt = Field(gt=0)
     default_priority: str = Field(min_length=1)
-    sensitive: bool
-    identity_hiding: bool
-    auto_resolution_allowed: bool
+    sensitive: StrictBool
+    identity_hiding: StrictBool
+    auto_resolution_allowed: StrictBool
     policy_note: str = Field(min_length=1)
     is_auto_resolution_candidate: bool
 
@@ -72,9 +72,9 @@ class CategoryWithDepartmentResponse(BaseModel):
     subcategory: str = Field(min_length=1)
     responsible_department_id: str = Field(min_length=1, max_length=100)
     responsible_department: str = Field(min_length=1)
-    sla_days: int = Field(gt=0)
+    sla_days: StrictInt = Field(gt=0)
     default_priority: str = Field(min_length=1)
-    sensitive: bool
-    identity_hiding: bool
-    auto_resolution_allowed: bool
+    sensitive: StrictBool
+    identity_hiding: StrictBool
+    auto_resolution_allowed: StrictBool
     department: DepartmentSummary

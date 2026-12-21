@@ -30,3 +30,14 @@ def test_repository_database_error_is_safe():
     with pytest.raises(ServiceUnavailableError) as exc:
         service.get_category("C1")
     assert "connection" not in str(exc.value)
+
+
+def test_category_routing_repository_database_error_is_translated():
+    class RoutingRepository:
+        def get_with_department(self, category_id):
+            raise RepositoryDatabaseError("CANARY_PASSWORD")
+
+    service = CategoryService(RoutingRepository(), object())
+    with pytest.raises(ServiceUnavailableError) as exc:
+        service.get_routing_context("C1")
+    assert "CANARY" not in str(exc.value)

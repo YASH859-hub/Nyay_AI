@@ -5,6 +5,7 @@ from ..repositories import (
     RepositoryValidationError,
 )
 from ..schemas.common import PaginatedResponse
+from ..schemas.common import PaginationParams
 from ..schemas.department import (
     DepartmentSummary,
     DepartmentWithCategoriesResponse,
@@ -15,6 +16,7 @@ from .exceptions import (
     ServiceUnavailableError,
     ServiceValidationError,
 )
+from ._support import repository_pagination
 
 
 class DepartmentService:
@@ -64,10 +66,10 @@ class DepartmentService:
 
     def list_departments(
         self,
-        pagination: PaginationRequest | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
     ) -> PaginatedResponse[DepartmentSummary]:
         try:
-            page = self._departments.list_all(pagination)
+            page = self._departments.list_all(repository_pagination(pagination))
         except RepositoryValidationError as exc:
             raise ServiceValidationError("Department pagination is invalid.") from None
         except RepositoryDatabaseError:
@@ -77,14 +79,19 @@ class DepartmentService:
     def get_departments_by_taluka(
         self,
         taluka_name: str,
-        pagination: PaginationRequest | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
     ) -> PaginatedResponse[DepartmentSummary]:
         if not isinstance(taluka_name, str) or not taluka_name.strip():
             raise ServiceValidationError("taluka_name must not be blank.")
         if self._talukas is not None:
-            self._talukas.validate_taluka(taluka_name)
+            validation = self._talukas.validate_taluka(taluka_name)
+            if not validation.valid:
+                raise ResourceNotFoundError("Taluka was not found.")
         try:
-            page = self._departments.get_by_taluka(taluka_name.strip(), pagination)
+            page = self._departments.get_by_taluka(
+                taluka_name.strip(),
+                repository_pagination(pagination),
+            )
         except RepositoryValidationError as exc:
             raise ServiceValidationError("Taluka or pagination input is invalid.") from None
         except RepositoryDatabaseError:
@@ -139,7 +146,13 @@ class DepartmentService:
             canonical = validation.canonical_name
         else:
             canonical = taluka_name.strip()
-        if not self._departments.get_by_id(department_id):
+        try:
+            department = self._departments.get_by_id(department_id)
+        except RepositoryValidationError:
+            raise ServiceValidationError("Department input is invalid.") from None
+        except RepositoryDatabaseError:
+            raise ServiceUnavailableError("Department service is unavailable.") from None
+        if not department:
             raise ResourceNotFoundError("Department was not found.")
         try:
             covers = self._departments.department_covers_taluka(

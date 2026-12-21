@@ -40,6 +40,11 @@ Boolean and floating-point pagination values are rejected. Numeric strings
 are accepted for future query-string callers. Repository metadata is mapped
 directly; services do not execute a second database page.
 
+Pydantic `PaginationParams` values are converted centrally by the service
+`repository_pagination()` helper into `PaginationRequest`. Existing
+`PaginationRequest` callers remain supported. Services do not calculate SQL
+offsets or execute a second pagination query.
+
 ## Filters and validation
 
 Category, department, taluka, and historical filters are explicit Pydantic

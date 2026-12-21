@@ -5,12 +5,15 @@ from ..repositories import (
     TalukaRepository,
 )
 from ..schemas.common import PaginatedResponse
+from ..schemas.common import PaginationParams
+from pydantic import ValidationError
 from ..schemas.taluka import TalukaLookupInput, TalukaSummary, TalukaValidationResult
 from .exceptions import (
     ResourceNotFoundError,
     ServiceUnavailableError,
     ServiceValidationError,
 )
+from ._support import repository_pagination
 
 
 class TalukaService:
@@ -22,15 +25,15 @@ class TalukaService:
             raise ServiceValidationError("Taluka name must not be blank.")
         try:
             return TalukaLookupInput(name=name)
-        except Exception as exc:
+        except ValidationError:
             raise ServiceValidationError("Taluka name is invalid.") from None
 
     def list_talukas(
         self,
-        pagination: PaginationRequest | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
     ) -> PaginatedResponse[TalukaSummary]:
         try:
-            page = self._talukas.list_all(pagination)
+            page = self._talukas.list_all(repository_pagination(pagination))
         except RepositoryValidationError as exc:
             raise ServiceValidationError("Taluka pagination is invalid.") from None
         except RepositoryDatabaseError:
