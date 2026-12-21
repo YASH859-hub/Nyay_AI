@@ -74,3 +74,24 @@ def test_missing_database_url_fails_explicitly(monkeypatch):
             connection.get_engine(settings)
     finally:
         connection.dispose_engine()
+
+
+def test_cors_origins_are_json_configurable(monkeypatch):
+    monkeypatch.setenv(
+        "CORS_ALLOWED_ORIGINS",
+        '["https://frontend.example.invalid"]',
+    )
+    settings = Settings(_env_file=None)
+    assert settings.cors_allowed_origins == [
+        "https://frontend.example.invalid"
+    ]
+
+
+def test_production_rejects_localhost_cors(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv(
+        "CORS_ALLOWED_ORIGINS",
+        '["http://localhost:5173"]',
+    )
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)

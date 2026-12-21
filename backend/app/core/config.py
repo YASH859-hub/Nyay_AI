@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     supabase_url: str | None = Field(default=None, repr=False)
     supabase_publishable_key: SecretStr | None = Field(default=None, repr=False)
     supabase_secret_key: SecretStr | None = Field(default=None, repr=False)
+    cors_allowed_origins: list[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ]
+    )
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
@@ -29,6 +35,38 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @field_validator("cors_allowed_origins")
+    @classmethod
+    def validate_cors_origins(cls, origins: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for origin in origins:
+            if not isinstance(origin, str) or not origin.strip():
+                raise ValueError("CORS origins must be nonblank strings.")
+            value = origin.strip()
+            if value == "*" or "://" not in value:
+                raise ValueError("CORS origins must be explicit HTTP(S) origins.")
+            scheme, _, rest = value.partition("://")
+            if scheme not in {"http", "https"} or not rest or "/" in rest:
+                raise ValueError("CORS origins must not include paths.")
+            if value not in cleaned:
+                cleaned.append(value)
+        if not cleaned:
+            raise ValueError("CORS_ALLOWED_ORIGINS must not be empty.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_production_cors(self):
+        if self.app_env.strip().casefold() in {"production", "prod"}:
+            forbidden = {
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+            }
+            if forbidden.intersection(self.cors_allowed_origins):
+                raise ValueError(
+                    "Local development origins are not allowed in production."
+                )
+        return self
 
 
 @lru_cache(maxsize=1)

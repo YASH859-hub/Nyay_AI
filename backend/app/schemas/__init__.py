@@ -23,6 +23,16 @@ from .history import (
     ResolutionStatisticsResponse,
     SLAStatisticsResponse,
 )
+from .api import (
+    ApiErrorResponse,
+    PaginatedApiResponse,
+    PublicCategoryDetail,
+    PublicCategorySummary,
+    PublicDepartmentDetail,
+    PublicDepartmentSummary,
+    PublicTalukaSummary,
+    TalukaValidationResponse,
+)
 
 __all__ = [
     "PaginatedResponse",
@@ -48,4 +58,12 @@ __all__ = [
     "HistoricalPerformanceSummary",
     "ResolutionStatisticsResponse",
     "SLAStatisticsResponse",
+    "ApiErrorResponse",
+    "PaginatedApiResponse",
+    "PublicCategoryDetail",
+    "PublicCategorySummary",
+    "PublicDepartmentDetail",
+    "PublicDepartmentSummary",
+    "PublicTalukaSummary",
+    "TalukaValidationResponse",
 ]
