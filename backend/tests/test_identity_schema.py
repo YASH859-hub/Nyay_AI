@@ -65,6 +65,12 @@ def test_python_server_defaults_use_catalog_not_double_quoted_strings():
     assert "column_default=\"'CITIZEN'::text\"" not in verifier
 
 
+def test_fault_injection_has_no_hardcoded_local_url():
+    fault_file = ROOT / "backend" / "tests" / "test_identity_fault_injection.py"
+    source = fault_file.read_text(encoding="utf-8")
+    assert "LOCAL_URL" not in source
+
+
 def test_rollback_authorization_is_null_safe():
     sql = ROLLBACK.read_text(encoding="utf-8")
     assert "IS DISTINCT FROM 'true'" in sql

@@ -38,7 +38,7 @@ Set mutation-test variables explicitly:
 
 ```powershell
 $env:TEST_DATABASE_URL = "postgresql://nyay_test:nyay_local_disposable_password@127.0.0.1:54329/nyay_identity_test"
-$env:TEST_DATABASE_MARKER = "nyay_identity_test"
+$env:TEST_DATABASE_MARKER = "nyay_identity_test_v1"
 $env:TEST_DISPOSABLE_MUTATION = "true"
 $env:RUN_DB_INTEGRATION_TESTS = "true"
 ```

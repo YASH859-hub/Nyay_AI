@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-import ipaddress
 import os
-import re
-import socket
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.engine import make_url
+from backend.tests.identity_db_support import (
+    open_validated_disposable_database,
+    require_disposable_database,
+)
 
 
 pytestmark = pytest.mark.integration
@@ -24,58 +24,15 @@ MIGRATION = (
 )
 
 
-def _disposable_test_database_url() -> str | None:
-    return os.getenv("TEST_DATABASE_URL")
-
-
 def _require_disposable_database():
-    raw = _disposable_test_database_url()
-    if not raw:
-        pytest.skip("TEST_DATABASE_URL is not configured.")
-    url = make_url(raw)
-    host = (url.host or "").lower()
-    if url.drivername not in {"postgresql", "postgresql+psycopg"}:
-        raise RuntimeError("TEST_DATABASE_URL must use the PostgreSQL Psycopg driver.")
-    if url.query:
-        raise RuntimeError("TEST_DATABASE_URL must not use service or custom query settings.")
-    if host not in {"localhost", "127.0.0.1", "::1"}:
-        try:
-            ipaddress.ip_address(host)
-        except ValueError:
-            raise RuntimeError("TEST_DATABASE_URL must use a loopback host.")
-        if not ipaddress.ip_address(host).is_loopback:
-            raise RuntimeError("Refused a non-loopback mutation target.")
-    database = url.database or ""
-    marker = os.getenv("TEST_DATABASE_MARKER")
-    if not marker:
-        raise RuntimeError("TEST_DATABASE_MARKER is required.")
-    if database != "nyay_identity_test" and not re.fullmatch(r"nyay_identity_test_[a-z0-9]{8,32}", database):
-        raise RuntimeError("TEST_DATABASE_URL uses an unexpected test database name.")
-    if not re.fullmatch(r"nyay_identity_test_v[1-9][0-9]*", marker):
-        raise RuntimeError("TEST_DATABASE_MARKER is not an exact recognized test marker.")
-    if os.getenv("TEST_DISPOSABLE_MUTATION", "").lower() != "true":
-        raise RuntimeError("TEST_DISPOSABLE_MUTATION=true is required.")
-    return url
+    return require_disposable_database()
 
 
 @pytest.fixture
 def identity_database():
-    url = _require_disposable_database()
-    engine = create_engine(url)
+    target = open_validated_disposable_database()
+    engine = target.engine
     try:
-        with engine.connect() as guard:
-            server_marker = guard.execute(text("""
-                SELECT marker
-                FROM app.test_environment_marker
-            """)).scalar_one_or_none()
-            current_database = guard.execute(text("SELECT current_database()")).scalar_one()
-            current_role = guard.execute(text("SELECT current_user")).scalar_one()
-            if server_marker != os.getenv("TEST_DATABASE_MARKER"):
-                raise RuntimeError("Server-side disposable database marker mismatch.")
-            if current_database != (url.database or ""):
-                raise RuntimeError("Connected database does not match TEST_DATABASE_URL.")
-            if current_role != "nyay_test":
-                raise RuntimeError("Unexpected disposable database role.")
         with engine.begin() as connection:
             connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS auth")
             connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS app")
@@ -204,4 +161,15 @@ def test_disposable_database_safety_requires_mutation_opt_in(monkeypatch):
     monkeypatch.setenv("TEST_DATABASE_MARKER", "nyay_identity_test_v1")
     monkeypatch.delenv("TEST_DISPOSABLE_MUTATION", raising=False)
     with pytest.raises(RuntimeError, match="TEST_DISPOSABLE_MUTATION"):
+        _require_disposable_database()
+
+
+def test_disposable_database_safety_rejects_wrong_database_name(monkeypatch):
+    monkeypatch.setenv(
+        "TEST_DATABASE_URL",
+        "postgresql://nyay_test:test@127.0.0.1:54329/unmarked",
+    )
+    monkeypatch.setenv("TEST_DATABASE_MARKER", "nyay_identity_test_v1")
+    monkeypatch.setenv("TEST_DISPOSABLE_MUTATION", "true")
+    with pytest.raises(RuntimeError, match="unexpected test database name"):
         _require_disposable_database()

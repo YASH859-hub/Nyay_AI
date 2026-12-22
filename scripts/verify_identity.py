@@ -174,6 +174,25 @@ def _decode_update_columns(row) -> set[str]:
     return {name for name in names if name}
 
 
+def _strip_outer_parentheses(expression: str) -> str:
+    expression = re.sub(r"\s+", "", expression)
+    while expression.startswith("(") and expression.endswith(")"):
+        depth = 0
+        encloses_all = True
+        for index, char in enumerate(expression):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0 and index != len(expression) - 1:
+                    encloses_all = False
+                    break
+        if not encloses_all:
+            break
+        expression = expression[1:-1]
+    return expression
+
+
 def _exact_check_constraint(
     session,
     *,
@@ -184,7 +203,7 @@ def _exact_check_constraint(
     rows = session.execute(text("""
         SELECT con.conname,
                con.convalidated,
-               pg_catalog.pg_get_constraintdef(con.oid, true) AS definition,
+               pg_catalog.pg_get_expr(con.conbin, con.conrelid) AS expression,
                ARRAY(
                    SELECT att.attname
                    FROM pg_catalog.pg_attribute att
@@ -200,15 +219,28 @@ def _exact_check_constraint(
     for row in rows:
         if list(row.constrained_columns or []) != [column]:
             continue
-        definition = str(row.definition or "")
         if not row.convalidated:
             continue
-        if re.search(r"\bOR\s+true\b", definition, re.I):
+        expression = _strip_outer_parentheses(
+            str(row.expression or "").lower()
+        )
+        match = re.fullmatch(
+            re.escape(column.lower())
+            + r"=any\(array\[(.*?)\]\)",
+            expression,
+        )
+        if match is None:
             continue
-        values = set(re.findall(r"'([^']+)'\s*(?:::text)?", definition))
+        values = set()
+        for item in match.group(1).split(","):
+            item = re.sub(r"::[a-z]+$", "", item)
+            item = item.strip().strip("'")
+            if item:
+                values.add(item)
         if values:
-            matches.append((values, definition))
-    return len(matches) == 1 and matches[0][0] == allowed
+            matches.append(values)
+    expected = {value.lower() for value in allowed}
+    return len(matches) == 1 and matches[0] == expected
 
 
 def _status(output: TextIO, label: str, result: bool | None) -> None:
