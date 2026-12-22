@@ -1,6 +1,14 @@
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE SCHEMA IF NOT EXISTS app;
 
+CREATE TABLE IF NOT EXISTS app.test_environment_marker (
+    marker text PRIMARY KEY
+);
+
+INSERT INTO app.test_environment_marker(marker)
+VALUES ('nyay_identity_test_v1')
+ON CONFLICT DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS auth.users (
     id uuid PRIMARY KEY
 );

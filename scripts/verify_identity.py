@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 from typing import TextIO
 
 from sqlalchemy import text
@@ -33,12 +34,30 @@ MANDATORY_CHECKS = frozenset({
     "timestamp_triggers",
     "eligibility_trigger",
     "profile_transition_trigger",
+    "signup_trigger",
+    "profile_timestamp_trigger",
+    "membership_timestamp_trigger",
+    "eligibility_trigger",
+    "profile_transition_trigger",
     "profile_provisioning_trigger",
-    "trigger_function_security",
+    "provisioning_function_security",
+    "eligibility_function_security",
+    "profile_transition_function_security",
+    "timestamp_function_security",
+    "protected_function_execute_privileges",
     "required_indexes",
+    "profiles_pkey_index",
+    "profiles_platform_role_active_index",
+    "profiles_taluka_name_index",
+    "memberships_pkey_index",
+    "memberships_user_department_index",
+    "memberships_active_department_role_index",
+    "memberships_active_user_index",
     "profiles_rls",
     "memberships_rls",
     "restricted_client_privileges",
+    "client_table_privileges",
+    "client_column_privileges",
     "profile_integrity",
     "membership_integrity",
     "reference_data_integrity",
@@ -93,6 +112,103 @@ def aggregate_check_status(values: list[bool | None]) -> bool | None:
     if any(value is None for value in values):
         return None
     return all(value is True for value in values)
+
+
+TRIGGER_BITS = {
+    "row": 1,
+    "before": 2,
+    "insert": 4,
+    "delete": 8,
+    "update": 16,
+    "truncate": 32,
+    "instead": 64,
+}
+
+
+def _trigger_contract(
+    row,
+    *,
+    parent_schema: str,
+    parent_table: str,
+    function_schema: str,
+    function_name: str,
+    timing: str,
+    events: set[str],
+) -> bool:
+    if row is None:
+        return False
+    if getattr(row, "tgqual", None) is not None:
+        return False
+    if getattr(row, "tgargs", None):
+        return False
+    if row.enabled not in {"O", "A"}:
+        return False
+    if row.parent_schema != parent_schema or row.parent_table != parent_table:
+        return False
+    if row.function_schema != function_schema or row.function_name != function_name:
+        return False
+    tgtype = int(row.tgtype)
+    if bool(tgtype & TRIGGER_BITS["row"]) is not True:
+        return False
+    if timing == "BEFORE" and not bool(tgtype & TRIGGER_BITS["before"]):
+        return False
+    if timing == "AFTER" and bool(tgtype & TRIGGER_BITS["before"]):
+        return False
+    if timing == "AFTER" and bool(tgtype & TRIGGER_BITS["instead"]):
+        return False
+    actual_events = {
+        name for name, bit in (
+            ("INSERT", TRIGGER_BITS["insert"]),
+            ("DELETE", TRIGGER_BITS["delete"]),
+            ("UPDATE", TRIGGER_BITS["update"]),
+            ("TRUNCATE", TRIGGER_BITS["truncate"]),
+        ) if tgtype & bit
+    }
+    return actual_events == events
+
+
+def _decode_update_columns(row) -> set[str]:
+    names = row.update_columns
+    if not names:
+        return set()
+    return {name for name in names if name}
+
+
+def _exact_check_constraint(
+    session,
+    *,
+    table: str,
+    column: str,
+    allowed: set[str],
+) -> bool:
+    rows = session.execute(text("""
+        SELECT con.conname,
+               con.convalidated,
+               pg_catalog.pg_get_constraintdef(con.oid, true) AS definition,
+               ARRAY(
+                   SELECT att.attname
+                   FROM pg_catalog.pg_attribute att
+                   WHERE att.attrelid=con.conrelid
+                     AND att.attnum=ANY(con.conkey)
+                   ORDER BY att.attnum
+               ) AS constrained_columns
+        FROM pg_catalog.pg_constraint con
+        WHERE con.conrelid='app.{table}'::regclass
+          AND con.contype='c'
+    """.format(table=table))).fetchall()
+    matches = []
+    for row in rows:
+        if list(row.constrained_columns or []) != [column]:
+            continue
+        definition = str(row.definition or "")
+        if not row.convalidated:
+            continue
+        if re.search(r"\bOR\s+true\b", definition, re.I):
+            continue
+        values = set(re.findall(r"'([^']+)'\s*(?:::text)?", definition))
+        if values:
+            matches.append((values, definition))
+    return len(matches) == 1 and matches[0][0] == allowed
 
 
 def _status(output: TextIO, label: str, result: bool | None) -> None:
@@ -179,26 +295,18 @@ def verify_identity_schema(session) -> dict[str, bool | None]:
             for _, definition in foreign_keys
         )
 
-        checks["platform_role_constraint"] = bool(session.scalar(text("""
-            SELECT EXISTS (
-                SELECT 1
-                FROM pg_catalog.pg_constraint
-                WHERE conrelid='app.profiles'::regclass
-                  AND contype='c'
-                  AND pg_get_constraintdef(oid, true) ~
-                      'CITIZEN.*STAFF.*ADMIN'
-            )
-        """)))
-        checks["language_constraint"] = bool(session.scalar(text("""
-            SELECT EXISTS (
-                SELECT 1
-                FROM pg_catalog.pg_constraint
-                WHERE conrelid='app.profiles'::regclass
-                  AND contype='c'
-                  AND pg_get_constraintdef(oid, true) ~
-                      'mr.*hi.*en'
-            )
-        """)))
+        checks["platform_role_constraint"] = _exact_check_constraint(
+            session,
+            table="profiles",
+            column="platform_role",
+            allowed={"CITIZEN", "STAFF", "ADMIN"},
+        )
+        checks["language_constraint"] = _exact_check_constraint(
+            session,
+            table="profiles",
+            column="preferred_language",
+            allowed={"mr", "hi", "en"},
+        )
         checks["profiles_rls"] = bool(session.scalar(text("""
             SELECT relrowsecurity
             FROM pg_catalog.pg_class
@@ -281,16 +389,12 @@ def verify_identity_schema(session) -> dict[str, bool | None]:
                       '%(user_id, department_id)%'
             )
         """)))
-        checks["department_role_constraint"] = bool(session.scalar(text("""
-            SELECT EXISTS (
-                SELECT 1
-                FROM pg_catalog.pg_constraint
-                WHERE conrelid='app.department_memberships'::regclass
-                  AND contype='c'
-                  AND pg_get_constraintdef(oid, true) ~
-                      'OFFICER.*SUPERVISOR'
-            )
-        """)))
+        checks["department_role_constraint"] = _exact_check_constraint(
+            session,
+            table="department_memberships",
+            column="department_role",
+            allowed={"OFFICER", "SUPERVISOR"},
+        )
         checks["memberships_rls"] = bool(session.scalar(text("""
             SELECT relrowsecurity
             FROM pg_catalog.pg_class
@@ -369,30 +473,24 @@ def verify_identity_schema(session) -> dict[str, bool | None]:
     else:
         checks["server_defaults"] = None
 
-    trigger_names = set(session.scalars(text("""
-        SELECT t.tgname
-        FROM pg_catalog.pg_trigger t
-        JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
-        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE NOT t.tgisinternal
-          AND (
-              (n.nspname='auth' AND c.relname='users')
-              OR
-              (n.nspname='app' AND c.relname IN ('profiles','department_memberships'))
-          )
-    """)).all())
-
-    checks["profile_provisioning_trigger"] = (
-        "provision_app_profile_after_auth_user" in trigger_names
-    )
     trigger_rows = session.execute(text("""
-        SELECT n.nspname,
-               c.relname,
-               t.tgname,
-               t.tgenabled,
-               t.tgtype,
-               p.proname,
-               pn.nspname
+        SELECT n.nspname AS parent_schema,
+               c.relname AS parent_table,
+               t.tgname AS trigger_name,
+               t.tgenabled AS enabled,
+               t.tgtype AS tgtype,
+               t.tgattr,
+               t.tgqual,
+               t.tgargs,
+               ARRAY(
+                   SELECT att.attname
+                   FROM pg_catalog.pg_attribute att
+                   WHERE att.attrelid=c.oid
+                     AND att.attnum=ANY(t.tgattr::smallint[])
+                   ORDER BY att.attnum
+               ) AS update_columns,
+               p.proname AS function_name,
+               pn.nspname AS function_schema
         FROM pg_catalog.pg_trigger t
         JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
@@ -407,96 +505,255 @@ def verify_identity_schema(session) -> dict[str, bool | None]:
               'profiles_incompatible_change_check'
           )
     """)).fetchall()
-    trigger_by_name = {row[2]: row for row in trigger_rows}
+    trigger_by_name = {row.trigger_name: row for row in trigger_rows}
 
     provisioning = trigger_by_name.get("provision_app_profile_after_auth_user")
-    checks["profile_provisioning_trigger"] = bool(
-        provisioning
-        and provisioning[0] == "auth"
-        and provisioning[1] == "users"
-        and provisioning[3] in {"O", "A"}
-        and provisioning[5] == "provision_auth_profile"
-        and provisioning[6] == "app"
+    checks["signup_trigger"] = _trigger_contract(
+        provisioning,
+        parent_schema="auth",
+        parent_table="users",
+        function_schema="app",
+        function_name="provision_auth_profile",
+        timing="AFTER",
+        events={"INSERT"},
     )
-    checks["timestamp_triggers"] = (
-        "profiles_set_updated_at" in trigger_names
-        and "department_memberships_set_updated_at" in trigger_names
+    checks["profile_provisioning_trigger"] = checks["signup_trigger"]
+
+    profiles_timestamp = trigger_by_name.get("profiles_set_updated_at")
+    membership_timestamp = trigger_by_name.get("department_memberships_set_updated_at")
+    checks["profile_timestamp_trigger"] = _trigger_contract(
+        profiles_timestamp,
+        parent_schema="app",
+        parent_table="profiles",
+        function_schema="app",
+        function_name="set_identity_updated_at",
+        timing="BEFORE",
+        events={"UPDATE"},
     )
-    eligibility = trigger_by_name.get("department_memberships_eligibility_check")
-    incompatible = trigger_by_name.get("profiles_incompatible_change_check")
-    checks["eligibility_trigger"] = bool(
-        eligibility
-        and eligibility[0] == "app"
-        and eligibility[1] == "department_memberships"
-        and eligibility[3] in {"O", "A"}
-        and eligibility[5] == "ensure_department_membership_eligible"
-        and eligibility[6] == "app"
+    checks["membership_timestamp_trigger"] = _trigger_contract(
+        membership_timestamp,
+        parent_schema="app",
+        parent_table="department_memberships",
+        function_schema="app",
+        function_name="set_identity_updated_at",
+        timing="BEFORE",
+        events={"UPDATE"},
     )
-    checks["profile_transition_trigger"] = bool(
-        incompatible
-        and incompatible[0] == "app"
-        and incompatible[1] == "profiles"
-        and incompatible[3] in {"O", "A"}
-        and incompatible[5] == "prevent_incompatible_profile_changes"
-        and incompatible[6] == "app"
+    checks["timestamp_triggers"] = bool(
+        checks["profile_timestamp_trigger"] is True
+        and checks["membership_timestamp_trigger"] is True
     )
 
-    function_security = session.execute(text("""
-        SELECT p.proname, p.prosecdef, p.proconfig
+    eligibility = trigger_by_name.get("department_memberships_eligibility_check")
+    checks["eligibility_trigger"] = bool(
+        _trigger_contract(
+            eligibility,
+            parent_schema="app",
+            parent_table="department_memberships",
+            function_schema="app",
+            function_name="ensure_department_membership_eligible",
+            timing="BEFORE",
+            events={"INSERT", "UPDATE"},
+        )
+        and eligibility is not None
+        and set(_decode_update_columns(eligibility)) == {"user_id", "is_active"}
+    )
+
+    incompatible = trigger_by_name.get("profiles_incompatible_change_check")
+    checks["profile_transition_trigger"] = bool(
+        _trigger_contract(
+            incompatible,
+            parent_schema="app",
+            parent_table="profiles",
+            function_schema="app",
+            function_name="prevent_incompatible_profile_changes",
+            timing="BEFORE",
+            events={"UPDATE"},
+        )
+        and incompatible is not None
+        and set(_decode_update_columns(incompatible)) == {"platform_role", "is_active"}
+    )
+
+    function_rows = session.execute(text("""
+        SELECT pn.nspname AS function_schema,
+               p.proname AS function_name,
+               p.pronargs AS argument_count,
+               p.prosecdef AS security_definer,
+               p.proconfig AS proconfig,
+               rt.typname AS return_type
         FROM pg_catalog.pg_proc p
-        JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-        WHERE n.nspname='app'
+        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.pronamespace
+        JOIN pg_catalog.pg_type rt ON rt.oid=p.prorettype
+        WHERE pn.nspname='app'
           AND p.proname IN (
               'provision_auth_profile',
               'ensure_department_membership_eligible',
-              'prevent_incompatible_profile_changes'
+              'prevent_incompatible_profile_changes',
+              'set_identity_updated_at'
           )
     """)).fetchall()
-    function_security_by_name = {
-        name: (security_definer, config)
-        for name, security_definer, config in function_security
-    }
-    provision = function_security_by_name.get("provision_auth_profile")
-    provision_config = provision[1] if provision else None
-    provision_search_path_safe = bool(
-        provision_config
-        and isinstance(provision_config, (list, tuple))
-        and any(
-            value.replace(" ", "") == 'search_path=""'
-            for value in provision_config
-        )
+    function_by_name = {row.function_name: row for row in function_rows}
+
+    def function_security_check(name: str, *, security_definer: bool) -> bool:
+        row = function_by_name.get(name)
+        if row is None:
+            return False
+        if row.function_schema != "app" or row.argument_count != 0:
+            return False
+        if row.return_type != "trigger":
+            return False
+        if bool(row.security_definer) != security_definer:
+            return False
+        config = row.proconfig
+        if not config or not isinstance(config, (list, tuple)):
+            return False
+        exact = [str(value).replace(" ", "") for value in config]
+        return exact == ['search_path=""']
+
+    checks["provisioning_function_security"] = function_security_check(
+        "provision_auth_profile", security_definer=True
     )
-    checks["trigger_function_security"] = bool(
-        provision
-        and provision[0]
-        and provision_search_path_safe
+    checks["eligibility_function_security"] = function_security_check(
+        "ensure_department_membership_eligible", security_definer=True
+    )
+    checks["profile_transition_function_security"] = function_security_check(
+        "prevent_incompatible_profile_changes", security_definer=True
+    )
+    checks["timestamp_function_security"] = function_security_check(
+        "set_identity_updated_at", security_definer=False
     )
 
-    index_names = set(session.scalars(text("""
-        SELECT pg_get_indexdef(indexrelid)
-        FROM pg_catalog.pg_index
-        WHERE indrelid IN (
-            'app.profiles'::regclass,
-            'app.department_memberships'::regclass
+    protected_function_grants = session.scalar(text("""
+        SELECT NOT EXISTS (
+            SELECT 1
+            FROM (VALUES
+                ('anon', 'app.provision_auth_profile()'),
+                ('anon', 'app.ensure_department_membership_eligible()'),
+                ('anon', 'app.prevent_incompatible_profile_changes()'),
+                ('anon', 'app.set_identity_updated_at()'),
+                ('authenticated', 'app.provision_auth_profile()'),
+                ('authenticated', 'app.ensure_department_membership_eligible()'),
+                ('authenticated', 'app.prevent_incompatible_profile_changes()'),
+                ('authenticated', 'app.set_identity_updated_at()')
+            ) AS f(role_name, function_signature)
+            WHERE pg_catalog.has_function_privilege(
+                f.role_name,
+                f.function_signature,
+                'EXECUTE'
+            )
         )
-          AND indisvalid
-          AND indisready
-    """)).all())
-    index_definitions = "\n".join(index_names)
-    checks["required_indexes"] = bool(
-        "profiles_platform_role_active_idx" in index_definitions
-        and " (platform_role)" in index_definitions
-        and "WHERE is_active" in index_definitions
-        and "profiles_taluka_name_idx" in index_definitions
-        and " (taluka_name)" in index_definitions
-        and "WHERE (taluka_name IS NOT NULL)" in index_definitions
-        and "department_memberships_active_department_role_idx" in index_definitions
-        and " (department_id, department_role, user_id)" in index_definitions
-        and "department_memberships_active_user_idx" in index_definitions
-        and " (user_id, department_id)" in index_definitions
-        and "department_memberships_pkey" in index_definitions
-        and "department_memberships_user_department_key" in index_definitions
-        and "UNIQUE" in index_definitions
+    """))
+    checks["protected_function_execute_privileges"] = bool(protected_function_grants)
+
+    index_rows = session.execute(text("""
+        SELECT ic.relname AS index_name,
+               tn.nspname AS table_schema,
+               tc.relname AS table_name,
+               am.amname AS access_method,
+               i.indisprimary,
+               i.indisunique,
+               i.indisvalid,
+               i.indisready,
+               pg_catalog.pg_get_expr(i.indpred, i.indrelid) AS predicate,
+               ARRAY(
+                   SELECT a.attname
+                   FROM unnest(i.indkey::smallint[]) WITH ORDINALITY k(attnum, ord)
+                   JOIN pg_catalog.pg_attribute a
+                     ON a.attrelid=i.indrelid
+                    AND a.attnum=k.attnum
+                   WHERE k.attnum <> 0
+                   ORDER BY k.ord
+               ) AS key_columns
+        FROM pg_catalog.pg_index i
+        JOIN pg_catalog.pg_class ic ON ic.oid=i.indexrelid
+        JOIN pg_catalog.pg_namespace in_s ON in_s.oid=ic.relnamespace
+        JOIN pg_catalog.pg_class tc ON tc.oid=i.indrelid
+        JOIN pg_catalog.pg_namespace tn ON tn.oid=tc.relnamespace
+        JOIN pg_catalog.pg_am am ON am.oid=ic.relam
+        WHERE in_s.nspname='app'
+          AND tn.nspname='app'
+          AND tc.relname IN ('profiles','department_memberships')
+    """)).fetchall()
+    index_by_name = {row.index_name: row for row in index_rows}
+
+    def check_index(
+        name: str,
+        table: str,
+        columns: list[str],
+        *,
+        primary: bool = False,
+        unique: bool = False,
+        predicate: str | None = None,
+    ) -> bool:
+        row = index_by_name.get(name)
+        if row is None:
+            return False
+        if row.table_schema != "app" or row.table_name != table:
+            return False
+        if row.access_method != "btree":
+            return False
+        if not row.indisvalid or not row.indisready:
+            return False
+        if bool(row.indisprimary) != primary or bool(row.indisunique) != unique:
+            return False
+        if list(row.key_columns or []) != columns:
+            return False
+        actual_predicate = " ".join(str(row.predicate or "").split()).lower()
+        if predicate is None:
+            return actual_predicate == ""
+        return actual_predicate == predicate.lower()
+
+    checks["profiles_pkey_index"] = check_index(
+        "profiles_pkey", "profiles", ["id"], primary=True, unique=True
+    )
+    checks["profiles_platform_role_active_index"] = check_index(
+        "profiles_platform_role_active_idx",
+        "profiles",
+        ["platform_role"],
+        predicate="is_active",
+    )
+    checks["profiles_taluka_name_index"] = check_index(
+        "profiles_taluka_name_idx",
+        "profiles",
+        ["taluka_name"],
+        predicate="(taluka_name IS NOT NULL)",
+    )
+    checks["memberships_pkey_index"] = check_index(
+        "department_memberships_pkey",
+        "department_memberships",
+        ["id"],
+        primary=True,
+        unique=True,
+    )
+    checks["memberships_user_department_index"] = check_index(
+        "department_memberships_user_department_key",
+        "department_memberships",
+        ["user_id", "department_id"],
+        unique=True,
+    )
+    checks["memberships_active_department_role_index"] = check_index(
+        "department_memberships_active_department_role_idx",
+        "department_memberships",
+        ["department_id", "department_role", "user_id"],
+        predicate="is_active",
+    )
+    checks["memberships_active_user_index"] = check_index(
+        "department_memberships_active_user_idx",
+        "department_memberships",
+        ["user_id", "department_id"],
+        predicate="is_active",
+    )
+    checks["required_indexes"] = all(
+        checks[name] is True
+        for name in (
+            "profiles_pkey_index",
+            "profiles_platform_role_active_index",
+            "profiles_taluka_name_index",
+            "memberships_pkey_index",
+            "memberships_user_department_index",
+            "memberships_active_department_role_index",
+            "memberships_active_user_index",
+        )
     )
 
     privilege_state = session.scalar(text("""
@@ -530,53 +787,25 @@ def verify_identity_schema(session) -> dict[str, bool | None]:
                )
         FROM roles_present rp
     """))
-    sensitive_column_grants = session.scalar(text("""
+    client_column_grants = session.scalar(text("""
         SELECT NOT EXISTS (
             SELECT 1
             FROM (VALUES
-                ('anon','app.profiles','id'),
-                ('anon','app.profiles','platform_role'),
-                ('anon','app.profiles','is_active'),
-                ('anon','app.department_memberships','user_id'),
-                ('anon','app.department_memberships','department_id'),
-                ('anon','app.department_memberships','department_role'),
-                ('anon','app.department_memberships','is_active'),
-                ('authenticated','app.profiles','id'),
-                ('authenticated','app.profiles','platform_role'),
-                ('authenticated','app.profiles','is_active'),
-                ('authenticated','app.department_memberships','user_id'),
-                ('authenticated','app.department_memberships','department_id'),
-                ('authenticated','app.department_memberships','department_role'),
-                ('authenticated','app.department_memberships','is_active')
-            ) AS c(role_name, table_name, column_name)
-            WHERE pg_catalog.has_column_privilege(
-                      c.role_name,
-                      c.table_name,
-                      c.column_name,
-                      'SELECT'
-                  )
-               OR pg_catalog.has_column_privilege(
-                      c.role_name,
-                      c.table_name,
-                      c.column_name,
-                      'INSERT'
-                  )
-               OR pg_catalog.has_column_privilege(
-                      c.role_name,
-                      c.table_name,
-                      c.column_name,
-                      'UPDATE'
-                  )
-               OR pg_catalog.has_column_privilege(
-                      c.role_name,
-                      c.table_name,
-                      c.column_name,
-                      'REFERENCES'
-                  )
+                ('anon','app.profiles'),
+                ('anon','app.department_memberships'),
+                ('authenticated','app.profiles'),
+                ('authenticated','app.department_memberships')
+            ) AS c(role_name, table_name)
+            WHERE pg_catalog.has_any_column_privilege(c.role_name, c.table_name, 'SELECT')
+               OR pg_catalog.has_any_column_privilege(c.role_name, c.table_name, 'INSERT')
+               OR pg_catalog.has_any_column_privilege(c.role_name, c.table_name, 'UPDATE')
+               OR pg_catalog.has_any_column_privilege(c.role_name, c.table_name, 'REFERENCES')
         )
     """))
+    checks["client_table_privileges"] = bool(privilege_state)
+    checks["client_column_privileges"] = bool(client_column_grants)
     checks["restricted_client_privileges"] = bool(
-        privilege_state and sensitive_column_grants
+        privilege_state and client_column_grants
     )
 
     checks["reference_data_integrity"] = bool(session.scalar(text("""
@@ -614,17 +843,24 @@ def verify_identity() -> int:
     pool = None
     stage = "configuration"
     transaction_initialized = False
+    physical_connection_acquired = False
     try:
         stage = "engine_initialization"
-        session = get_session_factory()()
-        pool = get_engine().pool
+        session_factory = get_session_factory()
+        engine = get_engine()
+        pool = engine.pool
+        stage = "session_created"
+        session = session_factory()
+        stage = "physical_connection_acquired"
+        connection = session.connection()
+        physical_connection_acquired = True
         results.record("database_connection", True)
         stage = "read_only_transaction"
-        connection = session.connection()
         connection.execute(text("SET TRANSACTION READ ONLY"))
         read_only = connection.execute(
             text("SHOW transaction_read_only")
         ).scalar_one() == "on"
+        connection.execute(text("SELECT 1")).scalar_one()
         transaction_initialized = read_only
         results.record("database_connection", True)
         results.record("database_read_only", read_only)
@@ -642,7 +878,7 @@ def verify_identity() -> int:
             if name not in results.checks:
                 results.record(name, None)
     except DatabaseConfigurationError as exc:
-        if session is not None:
+        if physical_connection_acquired:
             results.record("database_connection", True)
             results.record(
                 "database_read_only",
@@ -656,7 +892,7 @@ def verify_identity() -> int:
             if name not in results.checks:
                 results.record(name, None)
     except SQLAlchemyError as exc:
-        if session is not None:
+        if physical_connection_acquired:
             results.record("database_connection", True)
             results.record(
                 "database_read_only",
@@ -689,6 +925,7 @@ def verify_identity() -> int:
     _status(output, "Connection", results.checks.get("database_connection"))
     _status(output, "Read-only transaction", results.checks.get("database_read_only"))
     _status(output, "Supabase Auth schema", results.checks.get("auth_users_available"))
+    _status(output, "Session cleanup", results.checks.get("session_cleanup"))
 
     print("\nIDENTITY SCHEMA", file=output)
     _status(output, "Profiles table", results.checks.get("profiles_table"))
@@ -710,15 +947,32 @@ def verify_identity() -> int:
         results.checks.get("language_constraint"),
     ]))
     _status(output, "Indexes", results.checks.get("required_indexes"))
+    _status(output, "Profiles PKEY index", results.checks.get("profiles_pkey_index"))
+    _status(output, "Profiles role index", results.checks.get("profiles_platform_role_active_index"))
+    _status(output, "Profiles taluka index", results.checks.get("profiles_taluka_name_index"))
+    _status(output, "Membership PKEY index", results.checks.get("memberships_pkey_index"))
+    _status(output, "Membership unique index", results.checks.get("memberships_user_department_index"))
+    _status(output, "Active department role index", results.checks.get("memberships_active_department_role_index"))
+    _status(output, "Active user index", results.checks.get("memberships_active_user_index"))
 
     print("\nPROVISIONING", file=output)
     _status(output, "Profile signup trigger", results.checks.get("profile_provisioning_trigger"))
-    _status(output, "Trigger function security", results.checks.get("trigger_function_security"))
-    _status(output, "Timestamp maintenance", results.checks.get("timestamp_triggers"))
+    _status(output, "Profile timestamp trigger", results.checks.get("profile_timestamp_trigger"))
+    _status(output, "Membership timestamp trigger", results.checks.get("membership_timestamp_trigger"))
+    _status(output, "Membership eligibility trigger", results.checks.get("eligibility_trigger"))
+    _status(output, "Profile transition trigger", results.checks.get("profile_transition_trigger"))
+    _status(output, "Provisioning function security", results.checks.get("provisioning_function_security"))
+    _status(output, "Eligibility function security", results.checks.get("eligibility_function_security"))
+    _status(output, "Transition function security", results.checks.get("profile_transition_function_security"))
+    _status(output, "Timestamp function security", results.checks.get("timestamp_function_security"))
+    _status(output, "Protected function EXECUTE", results.checks.get("protected_function_execute_privileges"))
 
     print("\nSECURITY", file=output)
     _status(output, "Profiles RLS", results.checks.get("profiles_rls"))
     _status(output, "Memberships RLS", results.checks.get("memberships_rls"))
+    _status(output, "Client roles", results.checks.get("required_client_roles") if "required_client_roles" in results.checks else results.checks.get("restricted_client_privileges"))
+    _status(output, "Client table privileges", results.checks.get("client_table_privileges"))
+    _status(output, "Client column privileges", results.checks.get("client_column_privileges"))
     _status(output, "Restricted client privileges", results.checks.get("restricted_client_privileges"))
 
     print("\nINTEGRITY", file=output)

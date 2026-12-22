@@ -13,6 +13,11 @@ The test stack uses:
 - Disposable volume: `nyay_identity_test_data`
 - Test database: `nyay_identity_test`
 
+The trusted Docker bootstrap creates `app.test_environment_marker`.
+The mutation harness requires `TEST_DATABASE_MARKER=nyay_identity_test_v1`
+and verifies `current_database()`, `current_user`, and the server-side marker
+before any mutation operation.
+
 ## Start
 
 ```powershell

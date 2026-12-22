@@ -49,10 +49,10 @@ def _require_disposable_database():
     marker = os.getenv("TEST_DATABASE_MARKER")
     if not marker:
         raise RuntimeError("TEST_DATABASE_MARKER is required.")
-    if not re.fullmatch(r"nyay_identity_test(?:_[a-z0-9]{8,32})?", database):
+    if database != "nyay_identity_test" and not re.fullmatch(r"nyay_identity_test_[a-z0-9]{8,32}", database):
         raise RuntimeError("TEST_DATABASE_URL uses an unexpected test database name.")
-    if marker != database:
-        raise RuntimeError("TEST_DATABASE_URL does not match TEST_DATABASE_MARKER.")
+    if not re.fullmatch(r"nyay_identity_test_v[1-9][0-9]*", marker):
+        raise RuntimeError("TEST_DATABASE_MARKER is not an exact recognized test marker.")
     if os.getenv("TEST_DISPOSABLE_MUTATION", "").lower() != "true":
         raise RuntimeError("TEST_DISPOSABLE_MUTATION=true is required.")
     return url
@@ -63,6 +63,19 @@ def identity_database():
     url = _require_disposable_database()
     engine = create_engine(url)
     try:
+        with engine.connect() as guard:
+            server_marker = guard.execute(text("""
+                SELECT marker
+                FROM app.test_environment_marker
+            """)).scalar_one_or_none()
+            current_database = guard.execute(text("SELECT current_database()")).scalar_one()
+            current_role = guard.execute(text("SELECT current_user")).scalar_one()
+            if server_marker != os.getenv("TEST_DATABASE_MARKER"):
+                raise RuntimeError("Server-side disposable database marker mismatch.")
+            if current_database != (url.database or ""):
+                raise RuntimeError("Connected database does not match TEST_DATABASE_URL.")
+            if current_role != "nyay_test":
+                raise RuntimeError("Unexpected disposable database role.")
         with engine.begin() as connection:
             connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS auth")
             connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS app")
@@ -158,4 +171,37 @@ def test_identity_mutation_safety_rejects_hosted_database(monkeypatch):
         "postgresql://user:password@example.supabase.co:5432/postgres",
     )
     with pytest.raises(RuntimeError, match="loopback"):
+        _require_disposable_database()
+
+
+def test_disposable_database_safety_requires_marker(monkeypatch):
+    monkeypatch.setenv(
+        "TEST_DATABASE_URL",
+        "postgresql://nyay_test:test@127.0.0.1:54329/nyay_identity_test",
+    )
+    monkeypatch.setenv("TEST_DISPOSABLE_MUTATION", "true")
+    monkeypatch.delenv("TEST_DATABASE_MARKER", raising=False)
+    with pytest.raises(RuntimeError, match="TEST_DATABASE_MARKER"):
+        _require_disposable_database()
+
+
+def test_disposable_database_safety_rejects_query_options(monkeypatch):
+    monkeypatch.setenv(
+        "TEST_DATABASE_URL",
+        "postgresql://nyay_test:test@127.0.0.1:54329/nyay_identity_test?sslmode=require",
+    )
+    monkeypatch.setenv("TEST_DATABASE_MARKER", "nyay_identity_test_v1")
+    monkeypatch.setenv("TEST_DISPOSABLE_MUTATION", "true")
+    with pytest.raises(RuntimeError, match="query"):
+        _require_disposable_database()
+
+
+def test_disposable_database_safety_requires_mutation_opt_in(monkeypatch):
+    monkeypatch.setenv(
+        "TEST_DATABASE_URL",
+        "postgresql://nyay_test:test@127.0.0.1:54329/nyay_identity_test",
+    )
+    monkeypatch.setenv("TEST_DATABASE_MARKER", "nyay_identity_test_v1")
+    monkeypatch.delenv("TEST_DISPOSABLE_MUTATION", raising=False)
+    with pytest.raises(RuntimeError, match="TEST_DISPOSABLE_MUTATION"):
         _require_disposable_database()

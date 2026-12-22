@@ -21,4 +21,3 @@ services:
 
 volumes:
   nyay_identity_test_data:
-    name: nyay_identity_test_data
