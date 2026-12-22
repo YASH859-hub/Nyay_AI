@@ -4,7 +4,7 @@ Branch from updated main. Keep changes small. Include test commands, actual resu
 
 | Owner | First branch | Scope | Reviewer |
 |---|---|---|---|
-| Yash | feat/foundation | API contracts, identity and database | Deven |
+| Yash | feat/foundation | API contracts, identity and database |--- |
 | Deven | feat/vector-search | Retrieval, grouping, MCP | Yash |
 | Raj | feat/speech-data | Speech, prediction, automation | Yash |
 | Haroon | feat/citizen-ui | React, accessibility, QA | Raj and Yash |
