@@ -108,6 +108,19 @@ def _independent_metrics_match(actual, expected) -> bool:
     )
 
 
+def _pagination_metadata_match(page, total_items: int, page_number: int, page_size: int) -> bool:
+    total_pages = (total_items + page_size - 1) // page_size
+    return (
+        page.page == page_number
+        and page.page_size == page_size
+        and page.total_items == total_items
+        and page.total_pages == total_pages
+        and page.has_next == (page_number < total_pages)
+        and page.has_previous == (page_number > 1 and total_items > 0)
+        and len(page.items) <= page_size
+    )
+
+
 def _capture_statement(statements: list[str]):
     def capture(connection, cursor, statement, parameters, context, executemany):
         del connection, cursor, parameters, context, executemany
@@ -356,6 +369,9 @@ def verify_services() -> int:
         )
 
         summary = history_service.list_history_summaries()
+        direct_history_count = session.scalar(
+            select(func.count()).select_from(HistoricalGrievance)
+        )
         independent_summary = session.execute(text("""
             SELECT grievance_id
             FROM app.mock_grievance_history
@@ -364,8 +380,7 @@ def verify_services() -> int:
         """)).scalars().all()
         results.record(
             "pagination_metadata",
-            summary.total_items >= len(summary.items)
-            and summary.page == 1
+            _pagination_metadata_match(summary, direct_history_count, 1, 20)
             and tuple(item.grievance_id for item in summary.items)
             == tuple(independent_summary),
         )
