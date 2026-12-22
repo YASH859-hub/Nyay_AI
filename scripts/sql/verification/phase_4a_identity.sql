@@ -73,7 +73,7 @@ WHERE connamespace='app'::regnamespace
       'app.department_memberships'
   )
   AND contype='c'
-ORDER BY table_name::text, conname;
+ORDER BY conrelid::regclass::text, conname;
 
 -- 13. Index definitions.
 SELECT tablename, indexname, indexdef

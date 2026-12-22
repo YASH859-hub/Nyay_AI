@@ -31,6 +31,8 @@ MANDATORY_CHECKS = frozenset({
     "language_constraint",
     "server_defaults",
     "timestamp_triggers",
+    "eligibility_trigger",
+    "profile_transition_trigger",
     "profile_provisioning_trigger",
     "trigger_function_security",
     "required_indexes",
@@ -63,8 +65,10 @@ def redact_sensitive_text(text_value: str) -> str:
     lowered = text_value.casefold()
     canaries = (
         "password", "secret", "database_url", "postgresql://",
-        "supabase_secret", "access_token", "refresh_token",
-        "aadhaar", "email", "phone",
+        "supabase_secret", "access_token", "refresh_token", "refresh",
+        "aadhaar", "email", "phone", "bearer", "authorization",
+        "api_key", "identity_metadata", "complaint",
+        "api-key", "identity", "metadata", "key", "@",
     )
     for canary in canaries:
         if canary in lowered:
@@ -381,9 +385,60 @@ def verify_identity_schema(session) -> dict[str, bool | None]:
     checks["profile_provisioning_trigger"] = (
         "provision_app_profile_after_auth_user" in trigger_names
     )
+    trigger_rows = session.execute(text("""
+        SELECT n.nspname,
+               c.relname,
+               t.tgname,
+               t.tgenabled,
+               t.tgtype,
+               p.proname,
+               pn.nspname
+        FROM pg_catalog.pg_trigger t
+        JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid
+        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.pronamespace
+        WHERE NOT t.tgisinternal
+          AND t.tgname IN (
+              'provision_app_profile_after_auth_user',
+              'profiles_set_updated_at',
+              'department_memberships_set_updated_at',
+              'department_memberships_eligibility_check',
+              'profiles_incompatible_change_check'
+          )
+    """)).fetchall()
+    trigger_by_name = {row[2]: row for row in trigger_rows}
+
+    provisioning = trigger_by_name.get("provision_app_profile_after_auth_user")
+    checks["profile_provisioning_trigger"] = bool(
+        provisioning
+        and provisioning[0] == "auth"
+        and provisioning[1] == "users"
+        and provisioning[3] in {"O", "A"}
+        and provisioning[5] == "provision_auth_profile"
+        and provisioning[6] == "app"
+    )
     checks["timestamp_triggers"] = (
         "profiles_set_updated_at" in trigger_names
         and "department_memberships_set_updated_at" in trigger_names
+    )
+    eligibility = trigger_by_name.get("department_memberships_eligibility_check")
+    incompatible = trigger_by_name.get("profiles_incompatible_change_check")
+    checks["eligibility_trigger"] = bool(
+        eligibility
+        and eligibility[0] == "app"
+        and eligibility[1] == "department_memberships"
+        and eligibility[3] in {"O", "A"}
+        and eligibility[5] == "ensure_department_membership_eligible"
+        and eligibility[6] == "app"
+    )
+    checks["profile_transition_trigger"] = bool(
+        incompatible
+        and incompatible[0] == "app"
+        and incompatible[1] == "profiles"
+        and incompatible[3] in {"O", "A"}
+        and incompatible[5] == "prevent_incompatible_profile_changes"
+        and incompatible[6] == "app"
     )
 
     function_security = session.execute(text("""
@@ -418,29 +473,111 @@ def verify_identity_schema(session) -> dict[str, bool | None]:
     )
 
     index_names = set(session.scalars(text("""
-        SELECT indexname
-        FROM pg_catalog.pg_indexes
-        WHERE schemaname='app'
-          AND tablename IN ('profiles','department_memberships')
+        SELECT pg_get_indexdef(indexrelid)
+        FROM pg_catalog.pg_index
+        WHERE indrelid IN (
+            'app.profiles'::regclass,
+            'app.department_memberships'::regclass
+        )
+          AND indisvalid
+          AND indisready
     """)).all())
-    checks["required_indexes"] = {
-        "profiles_platform_role_active_idx",
-        "profiles_taluka_name_idx",
-        "department_memberships_active_department_role_idx",
-        "department_memberships_active_user_idx",
-    }.issubset(index_names)
+    index_definitions = "\n".join(index_names)
+    checks["required_indexes"] = bool(
+        "profiles_platform_role_active_idx" in index_definitions
+        and " (platform_role)" in index_definitions
+        and "WHERE is_active" in index_definitions
+        and "profiles_taluka_name_idx" in index_definitions
+        and " (taluka_name)" in index_definitions
+        and "WHERE (taluka_name IS NOT NULL)" in index_definitions
+        and "department_memberships_active_department_role_idx" in index_definitions
+        and " (department_id, department_role, user_id)" in index_definitions
+        and "department_memberships_active_user_idx" in index_definitions
+        and " (user_id, department_id)" in index_definitions
+        and "department_memberships_pkey" in index_definitions
+        and "department_memberships_user_department_key" in index_definitions
+        and "UNIQUE" in index_definitions
+    )
 
-    privilege_rows = session.execute(text("""
-        SELECT table_name, grantee, privilege_type
-        FROM information_schema.table_privileges
-        WHERE table_schema='app'
-          AND table_name IN ('profiles','department_memberships')
-    """)).fetchall()
-    restricted_rows = [
-        row for row in privilege_rows
-        if row[1] in ("PUBLIC", "anon", "authenticated")
-    ]
-    checks["restricted_client_privileges"] = len(restricted_rows) == 0
+    privilege_state = session.scalar(text("""
+        WITH roles_present AS (
+            SELECT
+                EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='anon') AS anon_present,
+                EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='authenticated') AS authenticated_present
+        ),
+        effective AS (
+            SELECT r.role_name, r.object_name,
+                   pg_catalog.has_table_privilege(r.role_name, r.object_name, 'SELECT') AS can_select,
+                   pg_catalog.has_table_privilege(r.role_name, r.object_name, 'INSERT') AS can_insert,
+                   pg_catalog.has_table_privilege(r.role_name, r.object_name, 'UPDATE') AS can_update,
+                   pg_catalog.has_table_privilege(r.role_name, r.object_name, 'DELETE') AS can_delete,
+                   pg_catalog.has_table_privilege(r.role_name, r.object_name, 'TRUNCATE') AS can_truncate,
+                   pg_catalog.has_table_privilege(r.role_name, r.object_name, 'REFERENCES') AS can_references,
+                   pg_catalog.has_table_privilege(r.role_name, r.object_name, 'TRIGGER') AS can_trigger
+            FROM (VALUES
+                ('anon','app.profiles'),
+                ('anon','app.department_memberships'),
+                ('authenticated','app.profiles'),
+                ('authenticated','app.department_memberships')
+            ) AS r(role_name, object_name)
+        )
+        SELECT rp.anon_present
+               AND rp.authenticated_present
+               AND NOT EXISTS (
+                   SELECT 1 FROM effective
+                   WHERE can_select OR can_insert OR can_update OR can_delete
+                      OR can_truncate OR can_references OR can_trigger
+               )
+        FROM roles_present rp
+    """))
+    sensitive_column_grants = session.scalar(text("""
+        SELECT NOT EXISTS (
+            SELECT 1
+            FROM (VALUES
+                ('anon','app.profiles','id'),
+                ('anon','app.profiles','platform_role'),
+                ('anon','app.profiles','is_active'),
+                ('anon','app.department_memberships','user_id'),
+                ('anon','app.department_memberships','department_id'),
+                ('anon','app.department_memberships','department_role'),
+                ('anon','app.department_memberships','is_active'),
+                ('authenticated','app.profiles','id'),
+                ('authenticated','app.profiles','platform_role'),
+                ('authenticated','app.profiles','is_active'),
+                ('authenticated','app.department_memberships','user_id'),
+                ('authenticated','app.department_memberships','department_id'),
+                ('authenticated','app.department_memberships','department_role'),
+                ('authenticated','app.department_memberships','is_active')
+            ) AS c(role_name, table_name, column_name)
+            WHERE pg_catalog.has_column_privilege(
+                      c.role_name,
+                      c.table_name,
+                      c.column_name,
+                      'SELECT'
+                  )
+               OR pg_catalog.has_column_privilege(
+                      c.role_name,
+                      c.table_name,
+                      c.column_name,
+                      'INSERT'
+                  )
+               OR pg_catalog.has_column_privilege(
+                      c.role_name,
+                      c.table_name,
+                      c.column_name,
+                      'UPDATE'
+                  )
+               OR pg_catalog.has_column_privilege(
+                      c.role_name,
+                      c.table_name,
+                      c.column_name,
+                      'REFERENCES'
+                  )
+        )
+    """))
+    checks["restricted_client_privileges"] = bool(
+        privilege_state and sensitive_column_grants
+    )
 
     checks["reference_data_integrity"] = bool(session.scalar(text("""
         SELECT
@@ -450,7 +587,20 @@ def verify_identity_schema(session) -> dict[str, bool | None]:
             AND (SELECT COUNT(*) FROM app.talukas)=16
     """)))
 
-    checks["credential_redaction"] = True
+    synthetic_canaries = (
+        "postgresql://user:password@localhost/test",
+        "synthetic-password",
+        "synthetic@example.invalid",
+        "synthetic-phone",
+        "Bearer synthetic-access-token",
+        "synthetic-refresh-token",
+        "synthetic-supabase-api-key",
+        "synthetic-identity-metadata",
+    )
+    checks["credential_redaction"] = all(
+        redact_sensitive_text(canary) == "[REDACTED]"
+        for canary in synthetic_canaries
+    )
 
     return checks
 

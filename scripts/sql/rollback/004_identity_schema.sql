@@ -7,8 +7,12 @@ BEGIN;
 
 DO $$
 BEGIN
-    IF pg_catalog.current_setting('app.allow_identity_rollback', true) <> 'true' THEN
-        RAISE EXCEPTION 'rollback blocked: set app.allow_identity_rollback=true only after review';
+    IF pg_catalog.current_setting(
+        'app.allow_identity_rollback',
+        true
+    ) IS DISTINCT FROM 'true' THEN
+        RAISE EXCEPTION
+            'Rollback blocked: explicit authorization required';
     END IF;
 END;
 $$;

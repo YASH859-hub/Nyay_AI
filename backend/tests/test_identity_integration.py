@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
+import socket
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import make_url
 
 
@@ -31,6 +34,10 @@ def _require_disposable_database():
         pytest.skip("TEST_DATABASE_URL is not configured.")
     url = make_url(raw)
     host = (url.host or "").lower()
+    if url.drivername not in {"postgresql", "postgresql+psycopg"}:
+        raise RuntimeError("TEST_DATABASE_URL must use the PostgreSQL Psycopg driver.")
+    if url.query:
+        raise RuntimeError("TEST_DATABASE_URL must not use service or custom query settings.")
     if host not in {"localhost", "127.0.0.1", "::1"}:
         try:
             ipaddress.ip_address(host)
@@ -38,11 +45,16 @@ def _require_disposable_database():
             raise RuntimeError("TEST_DATABASE_URL must use a loopback host.")
         if not ipaddress.ip_address(host).is_loopback:
             raise RuntimeError("Refused a non-loopback mutation target.")
-    database = (url.database or "").lower()
-    if "test" not in database:
-        raise RuntimeError(
-            "Refused: TEST_DATABASE_URL database name must contain 'test'."
-        )
+    database = url.database or ""
+    marker = os.getenv("TEST_DATABASE_MARKER")
+    if not marker:
+        raise RuntimeError("TEST_DATABASE_MARKER is required.")
+    if not re.fullmatch(r"nyay_identity_test(?:_[a-z0-9]{8,32})?", database):
+        raise RuntimeError("TEST_DATABASE_URL uses an unexpected test database name.")
+    if marker != database:
+        raise RuntimeError("TEST_DATABASE_URL does not match TEST_DATABASE_MARKER.")
+    if os.getenv("TEST_DISPOSABLE_MUTATION", "").lower() != "true":
+        raise RuntimeError("TEST_DISPOSABLE_MUTATION=true is required.")
     return url
 
 
@@ -50,38 +62,32 @@ def _require_disposable_database():
 def identity_database():
     url = _require_disposable_database()
     engine = create_engine(url)
-    with engine.begin() as connection:
-        connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS auth")
-        connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS app")
-        connection.exec_driver_sql("DROP TABLE IF EXISTS app.department_memberships CASCADE")
-        connection.exec_driver_sql("DROP TABLE IF EXISTS app.profiles CASCADE")
-        connection.exec_driver_sql("DROP TABLE IF EXISTS app.department_directory CASCADE")
-        connection.exec_driver_sql("DROP TABLE IF EXISTS app.talukas CASCADE")
-        connection.exec_driver_sql("DROP TABLE IF EXISTS auth.users CASCADE")
-        connection.exec_driver_sql("""
-            CREATE TABLE auth.users (
-                id uuid PRIMARY KEY
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS auth")
+            connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS app")
+            connection.exec_driver_sql("""
+                CREATE TABLE IF NOT EXISTS auth.users (
+                    id uuid PRIMARY KEY
+                )
+            """)
+            connection.exec_driver_sql("""
+                CREATE TABLE IF NOT EXISTS app.department_directory (
+                    department_id text PRIMARY KEY
+                )
+            """)
+            connection.exec_driver_sql("""
+                CREATE TABLE IF NOT EXISTS app.talukas (
+                    name text PRIMARY KEY
+                )
+            """)
+            connection.exec_driver_sql(
+                MIGRATION.read_text(encoding="utf-8"),
+                execution_options={"no_parameters": True},
             )
-        """)
-        connection.exec_driver_sql("""
-            CREATE TABLE app.department_directory (
-                department_id text PRIMARY KEY
-            )
-        """)
-        connection.exec_driver_sql("""
-            CREATE TABLE app.talukas (
-                name text PRIMARY KEY
-            )
-        """)
-        connection.execute(
-            text("INSERT INTO app.department_directory(department_id) VALUES ('D1')")
-        )
-        connection.execute(
-            text("INSERT INTO app.talukas(name) VALUES ('Mukhed')")
-        )
-        connection.exec_driver_sql(MIGRATION.read_text(encoding="utf-8"))
-    yield engine
-    engine.dispose()
+        yield engine
+    finally:
+        engine.dispose()
 
 
 def test_disposable_migration_provisions_citizen_profile(identity_database):
@@ -126,20 +132,24 @@ def test_disposable_migration_rejects_unknown_roles_and_duplicate_memberships(
                 INSERT INTO app.department_memberships(
                     user_id, department_id, department_role
                 )
-                VALUES (:id, 'D1', 'OFFICER')
+                VALUES (:id, 'D001', 'OFFICER')
             """),
             {"id": user_id},
         )
-        with pytest.raises(Exception):
+        with pytest.raises(IntegrityError) as exc_info:
             connection.execute(
                 text("""
                     INSERT INTO app.department_memberships(
                         user_id, department_id, department_role
                     )
-                    VALUES (:id, 'D1', 'SUPERVISOR')
+                    VALUES (:id, 'D001', 'SUPERVISOR')
                 """),
                 {"id": user_id},
             )
+        assert (
+            getattr(exc_info.value.orig, "sqlstate", None)
+            or getattr(exc_info.value.orig, "pgcode", None)
+        ) == "23505"
 
 
 def test_identity_mutation_safety_rejects_hosted_database(monkeypatch):

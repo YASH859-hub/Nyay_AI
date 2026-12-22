@@ -63,3 +63,9 @@ def test_python_server_defaults_use_catalog_not_double_quoted_strings():
     assert "pg_catalog.pg_attrdef" in verifier
     assert "pg_get_expr(ad.adbin, ad.adrelid)" in verifier
     assert "column_default=\"'CITIZEN'::text\"" not in verifier
+
+
+def test_rollback_authorization_is_null_safe():
+    sql = ROLLBACK.read_text(encoding="utf-8")
+    assert "IS DISTINCT FROM 'true'" in sql
+    assert "explicit authorization required" in sql
