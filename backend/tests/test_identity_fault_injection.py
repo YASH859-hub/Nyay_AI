@@ -252,6 +252,54 @@ def test_permissive_platform_role_constraint(fault_database):
     _assert_healthy_before_and_after(fault_database)
 
 
+@pytest.mark.parametrize(
+    ("table", "column", "members", "valid"),
+    [
+        pytest.param("profiles", "platform_role", "'CITIZEN','STAFF','ADMIN','admin'", False, id="FI-10"),
+        pytest.param("profiles", "platform_role", "'CITIZEN','STAFF','ADMIN',''", False, id="FI-11"),
+        pytest.param("profiles", "platform_role", "'CITIZEN','STAFF','ADMIN','admin',''", False, id="FI-12"),
+        pytest.param("profiles", "platform_role", "'CITIZEN','STAFF','ADMIN','STA FF'", False, id="FI-13"),
+        pytest.param("profiles", "preferred_language", "'mr','hi','en','EN'", False, id="FI-14"),
+        pytest.param("department_memberships", "department_role", "'OFFICER','SUPERVISOR','officer'", False, id="FI-15"),
+        pytest.param("profiles", "platform_role", "'CITIZEN','STAFF','admin'", False, id="FI-16"),
+        pytest.param("profiles", "platform_role", "'ADMIN','CITIZEN','STAFF'", True, id="FI-17"),
+    ],
+)
+def test_identity_check_literals(fault_database, table, column, members, valid):
+    _assert_healthy_before_and_after(fault_database)
+    relation = f"app.{table}"
+    name = f"{table}_{column}_check"
+    alter = f"ALTER TABLE {relation}"
+
+    def replace_constraint(connection, definition):
+        connection.exec_driver_sql(f"{alter} DROP CONSTRAINT {name}")
+        connection.exec_driver_sql(f"{alter} ADD CONSTRAINT {name} {definition}")
+
+    with fault_database.begin() as connection:
+        original = connection.execute(text("""
+            SELECT pg_catalog.pg_get_constraintdef(oid)
+            FROM pg_catalog.pg_constraint
+            WHERE conrelid = CAST(:relation AS regclass) AND conname = :name
+        """), {"relation": relation, "name": name}).scalar_one()
+        replace_constraint(connection, f"CHECK ({column} IN ({members}))")
+
+    try:
+        result = _run_verifier(fault_database.url.render_as_string(hide_password=False))
+        if valid:
+            assert result.returncode == 0
+            assert verifier_output_is_healthy(result.stdout)
+            assert re.search(r"(?m)^Constraints\s+PASS$", result.stdout)
+        else:
+            assert verifier_output_failed_check(result.stdout, "Constraints")
+            assert result.returncode == 1
+            failed_labels = re.findall(r"(?m)^(.+?) +(?:FAIL|SKIPPED)$", result.stdout)
+            assert failed_labels == ["Constraints", "FINAL RESULT"]
+    finally:
+        with fault_database.begin() as connection:
+            replace_constraint(connection, original)
+        _assert_healthy_before_and_after(fault_database)
+
+
 def test_unavailable_database_connection():
     result = _run_verifier("postgresql://nyay_test:unused@127.0.0.1:1/nyay_identity_test")
     assert result.returncode != 0

@@ -1,6 +1,13 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
 from scripts.verify_identity import (
     MANDATORY_CHECKS,
     VerificationResults,
+    _exact_check_constraint,
+    _matches_allowed_values,
     aggregate_check_status,
     redact_sensitive_text,
     sanitized_exception_diagnostic,
@@ -10,6 +17,110 @@ from backend.tests.identity_db_support import (
     verifier_output_failed_check,
     verifier_output_is_healthy,
 )
+
+
+ROLES = ("CITIZEN", "STAFF", "ADMIN")
+LANGUAGES = ("mr", "hi", "en")
+DEPARTMENT_ROLES = ("OFFICER", "SUPERVISOR")
+ALLOWED = {
+    "platform_role": ROLES,
+    "preferred_language": LANGUAGES,
+    "department_role": DEPARTMENT_ROLES,
+}
+
+
+def catalog_expression(column, members):
+    literals = ["'" + member.replace("'", "''") + "'::text" for member in members]
+    return f"({column} = ANY (ARRAY[{', '.join(literals)}]))"
+
+
+@pytest.mark.parametrize(("column", "members", "valid"), [
+    ("platform_role", ROLES, True),
+    ("preferred_language", LANGUAGES, True),
+    ("department_role", DEPARTMENT_ROLES, True),
+    ("platform_role", ROLES[::-1], True),
+    ("platform_role", ROLES + ("admin",), False),
+    ("platform_role", ROLES + ("Admin",), False),
+    ("platform_role", ROLES + ("",), False),
+    ("platform_role", ROLES + ("  ",), False),
+    ("platform_role", ROLES + (" ADMIN",), False),
+    ("platform_role", ROLES + ("ADMIN ",), False),
+    ("platform_role", ROLES + ("STA FF",), False),
+    ("platform_role", ("CITIZEN", "STAFF", "admin"), False),
+    ("platform_role", ("CITIZEN", "ADMIN"), False),
+    ("platform_role", ROLES + ("SUPER_ADMIN",), False),
+    ("preferred_language", LANGUAGES + ("EN",), False),
+    ("preferred_language", LANGUAGES + ("gu",), False),
+    ("department_role", DEPARTMENT_ROLES + ("officer",), False),
+    ("department_role", DEPARTMENT_ROLES + ("MANAGER",), False),
+    ("platform_role", ROLES + ("AD'MIN",), False),
+    ("platform_role", ROLES + ("admin", ""), False),
+    ("platform_role", ROLES + ("ADMIN",), False),
+])
+def test_catalog_allowed_values(column, members, valid):
+    expression = catalog_expression(column, members)
+    assert _matches_allowed_values(expression, column, set(ALLOWED[column])) is valid
+
+
+def test_formatting_in_pg_check_expression():
+    expression = """ ( ( platform_role = aNy (
+        aRRaY [ 'ADMIN' :: TEXT, 'CITIZEN' :: text, 'STAFF' :: text ] )
+    ) ) """
+    assert _matches_allowed_values(expression, "platform_role", set(ROLES))
+
+
+def test_literal_delimiters_and_doubled_quotes_are_data():
+    literal = "O'Brien, (test)"
+    assert _matches_allowed_values(catalog_expression("col", [literal]), "col", {literal})
+
+
+@pytest.mark.parametrize("expression", [
+    catalog_expression("platform_role", ROLES) + " OR TRUE",
+    catalog_expression("platform_role", ROLES) + " OR platform_role IS NOT NULL",
+    catalog_expression("department_role", ROLES),
+    catalog_expression("platform_role", ROLES)[:-1],
+    catalog_expression("platform_role", ROLES) + ")",
+    catalog_expression("platform_role", ROLES) + "; SELECT 1",
+    "platform_role = ANY(ARRAY['CITIZEN','STAFF','ADMIN',NULL::text])",
+    "platform_role = ANY(ARRAY['CITIZEN','STAFF','ADMIN])",
+    "platform_role = ANY(ARRAY['CITIZEN','STAFF',upper('ADMIN')])",
+    "platform_role = ANY(ARRAY['CITIZEN','STAFF','ADMIN'::citext])",
+    "platform_role <> ANY(ARRAY['CITIZEN','STAFF','ADMIN'])",
+])
+def test_unsupported_check_expression(expression):
+    assert not _matches_allowed_values(expression, "platform_role", set(ROLES))
+
+
+@pytest.mark.parametrize(("columns", "validated", "count"), [
+    (["platform_role"], True, 0),
+    (["platform_role"], True, 2),
+    (["platform_role"], False, 1),
+    (["preferred_language"], True, 1),
+    (["platform_role", "preferred_language"], True, 1),
+])
+def test_constraint_requires_one_validated_single_column_check(columns, validated, count):
+    row = SimpleNamespace(
+        constrained_columns=columns,
+        convalidated=validated,
+        expression=catalog_expression("platform_role", ROLES),
+    )
+    session = Mock()
+    session.execute.return_value.fetchall.return_value = [row] * count
+    assert not _exact_check_constraint(
+        session, table="profiles", column="platform_role", allowed=set(ROLES),
+    )
+
+
+@pytest.mark.parametrize("check", [
+    "platform_role_constraint", "language_constraint", "department_role_constraint",
+])
+def test_absent_or_skipped_constraint_prevents_pass(check):
+    results = VerificationResults()
+    for name in MANDATORY_CHECKS - {check}:
+        results.record(name, True)
+    assert not results.complete()
+    results.record(check, None)
+    assert not results.complete()
 
 
 def test_missing_mandatory_checks_cannot_pass():

@@ -174,23 +174,39 @@ def _decode_update_columns(row) -> set[str]:
     return {name for name in names if name}
 
 
-def _strip_outer_parentheses(expression: str) -> str:
-    expression = re.sub(r"\s+", "", expression)
-    while expression.startswith("(") and expression.endswith(")"):
-        depth = 0
-        encloses_all = True
-        for index, char in enumerate(expression):
-            if char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-                if depth == 0 and index != len(expression) - 1:
-                    encloses_all = False
-                    break
-        if not encloses_all:
-            break
-        expression = expression[1:-1]
-    return expression
+_TEXT_ARRAY_MEMBER = re.compile(
+    r"'(?P<literal>(?:[^']|'')*)'(?:\s*::\s*(?i:text))?\s*(?P<delimiter>,|\])\s*",
+    re.ASCII,
+)
+
+
+def _matches_allowed_values(expression: str, column: str, allowed: set[str]) -> bool:
+    """Recognize pg_get_expr's column = ANY (ARRAY[...]) from migration 004."""
+    prefix = re.match(
+        r"\s*(?P<outer>(?:\(\s*)*)" + re.escape(column)
+        + r"\s*=\s*(?i:ANY)\s*\(\s*(?i:ARRAY)\s*\[\s*",
+        expression, re.ASCII,
+    )
+    if prefix is None:
+        return False
+
+    values = set()
+    pos = prefix.end()
+    while member := _TEXT_ARRAY_MEMBER.match(expression, pos):
+        value = member["literal"].replace("''", "'")
+        if value not in allowed or value in values:
+            return False
+        values.add(value)
+        pos = member.end()
+        if member["delimiter"] == "]":
+            # Close ANY and every opening parenthesis around the whole comparison.
+            tail = expression[pos:]
+            return (
+                values == allowed
+                and re.fullmatch(r"(?:\)\s*)+", tail, re.ASCII) is not None
+                and tail.count(")") == 1 + prefix["outer"].count("(")
+            )
+    return False
 
 
 def _exact_check_constraint(
@@ -215,32 +231,12 @@ def _exact_check_constraint(
         WHERE con.conrelid='app.{table}'::regclass
           AND con.contype='c'
     """.format(table=table))).fetchall()
-    matches = []
-    for row in rows:
-        if list(row.constrained_columns or []) != [column]:
-            continue
-        if not row.convalidated:
-            continue
-        expression = _strip_outer_parentheses(
-            str(row.expression or "").lower()
-        )
-        match = re.fullmatch(
-            re.escape(column.lower())
-            + r"=any\(array\[(.*?)\]\)",
-            expression,
-        )
-        if match is None:
-            continue
-        values = set()
-        for item in match.group(1).split(","):
-            item = re.sub(r"::[a-z]+$", "", item)
-            item = item.strip().strip("'")
-            if item:
-                values.add(item)
-        if values:
-            matches.append(values)
-    expected = {value.lower() for value in allowed}
-    return len(matches) == 1 and matches[0] == expected
+    matches = [row for row in rows if list(row.constrained_columns or []) == [column]]
+    return (
+        len(matches) == 1
+        and matches[0].convalidated is True
+        and _matches_allowed_values(matches[0].expression or "", column, allowed)
+    )
 
 
 def _status(output: TextIO, label: str, result: bool | None) -> None:

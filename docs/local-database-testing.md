@@ -31,32 +31,56 @@ The initialization script creates an emulated `auth.users` fixture, `anon` and
 `authenticated` roles, the existing reference tables, and synthetic reference
 counts. It is not a complete Supabase Auth emulator.
 
-Run the disposable pytest fixture or execute the migration manually in SQL Editor
-only in this container.
-
-Set mutation-test variables explicitly:
-
-```powershell
-$env:TEST_DATABASE_URL = "postgresql://nyay_test:nyay_local_disposable_password@127.0.0.1:54329/nyay_identity_test"
-$env:TEST_DATABASE_MARKER = "nyay_identity_test_v1"
-$env:TEST_DISPOSABLE_MUTATION = "true"
-$env:RUN_DB_INTEGRATION_TESTS = "true"
-```
-
-The test harness rejects non-loopback hosts, unknown database names, missing
-markers, missing mutation opt-in, unsafe query settings, and ordinary application
-database targets.
+The identity integration fixture applies migration 004 after validating the target.
+Use a checkout without a hosted `backend/.env` for test runs. Start from a shell
+without PostgreSQL connection overrides or hosted credentials.
 
 ## Run tests
 
+Run the offline suite with integration and mutation opt-ins unset.
+
 ```powershell
 uv run python -m pytest backend/tests -q -m "not integration"
-uv run python -m pytest backend/tests/test_identity_integration.py -q -rs
-$env:DATABASE_URL = $env:TEST_DATABASE_URL
-uv run python -m scripts.verify_identity
 ```
 
-Restore database environment variables before validation against another target.
+For Docker tests, use the Psycopg 3 URL and the password from the disposable
+Compose configuration. The fault suite runs serially. It covers exact role and
+language literals, including case, whitespace, empty strings, and reordered
+members. Its replacement-role case requires fixtures without an `ADMIN` row.
+
+```powershell
+$testConfig = docker compose -f docker-compose.test.yml config --format json | ConvertFrom-Json
+$localPassword = $testConfig.services.'identity-postgres'.environment.POSTGRES_PASSWORD
+$names = 'TEST_DATABASE_URL','TEST_DATABASE_MARKER','TEST_DISPOSABLE_MUTATION','RUN_DB_INTEGRATION_TESTS','DATABASE_URL'
+$saved = @{}
+foreach ($name in $names) {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+try {
+    if (Get-ChildItem Env:PG*) { throw 'Use a shell without libpq overrides.' }
+    $env:TEST_DATABASE_URL = "postgresql+psycopg://nyay_test:${localPassword}@127.0.0.1:54329/nyay_identity_test"
+    $env:TEST_DATABASE_MARKER = 'nyay_identity_test_v1'
+    $env:TEST_DISPOSABLE_MUTATION = 'true'
+    $env:RUN_DB_INTEGRATION_TESTS = 'true'
+    $env:DATABASE_URL = $env:TEST_DATABASE_URL
+
+    uv run python -m pytest backend/tests/test_identity_integration.py -v -rs
+    if ($LASTEXITCODE) { throw 'Identity integration failed.' }
+    uv run python -m pytest backend/tests/test_identity_fault_injection.py -v -rs
+    if ($LASTEXITCODE) { throw 'Fault injection failed.' }
+    uv run python -m scripts.verify_identity
+    if ($LASTEXITCODE) { throw 'Identity verification failed.' }
+} finally {
+    foreach ($name in $names) {
+        [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')
+    }
+}
+```
+
+Each schema mutation test passes its validated disposable engine URL to the verifier
+subprocess. To check isolation, set only `DATABASE_URL` to an unreachable
+loopback target during the fault suite and restore it to `TEST_DATABASE_URL`
+before running the standalone verifier.
 
 ## Verification SQL
 
@@ -81,11 +105,5 @@ Do not run the rollback on hosted Supabase.
 
 ## Cleanup
 
-```powershell
-docker compose -f docker-compose.test.yml down -v --remove-orphans
-Remove-Item Env:TEST_DATABASE_URL -ErrorAction SilentlyContinue
-Remove-Item Env:TEST_DATABASE_MARKER -ErrorAction SilentlyContinue
-Remove-Item Env:TEST_DISPOSABLE_MUTATION -ErrorAction SilentlyContinue
-Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
-Remove-Item Env:RUN_DB_INTEGRATION_TESTS -ErrorAction SilentlyContinue
-```
+Stop the service with `docker compose -f docker-compose.test.yml stop` when manual
+verification is complete. This preserves the disposable volume.
