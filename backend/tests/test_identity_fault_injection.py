@@ -21,6 +21,8 @@ pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[2]
 @pytest.fixture
 def fault_database():
+    if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
+        pytest.skip("Set RUN_DB_INTEGRATION_TESTS=true to run disposable database tests.")
     target = open_validated_disposable_database()
     try:
         yield target.engine

@@ -30,6 +30,8 @@ def _require_disposable_database():
 
 @pytest.fixture
 def identity_database():
+    if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
+        pytest.skip("Set RUN_DB_INTEGRATION_TESTS=true to run disposable database tests.")
     target = open_validated_disposable_database()
     engine = target.engine
     try:
