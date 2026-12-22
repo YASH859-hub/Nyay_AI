@@ -16,6 +16,7 @@ from ..dependencies import (
     get_pagination,
     validate_category_department_filter,
     validate_category_list_query,
+    validate_category_id,
     reject_detail_query,
 )
 
@@ -74,20 +75,13 @@ def list_categories(
     operation_id="getCategory",
 )
 def get_category(
-    category_id: Annotated[
-        str,
-        Path(min_length=1, max_length=100),
-    ],
     request: Request,
     _: Annotated[None, Depends(reject_detail_query)],
+    category_id: Annotated[str, Depends(validate_category_id)],
     service: Annotated[CategoryService, Depends(get_category_service)],
 ) -> PublicCategoryDetail:
     del request
-    normalized = category_id.strip()
-    if not normalized or any(char.isspace() for char in normalized):
-        from ...services.exceptions import ServiceValidationError
-        raise ServiceValidationError("category_id is invalid.")
-    item = service.get_category(normalized)
+    item = service.get_category(category_id)
     return PublicCategoryDetail(
         category_id=item.category_id,
         category=item.category,

@@ -18,6 +18,7 @@ from ..dependencies import (
     validate_department_list_query,
     validate_department_categories_query,
     validate_department_taluka_filter,
+    validate_department_id,
     reject_detail_query,
 )
 
@@ -72,15 +73,11 @@ def list_departments(
     operation_id="getDepartment",
 )
 def get_department(
-    department_id: Annotated[str, Path(min_length=1, max_length=100)],
     _: Annotated[None, Depends(reject_detail_query)],
+    department_id: Annotated[str, Depends(validate_department_id)],
     service: Annotated[DepartmentService, Depends(get_department_service)],
 ) -> PublicDepartmentDetail:
-    normalized = department_id.strip()
-    if not normalized or any(char.isspace() for char in normalized):
-        from ...services.exceptions import ServiceValidationError
-        raise ServiceValidationError("department_id is invalid.")
-    item = service.get_department(normalized)
+    item = service.get_department(department_id)
     return PublicDepartmentDetail(
         department_id=item.department_id,
         department_name=item.department_name,
@@ -98,10 +95,10 @@ def get_department(
     operation_id="listDepartmentCategories",
 )
 def list_department_categories(
-    department_id: Annotated[str, Path(min_length=1, max_length=100)],
     request: Request,
     pagination: Annotated[PaginationParams, Depends(get_pagination)],
     _: Annotated[None, Depends(validate_department_categories_query)],
+    department_id: Annotated[str, Depends(validate_department_id)],
     department_service: Annotated[
         DepartmentService,
         Depends(get_department_service),

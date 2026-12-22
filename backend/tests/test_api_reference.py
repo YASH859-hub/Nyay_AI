@@ -2,13 +2,14 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-
 from backend.app.main import app
+import backend.app.api.dependencies as api_dependencies
 from backend.app.api.dependencies import (
     get_category_service,
     get_department_service,
     get_taluka_service,
 )
+from backend.app.core.exceptions import DatabaseNotConfiguredError
 from backend.app.repositories.pagination import build_page, PaginationRequest
 from backend.app.schemas.common import PaginatedResponse
 from backend.app.services.exceptions import ResourceNotFoundError
@@ -116,6 +117,33 @@ class FakeTalukaService:
             valid=False,
             canonical_name=None,
         )
+
+
+@pytest.fixture(autouse=True)
+def isolated_reference_service_overrides():
+    previous = dict(app.dependency_overrides)
+    app.dependency_overrides[get_category_service] = lambda: FakeCategoryService()
+    app.dependency_overrides[get_department_service] = lambda: FakeDepartmentService()
+    app.dependency_overrides[get_taluka_service] = lambda: FakeTalukaService()
+    yield
+    app.dependency_overrides.clear()
+    app.dependency_overrides.update(previous)
+
+
+@pytest.fixture
+def database_acquisition_guard(monkeypatch):
+    calls = []
+
+    def unavailable_session_factory(*args, **kwargs):
+        calls.append(True)
+        raise DatabaseNotConfiguredError("DATABASE_URL is not configured.")
+
+    monkeypatch.setattr(
+        api_dependencies,
+        "get_session_factory",
+        unavailable_session_factory,
+    )
+    return calls
 
 
 def test_reference_routes_are_database_free_and_expose_public_fields():
@@ -260,3 +288,58 @@ def test_cors_on_unexpected_error_and_denied_origin():
         assert "access-control-allow-origin" not in denied.headers
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/v1/categories?page=0",
+        "/api/v1/categories?page=1.0",
+        "/api/v1/categories?page=2.00",
+        "/api/v1/categories?page=1.5",
+        "/api/v1/categories?page=true",
+        "/api/v1/categories?page=false",
+        "/api/v1/categories?page=",
+        "/api/v1/categories?page_size=1.0",
+        "/api/v1/categories?page_size=2.00",
+        "/api/v1/categories?page_size=true",
+        "/api/v1/categories?page_size=1&page_size=2",
+        "/api/v1/categories?page=1&page=2",
+        "/api/v1/talukas/validate",
+        "/api/v1/categories?department_id=",
+        "/api/v1/categories/%20",
+        "/api/v1/departments/%20",
+    ],
+)
+def test_invalid_reference_requests_never_acquire_database(
+    url,
+    database_acquisition_guard,
+):
+    client = TestClient(app)
+    response = client.get(url)
+    assert response.status_code == 422
+    assert database_acquisition_guard == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/v1/categories",
+        "/api/v1/categories?page=1&page_size=20",
+        "/api/v1/departments",
+        "/api/v1/departments/D1/categories",
+        "/api/v1/talukas",
+        "/api/v1/talukas/validate?name=Mukhed",
+    ],
+)
+def test_valid_reference_requests_fail_safely_without_database(
+    url,
+    database_acquisition_guard,
+):
+    app.dependency_overrides.pop(get_category_service, None)
+    app.dependency_overrides.pop(get_department_service, None)
+    app.dependency_overrides.pop(get_taluka_service, None)
+    client = TestClient(app)
+    response = client.get(url)
+    assert response.status_code == 503
+    assert database_acquisition_guard

@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends, Query, Request
+from fastapi import Depends, Path, Query, Request
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -99,6 +99,16 @@ def get_pagination(
             raise ServiceValidationError(
                 f"{name} must not be repeated."
             )
+        value = request.query_params.get(name)
+        if value is not None and (
+            not value
+            or value.strip() != value
+            or not value.isascii()
+            or not value.isdigit()
+        ):
+            raise ServiceValidationError(
+                f"{name} must be a positive integer."
+            )
     try:
         return PaginationParams(page=page, page_size=page_size)
     except ValidationError:
@@ -151,6 +161,20 @@ def validate_taluka_name(
     normalized = name.strip()
     if not normalized:
         raise ServiceValidationError("name must not be blank.")
+    return normalized
+
+
+def validate_category_id(category_id: str = Path(min_length=1, max_length=100)) -> str:
+    normalized = category_id.strip()
+    if not normalized or any(char.isspace() for char in normalized):
+        raise ServiceValidationError("category_id is invalid.")
+    return normalized
+
+
+def validate_department_id(department_id: str = Path(min_length=1, max_length=100)) -> str:
+    normalized = department_id.strip()
+    if not normalized or any(char.isspace() for char in normalized):
+        raise ServiceValidationError("department_id is invalid.")
     return normalized
 
 
