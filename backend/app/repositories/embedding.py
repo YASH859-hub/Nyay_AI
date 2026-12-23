@@ -173,9 +173,19 @@ class HistoricalEmbeddingRepository:
                 HistoricalGrievanceEmbedding.created_at,
                 HistoricalGrievanceEmbedding.updated_at,
             )
+            .join(
+                HistoricalGrievance,
+                HistoricalGrievance.grievance_id
+                == HistoricalGrievanceEmbedding.grievance_id,
+            )
+            .join(
+                GrievanceCategory,
+                GrievanceCategory.category_id == HistoricalGrievance.category_id,
+            )
             .where(
                 HistoricalGrievanceEmbedding.grievance_id == grievance_id,
                 *self._contract_filters(contract),
+                *_eligible_history_conditions(),
             )
         )
         rows = rows_all(self._session, statement.limit(1))
@@ -189,9 +199,19 @@ class HistoricalEmbeddingRepository:
         grievance_id = require_text(grievance_id, "grievance_id")
         statement = select(
             select(HistoricalGrievanceEmbedding.id)
+            .join(
+                HistoricalGrievance,
+                HistoricalGrievance.grievance_id
+                == HistoricalGrievanceEmbedding.grievance_id,
+            )
+            .join(
+                GrievanceCategory,
+                GrievanceCategory.category_id == HistoricalGrievance.category_id,
+            )
             .where(
                 HistoricalGrievanceEmbedding.grievance_id == grievance_id,
                 *self._contract_filters(contract),
+                *_eligible_history_conditions(),
             )
             .exists()
         )

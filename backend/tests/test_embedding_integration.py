@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import datetime
 import os
-import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -14,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.schemas.embedding import (
     DEFAULT_EMBEDDING_MODEL,
-    DEFAULT_PREPROCESSING_VERSION,
+    EmbeddingContract,
     EmbeddingCreate,
     build_canonical_passage,
     compute_content_hash,
@@ -23,14 +21,13 @@ from backend.app.repositories.embedding import HistoricalEmbeddingRepository
 from backend.app.services.embedding import HistoricalEmbeddingService
 from backend.app.services.exceptions import ServiceValidationError
 from backend.tests.vector_db_support import (
-    open_validated_disposable_vector_database,
     require_disposable_vector_database,
+    run_vector_verifier_subprocess,
 )
 
 pytestmark = pytest.mark.integration
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATION = ROOT / "scripts" / "sql" / "migrations" / "005_history_embeddings.sql"
 ROLLBACK_SQL = ROOT / "scripts" / "sql" / "rollback" / "005_history_embeddings.sql"
 VERIFICATION_SQL = ROOT / "scripts" / "sql" / "verification" / "phase_4a1_embeddings.sql"
 
@@ -40,34 +37,6 @@ def _basis_vector(*pairs: tuple[int, float]) -> list[float]:
     for idx, value in pairs:
         vec[idx] = value
     return vec
-
-
-@pytest.fixture
-def vector_database():
-    if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
-        pytest.skip(
-            "Set RUN_DB_INTEGRATION_TESTS=true to run disposable vector database tests."
-        )
-    target = open_validated_disposable_vector_database()
-    engine = target.engine
-    try:
-        migration_sql = MIGRATION.read_text(encoding="utf-8")
-        with engine.begin() as connection:
-            connection.exec_driver_sql(
-                migration_sql,
-                execution_options={"no_parameters": True},
-            )
-            # Verify safe migration reapplication as well.
-            connection.exec_driver_sql(
-                migration_sql,
-                execution_options={"no_parameters": True},
-            )
-            connection.execute(text("DELETE FROM app.grievance_history_embeddings"))
-        yield engine
-        with engine.begin() as connection:
-            connection.execute(text("DELETE FROM app.grievance_history_embeddings"))
-    finally:
-        engine.dispose()
 
 
 def test_vector_migration_schema_constraints_rls_and_empty_behavior(vector_database):
@@ -113,13 +82,16 @@ def test_vector_migration_schema_constraints_rls_and_empty_behavior(vector_datab
 def test_verifier_coverage_keeps_model_revisions_separate(vector_database):
     vector_literal = "[" + ",".join(["1"] + ["0"] * 767) + "]"
     with vector_database.begin() as conn:
+        # Revision A: 2 eligible rows (H0001, H0002). Revision B: 1 eligible row (H0003).
         conn.execute(text("""
             INSERT INTO app.grievance_history_embeddings (
                 grievance_id, embedding, embedding_model, model_version,
                 preprocessing_version, embedding_dimension, content_hash
             ) VALUES
                 ('H0001', CAST(:vector AS extensions.vector(768)), :model, 'rev-a', 'v1', 768, :digest),
-                ('H0002', CAST(:vector AS extensions.vector(768)), :model, 'rev-b', 'v1', 768, :digest)
+                ('H0002', CAST(:vector AS extensions.vector(768)), :model, 'rev-a', 'v1', 768, :digest),
+                ('H0003', CAST(:vector AS extensions.vector(768)), :model, 'rev-b', 'v1', 768, :digest),
+                ('H0004', CAST(:vector AS extensions.vector(768)), :model, 'rev-b', 'v2', 768, :digest)
         """), {
             "vector": vector_literal,
             "model": DEFAULT_EMBEDDING_MODEL,
@@ -127,39 +99,146 @@ def test_verifier_coverage_keeps_model_revisions_separate(vector_database):
         })
 
     verification_sql = VERIFICATION_SQL.read_text(encoding="utf-8")
-    coverage_sql = verification_sql.split(
-        "-- SQL-21. Embedding coverage calculation.", 1
-    )[1].split("-- SQL-22.", 1)[0]
+    coverage_sql = (
+        verification_sql.split("-- SQL-21.", 1)[1]
+        .split("\n", 1)[1]
+        .split("-- SQL-22.", 1)[0]
+    )
     summary_sql = verification_sql.split(
         "-- SQL-25. Final consolidated verification summary.", 1
     )[1].split("ROLLBACK;", 1)[0]
     with vector_database.connect() as conn:
-        sql_coverage = conn.execute(text(coverage_sql)).one()
+        sql_coverage_rows = conn.execute(text(coverage_sql)).all()
         sql_summary = conn.execute(text(summary_sql)).one()
-    assert sql_coverage.embedded_eligible_count == 1
-    assert sql_coverage.missing_eligible_count == 539
-    assert float(sql_coverage.coverage_percentage) == pytest.approx(0.19)
-    assert sql_summary.data_readiness == "PARTIAL"
 
-    env = os.environ.copy()
-    env["DATABASE_URL"] = vector_database.url.render_as_string(hide_password=False)
-    for name in tuple(env):
-        if name.startswith("PG"):
-            env.pop(name)
-    result = subprocess.run(
-        [sys.executable, "-m", "scripts.verify_embeddings"],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
+    by_contract = {
+        (row.model_version, row.preprocessing_version): row
+        for row in sql_coverage_rows
+    }
+    assert by_contract[("rev-a", "v1")].embedded_eligible_count == 2
+    assert by_contract[("rev-a", "v1")].missing_eligible_count == 538
+    assert by_contract[("rev-b", "v1")].embedded_eligible_count == 1
+    assert by_contract[("rev-b", "v1")].missing_eligible_count == 539
+    assert by_contract[("rev-b", "v2")].embedded_eligible_count == 1
+    assert sql_summary.distinct_contract_count == 3
+    assert sql_summary.data_readiness == "CONTRACT_REQUIRED"
+
+    db_url = vector_database.url.render_as_string(hide_password=False)
+
+    # Without --model-version, populated DB must report CONTRACT_REQUIRED (never READY).
+    default_res = run_vector_verifier_subprocess(db_url)
+    assert default_res.returncode == 0, default_res.stdout
+    assert "Embedding count                     4" in default_res.stdout
+    assert "Embedding data readiness            CONTRACT_REQUIRED" in default_res.stdout
+    assert "Missing eligible embeddings         N/A" in default_res.stdout
+    assert "Coverage percentage                 N/A" in default_res.stdout
+
+    # Selecting rev-b must NOT report rev-a's higher coverage.
+    rev_b_res = run_vector_verifier_subprocess(
+        db_url,
+        "--embedding-model",
+        DEFAULT_EMBEDDING_MODEL,
+        "--model-version",
+        "rev-b",
+        "--preprocessing-version",
+        "v1",
     )
-    assert result.returncode == 0, result.stdout
-    assert "Embedding count                     2" in result.stdout
-    assert "Missing eligible embeddings         539" in result.stdout
-    assert "Coverage percentage                 0.19%" in result.stdout
-    assert "Embedding data readiness            PARTIAL" in result.stdout
+    assert rev_b_res.returncode == 0, rev_b_res.stdout
+    assert "Embedded eligible grievances        1" in rev_b_res.stdout
+    assert "Missing eligible embeddings         539" in rev_b_res.stdout
+    assert "Coverage percentage                 0.19%" in rev_b_res.stdout
+    assert "Embedding data readiness            PARTIAL" in rev_b_res.stdout
+
+    # Selecting an unused revision reports EMPTY for that revision.
+    rev_empty_res = run_vector_verifier_subprocess(
+        db_url,
+        "--model-version",
+        "rev-unseeded",
+    )
+    assert rev_empty_res.returncode == 0, rev_empty_res.stdout
+    assert "Embedded eligible grievances        0" in rev_empty_res.stdout
+    assert "Coverage percentage                 0.00%" in rev_empty_res.stdout
+    assert "Embedding data readiness            EMPTY" in rev_empty_res.stdout
+
+
+def test_metadata_eligibility_and_reclassification_privacy(vector_database):
+    """PRIV-10 / PRIV-11: Reclassifying an eligible grievance hides metadata & retrieval."""
+    vec_a = _basis_vector((0, 1.0))
+    model_ver = "rev-priv"
+
+    with Session(vector_database) as session:
+        service = HistoricalEmbeddingService(HistoricalEmbeddingRepository(session))
+        repo = HistoricalEmbeddingRepository(session)
+        contract = EmbeddingContract(model_version=model_ver)
+
+        # Pick an eligible grievance (H0001 -> category C001).
+        passage, digest = service.prepare_passage("Synthetic water outage")
+        stored = service.store_embedding(
+            grievance_id="H0001",
+            embedding=vec_a,
+            model_version=model_ver,
+            content_hash=digest,
+        )
+        assert stored.grievance_id == "H0001"
+        assert repo.embedding_exists("H0001", contract) is True
+        assert service.get_embedding_metadata(
+            grievance_id="H0001", model_version=model_ver
+        ) is not None
+
+    # Reclassify C001 as sensitive in the master table, then verify access is denied.
+    try:
+        with vector_database.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE app.grievance_category_master "
+                    "SET sensitive = true WHERE category_id = 'C001'"
+                )
+            )
+
+        with Session(vector_database) as session:
+            repo = HistoricalEmbeddingRepository(session)
+            service = HistoricalEmbeddingService(repo)
+            contract = EmbeddingContract(model_version=model_ver)
+
+            # Row remains stored in DB (not deleted automatically).
+            assert repo.count_embeddings(contract) == 1
+            # Ordinary metadata & existence interfaces fail closed.
+            assert service.get_embedding_metadata(
+                grievance_id="H0001", model_version=model_ver
+            ) is None
+            assert repo.embedding_exists("H0001", contract) is False
+            # Semantic retrieval excludes it.
+            search_res = service.search_similar_cases(
+                query_embedding=vec_a, model_version=model_ver, top_k=5
+            )
+            assert search_res.returned_count == 0
+            # Missing/stale candidate discovery and eligible coverage respect policy.
+            missing = service.get_missing_candidates(model_version=model_ver, limit=100)
+            assert all(c.category_id != "C001" for c in missing)
+            cov = service.get_embedding_coverage(model_version=model_ver)
+            assert cov.embedded_eligible_grievances == 0
+            assert cov.eligible_historical_grievances < 540
+    finally:
+        with vector_database.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE app.grievance_category_master "
+                    "SET sensitive = false WHERE category_id = 'C001'"
+                )
+            )
+
+    # Restoring eligibility restores metadata and retrieval access.
+    with Session(vector_database) as session:
+        repo = HistoricalEmbeddingRepository(session)
+        service = HistoricalEmbeddingService(repo)
+        contract = EmbeddingContract(model_version=model_ver)
+        assert repo.embedding_exists("H0001", contract) is True
+        assert service.get_embedding_metadata(
+            grievance_id="H0001", model_version=model_ver
+        ) is not None
+        cov_restored = service.get_embedding_coverage(model_version=model_ver)
+        assert cov_restored.eligible_historical_grievances == 540
+        assert cov_restored.embedded_eligible_grievances == 1
 
 
 def test_database_rejects_fk_violation_duplicate_contract_and_bad_vectors(vector_database):
@@ -326,15 +405,6 @@ def test_storage_idempotent_upsert_changed_update_and_missing_candidates(vector_
 
 
 def test_cosine_similarity_ranking_filters_version_isolation_and_privacy(vector_database):
-    # Pick 4 eligible completed grievances + 1 eligible incomplete + 1 sensitive completed:
-    # In init_vector_test.sql:
-    # H0001 -> C001 (eligible, completed)
-    # H0002 -> C002 (eligible, completed)
-    # H0003 -> C003 (eligible, completed)
-    # H0004 -> C004 (eligible, completed)
-    # H0021 -> C021 (sensitive=true, completed!)
-    # H0026 -> C026 (identity_hiding=true, completed!)
-    # H0501 -> C021? Wait: ((501-1)%30)+1 = 21. Let's query eligible incomplete dynamically!
     with Session(vector_database) as session:
         incomplete_id = session.execute(text("""
             SELECT h.grievance_id
@@ -427,7 +497,6 @@ def test_cosine_similarity_ranking_filters_version_isolation_and_privacy(vector_
     with Session(vector_database) as session:
         service = HistoricalEmbeddingService(HistoricalEmbeddingRepository(session))
 
-        # Completed-only retrieval returns A, B, C, D in exact cosine order (excludes H0021, H0026, H0005, incomplete_id).
         res = service.search_similar_cases(
             query_embedding=vec_a,
             model_version="rev-search",
@@ -441,7 +510,6 @@ def test_cosine_similarity_ranking_filters_version_isolation_and_privacy(vector_
         assert res.items[3].similarity_score == pytest.approx(-1.0, abs=1e-5)
         assert all(item.resolution_status == "COMPLETED" for item in res.items)
 
-        # Minimum similarity threshold filters out C and D.
         thresh = service.search_similar_cases(
             query_embedding=vec_a,
             model_version="rev-search",
@@ -451,7 +519,6 @@ def test_cosine_similarity_ranking_filters_version_isolation_and_privacy(vector_
         )
         assert [item.grievance_id for item in thresh.items] == ["H0001", "H0002"]
 
-        # Category, department, and taluka filters work.
         filtered = service.search_similar_cases(
             query_embedding=vec_a,
             model_version="rev-search",
@@ -462,7 +529,6 @@ def test_cosine_similarity_ranking_filters_version_isolation_and_privacy(vector_
         )
         assert [item.grievance_id for item in filtered.items] == ["H0002"]
 
-        # Including incomplete cases marks them INCOMPLETE with deterministic tie-breaker (H0001 < incomplete_id).
         with_incomplete = service.search_similar_cases(
             query_embedding=vec_a,
             model_version="rev-search",
@@ -496,6 +562,14 @@ def test_vector_mutation_safety_guards(monkeypatch):
         "postgresql://nyay_vector_test:synthetic@127.0.0.1:54330/nyay_vector_test",
     )
     with pytest.raises(RuntimeError, match="Psycopg 3"):
+        require_disposable_vector_database(allow_skip=False)
+
+    # Reject ordinary identity test database targets.
+    monkeypatch.setenv(
+        "TEST_VECTOR_DATABASE_URL",
+        "postgresql+psycopg://nyay_test:synthetic@127.0.0.1:54329/nyay_identity_test",
+    )
+    with pytest.raises(RuntimeError, match="54330"):
         require_disposable_vector_database(allow_skip=False)
 
     monkeypatch.setenv(

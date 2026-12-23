@@ -1,10 +1,10 @@
 # Embedding Integration Guide for Deven (Phase 4A.1)
 
-This document defines the Python storage, ingestion, and semantic retrieval contract for the AI/RAG layer.
+This document defines the Python storage, ingestion, semantic retrieval, and verification contract for the AI/RAG layer.
 
 ## 1. Branch & Environment
 
-- **Branch**: `dev/yash` (phase 4A.1 storage & retrieval foundation)
+- **Branch**: `dev/yash` (Phase 4A.1 storage & retrieval foundation)
 - **Dependency**: `pgvector==0.5.1` (pinned in `backend/requirements.txt`)
 - **Install / sync**:
   ```powershell
@@ -15,8 +15,6 @@ This document defines the Python storage, ingestion, and semantic retrieval cont
 ## 2. Imports
 
 ```python
-from sqlalchemy.orm import Session
-
 from backend.app.database.session import get_session_factory
 from backend.app.repositories import HistoricalEmbeddingRepository
 from backend.app.schemas import (
@@ -40,7 +38,7 @@ from backend.app.services.exceptions import (
 | Parameter | Value |
 |---|---|
 | `embedding_model` | `"intfloat/multilingual-e5-base"` |
-| `model_version` | Exact pinned revision string (e.g. HuggingFace commit SHA or release tag, non-empty) |
+| `model_version` | Exact pinned immutable revision string supplied by your model loader (e.g. HuggingFace commit SHA; never `"latest"`, `"default"`, `"main"`, or `"v1"`) |
 | `preprocessing_version` | `"v1"` |
 | `embedding_dimension` | `768` |
 | Normalization | L2-normalized (`||v||_2 ≈ 1.0`, tolerance `±1e-3`) |
@@ -61,7 +59,7 @@ with session_factory() as session:
 
     missing = service.get_missing_candidates(
         embedding_model="intfloat/multilingual-e5-base",
-        model_version="e5-base-rev-2026-01",
+        model_version="<pinned-e5-revision>",
         preprocessing_version="v1",
         limit=50,
         offset=0,
@@ -74,14 +72,14 @@ with session_factory() as session:
 
     stale = service.check_embedding_freshness(
         embedding_model="intfloat/multilingual-e5-base",
-        model_version="e5-base-rev-2026-01",
+        model_version="<pinned-e5-revision>",
         preprocessing_version="v1",
         limit=50,
         offset=0,
     )
 ```
 
-`get_missing_candidates` and `check_embedding_freshness` automatically restrict candidates to **eligible** non-sensitive, non-identity-hidden categories evaluated against `app.grievance_category_master`.
+`get_missing_candidates` and `check_embedding_freshness` automatically restrict candidates to **eligible** non-sensitive, non-identity-hidden categories evaluated against current `app.grievance_category_master` and `app.mock_grievance_history` flags.
 
 ## 5. Storing Single & Batch Embeddings
 
@@ -102,7 +100,7 @@ with session_factory() as session:
         grievance_id="H0001",
         embedding=vector,
         embedding_model="intfloat/multilingual-e5-base",
-        model_version="e5-base-rev-2026-01",
+        model_version="<pinned-e5-revision>",
         preprocessing_version="v1",
         content_hash=digest,
     )
@@ -116,7 +114,7 @@ batch_items = [
         grievance_id=cand.grievance_id,
         embedding=synthetic_unit_vector(0),
         embedding_model="intfloat/multilingual-e5-base",
-        model_version="e5-base-rev-2026-01",
+        model_version="<pinned-e5-revision>",
         preprocessing_version="v1",
         content_hash=cand.content_hash,
     )
@@ -126,7 +124,30 @@ batch_result = service.store_embedding_batch(batch_items)
 # batch_result.inserted_count, batch_result.updated_count, batch_result.unchanged_count
 ```
 
-## 6. Semantic Similarity Search
+## 6. Privacy-Safe Metadata & Coverage Checks
+
+```python
+with session_factory() as session:
+    service = HistoricalEmbeddingService(HistoricalEmbeddingRepository(session))
+
+    # Returns EmbeddingMetadata (never raw vector or raw text), or None if
+    # missing, mismatched contract, or restricted by current privacy flags.
+    meta = service.get_embedding_metadata(
+        grievance_id="H0001",
+        embedding_model="intfloat/multilingual-e5-base",
+        model_version="<pinned-e5-revision>",
+        preprocessing_version="v1",
+    )
+
+    coverage = service.get_embedding_coverage(
+        embedding_model="intfloat/multilingual-e5-base",
+        model_version="<pinned-e5-revision>",
+        preprocessing_version="v1",
+        include_stale=True,
+    )
+```
+
+## 7. Semantic Similarity Search
 
 ```python
 with session_factory() as session:
@@ -135,7 +156,7 @@ with session_factory() as session:
     results = service.search_similar_cases(
         query_embedding=synthetic_unit_vector(0),  # encode(format_query_input(...))
         embedding_model="intfloat/multilingual-e5-base",
-        model_version="e5-base-rev-2026-01",
+        model_version="<pinned-e5-revision>",
         preprocessing_version="v1",
         top_k=5,
         min_similarity=0.5,        # optional, in [-1.0, 1.0]
@@ -156,20 +177,28 @@ with session_factory() as session:
   - `has_resolution_evidence` (`bool`), `evidence_reference` (`"history:<grievance_id>"`)
 - `returned_count`, `requested_top_k`, `embedding_model`, `model_version`, `preprocessing_version`, `completed_only`, `distance_metric` (`"cosine"`).
 
-## 7. Privacy & Evidence Retrieval Rules
+## 8. Explicit Contract Coverage Verification (CLI)
 
-1. Sensitive (`sensitive = true`) and identity-hidden (`identity_hiding = true`) records are **always** excluded at the database level before `ORDER BY` and `LIMIT`.
-2. `search_similar_cases` never returns raw complaint text, raw resolution text, citizen feedback, or raw vectors.
-3. For authorized downstream RAG evidence summaries (after Phase 4B authorization or trusted internal workflows), fetch approved sanitized resolution details separately via `HistoricalGrievanceService.get_evidence_metadata` or `HistoricalGrievanceRepository.list_evidence_candidates` with strict redaction—never fabricate evidence summaries.
-4. Do not treat `similarity_score` as classification confidence, SLA risk, or auto-closure authority.
+When verifying an ingested model revision, always pass `--model-version` explicitly:
 
-## 8. Error Handling & Retries
+```powershell
+uv run python -m scripts.verify_embeddings `
+  --embedding-model intfloat/multilingual-e5-base `
+  --model-version "<pinned-e5-revision>" `
+  --preprocessing-version v1 `
+  --evaluate-freshness
+```
 
-- `ServiceValidationError`: invalid dimensions, NaN/Inf, unnormalized vector, unknown/ineligible `grievance_id`, unsupported model/preprocessing version, duplicate batch key. Do **not** retry without fixing inputs.
-- `ServiceUnavailableError`: transient PostgreSQL/pooler error. Safe to retry with exponential backoff because `store_embedding` and `store_embedding_batch` are idempotent.
+- Without `--model-version`:
+  - Empty table reports `Embedding data readiness: EMPTY`.
+  - Populated table reports `Embedding data readiness: CONTRACT_REQUIRED` and lists per-contract coverage summaries so an older complete revision never masks a newer partial revision.
+- With `--evaluate-freshness`: outdated `content_hash` rows are reported as `Stale eligible embeddings`, and `Embedding data readiness` returns `STALE` or `PARTIAL` rather than `READY`.
 
-## 9. Local Docker Testing & Quality Benchmarking
+## 9. Privacy, Reclassification & Error Handling
 
-- See `docs/local-vector-database-testing.md` to run against the local pgvector container (`127.0.0.1:54330`).
-- Synthetic unit-basis vectors validate SQL/pgvector numerical correctness; multilingual semantic recall/MRR benchmarking on real Marathi/Hindi/English queries belongs to Deven's evaluation phase (`evaluation/`).
-- Live citizen grievances will follow a compatible table or ingestion hook after Phase 4B auth and Phase 4C workflow orchestration.
+1. Sensitive (`sensitive = true`) and identity-hidden (`identity_hiding = true`) records are **always** excluded at the database level in metadata lookups, existence checks, candidate queries, coverage counts, and before `ORDER BY ... LIMIT` during retrieval.
+2. If an eligible grievance's category or historical record is later reclassified as sensitive or identity-hiding, existing rows remain stored while ordinary metadata and retrieval interfaces fail closed (`None` / `False` / excluded).
+3. `search_similar_cases` never returns raw complaint text, raw resolution text, citizen feedback, or raw vectors.
+4. `ServiceValidationError`: invalid dimensions, NaN/Inf, unnormalized vector, unknown/ineligible `grievance_id`, unsupported model/preprocessing version, duplicate batch key. Do **not** retry without fixing inputs.
+5. `ServiceUnavailableError`: transient PostgreSQL/pooler error. Safe to retry with exponential backoff because `store_embedding` and `store_embedding_batch` are idempotent.
+6. Synthetic unit-basis vectors validate SQL/pgvector numerical correctness only; multilingual semantic recall/MRR benchmarking on real Marathi/Hindi/English queries belongs to Deven's evaluation phase (`evaluation/`).

@@ -35,7 +35,7 @@ erDiagram
 
 Composite uniqueness: `(grievance_id, embedding_model, model_version, preprocessing_version)`.
 
-## Initial Model Contract
+## Initial Model Contract & Contract Isolation
 
 - **Model**: `intfloat/multilingual-e5-base`
 - **Dimension**: `768` (physical `vector(768)` column; changing dimension requires a controlled schema migration or a new table)
@@ -43,6 +43,7 @@ Composite uniqueness: `(grievance_id, embedding_model, model_version, preprocess
 - **Normalization**: L2-normalized vectors (`||v||_2` within `1.0 ± 1e-3`)
 - **Initial preprocessing version**: `v1`
 - **Prefixes**: `"passage: "` for historical documents, `"query: "` for incoming citizen complaints
+- **Contract isolation**: Every lookup, search, missing/stale candidate query, and coverage calculation isolates rows by `(embedding_model, model_version, preprocessing_version, embedding_dimension)`. Reputable readiness can never combine or pick across different model revisions.
 
 ## Extension Schema Placement
 
@@ -50,12 +51,31 @@ Supabase typically installs `vector` in the `extensions` schema, whereas local P
 - Migration `005_history_embeddings.sql` inspects `pg_catalog.pg_extension` to resolve the actual schema and qualifies `vector(768)`, `vector_dims()`, and `vector_norm()` explicitly.
 - `HistoricalEmbeddingRepository` inspects `pg_extension` and `pg_catalog.current_schemas(false)` to use `embedding.cosine_distance(...)` when visible on `search_path` and `OPERATOR(<ext_schema>.<=>)` when `vector` lives in a schema outside `search_path`.
 
-## Security & Privacy Boundaries
+## Security, Metadata Eligibility & Privacy Boundaries
 
 - **Row Level Security**: Enabled on `app.grievance_history_embeddings` with zero broad policies for `anon` or `authenticated`.
 - **Privilege restrictions**: `REVOKE ALL` from `PUBLIC`, `anon`, and `authenticated`.
-- **Pre-LIMIT policy filtering**: `search_similar_history` joins `app.grievance_category_master` and enforces `sensitive IS FALSE AND identity_hiding IS FALSE` on both master and historical rows *before* `ORDER BY` and `LIMIT`.
+- **Consistent policy eligibility (`_eligible_history_conditions`)**: Both semantic search (`search_similar_history`) and ordinary metadata/existence lookups (`get_metadata_by_grievance_id`, `embedding_exists`) inner-join `app.mock_grievance_history` and `app.grievance_category_master` and enforce:
+  - `grievance_category_master.sensitive IS FALSE`
+  - `grievance_category_master.identity_hiding IS FALSE`
+  - `mock_grievance_history.sensitive IS FALSE`
+  - `mock_grievance_history.identity_hiding IS FALSE`
+- **Reclassification safety**: If a previously eligible historical grievance or its category is later marked `sensitive = true` or `identity_hiding = true`, existing embeddings remain stored for auditability, while ordinary metadata lookups, existence checks, candidate discovery, coverage numerator, and retrieval fail closed immediately.
+- **Pre-LIMIT policy filtering**: `search_similar_history` applies all policy and metadata filters in SQL *before* `ORDER BY` and `LIMIT`.
 - **No raw text or raw vectors in public contracts**: `EmbeddingMetadata`, `EmbeddingSearchResult`, and `EmbeddingSearchResponse` exclude vectors, complaint text, resolution text, citizen feedback, and placeholder contacts.
+
+## Coverage, Freshness & Readiness States
+
+- `Infrastructure readiness`: `PASS` when all 32 mandatory structural, security, and operator checks pass; `FAIL` otherwise.
+- `Embedding data readiness`:
+  - `EMPTY`: zero compatible eligible embeddings exist.
+  - `PARTIAL`: some, but not all, eligible historical grievances are embedded for the explicitly selected contract.
+  - `READY`: all eligible historical grievances are covered (and current when `--evaluate-freshness` is enabled) for the explicitly selected contract.
+  - `STALE`: all eligible historical grievances have rows for the selected contract, but `--evaluate-freshness` detected outdated `content_hash` digests.
+  - `CONTRACT_REQUIRED`: embeddings exist in the table, and the verifier was invoked without `--model-version` (never masks a partial revision behind another complete revision).
+  - `NO_ELIGIBLE_DATA`: zero policy-eligible historical grievances exist.
+  - `UNAVAILABLE`: infrastructure verification failed or invalid contract CLI options were supplied.
+- `Freshness`: `NOT_EVALUATED` by default; `CURRENT`, `STALE`, or `EMPTY` when `--evaluate-freshness` is passed with `--model-version`.
 
 ## Exact vs Approximate Search (HNSW)
 
@@ -65,10 +85,10 @@ Exact cosine sequential scan is the baseline for the current ~800-row dataset, d
 
 - Repositories never call `commit()`, `rollback()`, or `close()`.
 - `HistoricalEmbeddingService` provides explicit atomic transaction boundaries (`store_embedding`, `store_embedding_batch`) with `MAX_EMBEDDING_BATCH_SIZE = 100`.
-- `ON CONFLICT ... DO UPDATE ... WHERE (content_hash IS DISTINCT FROM ... OR embedding IS DISTINCT FROM ...)` skips redundant writes and preserves `updated_at` on identical upserts.
+- `ON CONFLICT ... DO UPDATE ... WHERE (content_hash IS DISTINCT FROM ... OR embedding OPERATOR(<schema>.<>) ...)` skips redundant writes and preserves `updated_at` on identical upserts.
 
 ## Troubleshooting
 
 - **`operator does not exist: extensions.vector <=> ...`**: Ensure queries use `HistoricalEmbeddingRepository` or `SET LOCAL search_path = public, extensions;` in manual SQL sessions.
 - **`vector_norm` check constraint failure**: Ensure embeddings are L2-normalized before calling `store_embedding` / `store_embedding_batch`.
-- **Missing or excluded grievance**: Records belonging to `sensitive = true` or `identity_hiding = true` categories are intentionally excluded from default ingestion and retrieval.
+- **Missing or excluded grievance**: Records belonging to `sensitive = true` or `identity_hiding = true` categories are intentionally excluded from default ingestion, metadata lookup, and retrieval.

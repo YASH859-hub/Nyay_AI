@@ -1,72 +1,22 @@
 from __future__ import annotations
 
-import os
 import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 from sqlalchemy import text
 
 from backend.tests.vector_db_support import (
     open_validated_disposable_vector_database,
+    run_vector_verifier_subprocess,
     vector_verifier_output_failed_check,
     vector_verifier_output_is_healthy,
 )
 
 pytestmark = pytest.mark.integration
 
-ROOT = Path(__file__).resolve().parents[2]
-MIGRATION = ROOT / "scripts" / "sql" / "migrations" / "005_history_embeddings.sql"
 
-
-@pytest.fixture
-def fault_vector_database():
-    if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
-        pytest.skip(
-            "Set RUN_DB_INTEGRATION_TESTS=true to run disposable vector fault-injection tests."
-        )
-    target = open_validated_disposable_vector_database()
-    try:
-        with target.engine.begin() as conn:
-            conn.exec_driver_sql(
-                MIGRATION.read_text(encoding="utf-8"),
-                execution_options={"no_parameters": True},
-            )
-            conn.execute(text("DELETE FROM app.grievance_history_embeddings"))
-        yield target.engine
-    finally:
-        target.engine.dispose()
-
-
-def _run_vector_verifier(database_url: str) -> subprocess.CompletedProcess[str]:
-    env = os.environ.copy()
-    env["DATABASE_URL"] = database_url
-    for name in (
-        "PGHOST",
-        "PGHOSTADDR",
-        "PGPORT",
-        "PGDATABASE",
-        "PGUSER",
-        "PGPASSWORD",
-        "PGSERVICE",
-        "PGSERVICEFILE",
-        "PGOPTIONS",
-    ):
-        env.pop(name, None)
-    env.pop("TEST_VECTOR_DATABASE_URL", None)
-    env.pop("TEST_VECTOR_DATABASE_MARKER", None)
-    env.pop("TEST_VECTOR_DISPOSABLE_MUTATION", None)
-    env.pop("RUN_DB_INTEGRATION_TESTS", None)
-    return subprocess.run(
-        [sys.executable, "-m", "scripts.verify_embeddings"],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
+def _run_vector_verifier(database_url: str, *extra_args: str) -> subprocess.CompletedProcess[str]:
+    return run_vector_verifier_subprocess(database_url, *extra_args)
 
 
 def _assert_healthy(engine) -> subprocess.CompletedProcess[str]:
@@ -350,3 +300,31 @@ def test_fi14_empty_embeddings_are_healthy(fault_vector_database):
     assert "Embedding count                     0" in result.stdout
     assert "Embedding data readiness            EMPTY" in result.stdout
     assert "Mandatory checks passed             32/32" in result.stdout
+
+
+def test_fi15_aborted_transaction_or_catalog_failure_preserves_diagnostics(fault_vector_database):
+    """Ensure a missing table/catalog error does not mask prior PASS checks or fail silently."""
+    _assert_healthy(fault_vector_database)
+    try:
+        with fault_vector_database.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE app.grievance_category_master "
+                "RENAME TO grievance_category_master_bak"
+            ))
+        result = _run_vector_verifier(
+            fault_vector_database.url.render_as_string(hide_password=False)
+        )
+        assert result.returncode != 0
+        assert "Connection                          PASS" in result.stdout
+        assert "Read-only transaction               PASS" in result.stdout
+        assert "pgvector installed                  PASS" in result.stdout
+        assert "Embedding data readiness            UNAVAILABLE" in result.stdout
+        assert "DIAGNOSTIC Stage: vector_environment_inspection" in result.stdout
+        assert "SQLSTATE: 42P01" in result.stdout
+    finally:
+        with fault_vector_database.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE app.grievance_category_master_bak "
+                "RENAME TO grievance_category_master"
+            ))
+    _assert_healthy(fault_vector_database)

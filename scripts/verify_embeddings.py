@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import argparse
 import io
 import math
 import re
+from collections.abc import Sequence
 from typing import TextIO
 
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -16,11 +19,14 @@ from backend.app.schemas.embedding import (
     DEFAULT_EMBEDDING_DIMENSION,
     DEFAULT_EMBEDDING_MODEL,
     DEFAULT_PREPROCESSING_VERSION,
-    EmbeddingSearchRequest,
+    SUPPORTED_MODEL_DIMENSIONS,
+    SUPPORTED_PREPROCESSING_VERSIONS,
+    EmbeddingContract,
 )
 from backend.app.services.embedding import HistoricalEmbeddingService
 
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 MANDATORY_CHECKS = frozenset({
     "database_connection",
@@ -115,6 +121,8 @@ def sanitized_exception_diagnostic(stage: str, exc: BaseException) -> str:
         reason = "PostgreSQL connection unavailable; check the explicit DATABASE_URL target"
     elif stage == "engine_initialization":
         reason = "Database configuration could not be initialized"
+    elif stage == "contract_validation":
+        reason = "Supplied embedding contract CLI options are invalid"
     else:
         reason = reasons.get(sqlstate, "Verification query or operation failed")
     parts = [f"Stage: {stage}", f"Exception: {type(exc).__name__}"]
@@ -122,6 +130,73 @@ def sanitized_exception_diagnostic(stage: str, exc: BaseException) -> str:
         parts.append(f"SQLSTATE: {sqlstate}")
     parts.append(f"Reason: {reason}")
     return "; ".join(parts)
+
+
+def _validate_cli_token(value: str, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string.")
+    if value != value.strip() or not value:
+        raise ValueError(f"{field_name} must be non-empty without surrounding whitespace.")
+    if _CONTROL_CHAR_RE.search(value):
+        raise ValueError(f"{field_name} must not contain control characters.")
+    return value
+
+
+def resolve_verification_contract(
+    *,
+    embedding_model: str = DEFAULT_EMBEDDING_MODEL,
+    model_version: str | None = None,
+    preprocessing_version: str = DEFAULT_PREPROCESSING_VERSION,
+) -> EmbeddingContract | None:
+    """Validate verifier CLI contract parameters without inventing a default revision."""
+    clean_model = _validate_cli_token(embedding_model, "embedding_model")
+    if clean_model not in SUPPORTED_MODEL_DIMENSIONS:
+        raise ValueError(f"Unsupported embedding_model: {clean_model!r}.")
+
+    clean_prep = _validate_cli_token(preprocessing_version, "preprocessing_version")
+    if clean_prep not in SUPPORTED_PREPROCESSING_VERSIONS:
+        raise ValueError(f"Unsupported preprocessing_version: {clean_prep!r}.")
+
+    if model_version is None:
+        return None
+
+    clean_version = _validate_cli_token(model_version, "model_version")
+    try:
+        return EmbeddingContract(
+            embedding_model=clean_model,
+            model_version=clean_version,
+            preprocessing_version=clean_prep,
+            embedding_dimension=SUPPORTED_MODEL_DIMENSIONS[clean_model],
+        )
+    except ValidationError as exc:
+        raise ValueError("Invalid embedding contract arguments.") from exc
+
+
+def _build_argument_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Verify Phase 4A.1 pgvector storage infrastructure and optional contract readiness."
+    )
+    parser.add_argument(
+        "--embedding-model",
+        default=DEFAULT_EMBEDDING_MODEL,
+        help=f"Embedding model identifier (default: {DEFAULT_EMBEDDING_MODEL}).",
+    )
+    parser.add_argument(
+        "--model-version",
+        default=None,
+        help="Explicit embedding model revision to evaluate coverage against.",
+    )
+    parser.add_argument(
+        "--preprocessing-version",
+        default=DEFAULT_PREPROCESSING_VERSION,
+        help=f"Preprocessing contract version (default: {DEFAULT_PREPROCESSING_VERSION}).",
+    )
+    parser.add_argument(
+        "--evaluate-freshness",
+        action="store_true",
+        help="Evaluate content-hash freshness for the explicitly selected contract.",
+    )
+    return parser
 
 
 def _status(output: TextIO, label: str, result: bool | None, detail: str | None = None) -> None:
@@ -169,6 +244,9 @@ def verify_vector_environment(
     session,
     checks: dict[str, bool | None] | None = None,
     metrics: dict[str, object] | None = None,
+    *,
+    contract: EmbeddingContract | None = None,
+    evaluate_freshness: bool = False,
 ) -> tuple[dict[str, bool | None], dict[str, object]]:
     # Write into the report as checks complete so a later failed query cannot
     # erase earlier verified results.
@@ -208,23 +286,42 @@ def verify_vector_environment(
     checks["embedding_table"] = table_exists
 
     # Reference history counts are valid even before embedding table creation.
-    total_history = int(session.scalar(text(
-        "SELECT COUNT(*) FROM app.mock_grievance_history"
-    )) or 0)
-    eligible_history = int(session.scalar(text("""
-        SELECT COUNT(*)
+    history_counts = session.execute(text("""
+        SELECT
+            COUNT(*) AS total_history,
+            COUNT(*) FILTER (
+                WHERE c.sensitive IS FALSE
+                  AND c.identity_hiding IS FALSE
+                  AND h.sensitive IS FALSE
+                  AND h.identity_hiding IS FALSE
+            ) AS eligible_history,
+            COUNT(*) FILTER (
+                WHERE NOT (
+                    c.sensitive IS FALSE
+                    AND c.identity_hiding IS FALSE
+                    AND h.sensitive IS FALSE
+                    AND h.identity_hiding IS FALSE
+                )
+            ) AS excluded_history
         FROM app.mock_grievance_history h
-        JOIN app.grievance_category_master c
+        LEFT JOIN app.grievance_category_master c
           ON c.category_id = h.category_id
-        WHERE c.sensitive IS FALSE
-          AND c.identity_hiding IS FALSE
-          AND h.sensitive IS FALSE
-          AND h.identity_hiding IS FALSE
-    """)) or 0)
-    excluded_history = max(0, total_history - eligible_history)
+    """)).one()
+    total_history = int(history_counts.total_history or 0)
+    eligible_history = int(history_counts.eligible_history or 0)
+    excluded_history = int(history_counts.excluded_history or 0)
+    if eligible_history + excluded_history != total_history:
+        raise RuntimeError("Inconsistent historical eligibility counts detected.")
+
     metrics["total_history"] = total_history
     metrics["eligible_history"] = eligible_history
     metrics["excluded_history"] = excluded_history
+    metrics["selected_contract"] = (
+        f"{contract.embedding_model} @ {contract.model_version} "
+        f"({contract.preprocessing_version}, {contract.embedding_dimension}d)"
+        if contract is not None
+        else "NONE (model revision not specified)"
+    )
 
     if not table_exists:
         for key in (
@@ -249,7 +346,12 @@ def verify_vector_environment(
         ):
             checks[key] = None
         metrics["embedding_count"] = None
+        metrics["selected_contract_embeddings"] = None
+        metrics["embedded_eligible"] = None
         metrics["missing_eligible_embeddings"] = None
+        metrics["stale_eligible"] = None
+        metrics["current_eligible"] = None
+        metrics["freshness"] = "NOT_EVALUATED"
         metrics["coverage_percentage"] = None
         metrics["data_readiness"] = "UNAVAILABLE"
     else:
@@ -536,47 +638,150 @@ def verify_vector_environment(
         embedding_count = int(session.scalar(text(
             "SELECT COUNT(*) FROM app.grievance_history_embeddings"
         )) or 0)
-        # Use one complete model contract. Combining different revisions can
-        # falsely report full coverage even when no revision is usable alone.
-        coverage_row = session.execute(text("""
-            SELECT e.model_version,
-                   COUNT(DISTINCT e.grievance_id) AS covered
-            FROM app.grievance_history_embeddings e
-            JOIN app.mock_grievance_history h
-              ON h.grievance_id = e.grievance_id
-            JOIN app.grievance_category_master c
-              ON c.category_id = h.category_id
-            WHERE e.embedding_model = :embedding_model
-              AND e.preprocessing_version = :preprocessing_version
-              AND c.sensitive IS FALSE
-              AND c.identity_hiding IS FALSE
-              AND h.sensitive IS FALSE
-              AND h.identity_hiding IS FALSE
-            GROUP BY e.model_version
-            ORDER BY covered DESC, e.model_version ASC
-            LIMIT 1
-        """), {
-            "embedding_model": DEFAULT_EMBEDDING_MODEL,
-            "preprocessing_version": DEFAULT_PREPROCESSING_VERSION,
-        }).one_or_none()
-        embedded_eligible = int(coverage_row.covered) if coverage_row is not None else 0
-        missing_eligible = max(0, eligible_history - embedded_eligible)
-        coverage_pct = (
-            round((embedded_eligible * 100.0) / eligible_history, 2)
-            if eligible_history > 0
-            else None
-        )
         metrics["embedding_count"] = embedding_count
-        metrics["missing_eligible_embeddings"] = missing_eligible
-        metrics["coverage_percentage"] = (
-            f"{coverage_pct:.2f}%" if coverage_pct is not None else None
-        )
-        if embedded_eligible == 0:
-            metrics["data_readiness"] = "EMPTY"
-        elif missing_eligible > 0:
-            metrics["data_readiness"] = "PARTIAL"
+
+        if contract is None:
+            if embedding_count == 0:
+                metrics["selected_contract_embeddings"] = None
+                metrics["embedded_eligible"] = 0
+                metrics["missing_eligible_embeddings"] = eligible_history
+                metrics["stale_eligible"] = None
+                metrics["current_eligible"] = None
+                metrics["freshness"] = "NOT_EVALUATED"
+                metrics["coverage_percentage"] = (
+                    "0.00%" if eligible_history > 0 else None
+                )
+                metrics["data_readiness"] = (
+                    "EMPTY" if eligible_history > 0 else "NO_ELIGIBLE_DATA"
+                )
+            else:
+                contract_rows = session.execute(text("""
+                    SELECT e.embedding_model,
+                           e.model_version,
+                           e.preprocessing_version,
+                           e.embedding_dimension,
+                           COUNT(*) AS stored_rows,
+                           COUNT(DISTINCT e.grievance_id) FILTER (
+                               WHERE c.sensitive IS FALSE
+                                 AND c.identity_hiding IS FALSE
+                                 AND h.sensitive IS FALSE
+                                 AND h.identity_hiding IS FALSE
+                           ) AS eligible_covered
+                    FROM app.grievance_history_embeddings e
+                    JOIN app.mock_grievance_history h
+                      ON h.grievance_id = e.grievance_id
+                    JOIN app.grievance_category_master c
+                      ON c.category_id = h.category_id
+                    GROUP BY
+                        e.embedding_model,
+                        e.model_version,
+                        e.preprocessing_version,
+                        e.embedding_dimension
+                    ORDER BY
+                        e.embedding_model ASC,
+                        e.model_version ASC,
+                        e.preprocessing_version ASC
+                """)).fetchall()
+                metrics["contract_summaries"] = [
+                    {
+                        "embedding_model": r.embedding_model,
+                        "model_version": r.model_version,
+                        "preprocessing_version": r.preprocessing_version,
+                        "embedding_dimension": int(r.embedding_dimension),
+                        "stored_rows": int(r.stored_rows),
+                        "eligible_covered": int(r.eligible_covered),
+                    }
+                    for r in contract_rows
+                ]
+                metrics["selected_contract_embeddings"] = None
+                metrics["embedded_eligible"] = None
+                metrics["missing_eligible_embeddings"] = None
+                metrics["stale_eligible"] = None
+                metrics["current_eligible"] = None
+                metrics["freshness"] = "NOT_EVALUATED"
+                metrics["coverage_percentage"] = None
+                metrics["data_readiness"] = "CONTRACT_REQUIRED"
         else:
-            metrics["data_readiness"] = "READY"
+            contract_counts = session.execute(text("""
+                SELECT
+                    COUNT(*) AS selected_stored,
+                    COUNT(DISTINCT e.grievance_id) FILTER (
+                        WHERE c.sensitive IS FALSE
+                          AND c.identity_hiding IS FALSE
+                          AND h.sensitive IS FALSE
+                          AND h.identity_hiding IS FALSE
+                    ) AS embedded_eligible
+                FROM app.grievance_history_embeddings e
+                LEFT JOIN app.mock_grievance_history h
+                  ON h.grievance_id = e.grievance_id
+                LEFT JOIN app.grievance_category_master c
+                  ON c.category_id = h.category_id
+                WHERE e.embedding_model = :embedding_model
+                  AND e.model_version = :model_version
+                  AND e.preprocessing_version = :preprocessing_version
+                  AND e.embedding_dimension = :embedding_dimension
+            """), {
+                "embedding_model": contract.embedding_model,
+                "model_version": contract.model_version,
+                "preprocessing_version": contract.preprocessing_version,
+                "embedding_dimension": contract.embedding_dimension,
+            }).one()
+            selected_stored = int(contract_counts.selected_stored or 0)
+            embedded_eligible = int(contract_counts.embedded_eligible or 0)
+            if embedded_eligible > eligible_history:
+                raise RuntimeError(
+                    "Inconsistent contract coverage: embedded_eligible exceeds eligible_history."
+                )
+            missing_eligible = eligible_history - embedded_eligible
+            metrics["selected_contract_embeddings"] = selected_stored
+            metrics["embedded_eligible"] = embedded_eligible
+            metrics["missing_eligible_embeddings"] = missing_eligible
+
+            if eligible_history == 0:
+                metrics["coverage_percentage"] = None
+                metrics["stale_eligible"] = 0 if evaluate_freshness else None
+                metrics["current_eligible"] = 0 if evaluate_freshness else None
+                metrics["freshness"] = (
+                    "NO_ELIGIBLE_DATA" if evaluate_freshness else "NOT_EVALUATED"
+                )
+                metrics["data_readiness"] = "NO_ELIGIBLE_DATA"
+            elif evaluate_freshness:
+                stale_eligible = HistoricalEmbeddingRepository(
+                    session
+                )._count_stale_eligible_embeddings(contract)
+                if stale_eligible > embedded_eligible:
+                    raise RuntimeError(
+                        "Inconsistent freshness count: stale_eligible exceeds embedded_eligible."
+                    )
+                current_eligible = embedded_eligible - stale_eligible
+                coverage_pct = round((current_eligible * 100.0) / eligible_history, 2)
+                metrics["stale_eligible"] = stale_eligible
+                metrics["current_eligible"] = current_eligible
+                metrics["coverage_percentage"] = f"{coverage_pct:.2f}%"
+                if embedded_eligible == 0:
+                    metrics["freshness"] = "EMPTY"
+                    metrics["data_readiness"] = "EMPTY"
+                elif missing_eligible > 0:
+                    metrics["freshness"] = "STALE" if stale_eligible > 0 else "CURRENT"
+                    metrics["data_readiness"] = "PARTIAL"
+                elif stale_eligible > 0:
+                    metrics["freshness"] = "STALE"
+                    metrics["data_readiness"] = "STALE"
+                else:
+                    metrics["freshness"] = "CURRENT"
+                    metrics["data_readiness"] = "READY"
+            else:
+                coverage_pct = round((embedded_eligible * 100.0) / eligible_history, 2)
+                metrics["stale_eligible"] = None
+                metrics["current_eligible"] = None
+                metrics["coverage_percentage"] = f"{coverage_pct:.2f}%"
+                metrics["freshness"] = "NOT_EVALUATED"
+                if embedded_eligible == 0:
+                    metrics["data_readiness"] = "EMPTY"
+                elif missing_eligible > 0:
+                    metrics["data_readiness"] = "PARTIAL"
+                else:
+                    metrics["data_readiness"] = "READY"
 
         dup_count = int(session.scalar(text("""
             SELECT COUNT(*)
@@ -661,11 +866,16 @@ def verify_vector_environment(
 
     if table_exists and checks.get("cosine_distance_operator") is True:
         try:
-            search_response = service.search_similar_cases(
-                query_embedding=_unit_vector(),
+            probe_contract = contract or EmbeddingContract(
                 embedding_model=DEFAULT_EMBEDDING_MODEL,
                 model_version="verification-probe",
                 preprocessing_version=DEFAULT_PREPROCESSING_VERSION,
+            )
+            search_response = service.search_similar_cases(
+                query_embedding=_unit_vector(),
+                embedding_model=probe_contract.embedding_model,
+                model_version=probe_contract.model_version,
+                preprocessing_version=probe_contract.preprocessing_version,
                 top_k=5,
                 completed_only=True,
             )
@@ -695,7 +905,11 @@ def verify_vector_environment(
     return checks, metrics
 
 
-def verify_embeddings() -> int:
+def verify_embeddings(
+    *,
+    contract: EmbeddingContract | None = None,
+    evaluate_freshness: bool = False,
+) -> int:
     output = io.StringIO()
     results = VerificationResults()
     diagnostic_message: str | None = None
@@ -732,7 +946,13 @@ def verify_embeddings() -> int:
             )
 
         stage = "vector_environment_inspection"
-        verify_vector_environment(session, results.checks, results.metrics)
+        verify_vector_environment(
+            session,
+            results.checks,
+            results.metrics,
+            contract=contract,
+            evaluate_freshness=evaluate_freshness,
+        )
 
         for name in MANDATORY_CHECKS:
             if name not in results.checks:
@@ -839,11 +1059,24 @@ def verify_embeddings() -> int:
     _status(output, "Vector redaction", results.checks.get("vector_redaction"))
 
     print("\nDATA INTEGRITY", file=output)
+    _metric(output, "Selected contract", results.metrics.get("selected_contract"))
     _metric(output, "Historical grievance count", results.metrics.get("total_history"))
     _metric(output, "Eligible historical grievances", results.metrics.get("eligible_history"))
     _metric(output, "Excluded historical grievances", results.metrics.get("excluded_history"))
     _metric(output, "Embedding count", results.metrics.get("embedding_count"))
+    _metric(
+        output,
+        "Selected contract embeddings",
+        results.metrics.get("selected_contract_embeddings"),
+    )
+    _metric(
+        output,
+        "Embedded eligible grievances",
+        results.metrics.get("embedded_eligible"),
+    )
     _metric(output, "Missing eligible embeddings", results.metrics.get("missing_eligible_embeddings"))
+    _metric(output, "Stale eligible embeddings", results.metrics.get("stale_eligible"))
+    _metric(output, "Freshness", results.metrics.get("freshness", "NOT_EVALUATED"))
     _status(output, "Duplicate embeddings", results.checks.get("duplicate_embeddings"))
     _status(output, "Orphan embeddings", results.checks.get("orphan_embeddings"))
     _status(output, "Invalid dimensions", results.checks.get("invalid_dimensions"))
@@ -854,6 +1087,21 @@ def verify_embeddings() -> int:
         "Embedding data readiness",
         results.metrics.get("data_readiness", "UNAVAILABLE"),
     )
+
+    contract_summaries = results.metrics.get("contract_summaries")
+    if isinstance(contract_summaries, list) and contract_summaries:
+        eligible = results.metrics.get("eligible_history")
+        print("\nCONTRACT SUMMARIES", file=output)
+        for item in contract_summaries:
+            label = (
+                f"{item['embedding_model']} | {item['model_version']} | "
+                f"{item['preprocessing_version']} | {item['embedding_dimension']}d"
+            )
+            print(
+                f"{label:<64} {item['eligible_covered']}/{eligible} eligible "
+                f"({item['stored_rows']} stored)",
+                file=output,
+            )
 
     print("\nRETRIEVAL", file=output)
     _status(output, "Cosine distance operator", results.checks.get("cosine_distance_operator"))
@@ -867,9 +1115,14 @@ def verify_embeddings() -> int:
     _status(output, "Service availability", results.checks.get("service_availability"))
 
     passed = results.complete()
-    print("\nMANDATORY CHECKS", file=output)
     passed_count = sum(1 for name in MANDATORY_CHECKS if results.checks.get(name) is True)
+    failed_count = sum(1 for name in MANDATORY_CHECKS if results.checks.get(name) is False)
+    skipped_count = len(MANDATORY_CHECKS) - passed_count - failed_count
+
+    print("\nMANDATORY CHECKS", file=output)
     print(f"{'Mandatory checks passed':<35} {passed_count}/{len(MANDATORY_CHECKS)}", file=output)
+    _metric(output, "Mandatory checks failed", failed_count)
+    _metric(output, "Mandatory checks skipped", skipped_count)
     _status(output, "Infrastructure readiness", passed)
 
     if diagnostic_message is not None:
@@ -883,8 +1136,35 @@ def verify_embeddings() -> int:
     return 0 if passed else 1
 
 
-def main() -> int:
-    return verify_embeddings()
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_argument_parser()
+    args = parser.parse_args(argv)
+    try:
+        contract = resolve_verification_contract(
+            embedding_model=args.embedding_model,
+            model_version=args.model_version,
+            preprocessing_version=args.preprocessing_version,
+        )
+    except ValueError as exc:
+        output = io.StringIO()
+        print("NYAY SAATHI - PHASE 4A.1 VECTOR VERIFICATION", file=output)
+        print("\nDATA INTEGRITY", file=output)
+        _metric(output, "Embedding data readiness", "UNAVAILABLE")
+        print("\nMANDATORY CHECKS", file=output)
+        print(f"{'Mandatory checks passed':<35} 0/{len(MANDATORY_CHECKS)}", file=output)
+        _status(output, "Infrastructure readiness", False)
+        print(
+            f"\nDIAGNOSTIC {sanitized_exception_diagnostic('contract_validation', exc)}",
+            file=output,
+        )
+        print("\nFINAL RESULT                        FAIL", file=output)
+        print(output.getvalue(), end="")
+        return 1
+
+    return verify_embeddings(
+        contract=contract,
+        evaluate_freshness=bool(args.evaluate_freshness),
+    )
 
 
 if __name__ == "__main__":

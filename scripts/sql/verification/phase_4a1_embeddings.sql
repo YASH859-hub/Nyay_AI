@@ -268,14 +268,10 @@ SELECT round((1.0 - (va <=> va))::numeric, 6) AS similarity_a,
        round((1.0 - (va <=> vd))::numeric, 6) AS similarity_d
 FROM basis;
 
--- SQL-21. Embedding coverage calculation.
--- Select the most populated eligible revision of the default model contract.
--- Never combine different revisions to claim full coverage.
-WITH verification_contract AS (
-    SELECT 'intfloat/multilingual-e5-base'::text AS embedding_model,
-           'v1'::text AS preprocessing_version
-),
-eligible AS (
+-- SQL-21. Embedding coverage calculation grouped per complete embedding contract.
+-- Reports each stored contract separately; never combines contracts or picks
+-- a highest-coverage revision automatically.
+WITH eligible AS (
     SELECT h.grievance_id
     FROM app.mock_grievance_history h
     JOIN app.grievance_category_master c
@@ -288,31 +284,37 @@ eligible AS (
 totals AS (
     SELECT COUNT(*) AS eligible_count FROM eligible
 ),
-revisions AS (
-    SELECT e.model_version,
-           COUNT(DISTINCT e.grievance_id) AS embedded_eligible_count
+contract_coverage AS (
+    SELECT e.embedding_model,
+           e.model_version,
+           e.preprocessing_version,
+           e.embedding_dimension,
+           COUNT(*) AS stored_rows,
+           COUNT(DISTINCT el.grievance_id) AS embedded_eligible_count
     FROM app.grievance_history_embeddings e
-    JOIN eligible el ON el.grievance_id = e.grievance_id
-    CROSS JOIN verification_contract vc
-    WHERE e.embedding_model = vc.embedding_model
-      AND e.preprocessing_version = vc.preprocessing_version
-    GROUP BY e.model_version
-),
-best_revision AS (
-    SELECT embedded_eligible_count
-    FROM revisions
-    ORDER BY embedded_eligible_count DESC, model_version ASC
-    LIMIT 1
+    LEFT JOIN eligible el
+      ON el.grievance_id = e.grievance_id
+    GROUP BY
+        e.embedding_model,
+        e.model_version,
+        e.preprocessing_version,
+        e.embedding_dimension
 )
-SELECT t.eligible_count,
-       COALESCE(b.embedded_eligible_count, 0) AS embedded_eligible_count,
-       GREATEST(0, t.eligible_count - COALESCE(b.embedded_eligible_count, 0)) AS missing_eligible_count,
+SELECT COALESCE(cc.embedding_model, '<none>') AS embedding_model,
+       COALESCE(cc.model_version, '<none>') AS model_version,
+       COALESCE(cc.preprocessing_version, '<none>') AS preprocessing_version,
+       COALESCE(cc.embedding_dimension, 768) AS embedding_dimension,
+       COALESCE(cc.stored_rows, 0) AS stored_rows,
+       t.eligible_count,
+       COALESCE(cc.embedded_eligible_count, 0) AS embedded_eligible_count,
+       t.eligible_count - COALESCE(cc.embedded_eligible_count, 0) AS missing_eligible_count,
        CASE
            WHEN t.eligible_count = 0 THEN NULL
-           ELSE round((COALESCE(b.embedded_eligible_count, 0)::numeric * 100.0) / t.eligible_count, 2)
+           ELSE round((COALESCE(cc.embedded_eligible_count, 0)::numeric * 100.0) / t.eligible_count, 2)
        END AS coverage_percentage
 FROM totals t
-LEFT JOIN best_revision b ON TRUE;
+LEFT JOIN contract_coverage cc ON TRUE
+ORDER BY embedding_model, model_version, preprocessing_version;
 
 -- SQL-22. Privacy-filtered retrieval verification using safe metadata (no raw text or vectors).
 WITH query_vec AS (
@@ -357,28 +359,8 @@ SELECT to_regclass('app.profiles') IS NOT NULL AS profiles_exists,
        to_regclass('app.department_memberships') IS NOT NULL AS memberships_exists;
 
 -- SQL-25. Final consolidated verification summary.
-WITH eligible AS (
-    SELECT h.grievance_id
-    FROM app.mock_grievance_history h
-    JOIN app.grievance_category_master c ON c.category_id = h.category_id
-    WHERE c.sensitive IS FALSE
-      AND c.identity_hiding IS FALSE
-      AND h.sensitive IS FALSE
-      AND h.identity_hiding IS FALSE
-),
-totals AS (
-    SELECT COUNT(*) AS eligible_count FROM eligible
-),
-best_revision AS (
-    SELECT COUNT(DISTINCT e.grievance_id) AS covered
-    FROM app.grievance_history_embeddings e
-    JOIN eligible el ON el.grievance_id = e.grievance_id
-    WHERE e.embedding_model = 'intfloat/multilingual-e5-base'
-      AND e.preprocessing_version = 'v1'
-    GROUP BY e.model_version
-    ORDER BY covered DESC, e.model_version ASC
-    LIMIT 1
-)
+-- Reports EMPTY when zero rows exist and CONTRACT_REQUIRED when rows exist so
+-- multiple model revisions are never conflated into a false READY status.
 SELECT
     EXISTS (
         SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'vector'
@@ -392,12 +374,13 @@ SELECT
     (
         SELECT COUNT(*) FROM app.grievance_history_embeddings
     ) AS embedding_count,
+    (
+        SELECT COUNT(DISTINCT (embedding_model, model_version, preprocessing_version, embedding_dimension))
+        FROM app.grievance_history_embeddings
+    ) AS distinct_contract_count,
     CASE
-        WHEN COALESCE(b.covered, 0) = 0 THEN 'EMPTY'
-        WHEN b.covered < t.eligible_count THEN 'PARTIAL'
-        ELSE 'READY'
-    END AS data_readiness
-FROM totals t
-LEFT JOIN best_revision b ON TRUE;
+        WHEN (SELECT COUNT(*) FROM app.grievance_history_embeddings) = 0 THEN 'EMPTY'
+        ELSE 'CONTRACT_REQUIRED'
+    END AS data_readiness;
 
 ROLLBACK;

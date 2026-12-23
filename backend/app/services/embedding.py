@@ -139,7 +139,7 @@ class HistoricalEmbeddingService:
             )
         except RepositoryValidationError:
             raise ServiceValidationError("Invalid grievance_id or embedding contract.") from None
-        except RepositoryDatabaseError:
+        except (RepositoryDatabaseError, SQLAlchemyError):
             raise ServiceUnavailableError("Embedding service is unavailable.") from None
 
     def store_embedding(
