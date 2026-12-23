@@ -95,3 +95,11 @@ the least-privileged function configuration.
 Supabase SQL Editor changes are hosted deployment operations. Disposable local
 PostgreSQL mutation tests require an explicit `TEST_DATABASE_URL` and must reject
 hosted/production hosts. Read-only hosted verification never changes records.
+
+
+## 11. Backend JWT Verification Mode Check (Phase 4B)
+
+1. Confirm whether your Supabase project publishes asymmetric keys at `https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`.
+2. If JWKS contains asymmetric keys (`ES256` / `RS256`), set `SUPABASE_AUTH_VERIFICATION_MODE=jwks` and `SUPABASE_URL` in `backend/.env`.
+3. If your project uses legacy symmetric `HS256` (`{"keys": []}`), configure `SUPABASE_AUTH_VERIFICATION_MODE=remote_get_user` alongside `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`, or migrate signing keys cleanly in Supabase Dashboard before switching to `jwks`.
+4. Never copy the JWT secret or service-role key for normal token verification, and verify read-only status with `scripts/sql/verification/phase_4b_auth.sql` and `uv run python -m scripts.verify_auth --hosted`.

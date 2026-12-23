@@ -1,10 +1,12 @@
 from fastapi import APIRouter
 
+from .auth import router as auth_router
 from .categories import router as categories_router
 from .departments import router as departments_router
 from .talukas import router as talukas_router
 
 router = APIRouter()
+router.include_router(auth_router)
 router.include_router(categories_router)
 router.include_router(departments_router)
 router.include_router(talukas_router)

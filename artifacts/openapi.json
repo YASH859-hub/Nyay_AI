@@ -70,6 +70,96 @@
         "title": "ApiFieldError",
         "type": "object"
       },
+      "CurrentUserResponse": {
+        "additionalProperties": false,
+        "description": "Sanitized response payload returned by GET /api/v1/auth/me.",
+        "properties": {
+          "department_memberships": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DepartmentMembershipSummary"
+            },
+            "title": "Department Memberships",
+            "type": "array"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "platform_role": {
+            "$ref": "#/components/schemas/PlatformRole"
+          },
+          "preferred_language": {
+            "$ref": "#/components/schemas/PreferredLanguage"
+          },
+          "taluka_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taluka Name"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "platform_role",
+          "preferred_language",
+          "is_active"
+        ],
+        "title": "CurrentUserResponse",
+        "type": "object"
+      },
+      "DepartmentMembershipSummary": {
+        "additionalProperties": false,
+        "description": "Approved department role summary for an authenticated user context.",
+        "properties": {
+          "department_id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Department Id",
+            "type": "string"
+          },
+          "department_role": {
+            "$ref": "#/components/schemas/DepartmentRole"
+          }
+        },
+        "required": [
+          "department_id",
+          "department_role"
+        ],
+        "title": "DepartmentMembershipSummary",
+        "type": "object"
+      },
+      "DepartmentRole": {
+        "enum": [
+          "OFFICER",
+          "SUPERVISOR"
+        ],
+        "title": "DepartmentRole",
+        "type": "string"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -238,6 +328,24 @@
         ],
         "title": "PaginatedApiResponse[PublicTalukaSummary]",
         "type": "object"
+      },
+      "PlatformRole": {
+        "enum": [
+          "CITIZEN",
+          "STAFF",
+          "ADMIN"
+        ],
+        "title": "PlatformRole",
+        "type": "string"
+      },
+      "PreferredLanguage": {
+        "enum": [
+          "mr",
+          "hi",
+          "en"
+        ],
+        "title": "PreferredLanguage",
+        "type": "string"
       },
       "Preview": {
         "additionalProperties": false,
@@ -512,6 +620,13 @@
         "title": "ValidationError",
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "description": "Supabase Auth user access token (Authorization: Bearer <token>).",
+        "scheme": "bearer",
+        "type": "http"
+      }
     }
   },
   "info": {
@@ -521,6 +636,63 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/auth/me": {
+      "get": {
+        "description": "Return the authenticated caller's sanitized application identity context.",
+        "operationId": "getCurrentUser",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentUserResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Current User Profile",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/v1/categories": {
       "get": {
         "operationId": "listCategories",
