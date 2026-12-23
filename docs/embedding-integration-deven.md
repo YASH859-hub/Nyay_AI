@@ -177,7 +177,11 @@ with session_factory() as session:
   - `has_resolution_evidence` (`bool`), `evidence_reference` (`"history:<grievance_id>"`)
 - `returned_count`, `requested_top_k`, `embedding_model`, `model_version`, `preprocessing_version`, `completed_only`, `distance_metric` (`"cosine"`).
 
-## 8. Explicit Contract Coverage Verification (CLI)
+## 8. Local Development Storage & Explicit Contract Verification
+
+- **Where to store local development embeddings**: Use the dedicated local Docker `nyay_vector_test` database (`127.0.0.1:54330`, `docker-compose.vector-test.yml`).
+- **Test isolation guarantee**: Running pytest (`test_embedding_integration.py`, `test_embedding_fault_injection.py`, `test_embedding_migration_lifecycle.py`) provisions temporary session-owned databases (`nyay_vec_session_*` / `nyay_vec_lifecycle_*`) and **never** deletes or mutates embeddings stored in `nyay_vector_test`.
+- **Confirming your local corpus remains intact**: Capture/check your count before and after running tests with `uv run python -m scripts.verify_embeddings --model-version "<pinned-e5-revision>" --evaluate-freshness` or `SQL-13`/`SQL-21` in `scripts/sql/verification/phase_4a1_embeddings.sql`.
 
 When verifying an ingested model revision, always pass `--model-version` explicitly:
 

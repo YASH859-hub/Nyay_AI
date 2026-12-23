@@ -1,13 +1,17 @@
 # Local Vector Database Testing (Phase 4A.1)
 
-## Disposable Vector Stack
+## Protected Reusable Bootstrap vs Session-Owned Test Databases
 
 - **Compose file**: `docker-compose.vector-test.yml`
 - **Project**: `nyay-saathi-vector-test`
 - **Image**: `pgvector/pgvector:pg17` (`vector` installed in `extensions` schema)
 - **Endpoint**: `127.0.0.1:54330`
-- **Database / User**: `nyay_vector_test` / `nyay_vector_test`
-- **Server-side marker**: `nyay_vector_test_v1` (`app.test_environment_marker`)
+- **Protected Bootstrap / Dev Database**: `nyay_vector_test` (Role: `nyay_vector_test`, Marker: `nyay_vector_test_v1`)
+
+The reusable `nyay_vector_test` database is a **protected local development and bootstrap target**:
+- Ordinary pytest integration, fault-injection, and migration-lifecycle suites **never** delete, truncate, alter, or drop `nyay_vector_test` (or any developer embeddings stored inside it).
+- Instead, `backend/tests/conftest.py` and `backend/tests/vector_db_support.py` validate `nyay_vector_test` read-only and dynamically create a **session-owned isolated child database** (`nyay_vec_session_<16_hex>` or `nyay_vec_lifecycle_<16_hex>`) via `CREATE DATABASE ... TEMPLATE template0`.
+- Each child database records its `pg_database.oid` and an internal `app.test_session_ownership` marker (`nyay_vector_owned_v1:<token>`). Cleanup disposes pooled connections and drops **only** the confirmed session-owned database after verifying both OID and ownership marker.
 
 ## 1. Start & Check Health
 
@@ -31,18 +35,9 @@ uv run python -m pytest backend/tests -q -m "not integration"
 uv run python -m pytest backend/tests -q
 ```
 
-## 3. Shared Session-Scoped Migration Lifecycle
+## 3. Running Isolation, Integration, Fault-Injection, Lifecycle & Verifier Suites
 
-- Migration `005_history_embeddings.sql` is intentionally a **fresh-installation-only** script and refuses to execute over an existing `app.grievance_history_embeddings` table, timestamp function, or lookup index.
-- The shared pytest fixtures in `backend/tests/conftest.py` and `backend/tests/vector_db_support.py` run a **session-scoped** check (`vector_session_database`):
-  - **Fresh database**: applies Migration `005_history_embeddings.sql` once under `AUTOCOMMIT` and runs full verification.
-  - **Compatible initialized database**: skips Migration `005_history_embeddings.sql` and verifies full schema, constraints, indexes, RLS, and privileges before continuing.
-  - **Partial or incompatible database**: fails closed without overwriting objects.
-- Dedicated migration lifecycle tests (`backend/tests/test_embedding_migration_lifecycle.py`) provision an ephemeral isolated database (`nyay_vector_lifecycle_test`) on the same validated Docker server to verify fresh install, reuse, controlled reapplication refusal, data preservation, partial schema rejection, and incompatible schema rejection without removing `nyay_vector_test_data`.
-
-## 4. Running Integration, Fault-Injection, Lifecycle & Verifier Suites
-
-The verifier reads `DATABASE_URL` from the process, then `backend/.env`. Mutation tests require `TEST_VECTOR_DATABASE_URL`, `TEST_VECTOR_DATABASE_MARKER=nyay_vector_test_v1`, `TEST_VECTOR_DISPOSABLE_MUTATION=true`, and `RUN_DB_INTEGRATION_TESTS=true`. Always clear inherited `PG*` variables and restore all environment variables in a `finally` block:
+Mutation tests require `TEST_VECTOR_DATABASE_URL` pointing to the `nyay_vector_test` bootstrap target, `TEST_VECTOR_DATABASE_MARKER=nyay_vector_test_v1`, `TEST_VECTOR_DISPOSABLE_MUTATION=true`, and `RUN_DB_INTEGRATION_TESTS=true`. Always clear inherited `PG*` variables and restore all environment variables in a `finally` block:
 
 ```powershell
 $vecConfig = docker compose -f docker-compose.vector-test.yml config --format json | ConvertFrom-Json
@@ -63,27 +58,32 @@ try {
     $env:RUN_DB_INTEGRATION_TESTS = 'true'
     $env:DATABASE_URL = $env:TEST_VECTOR_DATABASE_URL
 
-    uv run python -c "from backend.tests.vector_db_support import open_validated_disposable_vector_database; target = open_validated_disposable_vector_database(); target.engine.dispose(); print('Disposable vector target validated')"
-    if ($LASTEXITCODE) { throw 'Disposable vector target validation failed.' }
+    # Bootstrap guard validation (read-only against nyay_vector_test)
+    uv run python -c "from backend.tests.vector_db_support import open_validated_disposable_vector_database; target = open_validated_disposable_vector_database(); target.engine.dispose(); print('Bootstrap vector target validated')"
+    if ($LASTEXITCODE) { throw 'Bootstrap target validation failed.' }
 
-    # Individual suites
+    # Data-preservation & ownership regression suite
+    uv run python -m pytest backend/tests/test_embedding_test_isolation.py -v -rs
+    if ($LASTEXITCODE) { throw 'Isolation regression tests failed.' }
+
+    # Migration lifecycle, integration & fault-injection suites
+    uv run python -m pytest backend/tests/test_embedding_migration_lifecycle.py -v -rs
+    if ($LASTEXITCODE) { throw 'Migration lifecycle tests failed.' }
+
     uv run python -m pytest backend/tests/test_embedding_integration.py -v -rs
     if ($LASTEXITCODE) { throw 'Vector integration tests failed.' }
 
     uv run python -m pytest backend/tests/test_embedding_fault_injection.py -v -rs
     if ($LASTEXITCODE) { throw 'Vector fault-injection tests failed.' }
 
-    uv run python -m pytest backend/tests/test_embedding_migration_lifecycle.py -v -rs
-    if ($LASTEXITCODE) { throw 'Migration lifecycle tests failed.' }
-
     # Combined & reverse-order repeatability checks
-    uv run python -m pytest backend/tests/test_embedding_integration.py backend/tests/test_embedding_fault_injection.py -q -rs
+    uv run python -m pytest backend/tests/test_embedding_integration.py backend/tests/test_embedding_fault_injection.py backend/tests/test_embedding_migration_lifecycle.py -q -rs
     if ($LASTEXITCODE) { throw 'Combined vector suite failed.' }
 
-    uv run python -m pytest backend/tests/test_embedding_fault_injection.py backend/tests/test_embedding_integration.py -q -rs
+    uv run python -m pytest backend/tests/test_embedding_fault_injection.py backend/tests/test_embedding_integration.py backend/tests/test_embedding_migration_lifecycle.py -q -rs
     if ($LASTEXITCODE) { throw 'Reverse-order vector suite failed.' }
 
-    # Verifier (default empty/unselected check and explicit contract check)
+    # Read-only infrastructure verification against bootstrap DB (if initialized)
     uv run python -m scripts.verify_embeddings
     if ($LASTEXITCODE) { throw 'Vector verifier failed.' }
 } finally {
@@ -96,7 +96,7 @@ try {
 }
 ```
 
-## 5. Run Read-Only SQL Verification Script
+## 4. Run Read-Only SQL Verification Script
 
 ```powershell
 Get-Content -Raw scripts/sql/verification/phase_4a1_embeddings.sql |
@@ -104,12 +104,18 @@ Get-Content -Raw scripts/sql/verification/phase_4a1_embeddings.sql |
   psql -X -v ON_ERROR_STOP=1 -U nyay_vector_test -d nyay_vector_test
 ```
 
-## 6. Troubleshooting Existing Embedding Table Errors
+## 5. Handling Interrupted Sessions & Leftover Test Databases
 
-- **`Embedding table already exists. Verify existing schema before proceeding.`**: Expected when running Migration `005_history_embeddings.sql` manually against an already-initialized database. Do not force-reapply or drop the volume; run `python -m scripts.verify_embeddings` and `phase_4a1_embeddings.sql` to verify existing objects instead.
-- **`Partially initialized vector schema detected`**: Inspect which of `app.grievance_history_embeddings`, `app.set_history_embeddings_updated_at()`, or `app.grievance_history_embeddings_contract_lookup_idx` exists and resolve manually inside the disposable database before re-running tests.
+- If pytest is forcibly terminated (`Ctrl+C` or killed process) mid-session, an orphaned `nyay_vec_session_*`, `nyay_vec_lifecycle_*`, or `nyay_vec_parent_*` database could remain on the local PostgreSQL server.
+- Because `cleanup_isolated_vector_database()` enforces strict OID and ownership-marker validation, the test framework **never** drops unknown leftover databases automatically.
+- Inspect databases manually (read-only):
+  ```powershell
+  docker compose -f docker-compose.vector-test.yml exec -T vector-postgres `
+    psql -U nyay_vector_test -d nyay_vector_test -c "SELECT datname, oid FROM pg_database WHERE datname LIKE 'nyay_vec_%' ORDER BY datname;"
+  ```
+- Drop a confirmed leftover test database manually only after verifying its name and ownership marker (`SELECT * FROM app.test_session_ownership;`) and confirming it does not belong to an active session.
 
-## 7. Stop Disposable Container Safely
+## 6. Stop Disposable Container Safely
 
 ```powershell
 docker compose -f docker-compose.vector-test.yml stop

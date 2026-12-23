@@ -3,11 +3,12 @@ from __future__ import annotations
 import os
 
 import pytest
-from sqlalchemy import text
 
 from backend.tests.vector_db_support import (
-    ensure_disposable_vector_infrastructure,
+    cleanup_isolated_vector_database,
+    clear_isolated_embeddings,
     open_validated_disposable_vector_database,
+    provision_isolated_vector_database,
     verify_disposable_vector_infrastructure,
 )
 
@@ -18,36 +19,38 @@ def vector_session_database():
         pytest.skip(
             "Set RUN_DB_INTEGRATION_TESTS=true to run disposable vector database tests."
         )
-    target = open_validated_disposable_vector_database()
+    bootstrap_target = open_validated_disposable_vector_database()
+    isolated = provision_isolated_vector_database(
+        bootstrap_target,
+        purpose="session",
+        apply_migration=True,
+        verify_infrastructure=True,
+    )
     try:
-        ensure_disposable_vector_infrastructure(target.engine)
-        yield target
+        yield isolated
     finally:
-        target.engine.dispose()
+        try:
+            cleanup_isolated_vector_database(isolated)
+        finally:
+            bootstrap_target.engine.dispose()
 
 
 @pytest.fixture
 def vector_database(vector_session_database):
-    engine = vector_session_database.engine
-    with engine.begin() as connection:
-        connection.execute(text("DELETE FROM app.grievance_history_embeddings"))
+    clear_isolated_embeddings(vector_session_database)
     try:
-        yield engine
+        yield vector_session_database.engine
     finally:
-        with engine.begin() as connection:
-            connection.execute(text("DELETE FROM app.grievance_history_embeddings"))
-        assert engine.pool.checkedout() == 0
+        clear_isolated_embeddings(vector_session_database)
+        assert vector_session_database.engine.pool.checkedout() == 0
 
 
 @pytest.fixture
 def fault_vector_database(vector_session_database):
-    engine = vector_session_database.engine
-    with engine.begin() as connection:
-        connection.execute(text("DELETE FROM app.grievance_history_embeddings"))
+    clear_isolated_embeddings(vector_session_database)
     try:
-        yield engine
+        yield vector_session_database.engine
     finally:
-        with engine.begin() as connection:
-            connection.execute(text("DELETE FROM app.grievance_history_embeddings"))
-        verify_disposable_vector_infrastructure(engine)
-        assert engine.pool.checkedout() == 0
+        clear_isolated_embeddings(vector_session_database)
+        verify_disposable_vector_infrastructure(vector_session_database.engine)
+        assert vector_session_database.engine.pool.checkedout() == 0
