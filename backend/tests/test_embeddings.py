@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 
 import pytest
 
@@ -112,6 +113,10 @@ def test_empty_batch_returns_empty_without_calling_encoder():
 
 
 @pytest.mark.integration
+@pytest.mark.skipif(
+    os.getenv("RUN_REAL_EMBEDDING_TESTS", "").strip().lower() != "true",
+    reason="Set RUN_REAL_EMBEDDING_TESTS=true to run live E5 model tests (requires ~1.11 GB download).",
+)
 def test_real_e5_base_pair_ordering():
     """Opt-in live model test (requires ~1.11 GB download and ~2-3 GB free RAM)."""
     embedder = E5Embedder()
