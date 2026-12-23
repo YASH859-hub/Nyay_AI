@@ -86,3 +86,10 @@ connection may bypass RLS depending on role. Phase 4E must use a restricted runt
 role and set a properly scoped authenticated identity context where RLS is relied upon.
 `auth.uid()` is not automatically available or trustworthy on an ordinary SQLAlchemy
 Session Pooler connection.
+
+
+## Phase 4B Implementation Notes
+
+- JWT verification runs in `backend/app/core/security.py` (`SupabaseJwtVerifier` + `SupabaseJwksClient`), accepting only allowlisted asymmetric JWKS signatures by default (`ES256`, `RS256`) or explicit `remote_get_user` mode for legacy symmetric projects.
+- Identity resolution loads `app.profiles` and active `app.department_memberships` via read-only SQLAlchemy queries in `backend/app/repositories/identity.py` and `backend/app/services/authentication.py`.
+- Composable authorization dependencies live in `backend/app/api/auth_dependencies.py` and back `GET /api/v1/auth/me`. See `docs/jwt-authentication.md` and `docs/authorization-matrix.md`.

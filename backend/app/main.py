@@ -66,6 +66,9 @@ app.add_exception_handler(ServiceDataIntegrityError, service_integrity_handler)
 app.add_exception_handler(ServiceUnavailableError, service_unavailable_handler)
 app.add_exception_handler(DatabaseConfigurationError, database_configuration_handler)
 app.add_exception_handler(SQLAlchemyError, sqlalchemy_handler)
+from .api.exception_handlers import register_auth_exception_handlers
+
+register_auth_exception_handlers(app)
 app.add_exception_handler(Exception, unexpected_error_handler)
 
 

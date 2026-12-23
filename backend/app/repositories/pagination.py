@@ -4,7 +4,16 @@ from dataclasses import dataclass
 from typing import Generic, TypeVar
 
 from sqlalchemy import Select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import (
+    DataError,
+    DBAPIError,
+    DisconnectionError,
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    SQLAlchemyError,
+    TimeoutError,
+)
 from sqlalchemy.orm import Session
 
 T = TypeVar("T")
@@ -18,6 +27,33 @@ class RepositoryValidationError(ValueError):
 
 class RepositoryDatabaseError(RuntimeError):
     """A safe repository-level wrapper for database query failures."""
+
+
+class RepositoryUnavailableError(RepositoryDatabaseError):
+    """A transient database operational, connection, or timeout failure."""
+
+
+class RepositoryIntegrityError(RepositoryDatabaseError):
+    """A database constraint or data-integrity failure."""
+
+
+def translate_sqlalchemy_error(exc: SQLAlchemyError) -> RepositoryDatabaseError:
+    """Classify a SQLAlchemy failure safely without exposing query or driver details."""
+    if isinstance(
+        exc,
+        (
+            OperationalError,
+            InterfaceError,
+            TimeoutError,
+            DisconnectionError,
+        ),
+    ):
+        return RepositoryUnavailableError("Database service is unavailable.")
+    if isinstance(exc, DBAPIError) and getattr(exc, "connection_invalidated", False):
+        return RepositoryUnavailableError("Database service is unavailable.")
+    if isinstance(exc, (IntegrityError, DataError)):
+        return RepositoryIntegrityError("Database record violates integrity constraints.")
+    return RepositoryDatabaseError("Database query failed.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,8 +120,8 @@ def execute_page(
                     statement.limit(request.page_size).offset(request.offset)
                 ).all()
             )
-    except SQLAlchemyError:
-        raise RepositoryDatabaseError("Database query failed.") from None
+    except SQLAlchemyError as exc:
+        raise translate_sqlalchemy_error(exc) from None
     return build_page(request, int(total), items)
 
 
@@ -106,6 +142,6 @@ def execute_projected_page(
                 statement.limit(request.page_size).offset(request.offset)
             ).all()
             items = tuple(projector(*row) for row in rows)
-    except SQLAlchemyError:
-        raise RepositoryDatabaseError("Database query failed.") from None
+    except SQLAlchemyError as exc:
+        raise translate_sqlalchemy_error(exc) from None
     return build_page(request, int(total), items)

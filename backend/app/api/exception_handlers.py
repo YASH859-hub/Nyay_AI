@@ -8,7 +8,13 @@ from sqlalchemy.exc import (
     SQLAlchemyError,
 )
 
-from ..core.exceptions import DatabaseConfigurationError
+from ..core.exceptions import (
+    AuthConfigurationError,
+    AuthInfrastructureError,
+    AuthenticationError,
+    AuthorizationError,
+    DatabaseConfigurationError,
+)
 from ..core.config import get_settings
 from ..services.exceptions import (
     ResourceNotFoundError,
@@ -156,6 +162,60 @@ async def request_validation_handler(
         ),
         headers=_cors_headers(request),
     )
+
+
+async def authentication_error_handler(
+    request: Request,
+    exc: AuthenticationError,
+) -> JSONResponse:
+    del exc
+    headers = _cors_headers(request)
+    headers["WWW-Authenticate"] = "Bearer"
+    return JSONResponse(
+        status_code=401,
+        content=_envelope(
+            "AUTHENTICATION_REQUIRED",
+            "Authentication credentials are missing, invalid, or expired.",
+        ),
+        headers=headers,
+    )
+
+
+async def authorization_error_handler(
+    request: Request,
+    exc: AuthorizationError,
+) -> JSONResponse:
+    del exc
+    return JSONResponse(
+        status_code=403,
+        content=_envelope(
+            "AUTHORIZATION_DENIED",
+            "Access denied for the requested resource.",
+        ),
+        headers=_cors_headers(request),
+    )
+
+
+async def auth_infrastructure_handler(
+    request: Request,
+    exc: AuthInfrastructureError | AuthConfigurationError,
+) -> JSONResponse:
+    del exc
+    return JSONResponse(
+        status_code=503,
+        content=_envelope(
+            "AUTH_SERVICE_UNAVAILABLE",
+            "The authentication service is temporarily unavailable.",
+        ),
+        headers=_cors_headers(request),
+    )
+
+
+def register_auth_exception_handlers(app) -> None:
+    app.add_exception_handler(AuthConfigurationError, auth_infrastructure_handler)
+    app.add_exception_handler(AuthInfrastructureError, auth_infrastructure_handler)
+    app.add_exception_handler(AuthenticationError, authentication_error_handler)
+    app.add_exception_handler(AuthorizationError, authorization_error_handler)
 
 
 async def unexpected_error_handler(
