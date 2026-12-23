@@ -42,6 +42,26 @@ def get_reference_db():
         session.close()
 
 
+def get_writable_db():
+    """Yield a request-scoped writable session; rolls back on error and closes."""
+    session = get_session_factory()()
+    try:
+        connection = session.connection()
+        read_only = connection.execute(
+            text("SHOW transaction_read_only")
+        ).scalar_one()
+        if read_only == "on":
+            raise DatabaseConfigurationError(
+                "The writable database transaction is read-only."
+            )
+        yield session
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 def get_category_repository(
     session: Annotated[Session, Depends(get_reference_db)],
 ) -> CategoryRepository:
@@ -208,6 +228,7 @@ def validate_taluka_validation_query(request: Request) -> None:
 __all__ = [
     "get_db",
     "get_reference_db",
+    "get_writable_db",
     "get_category_repository",
     "get_department_repository",
     "get_taluka_repository",

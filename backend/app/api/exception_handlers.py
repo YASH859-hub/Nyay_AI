@@ -146,6 +146,8 @@ async def request_validation_handler(
             "taluka_name",
             "name",
             "category_id",
+            "display_name",
+            "preferred_language",
         }
         if field not in allowed_fields:
             field = "request"
