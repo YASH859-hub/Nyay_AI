@@ -29,21 +29,23 @@ class ProfileRecord(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, from_attributes=True)
 
-    id: UUID
-    display_name: str | None = Field(default=None, max_length=120)
+    id: UUID = Field(repr=False)
+    display_name: str | None = Field(default=None, max_length=120, repr=False)
     platform_role: PlatformRole
-    preferred_language: PreferredLanguage
-    taluka_name: str | None = Field(default=None, max_length=200)
+    preferred_language: PreferredLanguage = Field(repr=False)
+    taluka_name: str | None = Field(default=None, max_length=200, repr=False)
     is_active: bool
-    created_at: datetime
-    updated_at: datetime
+    created_at: datetime = Field(repr=False)
+    updated_at: datetime = Field(repr=False)
 
     def __repr__(self) -> str:
         return (
-            f"ProfileRecord(id={self.id!r}, "
+            "ProfileRecord(id='<redacted>', "
             f"platform_role={self.platform_role.value!r}, "
             f"is_active={self.is_active!r})"
         )
+
+    __str__ = __repr__
 
 
 class DepartmentMembershipRecord(BaseModel):
@@ -51,18 +53,20 @@ class DepartmentMembershipRecord(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, from_attributes=True)
 
-    id: UUID
-    user_id: UUID
-    department_id: str = Field(min_length=1, max_length=100)
+    id: UUID = Field(repr=False)
+    user_id: UUID = Field(repr=False)
+    department_id: str = Field(min_length=1, max_length=100, repr=False)
     department_role: DepartmentRole
     is_active: bool
-    created_at: datetime
-    updated_at: datetime
+    created_at: datetime = Field(repr=False)
+    updated_at: datetime = Field(repr=False)
 
     def __repr__(self) -> str:
         return (
-            f"DepartmentMembershipRecord(id={self.id!r}, "
-            f"department_id={self.department_id!r}, "
+            "DepartmentMembershipRecord(id='<redacted>', "
+            "user_id='<redacted>', "
             f"department_role={self.department_role.value!r}, "
             f"is_active={self.is_active!r})"
         )
+
+    __str__ = __repr__

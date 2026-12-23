@@ -419,14 +419,49 @@ def _run_offline_checks(
             pass
     results.record("rbac_platform_and_department_guards", rbac_ok)
 
-    # Redaction check
-    resp_model = staff_ctx.to_current_user_response()
-    results.record(
-        "privacy_and_redaction",
-        "Officer" not in repr(staff_ctx)
-        and "Officer" not in repr(resp_model)
-        and "synthetic.supabase.co" not in repr(settings),
+    # Redaction check (PRIV-REG-16): repr() and str() must hide UUIDs, sessions, display_name, taluka, dept ID
+    canary_uid = uuid.UUID("11111111-2222-3333-4444-555555555555")
+    canary_sid = uuid.UUID("66666666-7777-8888-9999-aaaaaaaaaaaa")
+    canary_staff = AuthenticatedUserContext(
+        user_id=canary_uid,
+        display_name="CanaryStaffOfficerName",
+        platform_role=PlatformRole.STAFF,
+        preferred_language=PreferredLanguage.ENGLISH,
+        taluka_name="CanaryTalukaName",
+        is_active=True,
+        department_memberships=(
+            DepartmentMembershipSummary(
+                department_id="CANARY_DEPT_999",
+                department_role=DepartmentRole.OFFICER,
+            ),
+        ),
+        session_id=canary_sid,
     )
+    resp_model = canary_staff.to_current_user_response()
+    canaries = (
+        str(canary_uid),
+        str(canary_sid),
+        "CanaryStaffOfficerName",
+        "CanaryTalukaName",
+        "CANARY_DEPT_999",
+    )
+    diagnostics_text = " | ".join(
+        [
+            repr(verified),
+            str(verified),
+            repr(canary_staff),
+            str(canary_staff),
+            repr(resp_model),
+            str(resp_model),
+            repr(settings),
+        ]
+    )
+    redaction_ok = (
+        not any(canary in diagnostics_text for canary in canaries)
+        and str(sub) not in diagnostics_text
+        and "synthetic.supabase.co" not in diagnostics_text
+    )
+    results.record("privacy_and_redaction", redaction_ok)
 
 
 def _run_docker_checks(results: VerificationResults) -> None:

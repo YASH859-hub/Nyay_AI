@@ -33,8 +33,8 @@ from backend.app.core.security import SupabaseJwksClient, SupabaseJwtVerifier
 from backend.app.main import app
 
 
-def _make_key_and_token(*, sub: uuid.UUID, offset_exp: int = 300, role: str = "authenticated"):
-    priv = ec.generate_private_key(ec.SECP256R1())
+def _make_key_and_token(*, sub: uuid.UUID, offset_exp: int = 300, role: str = "authenticated", priv=None):
+    priv = priv or ec.generate_private_key(ec.SECP256R1())
     pub_jwk = json.loads(ECAlgorithm.to_jwk(priv.public_key()))
     pub_jwk.update({"kid": "api-kid-1", "use": "sig", "alg": "ES256"})
     now = datetime.now(UTC)
@@ -365,3 +365,212 @@ def test_configured_invalid_or_expired_jwt_returns_401(db_guard):
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous)
+
+
+def test_me_db_operational_failures_return_503_release_session_and_recover(
+    monkeypatch,
+    tmp_path,
+):
+    # DB-REG-04, DB-REG-05, DB-REG-08, DB-REG-09, DB-REG-10, DB-REG-11, DB-REG-12, DB-REG-13, DB-REG-15
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import QueuePool
+
+    from backend.app.database.base import Base
+    from backend.app.models import Department, DepartmentMembership, Profile, Taluka
+    from backend.app.repositories.identity import IdentityRepository
+
+    user_id = uuid.uuid4()
+    staff_no_dept_id = uuid.uuid4()
+    shared_priv = ec.generate_private_key(ec.SECP256R1())
+    verifier, staff_token = _make_key_and_token(sub=user_id, priv=shared_priv)
+    _, staff_no_dept_token = _make_key_and_token(sub=staff_no_dept_id, priv=shared_priv)
+
+    db_file = tmp_path / "auth_fault_test.sqlite"
+    engine = create_engine(
+        f"sqlite+pysqlite:///{db_file.as_posix()}",
+        poolclass=QueuePool,
+        pool_size=1,
+        max_overflow=0,
+        execution_options={"schema_translate_map": {"app": None}},
+    )
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_shims(dbapi_connection, _record):
+        dbapi_connection.create_function(
+            "btrim",
+            1,
+            lambda v: v.strip() if v is not None else None,
+        )
+
+    Base.metadata.create_all(
+        engine,
+        tables=[
+            Department.__table__,
+            Taluka.__table__,
+            Profile.__table__,
+            DepartmentMembership.__table__,
+        ],
+    )
+    now = datetime.now(UTC)
+    with Session(engine) as seed:
+        seed.add(
+            Department(
+                department_id="D001",
+                department_name="Dept One",
+                service_scope="District",
+                jurisdiction_type="District-wide",
+                jurisdiction_mapping="All talukas",
+                is_real_contact=False,
+            )
+        )
+        seed.add_all(
+            [
+                Profile(
+                    id=user_id,
+                    display_name="Staff Officer",
+                    platform_role="STAFF",
+                    preferred_language="mr",
+                    taluka_name=None,
+                    is_active=True,
+                    created_at=now,
+                    updated_at=now,
+                ),
+                Profile(
+                    id=staff_no_dept_id,
+                    display_name="Staff No Depts",
+                    platform_role="STAFF",
+                    preferred_language="en",
+                    taluka_name=None,
+                    is_active=True,
+                    created_at=now,
+                    updated_at=now,
+                ),
+            ]
+        )
+        seed.flush()
+        seed.add(
+            DepartmentMembership(
+                id=uuid.uuid4(),
+                user_id=user_id,
+                department_id="D001",
+                department_role="OFFICER",
+                is_active=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        seed.commit()
+
+    rollback_count = 0
+    close_count = 0
+
+    def _tracked_repo():
+        nonlocal rollback_count, close_count
+        session = Session(engine)
+        try:
+            yield IdentityRepository(session)
+        except BaseException:
+            session.rollback()
+            rollback_count += 1
+            raise
+        finally:
+            session.close()
+            close_count += 1
+
+    previous = dict(app.dependency_overrides)
+    app.dependency_overrides[get_jwt_verifier] = lambda: verifier
+    app.dependency_overrides[get_identity_repository] = _tracked_repo
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+
+        # DB-REG-04 & DB-REG-09: Profile Session.execute OperationalError -> 503
+        orig_execute = Session.execute
+        profile_injected = []
+
+        def _fail_profile(self, statement, *args, **kwargs):
+            if "profiles" in str(statement):
+                profile_injected.append(True)
+                raise OperationalError("SELECT", {}, Exception("CANARY_DB_SECRET_HOST"))
+            return orig_execute(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(Session, "execute", _fail_profile)
+        r_prof = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {staff_token}"})
+        assert profile_injected == [True]
+        assert r_prof.status_code == 503
+        assert r_prof.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+        assert "CANARY_DB_SECRET_HOST" not in r_prof.text
+        assert "user_id" not in r_prof.json()
+        assert engine.pool.checkedout() == 0
+        monkeypatch.undo()
+
+        # DB-REG-05: Membership Session.scalars OperationalError -> 503
+        orig_scalars = Session.scalars
+        membership_injected = []
+
+        def _fail_membership(self, statement, *args, **kwargs):
+            if "department_memberships" in str(statement):
+                membership_injected.append(True)
+                raise OperationalError("SELECT", {}, Exception("CANARY_MEMBERSHIP_SQL"))
+            return orig_scalars(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(Session, "scalars", _fail_membership)
+        r_mem = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {staff_token}"})
+        assert membership_injected == [True]
+        assert r_mem.status_code == 503
+        assert r_mem.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+        assert "CANARY_MEMBERSHIP_SQL" not in r_mem.text
+        assert "user_id" not in r_mem.json()
+        assert rollback_count >= 2
+        assert close_count >= 2
+        assert engine.pool.checkedout() == 0
+        monkeypatch.undo()
+
+        # DB-REG-10: ProgrammingError remains HTTP 500 (distinct from 503)
+        def _fail_prog(self, statement, *args, **kwargs):
+            if "profiles" in str(statement):
+                raise ProgrammingError("SELECT", {}, Exception("CANARY_BAD_SQL"))
+            return orig_execute(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(Session, "execute", _fail_prog)
+        r_prog = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {staff_token}"})
+        assert r_prog.status_code == 500
+        assert r_prog.json()["error"]["code"] == "INTERNAL_SERVER_ERROR"
+        assert "CANARY_BAD_SQL" not in r_prog.text
+        assert engine.pool.checkedout() == 0
+        monkeypatch.undo()
+
+        # DB-REG-11 & DB-REG-15: After faults removed, valid staff & no-dept staff return 200
+        r_ok = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {staff_token}"})
+        assert r_ok.status_code == 200
+        assert r_ok.json()["user_id"] == str(user_id)
+        assert r_ok.json()["department_memberships"] == [
+            {"department_id": "D001", "department_role": "OFFICER"}
+        ]
+        r_no_dept = client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {staff_no_dept_token}"},
+        )
+        assert r_no_dept.status_code == 200
+        assert r_no_dept.json()["department_memberships"] == []
+        assert engine.pool.checkedout() == 0
+
+        # DB-REG-08: Pre-query database connection failure returns 503
+        app.dependency_overrides.pop(get_identity_repository, None)
+
+        def _connect_down():
+            raise OperationalError("CONNECT", {}, Exception("CANARY_CONNECT_DOWN"))
+
+        monkeypatch.setattr(api_dependencies, "get_session_factory", _connect_down)
+        r_conn = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {staff_token}"})
+        assert r_conn.status_code == 503
+        assert r_conn.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+        assert "CANARY_CONNECT_DOWN" not in r_conn.text
+
+        # DB-REG-13: Public health endpoint still works
+        assert client.get("/health").status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+        engine.dispose()

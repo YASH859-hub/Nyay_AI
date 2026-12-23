@@ -143,3 +143,110 @@ def test_invalid_role_or_db_error_maps_safely():
     )
     with pytest.raises(ServiceUnavailableError):
         db_down.authenticate("a.b.c")
+
+
+def test_real_repository_operational_and_programming_error_classification(monkeypatch):
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.exc import IntegrityError, ProgrammingError
+    from sqlalchemy.orm import Session
+
+    from backend.app.database.base import Base
+    from backend.app.models import Department, DepartmentMembership, Profile, Taluka
+    from backend.app.repositories.identity import IdentityRepository
+    from backend.app.repositories.pagination import RepositoryDatabaseError
+
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        execution_options={"schema_translate_map": {"app": None}},
+    )
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_shims(dbapi_connection, _record):
+        dbapi_connection.create_function(
+            "btrim",
+            1,
+            lambda v: v.strip() if v is not None else None,
+        )
+
+    Base.metadata.create_all(
+        engine,
+        tables=[
+            Department.__table__,
+            Taluka.__table__,
+            Profile.__table__,
+            DepartmentMembership.__table__,
+        ],
+    )
+    now = datetime.now(UTC)
+    staff_no_dept_id = uuid.uuid4()
+    with Session(engine) as seed_session:
+        seed_session.add(
+            Profile(
+                id=staff_no_dept_id,
+                display_name="Staff Without Depts",
+                platform_role="STAFF",
+                preferred_language="mr",
+                taluka_name=None,
+                is_active=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        seed_session.commit()
+
+    with Session(engine) as session:
+        repo = IdentityRepository(session)
+        service = AuthenticationService(_DummyVerifier(_claims(staff_no_dept_id)), repo)
+
+        # DB-REG-01 & DB-REG-15: Normal staff lookup with 0 memberships succeeds cleanly
+        ok_ctx = service.authenticate("a.b.c")
+        assert ok_ctx.user_id == staff_no_dept_id
+        assert ok_ctx.platform_role == PlatformRole.STAFF
+        assert ok_ctx.department_memberships == ()
+
+        # DB-REG-02: OperationalError during profile Session.execute -> ServiceUnavailableError
+        orig_execute = Session.execute
+
+        def _fail_profile(self, statement, *args, **kwargs):
+            if "profiles" in str(statement):
+                raise OperationalError("SELECT", {}, Exception("CANARY_PROFILE_DOWN"))
+            return orig_execute(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(Session, "execute", _fail_profile)
+        with pytest.raises(ServiceUnavailableError) as profile_exc:
+            service.authenticate("a.b.c")
+        assert "CANARY_PROFILE_DOWN" not in str(profile_exc.value)
+        monkeypatch.undo()
+
+        # DB-REG-03 & DB-REG-15: OperationalError during membership Session.scalars -> ServiceUnavailableError
+        orig_scalars = Session.scalars
+
+        def _fail_membership(self, statement, *args, **kwargs):
+            if "department_memberships" in str(statement):
+                raise OperationalError("SELECT", {}, Exception("CANARY_MEMBERSHIP_DOWN"))
+            return orig_scalars(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(Session, "scalars", _fail_membership)
+        with pytest.raises(ServiceUnavailableError) as membership_exc:
+            service.authenticate("a.b.c")
+        assert "CANARY_MEMBERSHIP_DOWN" not in str(membership_exc.value)
+        monkeypatch.undo()
+
+        # DB-REG-10: ProgrammingError & IntegrityError remain distinct from availability errors
+        def _fail_programming(self, statement, *args, **kwargs):
+            raise ProgrammingError("SELECT", {}, Exception("bad column"))
+
+        monkeypatch.setattr(Session, "execute", _fail_programming)
+        with pytest.raises(RepositoryDatabaseError):
+            service.authenticate("a.b.c")
+        monkeypatch.undo()
+
+        def _fail_integrity(self, statement, *args, **kwargs):
+            raise IntegrityError("SELECT", {}, Exception("constraint"))
+
+        monkeypatch.setattr(Session, "execute", _fail_integrity)
+        with pytest.raises(ServiceDataIntegrityError):
+            service.authenticate("a.b.c")
+        monkeypatch.undo()
+
+    engine.dispose()

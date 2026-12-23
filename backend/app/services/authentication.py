@@ -1,11 +1,24 @@
 from __future__ import annotations
 
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import (
+    DataError,
+    DBAPIError,
+    DisconnectionError,
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    SQLAlchemyError,
+    TimeoutError,
+)
 
 from ..core.exceptions import AuthorizationError
 from ..core.security import SupabaseJwtVerifier
 from ..repositories.identity import IdentityRepository
-from ..repositories.pagination import RepositoryValidationError
+from ..repositories.pagination import (
+    RepositoryIntegrityError,
+    RepositoryUnavailableError,
+    RepositoryValidationError,
+)
 from ..schemas.auth import (
     AuthenticatedUserContext,
     DepartmentMembershipSummary,
@@ -45,10 +58,35 @@ class AuthenticationService:
             raise ServiceDataIntegrityError(
                 "Authenticated user identifier is invalid."
             ) from exc
-        except SQLAlchemyError as exc:
+        except RepositoryUnavailableError as exc:
             raise ServiceUnavailableError(
-                "Identity store is currently unavailable."
+                "The identity service is currently unavailable."
             ) from exc
+        except RepositoryIntegrityError as exc:
+            raise ServiceDataIntegrityError(
+                "Authenticated user record failed integrity validation."
+            ) from exc
+        except SQLAlchemyError as exc:
+            if isinstance(
+                exc,
+                (
+                    OperationalError,
+                    InterfaceError,
+                    TimeoutError,
+                    DisconnectionError,
+                ),
+            ) or (
+                isinstance(exc, DBAPIError)
+                and getattr(exc, "connection_invalidated", False)
+            ):
+                raise ServiceUnavailableError(
+                    "The identity service is currently unavailable."
+                ) from exc
+            if isinstance(exc, (IntegrityError, DataError)):
+                raise ServiceDataIntegrityError(
+                    "Authenticated user record failed integrity validation."
+                ) from exc
+            raise
 
         if loaded is None:
             raise AuthorizationError("Authenticated user profile is missing.")

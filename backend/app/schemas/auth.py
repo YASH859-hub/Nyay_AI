@@ -14,23 +14,25 @@ class VerifiedTokenClaims(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    subject: UUID
-    issuer: str = Field(min_length=1)
-    audience: str = Field(min_length=1)
+    subject: UUID = Field(repr=False)
+    issuer: str = Field(min_length=1, repr=False)
+    audience: str = Field(min_length=1, repr=False)
     role: Literal["authenticated"]
-    issued_at: datetime
-    expires_at: datetime
-    not_before: datetime | None = None
-    session_id: UUID | None = None
-    aal: str | None = Field(default=None, max_length=32)
+    issued_at: datetime = Field(repr=False)
+    expires_at: datetime = Field(repr=False)
+    not_before: datetime | None = Field(default=None, repr=False)
+    session_id: UUID | None = Field(default=None, repr=False)
+    aal: str | None = Field(default=None, max_length=32, repr=False)
     verification_method: Literal["jwks", "remote_get_user"] = "jwks"
 
     def __repr__(self) -> str:
         return (
-            f"VerifiedTokenClaims(subject={self.subject!r}, "
+            "VerifiedTokenClaims(subject='<redacted>', "
             f"role={self.role!r}, "
             f"verification_method={self.verification_method!r})"
         )
+
+    __str__ = __repr__
 
 
 class DepartmentMembershipSummary(BaseModel):
@@ -38,8 +40,16 @@ class DepartmentMembershipSummary(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    department_id: str = Field(min_length=1, max_length=100)
+    department_id: str = Field(min_length=1, max_length=100, repr=False)
     department_role: DepartmentRole
+
+    def __repr__(self) -> str:
+        return (
+            "DepartmentMembershipSummary(department_id='<redacted>', "
+            f"department_role={self.department_role.value!r})"
+        )
+
+    __str__ = __repr__
 
 
 class AuthenticatedUserContext(BaseModel):
@@ -47,14 +57,17 @@ class AuthenticatedUserContext(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    user_id: UUID
-    display_name: str | None = Field(default=None, max_length=120)
+    user_id: UUID = Field(repr=False)
+    display_name: str | None = Field(default=None, max_length=120, repr=False)
     platform_role: PlatformRole
-    preferred_language: PreferredLanguage
-    taluka_name: str | None = Field(default=None, max_length=200)
+    preferred_language: PreferredLanguage = Field(repr=False)
+    taluka_name: str | None = Field(default=None, max_length=200, repr=False)
     is_active: bool
-    department_memberships: tuple[DepartmentMembershipSummary, ...] = ()
-    session_id: UUID | None = None
+    department_memberships: tuple[DepartmentMembershipSummary, ...] = Field(
+        default=(),
+        repr=False,
+    )
+    session_id: UUID | None = Field(default=None, repr=False)
 
     def department_ids(self) -> frozenset[str]:
         return frozenset(m.department_id for m in self.department_memberships)
@@ -90,11 +103,13 @@ class AuthenticatedUserContext(BaseModel):
 
     def __repr__(self) -> str:
         return (
-            f"AuthenticatedUserContext(user_id={self.user_id!r}, "
+            "AuthenticatedUserContext(user_id='<redacted>', "
             f"platform_role={self.platform_role.value!r}, "
             f"is_active={self.is_active!r}, "
             f"memberships={len(self.department_memberships)})"
         )
+
+    __str__ = __repr__
 
 
 class CurrentUserResponse(BaseModel):
@@ -102,17 +117,23 @@ class CurrentUserResponse(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    user_id: UUID
-    display_name: str | None = Field(default=None, max_length=120)
+    user_id: UUID = Field(repr=False)
+    display_name: str | None = Field(default=None, max_length=120, repr=False)
     platform_role: PlatformRole
-    preferred_language: PreferredLanguage
-    taluka_name: str | None = Field(default=None, max_length=200)
+    preferred_language: PreferredLanguage = Field(repr=False)
+    taluka_name: str | None = Field(default=None, max_length=200, repr=False)
     is_active: bool
-    department_memberships: tuple[DepartmentMembershipSummary, ...] = ()
+    department_memberships: tuple[DepartmentMembershipSummary, ...] = Field(
+        default=(),
+        repr=False,
+    )
 
     def __repr__(self) -> str:
         return (
-            f"CurrentUserResponse(user_id={self.user_id!r}, "
+            "CurrentUserResponse(user_id='<redacted>', "
             f"platform_role={self.platform_role.value!r}, "
-            f"is_active={self.is_active!r})"
+            f"is_active={self.is_active!r}, "
+            f"memberships={len(self.department_memberships)})"
         )
+
+    __str__ = __repr__

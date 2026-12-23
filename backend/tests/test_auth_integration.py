@@ -155,6 +155,9 @@ def test_end_to_end_supabase_jwt_authentication_against_postgres(
         try:
             session.execute(text("SET TRANSACTION READ ONLY"))
             yield IdentityRepository(session)
+        except BaseException:
+            session.rollback()
+            raise
         finally:
             session.close()
 
@@ -283,6 +286,69 @@ def test_end_to_end_supabase_jwt_authentication_against_postgres(
         assert rbac_client.get("/pg-rbac/departments/D003/member", headers=staff_headers).status_code == 403
         # Admin without department membership is rejected on department route
         assert rbac_client.get("/pg-rbac/departments/D001/member", headers=admin_headers).status_code == 403
+
+        # Docker fault injection 1: OperationalError during PostgreSQL profile query -> 503 + recovery
+        from sqlalchemy.exc import OperationalError
+        from sqlalchemy.orm import Session
+
+        orig_execute = Session.execute
+        prof_fault_hits = []
+
+        def _fail_pg_profile(self, statement, *args, **kwargs):
+            if "profiles" in str(statement):
+                prof_fault_hits.append(True)
+                raise OperationalError(
+                    "SELECT",
+                    {},
+                    Exception("CANARY_PG_PROFILE_ERR"),
+                )
+            return orig_execute(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(Session, "execute", _fail_pg_profile)
+        r_pg_prof_err = client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {_sign(staff_id)}"},
+        )
+        assert prof_fault_hits == [True]
+        assert r_pg_prof_err.status_code == 503
+        assert r_pg_prof_err.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+        assert "CANARY_PG_PROFILE_ERR" not in r_pg_prof_err.text
+        assert isolated_auth_db.engine.pool.checkedout() == 0
+        monkeypatch.undo()
+
+        # Docker fault injection 2: OperationalError during PostgreSQL membership query -> 503 + recovery
+        orig_scalars = Session.scalars
+        mem_fault_hits = []
+
+        def _fail_pg_membership(self, statement, *args, **kwargs):
+            if "department_memberships" in str(statement):
+                mem_fault_hits.append(True)
+                raise OperationalError(
+                    "SELECT",
+                    {},
+                    Exception("CANARY_PG_MEMBERSHIP_ERR"),
+                )
+            return orig_scalars(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(Session, "scalars", _fail_pg_membership)
+        r_pg_mem_err = client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {_sign(staff_id)}"},
+        )
+        assert mem_fault_hits == [True]
+        assert r_pg_mem_err.status_code == 503
+        assert r_pg_mem_err.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+        assert "CANARY_PG_MEMBERSHIP_ERR" not in r_pg_mem_err.text
+        assert isolated_auth_db.engine.pool.checkedout() == 0
+        monkeypatch.undo()
+
+        # Subsequent authenticated request succeeds with exact user_id & sanitized repr
+        recovered = client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {_sign(staff_id)}"},
+        )
+        assert recovered.status_code == 200
+        assert recovered.json()["user_id"] == str(staff_id)
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous)
