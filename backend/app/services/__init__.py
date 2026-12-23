@@ -1,5 +1,6 @@
 from .category import CategoryService
 from .department import DepartmentService
+from .embedding import HistoricalEmbeddingService
 from .exceptions import (
     ResourceNotFoundError,
     ServiceDataIntegrityError,
@@ -13,6 +14,7 @@ from .taluka import TalukaService
 __all__ = [
     "CategoryService",
     "DepartmentService",
+    "HistoricalEmbeddingService",
     "HistoricalGrievanceService",
     "TalukaService",
     "ResourceNotFoundError",
