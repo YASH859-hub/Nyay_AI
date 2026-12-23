@@ -61,7 +61,15 @@ def test_verification_relationship_queries_project_only_safe_columns():
         del record
         connection.execute("ATTACH DATABASE ':memory:' AS app")
 
-    Base.metadata.create_all(engine)
+    Base.metadata.create_all(
+        engine,
+        tables=[
+            Department.__table__,
+            GrievanceCategory.__table__,
+            HistoricalGrievance.__table__,
+            Taluka.__table__,
+        ],
+    )
     with Session(engine) as session:
         department = Department(
             department_id="D_CANARY",

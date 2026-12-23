@@ -1,5 +1,6 @@
 from .category import CategoryRepository
 from .department import DepartmentRepository
+from .embedding import HistoricalEmbeddingRepository
 from .filters import CategoryFilters, HistoricalGrievanceFilters
 from .history import (
     HistoricalEvidenceCandidate,
@@ -31,6 +32,7 @@ __all__ = [
     "DepartmentSummary",
     "DepartmentWithCategories",
     "CategoryWithDepartment",
+    "HistoricalEmbeddingRepository",
     "PaginatedResult",
     "PaginationRequest",
     "RepositoryDatabaseError",
