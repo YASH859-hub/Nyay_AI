@@ -83,3 +83,40 @@ def test_hosted_mode_preserves_prior_connection_pass_on_later_failure(monkeypatc
     results.record("hosted_read_only_transaction", False)
     assert results.checks["hosted_db_connection"] is True
     assert not results.complete()
+
+
+def test_required_trigger_and_function_contracts_complete():
+    trigger_names = {
+        c["trigger_name"]
+        for c in verify_profiles_module._REQUIRED_TRIGGER_CONTRACTS
+    }
+    assert trigger_names == {
+        "provision_app_profile_after_auth_user",
+        "profiles_set_updated_at",
+        "profiles_incompatible_change_check",
+        "department_memberships_set_updated_at",
+        "department_memberships_eligibility_check",
+    }
+    assert set(verify_profiles_module._REQUIRED_FUNCTION_SECURITY.keys()) == {
+        "provision_auth_profile",
+        "set_identity_updated_at",
+        "ensure_department_membership_eligible",
+        "prevent_incompatible_profile_changes",
+    }
+
+
+def test_hosted_verifier_requires_explicit_opt_in(monkeypatch):
+    monkeypatch.delenv("RUN_HOSTED_PROFILE_VERIFICATION", raising=False)
+    called = False
+
+    def _unexpected_factory():
+        nonlocal called
+        called = True
+        raise AssertionError("DB session factory should not be called without opt-in")
+
+    monkeypatch.setattr(verify_profiles_module, "get_session_factory", _unexpected_factory)
+    buf = io.StringIO()
+    exit_code = verify_profiles(mode="hosted", output=buf)
+    assert exit_code == 1
+    assert not called
+    assert "FINAL RESULT: FAIL" in buf.getvalue()

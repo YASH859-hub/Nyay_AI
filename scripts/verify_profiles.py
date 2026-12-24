@@ -37,6 +37,7 @@ from backend.app.schemas.profile import (
 )
 from backend.app.services.profile import compute_missing_profile_fields
 from scripts.verify_auth import _IsolatedSettings
+from scripts.verify_identity import _decode_update_columns, _trigger_contract
 
 OFFLINE_MANDATORY_CHECKS = frozenset(
     {
@@ -60,6 +61,9 @@ DOCKER_MANDATORY_CHECKS = OFFLINE_MANDATORY_CHECKS | frozenset(
         "docker_partial_update_and_rollback",
         "docker_staff_provisioning_lifecycle",
         "docker_department_isolation_and_auth_me",
+        "docker_identity_tables_and_triggers",
+        "docker_rls_and_privileges",
+        "docker_profile_consistency",
         "docker_parent_preserved_and_cleaned_up",
     }
 )
@@ -629,6 +633,26 @@ def _run_docker_checks(results: VerificationResults) -> None:
                 prof_denied_staff.status_code == 403
                 and me_sup.json()["platform_role"] == "STAFF",
             )
+            with isolated.engine.connect() as conn:
+                conn.execute(text("SET TRANSACTION READ ONLY"))
+                trig_ok, trig_diag = _verify_identity_tables_and_triggers(conn)
+                priv_ok, priv_diag = _verify_rls_and_privileges(conn)
+                cons_ok, cons_diag = _verify_profile_consistency(conn)
+            results.record(
+                "docker_identity_tables_and_triggers",
+                trig_ok,
+                diagnostic=trig_diag,
+            )
+            results.record(
+                "docker_rls_and_privileges",
+                priv_ok,
+                diagnostic=priv_diag,
+            )
+            results.record(
+                "docker_profile_consistency",
+                cons_ok,
+                diagnostic=cons_diag,
+            )
         finally:
             app.dependency_overrides.clear()
             app.dependency_overrides.update(prev)
@@ -641,6 +665,416 @@ def _run_docker_checks(results: VerificationResults) -> None:
         finally:
             bootstrap.engine.dispose()
     results.record("docker_parent_preserved_and_cleaned_up", cleaned)
+
+
+_REQUIRED_TRIGGER_CONTRACTS: tuple[dict[str, object], ...] = (
+    {
+        "parent_schema": "auth",
+        "parent_table": "users",
+        "trigger_name": "provision_app_profile_after_auth_user",
+        "function_schema": "app",
+        "function_name": "provision_auth_profile",
+        "timing": "AFTER",
+        "events": {"INSERT"},
+        "update_columns": set(),
+    },
+    {
+        "parent_schema": "app",
+        "parent_table": "profiles",
+        "trigger_name": "profiles_set_updated_at",
+        "function_schema": "app",
+        "function_name": "set_identity_updated_at",
+        "timing": "BEFORE",
+        "events": {"UPDATE"},
+        "update_columns": set(),
+    },
+    {
+        "parent_schema": "app",
+        "parent_table": "profiles",
+        "trigger_name": "profiles_incompatible_change_check",
+        "function_schema": "app",
+        "function_name": "prevent_incompatible_profile_changes",
+        "timing": "BEFORE",
+        "events": {"UPDATE"},
+        "update_columns": {"platform_role", "is_active"},
+    },
+    {
+        "parent_schema": "app",
+        "parent_table": "department_memberships",
+        "trigger_name": "department_memberships_set_updated_at",
+        "function_schema": "app",
+        "function_name": "set_identity_updated_at",
+        "timing": "BEFORE",
+        "events": {"UPDATE"},
+        "update_columns": set(),
+    },
+    {
+        "parent_schema": "app",
+        "parent_table": "department_memberships",
+        "trigger_name": "department_memberships_eligibility_check",
+        "function_schema": "app",
+        "function_name": "ensure_department_membership_eligible",
+        "timing": "BEFORE",
+        "events": {"INSERT", "UPDATE"},
+        "update_columns": {"user_id", "is_active"},
+    },
+)
+
+_REQUIRED_FUNCTION_SECURITY: dict[str, bool] = {
+    "provision_auth_profile": True,
+    "set_identity_updated_at": False,
+    "ensure_department_membership_eligible": True,
+    "prevent_incompatible_profile_changes": True,
+}
+
+
+def _verify_identity_tables_and_triggers(conn) -> tuple[bool, str | None]:
+    existing_tables = set(
+        conn.execute(
+            text(
+                "SELECT table_schema || '.' || table_name "
+                "FROM information_schema.tables "
+                "WHERE (table_schema = 'app' AND table_name IN ('profiles', 'department_memberships')) "
+                "OR (table_schema = 'auth' AND table_name = 'users')"
+            )
+        ).scalars().all()
+    )
+    required_tables = {"auth.users", "app.profiles", "app.department_memberships"}
+    missing_tables = sorted(required_tables - existing_tables)
+    if missing_tables:
+        return False, f"Missing identity tables: {', '.join(missing_tables)}"
+
+    trigger_rows = conn.execute(
+        text(
+            """
+            SELECT n.nspname AS parent_schema,
+                   c.relname AS parent_table,
+                   t.tgname AS trigger_name,
+                   t.tgenabled AS enabled,
+                   t.tgtype AS tgtype,
+                   t.tgattr AS tgattr,
+                   t.tgqual AS tgqual,
+                   t.tgargs AS tgargs,
+                   ARRAY(
+                       SELECT att.attname
+                       FROM pg_catalog.pg_attribute att
+                       WHERE att.attrelid = c.oid
+                         AND att.attnum = ANY(t.tgattr::smallint[])
+                       ORDER BY att.attnum
+                   ) AS update_columns,
+                   p.proname AS function_name,
+                   pn.nspname AS function_schema
+            FROM pg_catalog.pg_trigger t
+            JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
+            JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
+            WHERE NOT t.tgisinternal
+              AND (
+                  (n.nspname = 'app' AND c.relname IN ('profiles', 'department_memberships'))
+                  OR (n.nspname = 'auth' AND c.relname = 'users')
+              )
+            """
+        )
+    ).fetchall()
+    by_key = {
+        (row.parent_schema, row.parent_table, row.trigger_name): row
+        for row in trigger_rows
+    }
+
+    missing_triggers: list[str] = []
+    disabled_triggers: list[str] = []
+    invalid_triggers: list[str] = []
+    for contract in _REQUIRED_TRIGGER_CONTRACTS:
+        key = (
+            str(contract["parent_schema"]),
+            str(contract["parent_table"]),
+            str(contract["trigger_name"]),
+        )
+        qualified = f"{key[0]}.{key[1]}.{key[2]}"
+        row = by_key.get(key)
+        if row is None:
+            missing_triggers.append(qualified)
+            continue
+        if row.enabled not in {"O", "A"}:
+            disabled_triggers.append(qualified)
+            continue
+        contract_ok = _trigger_contract(
+            row,
+            parent_schema=str(contract["parent_schema"]),
+            parent_table=str(contract["parent_table"]),
+            function_schema=str(contract["function_schema"]),
+            function_name=str(contract["function_name"]),
+            timing=str(contract["timing"]),
+            events=set(contract["events"]),  # type: ignore[arg-type]
+        )
+        cols_ok = set(_decode_update_columns(row)) == set(contract["update_columns"])  # type: ignore[arg-type]
+        if not (contract_ok and cols_ok):
+            invalid_triggers.append(qualified)
+
+    fn_rows = conn.execute(
+        text(
+            """
+            SELECT p.oid AS function_oid,
+                   pn.nspname AS function_schema,
+                   p.proname AS function_name,
+                   p.pronargs AS argument_count,
+                   p.prosecdef AS security_definer,
+                   p.proconfig AS proconfig,
+                   rt.typname AS return_type,
+                   (p.proacl IS NOT NULL) AS has_explicit_acl,
+                   EXISTS (
+                       SELECT 1
+                       FROM pg_catalog.aclexplode(COALESCE(p.proacl, ARRAY[]::aclitem[])) AS ax
+                       WHERE ax.grantee = 0 AND ax.privilege_type = 'EXECUTE'
+                   ) AS public_execute_acl,
+                   EXISTS (
+                       SELECT 1
+                       FROM pg_catalog.pg_roles AS pr
+                       WHERE pr.rolname IN ('anon', 'authenticated')
+                         AND pg_catalog.has_function_privilege(pr.rolname, p.oid, 'EXECUTE')
+                   ) AS client_execute_priv
+            FROM pg_catalog.pg_proc p
+            JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
+            JOIN pg_catalog.pg_type rt ON rt.oid = p.prorettype
+            WHERE pn.nspname = 'app'
+              AND p.proname = ANY(:names)
+            """
+        ),
+        {"names": sorted(_REQUIRED_FUNCTION_SECURITY.keys())},
+    ).fetchall()
+    fn_by_name = {row.function_name: row for row in fn_rows}
+
+    invalid_functions: list[str] = []
+    for fn_name, expected_secdef in sorted(_REQUIRED_FUNCTION_SECURITY.items()):
+        row = fn_by_name.get(fn_name)
+        if row is None:
+            invalid_functions.append(f"app.{fn_name}(missing)")
+            continue
+        config = [str(v).replace(" ", "") for v in (row.proconfig or ())]
+        if (
+            row.function_schema != "app"
+            or int(row.argument_count) != 0
+            or row.return_type != "trigger"
+            or bool(row.security_definer) != expected_secdef
+            or config != ['search_path=""']
+            or not bool(row.has_explicit_acl)
+            or bool(row.public_execute_acl)
+            or bool(row.client_execute_priv)
+        ):
+            invalid_functions.append(f"app.{fn_name}")
+
+    issues: list[str] = []
+    if missing_triggers:
+        issues.append(f"missing_triggers={','.join(missing_triggers)}")
+    if disabled_triggers:
+        issues.append(f"disabled_triggers={','.join(disabled_triggers)}")
+    if invalid_triggers:
+        issues.append(f"invalid_triggers={','.join(invalid_triggers)}")
+    if invalid_functions:
+        issues.append(f"invalid_functions={','.join(invalid_functions)}")
+    if issues:
+        return False, "; ".join(issues)
+    return True, None
+
+
+def _verify_rls_and_privileges(conn) -> tuple[bool, str | None]:
+    rls_rows = conn.execute(
+        text(
+            """
+            SELECT c.relname AS table_name, c.relrowsecurity AS rls_enabled
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'app'
+              AND c.relname IN ('profiles', 'department_memberships')
+            """
+        )
+    ).fetchall()
+    rls_by_table = {row.table_name: bool(row.rls_enabled) for row in rls_rows}
+    rls_disabled = [
+        f"app.{name}"
+        for name in ("department_memberships", "profiles")
+        if rls_by_table.get(name) is not True
+    ]
+
+    present_roles = set(
+        conn.execute(
+            text(
+                "SELECT rolname FROM pg_catalog.pg_roles "
+                "WHERE rolname IN ('anon', 'authenticated')"
+            )
+        ).scalars().all()
+    )
+    missing_roles = sorted({"anon", "authenticated"} - present_roles)
+
+    exposed_table_rows = conn.execute(
+        text(
+            """
+            WITH target_tables(table_name) AS (
+                VALUES ('app.profiles'), ('app.department_memberships')
+            ),
+            privileges(priv_name) AS (
+                VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'),
+                       ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')
+            )
+            SELECT pr.rolname AS role_name, tt.table_name, p.priv_name
+            FROM pg_catalog.pg_roles pr
+            CROSS JOIN target_tables tt
+            CROSS JOIN privileges p
+            WHERE pr.rolname IN ('anon', 'authenticated')
+              AND pg_catalog.to_regclass(tt.table_name) IS NOT NULL
+              AND pg_catalog.has_table_privilege(pr.rolname, tt.table_name, p.priv_name)
+            ORDER BY pr.rolname, tt.table_name, p.priv_name
+            """
+        )
+    ).fetchall()
+    exposed_table = [
+        f"{row.role_name}:{row.table_name}:{row.priv_name}"
+        for row in exposed_table_rows
+    ]
+
+    exposed_column_rows = conn.execute(
+        text(
+            """
+            WITH target_tables(table_name) AS (
+                VALUES ('app.profiles'), ('app.department_memberships')
+            ),
+            col_privileges(priv_name) AS (
+                VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')
+            )
+            SELECT pr.rolname AS role_name, tt.table_name, p.priv_name
+            FROM pg_catalog.pg_roles pr
+            CROSS JOIN target_tables tt
+            CROSS JOIN col_privileges p
+            WHERE pr.rolname IN ('anon', 'authenticated')
+              AND pg_catalog.to_regclass(tt.table_name) IS NOT NULL
+              AND pg_catalog.has_any_column_privilege(pr.rolname, tt.table_name, p.priv_name)
+            ORDER BY pr.rolname, tt.table_name, p.priv_name
+            """
+        )
+    ).fetchall()
+    exposed_column = [
+        f"{row.role_name}:{row.table_name}:{row.priv_name}"
+        for row in exposed_column_rows
+    ]
+
+    public_grants = conn.execute(
+        text(
+            """
+            SELECT 'table' AS scope, table_name, privilege_type
+            FROM information_schema.role_table_grants
+            WHERE table_schema = 'app'
+              AND table_name IN ('profiles', 'department_memberships')
+              AND grantee = 'PUBLIC'
+            UNION ALL
+            SELECT 'column' AS scope, table_name, privilege_type
+            FROM information_schema.role_column_grants
+            WHERE table_schema = 'app'
+              AND table_name IN ('profiles', 'department_memberships')
+              AND grantee = 'PUBLIC'
+            """
+        )
+    ).fetchall()
+    exposed_public = [
+        f"PUBLIC:{row.scope}:app.{row.table_name}:{row.privilege_type}"
+        for row in public_grants
+    ]
+
+    issues: list[str] = []
+    if rls_disabled:
+        issues.append(f"rls_disabled={','.join(rls_disabled)}")
+    if missing_roles:
+        issues.append(f"missing_roles={','.join(missing_roles)}")
+    if exposed_table:
+        issues.append(f"exposed_table_privileges={','.join(exposed_table)}")
+    if exposed_column:
+        issues.append(f"exposed_column_privileges={','.join(exposed_column)}")
+    if exposed_public:
+        issues.append(f"exposed_public_grants={','.join(exposed_public)}")
+    if issues:
+        return False, "; ".join(issues)
+    return True, None
+
+
+def _verify_profile_consistency(conn) -> tuple[bool, str | None]:
+    row = conn.execute(
+        text(
+            """
+            SELECT
+                (
+                    SELECT count(*)
+                    FROM auth.users AS u
+                    LEFT JOIN app.profiles AS p ON p.id = u.id
+                    WHERE p.id IS NULL
+                ) AS missing_profiles,
+                (
+                    SELECT count(*)
+                    FROM app.profiles AS p
+                    LEFT JOIN auth.users AS u ON u.id = p.id
+                    WHERE u.id IS NULL
+                ) AS orphan_profiles,
+                (
+                    SELECT count(*)
+                    FROM app.department_memberships AS m
+                    LEFT JOIN app.profiles AS p ON p.id = m.user_id
+                    WHERE p.id IS NULL
+                ) AS orphan_memberships,
+                (
+                    SELECT count(*)
+                    FROM app.department_memberships AS m
+                    LEFT JOIN app.department_directory AS d ON d.department_id = m.department_id
+                    WHERE d.department_id IS NULL
+                ) AS invalid_departments,
+                (
+                    SELECT count(*)
+                    FROM (
+                        SELECT user_id, department_id
+                        FROM app.department_memberships
+                        GROUP BY user_id, department_id
+                        HAVING count(*) > 1
+                    ) AS dup
+                ) AS duplicate_memberships,
+                (
+                    SELECT count(*)
+                    FROM app.department_memberships AS m
+                    JOIN app.profiles AS p ON p.id = m.user_id
+                    WHERE m.is_active
+                      AND (p.is_active IS NOT TRUE OR p.platform_role NOT IN ('STAFF', 'ADMIN'))
+                ) AS invalid_active_memberships,
+                (
+                    SELECT count(*)
+                    FROM app.profiles AS p
+                    WHERE p.platform_role NOT IN ('CITIZEN', 'STAFF', 'ADMIN')
+                ) AS invalid_platform_roles,
+                (
+                    SELECT count(*)
+                    FROM app.department_memberships AS m
+                    WHERE m.department_role NOT IN ('OFFICER', 'SUPERVISOR')
+                ) AS invalid_department_roles,
+                (
+                    SELECT count(*)
+                    FROM app.profiles AS p
+                    WHERE p.taluka_name IS NOT NULL
+                      AND NOT EXISTS (
+                          SELECT 1 FROM app.talukas AS t WHERE t.name = p.taluka_name
+                      )
+                ) AS invalid_taluka_references,
+                (
+                    SELECT count(*)
+                    FROM app.profiles AS p
+                    WHERE p.preferred_language NOT IN ('mr', 'hi', 'en')
+                ) AS invalid_preferred_languages
+            """
+        )
+    ).mappings().one()
+    violations = [
+        f"{key}={int(value)}"
+        for key, value in row.items()
+        if int(value) > 0
+    ]
+    if violations:
+        return False, f"Identity consistency issues: {', '.join(violations)}"
+    return True, None
 
 
 def _run_hosted_checks(results: VerificationResults) -> None:
@@ -661,43 +1095,18 @@ def _run_hosted_checks(results: VerificationResults) -> None:
         ro = conn.execute(text("SHOW transaction_read_only")).scalar_one() == "on"
         results.record("hosted_read_only_transaction", ro)
 
-        tables = conn.execute(
-            text(
-                "SELECT table_name FROM information_schema.tables "
-                "WHERE table_schema = 'app' AND table_name IN ('profiles', 'department_memberships')"
-            )
-        ).scalars().all()
-        triggers = conn.execute(
-            text(
-                "SELECT count(*) FROM pg_catalog.pg_trigger t "
-                "JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid "
-                "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
-                "WHERE NOT t.tgisinternal AND ((n.nspname = 'app' AND c.relname IN ('profiles', 'department_memberships')) "
-                "OR (n.nspname = 'auth' AND c.relname = 'users'))"
-            )
-        ).scalar_one()
+        trig_ok, trig_diag = _verify_identity_tables_and_triggers(conn)
         results.record(
             "hosted_identity_tables_and_triggers",
-            set(tables) == {"profiles", "department_memberships"} and int(triggers) >= 4,
+            trig_ok,
+            diagnostic=trig_diag,
         )
 
-        rls_enabled = conn.execute(
-            text(
-                "SELECT bool_and(c.relrowsecurity) FROM pg_catalog.pg_class c "
-                "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
-                "WHERE n.nspname = 'app' AND c.relname IN ('profiles', 'department_memberships')"
-            )
-        ).scalar_one()
-        exposed_grants = conn.execute(
-            text(
-                "SELECT count(*) FROM information_schema.role_table_grants "
-                "WHERE table_schema = 'app' AND table_name IN ('profiles', 'department_memberships') "
-                "AND grantee IN ('PUBLIC', 'anon', 'authenticated')"
-            )
-        ).scalar_one()
+        priv_ok, priv_diag = _verify_rls_and_privileges(conn)
         results.record(
             "hosted_rls_and_privileges",
-            bool(rls_enabled) and int(exposed_grants) == 0,
+            priv_ok,
+            diagnostic=priv_diag,
         )
 
         ref_counts = conn.execute(
@@ -714,15 +1123,12 @@ def _run_hosted_checks(results: VerificationResults) -> None:
             tuple(int(x) for x in ref_counts) == (20, 30, 800, 16),
         )
 
-        consistency = conn.execute(
-            text(
-                "SELECT "
-                "(SELECT count(*) FROM app.profiles p LEFT JOIN auth.users u ON u.id = p.id WHERE u.id IS NULL) + "
-                "(SELECT count(*) FROM app.department_memberships m JOIN app.profiles p ON p.id = m.user_id "
-                "WHERE m.is_active AND (p.is_active IS NOT TRUE OR p.platform_role = 'CITIZEN'))"
-            )
-        ).scalar_one()
-        results.record("hosted_profile_consistency", int(consistency) == 0)
+        cons_ok, cons_diag = _verify_profile_consistency(conn)
+        results.record(
+            "hosted_profile_consistency",
+            cons_ok,
+            diagnostic=cons_diag,
+        )
     finally:
         if session is not None:
             session.close()
