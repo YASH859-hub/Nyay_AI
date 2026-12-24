@@ -17,6 +17,9 @@ from ..core.exceptions import (
 )
 from ..core.config import get_settings
 from ..services.exceptions import (
+    GrievanceApplicationError,
+    GrievanceNotFoundError,
+    GrievanceUnavailableError,
     ResourceNotFoundError,
     ServiceDataIntegrityError,
     ServiceUnavailableError,
@@ -148,6 +151,18 @@ async def request_validation_handler(
             "category_id",
             "display_name",
             "preferred_language",
+            "title",
+            "description",
+            "original_language",
+            "location_description",
+            "status",
+            "priority",
+            "overdue",
+            "submitted_from",
+            "submitted_to",
+            "tracking_number",
+            "grievance_id",
+            "idempotency_key",
         }
         if field not in allowed_fields:
             field = "request"
@@ -213,7 +228,55 @@ async def auth_infrastructure_handler(
     )
 
 
+async def grievance_application_error_handler(
+    request: Request,
+    exc: GrievanceApplicationError,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=_envelope(
+            exc.error_code,
+            exc.message,
+            exc.fields,
+        ),
+        headers=_cors_headers(request),
+    )
+
+
+async def grievance_not_found_handler(
+    request: Request,
+    exc: GrievanceNotFoundError,
+) -> JSONResponse:
+    del exc
+    return JSONResponse(
+        status_code=404,
+        content=_envelope(
+            "GRIEVANCE_NOT_FOUND",
+            "The requested grievance was not found.",
+        ),
+        headers=_cors_headers(request),
+    )
+
+
+async def grievance_unavailable_handler(
+    request: Request,
+    exc: GrievanceUnavailableError,
+) -> JSONResponse:
+    del exc
+    return JSONResponse(
+        status_code=503,
+        content=_envelope(
+            "GRIEVANCE_SUBMISSION_UNAVAILABLE",
+            "The grievance service is temporarily unavailable.",
+        ),
+        headers=_cors_headers(request),
+    )
+
+
 def register_auth_exception_handlers(app) -> None:
+    app.add_exception_handler(GrievanceApplicationError, grievance_application_error_handler)
+    app.add_exception_handler(GrievanceNotFoundError, grievance_not_found_handler)
+    app.add_exception_handler(GrievanceUnavailableError, grievance_unavailable_handler)
     app.add_exception_handler(AuthConfigurationError, auth_infrastructure_handler)
     app.add_exception_handler(AuthInfrastructureError, auth_infrastructure_handler)
     app.add_exception_handler(AuthenticationError, authentication_error_handler)

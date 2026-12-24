@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 
 from ...repositories import TalukaRepository
@@ -19,8 +19,9 @@ from ...services.profile import ProfileService
 from ..auth_dependencies import require_citizen
 from ..dependencies import (
     get_reference_db,
-    get_writable_db,
+    get_writable_session_opener,
     reject_detail_query,
+    set_private_cache_headers,
 )
 
 router = APIRouter(prefix="/profiles", tags=["Citizen Profiles"])
@@ -35,39 +36,7 @@ def get_profile_read_service(
     )
 
 
-def get_writable_session_opener(
-    request: Request,
-) -> Callable[[], AbstractContextManager[Session]]:
-    factory: Callable[[], Iterator[Session]] = request.app.dependency_overrides.get(
-        get_writable_db,
-        get_writable_db,
-    )
-
-    @contextmanager
-    def _open_session() -> Iterator[Session]:
-        generator = factory()
-        session = next(generator)
-        try:
-            yield session
-        except BaseException as exc:
-            try:
-                generator.throw(exc)
-            except StopIteration:
-                pass
-            raise
-        else:
-            try:
-                next(generator)
-            except StopIteration:
-                pass
-
-    return _open_session
-
-
-def _set_private_cache_headers(response: Response) -> None:
-    response.headers["Cache-Control"] = "no-store, private"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Vary"] = "Authorization"
+_set_private_cache_headers = set_private_cache_headers
 
 
 @router.get(

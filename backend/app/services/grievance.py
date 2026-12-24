@@ -1,0 +1,761 @@
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from ..core.exceptions import AuthorizationError
+from ..repositories.category import CategoryRepository
+from ..repositories.department import DepartmentRepository
+from ..repositories.grievance import (
+    CitizenGrievanceFilters,
+    GrievanceProjectionRow,
+    GrievanceRepository,
+    StaffGrievanceFilters,
+)
+from ..repositories.grievance_event import GrievanceEventRepository
+from ..repositories.pagination import (
+    PaginationRequest,
+    RepositoryDatabaseError,
+    RepositoryIntegrityError,
+    RepositoryUnavailableError,
+    RepositoryValidationError,
+)
+from ..repositories.profile import ProfileRepository
+from ..repositories.taluka import TalukaRepository
+from ..schemas.auth import AuthenticatedUserContext
+from ..schemas.common import PaginatedResponse, PaginationParams
+from ..schemas.grievance import (
+    CitizenGrievanceDetail,
+    CitizenGrievanceSummary,
+    GrievanceCreateRequest,
+    GrievancePriority,
+    GrievanceReceiptResponse,
+    GrievanceStatus,
+    StaffGrievanceDetail,
+    StaffGrievanceQueueItem,
+    SubmissionChannel,
+    normalize_tracking_number,
+)
+from ..schemas.grievance_event import (
+    CitizenTimelineEvent,
+    GrievanceActorType,
+    GrievanceEventType,
+    sanitize_event_metadata,
+)
+from ..schemas.identity import DepartmentRole, PlatformRole, PreferredLanguage
+from ._support import repository_pagination
+from .authorization import AuthorizationService
+from .category import CategoryService
+from .department import DepartmentService
+from .exceptions import (
+    DepartmentUnavailableError,
+    GrievanceNotFoundError,
+    GrievanceUnavailableError,
+    IdempotencyConflictError,
+    InvalidCategoryError,
+    InvalidTalukaError,
+    ProfileIncompleteError,
+    ResourceNotFoundError,
+    ServiceDataIntegrityError,
+    ServiceUnavailableError,
+    ServiceValidationError,
+)
+from .grievance_policy import (
+    Clock,
+    compute_request_fingerprint,
+    compute_sla_due_at,
+    compute_sla_metrics,
+    derive_submission_policy,
+    effective_privacy_flags,
+    ensure_utc,
+    generate_tracking_number,
+    utc_now,
+)
+from .profile import compute_missing_profile_fields
+from .taluka import TalukaService
+
+_MAX_TRACKING_COLLISION_RETRIES = 5
+
+
+class GrievanceService:
+    """Application service orchestrating grievance submission, queries, and privacy masking."""
+
+    def __init__(
+        self,
+        grievance_repository: GrievanceRepository,
+        event_repository: GrievanceEventRepository,
+        profile_repository: ProfileRepository,
+        category_repository: CategoryRepository,
+        department_repository: DepartmentRepository,
+        taluka_repository: TalukaRepository,
+        *,
+        clock: Clock = utc_now,
+    ) -> None:
+        self._grievances = grievance_repository
+        self._events = event_repository
+        self._profiles = profile_repository
+        self._categories = category_repository
+        self._departments = department_repository
+        self._talukas = taluka_repository
+        self._clock = clock
+
+    def _translate_repo_error(self, exc: Exception) -> Exception:
+        if isinstance(exc, RepositoryValidationError):
+            return ServiceValidationError("Grievance input is invalid.")
+        if isinstance(exc, RepositoryIntegrityError):
+            return ServiceDataIntegrityError("Grievance violates database constraints.")
+        if isinstance(exc, (RepositoryUnavailableError, RepositoryDatabaseError, SQLAlchemyError)):
+            return GrievanceUnavailableError("Grievance service is temporarily unavailable.")
+        return exc
+
+    def _ensure_complete_citizen_profile(self, citizen_id: UUID) -> None:
+        try:
+            profile = self._profiles.get_profile_by_id(citizen_id)
+        except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+            raise self._translate_repo_error(exc) from None
+
+        if profile is None or not profile.is_active or profile.platform_role != PlatformRole.CITIZEN.value:
+            raise AuthorizationError("Authenticated account is not an active citizen.")
+
+        taluka_valid = False
+        if isinstance(profile.taluka_name, str) and profile.taluka_name.strip():
+            try:
+                taluka = self._talukas.get_by_name(profile.taluka_name)
+                taluka_valid = taluka is not None
+            except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+                raise self._translate_repo_error(exc) from None
+
+        missing = compute_missing_profile_fields(
+            display_name=profile.display_name,
+            preferred_language=profile.preferred_language,
+            taluka_is_valid=taluka_valid,
+        )
+        if missing:
+            raise ProfileIncompleteError(
+                "Citizen profile must be completed before submitting a grievance.",
+                fields=tuple(
+                    {"field": field_name, "message": "Required before submitting a grievance."}
+                    for field_name in missing
+                ),
+            )
+
+    def _build_receipt(
+        self,
+        row: GrievanceProjectionRow,
+        *,
+        now: datetime,
+    ) -> GrievanceReceiptResponse:
+        is_sensitive, identity_hiding, auto_resolution_allowed = effective_privacy_flags(row)
+        is_overdue, remaining_seconds = compute_sla_metrics(
+            status=row.status,
+            sla_due_at=row.sla_due_at,
+            now=now,
+        )
+        return GrievanceReceiptResponse(
+            grievance_id=row.id,
+            tracking_number=row.tracking_number,
+            category_id=row.category_id,
+            category=row.category_name,
+            subcategory=row.subcategory_name,
+            department_id=row.department_id,
+            department_name=row.department_name,
+            taluka_name=row.taluka_name,
+            original_language=PreferredLanguage(row.original_language),
+            status=GrievanceStatus(row.status),
+            priority=GrievancePriority(row.priority),
+            submitted_at=ensure_utc(row.submitted_at),
+            sla_days=row.sla_days,
+            sla_due_at=ensure_utc(row.sla_due_at),
+            is_overdue=is_overdue,
+            remaining_seconds=remaining_seconds,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+            auto_resolution_allowed=auto_resolution_allowed,
+            submission_channel=SubmissionChannel(row.submission_channel),
+        )
+
+    def _build_citizen_summary(
+        self,
+        row: GrievanceProjectionRow,
+        *,
+        now: datetime,
+    ) -> CitizenGrievanceSummary:
+        is_sensitive, identity_hiding, _ = effective_privacy_flags(row)
+        is_overdue, remaining_seconds = compute_sla_metrics(
+            status=row.status,
+            sla_due_at=row.sla_due_at,
+            now=now,
+        )
+        return CitizenGrievanceSummary(
+            grievance_id=row.id,
+            tracking_number=row.tracking_number,
+            title=row.title,
+            category_id=row.category_id,
+            category=row.category_name,
+            subcategory=row.subcategory_name,
+            department_id=row.department_id,
+            department_name=row.department_name,
+            taluka_name=row.taluka_name,
+            original_language=PreferredLanguage(row.original_language),
+            status=GrievanceStatus(row.status),
+            priority=GrievancePriority(row.priority),
+            submitted_at=ensure_utc(row.submitted_at),
+            sla_days=row.sla_days,
+            sla_due_at=ensure_utc(row.sla_due_at),
+            is_overdue=is_overdue,
+            remaining_seconds=remaining_seconds,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+
+    def _build_citizen_detail(
+        self,
+        row: GrievanceProjectionRow,
+        *,
+        now: datetime,
+    ) -> CitizenGrievanceDetail:
+        is_sensitive, identity_hiding, auto_resolution_allowed = effective_privacy_flags(row)
+        is_overdue, remaining_seconds = compute_sla_metrics(
+            status=row.status,
+            sla_due_at=row.sla_due_at,
+            now=now,
+        )
+        return CitizenGrievanceDetail(
+            grievance_id=row.id,
+            tracking_number=row.tracking_number,
+            title=row.title,
+            description=row.description,
+            location_description=row.location_description,
+            category_id=row.category_id,
+            category=row.category_name,
+            subcategory=row.subcategory_name,
+            department_id=row.department_id,
+            department_name=row.department_name,
+            taluka_name=row.taluka_name,
+            original_language=PreferredLanguage(row.original_language),
+            status=GrievanceStatus(row.status),
+            priority=GrievancePriority(row.priority),
+            submitted_at=ensure_utc(row.submitted_at),
+            updated_at=ensure_utc(row.updated_at),
+            sla_days=row.sla_days,
+            sla_due_at=ensure_utc(row.sla_due_at),
+            is_overdue=is_overdue,
+            remaining_seconds=remaining_seconds,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+            auto_resolution_allowed=auto_resolution_allowed,
+            submission_channel=SubmissionChannel(row.submission_channel),
+            version=row.version,
+        )
+
+    def _build_staff_queue_item(
+        self,
+        row: GrievanceProjectionRow,
+        *,
+        now: datetime,
+    ) -> StaffGrievanceQueueItem:
+        is_sensitive, identity_hiding, _ = effective_privacy_flags(row)
+        redacted = is_sensitive or identity_hiding
+        is_overdue, remaining_seconds = compute_sla_metrics(
+            status=row.status,
+            sla_due_at=row.sla_due_at,
+            now=now,
+        )
+        return StaffGrievanceQueueItem(
+            grievance_id=row.id,
+            tracking_number=row.tracking_number,
+            title=None if redacted else row.title,
+            content_redacted=redacted,
+            category_id=row.category_id,
+            category=row.category_name,
+            subcategory=row.subcategory_name,
+            department_id=row.department_id,
+            department_name=row.department_name,
+            taluka_name=row.taluka_name,
+            original_language=PreferredLanguage(row.original_language),
+            status=GrievanceStatus(row.status),
+            priority=GrievancePriority(row.priority),
+            submitted_at=ensure_utc(row.submitted_at),
+            sla_days=row.sla_days,
+            sla_due_at=ensure_utc(row.sla_due_at),
+            is_overdue=is_overdue,
+            remaining_seconds=remaining_seconds,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+
+    def _build_staff_detail(
+        self,
+        row: GrievanceProjectionRow,
+        *,
+        now: datetime,
+    ) -> StaffGrievanceDetail:
+        is_sensitive, identity_hiding, auto_resolution_allowed = effective_privacy_flags(row)
+        redacted = is_sensitive or identity_hiding
+        is_overdue, remaining_seconds = compute_sla_metrics(
+            status=row.status,
+            sla_due_at=row.sla_due_at,
+            now=now,
+        )
+        return StaffGrievanceDetail(
+            grievance_id=row.id,
+            tracking_number=row.tracking_number,
+            title=None if redacted else row.title,
+            description=None if redacted else row.description,
+            location_description=None if redacted else row.location_description,
+            content_redacted=redacted,
+            category_id=row.category_id,
+            category=row.category_name,
+            subcategory=row.subcategory_name,
+            department_id=row.department_id,
+            department_name=row.department_name,
+            taluka_name=row.taluka_name,
+            original_language=PreferredLanguage(row.original_language),
+            status=GrievanceStatus(row.status),
+            priority=GrievancePriority(row.priority),
+            submitted_at=ensure_utc(row.submitted_at),
+            updated_at=ensure_utc(row.updated_at),
+            sla_days=row.sla_days,
+            sla_due_at=ensure_utc(row.sla_due_at),
+            is_overdue=is_overdue,
+            remaining_seconds=remaining_seconds,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+            auto_resolution_allowed=auto_resolution_allowed,
+            submission_channel=SubmissionChannel(row.submission_channel),
+            version=row.version,
+        )
+
+    def submit_grievance(
+        self,
+        current_user: AuthenticatedUserContext,
+        payload: GrievanceCreateRequest,
+        *,
+        idempotency_key: UUID,
+    ) -> tuple[GrievanceReceiptResponse, bool]:
+        citizen = AuthorizationService.require_citizen(current_user)
+        self._ensure_complete_citizen_profile(citizen.user_id)
+
+        fingerprint = compute_request_fingerprint(payload)
+        now = ensure_utc(self._clock())
+
+        try:
+            existing = self._grievances.get_by_citizen_and_idempotency_key(
+                citizen.user_id,
+                idempotency_key,
+            )
+        except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+            raise self._translate_repo_error(exc) from None
+
+        if existing is not None:
+            if existing.request_fingerprint != fingerprint:
+                raise IdempotencyConflictError(
+                    "Idempotency-Key was already used for a different grievance request."
+                )
+            return self._build_receipt(existing, now=now), True
+
+        category_service = CategoryService(self._categories, self._departments)
+        try:
+            category_detail = category_service.get_category(payload.category_id)
+            policy_ctx = category_service.get_policy_context(payload.category_id)
+            routing_ctx = category_service.get_routing_context(payload.category_id)
+        except ResourceNotFoundError:
+            raise InvalidCategoryError(
+                "Grievance category was not found.",
+                fields=({"field": "category_id", "message": "Unknown grievance category."},),
+            ) from None
+        except ServiceValidationError:
+            raise InvalidCategoryError(
+                "Grievance category identifier is invalid.",
+                fields=({"field": "category_id", "message": "Invalid grievance category."},),
+            ) from None
+        except ServiceDataIntegrityError:
+            raise DepartmentUnavailableError(
+                "Assigned department routing metadata is inconsistent.",
+                status_code=503,
+            ) from None
+        except ServiceUnavailableError:
+            raise GrievanceUnavailableError("Category service is unavailable.") from None
+
+        taluka_service = TalukaService(self._talukas)
+        try:
+            taluka_result = taluka_service.validate_taluka(payload.taluka_name)
+        except ServiceValidationError:
+            raise InvalidTalukaError(
+                "Taluka name is invalid.",
+                fields=({"field": "taluka_name", "message": "Invalid taluka name."},),
+            ) from None
+        except ServiceUnavailableError:
+            raise GrievanceUnavailableError("Taluka service is unavailable.") from None
+
+        if not taluka_result.valid or not taluka_result.canonical_name:
+            raise InvalidTalukaError(
+                "Taluka name was not found.",
+                fields=({"field": "taluka_name", "message": "Unknown taluka name."},),
+            )
+        canonical_taluka = taluka_result.canonical_name
+
+        department_service = DepartmentService(self._departments, taluka_service)
+        try:
+            jurisdiction = department_service.validate_jurisdiction(
+                routing_ctx.responsible_department_id,
+                canonical_taluka,
+            )
+        except ResourceNotFoundError:
+            raise DepartmentUnavailableError(
+                "Assigned department was not found.",
+                status_code=503,
+            ) from None
+        except ServiceValidationError:
+            raise DepartmentUnavailableError(
+                "Department jurisdiction configuration is invalid.",
+                status_code=422,
+            ) from None
+        except ServiceUnavailableError:
+            raise GrievanceUnavailableError("Department service is unavailable.") from None
+
+        if not jurisdiction.covers_taluka:
+            raise DepartmentUnavailableError(
+                "Assigned department does not cover the selected taluka.",
+                status_code=422,
+            )
+
+        try:
+            derived = derive_submission_policy(
+                category_name=category_detail.category,
+                subcategory_name=category_detail.subcategory,
+                policy_context=policy_ctx,
+                routing_context=routing_ctx,
+            )
+            submitted_at = now
+            sla_due_at = compute_sla_due_at(submitted_at, derived.sla_days)
+        except ValueError:
+            raise DepartmentUnavailableError(
+                "Category policy metadata could not be applied.",
+                status_code=503,
+            ) from None
+
+        created_row = None
+        for _ in range(_MAX_TRACKING_COLLISION_RETRIES):
+            tracking_number = generate_tracking_number(submitted_at)
+            try:
+                outcome, created_row = self._grievances.create_grievance(
+                    tracking_number=tracking_number,
+                    citizen_id=citizen.user_id,
+                    title=payload.title,
+                    description=payload.description,
+                    original_language=payload.original_language.value,
+                    category_id=derived.category_id,
+                    department_id=derived.department_id,
+                    taluka_name=canonical_taluka,
+                    location_description=payload.location_description,
+                    status=GrievanceStatus.SUBMITTED.value,
+                    priority=derived.priority.value,
+                    sla_days=derived.sla_days,
+                    sla_due_at=sla_due_at,
+                    is_sensitive=derived.is_sensitive,
+                    identity_hiding=derived.identity_hiding,
+                    auto_resolution_allowed=derived.auto_resolution_allowed,
+                    submission_channel=SubmissionChannel.WEB.value,
+                    idempotency_key=idempotency_key,
+                    request_fingerprint=fingerprint,
+                    submitted_at=submitted_at,
+                )
+            except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+                raise self._translate_repo_error(exc) from None
+
+            if outcome == "tracking_collision":
+                continue
+            if outcome == "idempotency_collision":
+                self._grievances.rollback()
+                replay_row = self._grievances.get_by_citizen_and_idempotency_key(
+                    citizen.user_id,
+                    idempotency_key,
+                )
+                if replay_row is None:
+                    raise GrievanceUnavailableError(
+                        "Grievance submission encountered a concurrency conflict."
+                    )
+                if replay_row.request_fingerprint != fingerprint:
+                    raise IdempotencyConflictError(
+                        "Idempotency-Key was already used for a different grievance request."
+                    )
+                return self._build_receipt(replay_row, now=now), True
+            break
+
+        if created_row is None:
+            raise GrievanceUnavailableError(
+                "Unable to allocate a unique tracking number."
+            )
+
+        event_metadata = sanitize_event_metadata(
+            GrievanceEventType.SUBMITTED,
+            {
+                "category_id": derived.category_id,
+                "department_id": derived.department_id,
+                "priority": derived.priority.value,
+                "sla_days": derived.sla_days,
+                "submission_channel": SubmissionChannel.WEB.value,
+                "is_sensitive": derived.is_sensitive,
+                "identity_hiding": derived.identity_hiding,
+            },
+        )
+        try:
+            self._events.append_event(
+                grievance_id=created_row.id,
+                event_type=GrievanceEventType.SUBMITTED.value,
+                previous_status=None,
+                new_status=GrievanceStatus.SUBMITTED.value,
+                actor_type=GrievanceActorType.CITIZEN.value,
+                actor_user_id=citizen.user_id,
+                occurred_at=submitted_at,
+                event_sequence=1,
+                citizen_visible=True,
+                metadata=event_metadata,
+            )
+            self._grievances.commit()
+        except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+            self._grievances.rollback()
+            raise self._translate_repo_error(exc) from None
+
+        is_overdue, remaining_seconds = compute_sla_metrics(
+            status=GrievanceStatus.SUBMITTED.value,
+            sla_due_at=sla_due_at,
+            now=now,
+        )
+        receipt = GrievanceReceiptResponse(
+            grievance_id=created_row.id,
+            tracking_number=created_row.tracking_number,
+            category_id=derived.category_id,
+            category=derived.category_name,
+            subcategory=derived.subcategory_name,
+            department_id=derived.department_id,
+            department_name=derived.department_name,
+            taluka_name=canonical_taluka,
+            original_language=payload.original_language,
+            status=GrievanceStatus.SUBMITTED,
+            priority=derived.priority,
+            submitted_at=submitted_at,
+            sla_days=derived.sla_days,
+            sla_due_at=sla_due_at,
+            is_overdue=is_overdue,
+            remaining_seconds=remaining_seconds,
+            is_sensitive=derived.is_sensitive,
+            identity_hiding=derived.identity_hiding,
+            auto_resolution_allowed=derived.auto_resolution_allowed,
+            submission_channel=SubmissionChannel.WEB,
+        )
+        return receipt, False
+
+    def list_my_grievances(
+        self,
+        current_user: AuthenticatedUserContext,
+        *,
+        status: GrievanceStatus | None = None,
+        category_id: str | None = None,
+        submitted_from: datetime | None = None,
+        submitted_to: datetime | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
+    ) -> PaginatedResponse[CitizenGrievanceSummary]:
+        citizen = AuthorizationService.require_citizen(current_user)
+        if (
+            submitted_from is not None
+            and submitted_to is not None
+            and ensure_utc(submitted_from) > ensure_utc(submitted_to)
+        ):
+            raise ServiceValidationError("submitted_from must not be after submitted_to.")
+        filters = CitizenGrievanceFilters(
+            status=status.value if status is not None else None,
+            category_id=category_id.strip() if isinstance(category_id, str) else None,
+            submitted_from=ensure_utc(submitted_from) if submitted_from is not None else None,
+            submitted_to=ensure_utc(submitted_to) if submitted_to is not None else None,
+        )
+        now = ensure_utc(self._clock())
+        try:
+            page = self._grievances.list_for_citizen(
+                citizen.user_id,
+                filters=filters,
+                pagination=repository_pagination(pagination),
+            )
+        except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+            raise self._translate_repo_error(exc) from None
+        items = tuple(self._build_citizen_summary(row, now=now) for row in page.items)
+        return PaginatedResponse(
+            page=page.page,
+            page_size=page.page_size,
+            total_items=page.total,
+            total_pages=page.total_pages,
+            has_next=page.has_next,
+            has_previous=page.has_previous,
+            items=items,
+        )
+
+    def get_my_grievance(
+        self,
+        current_user: AuthenticatedUserContext,
+        grievance_id: UUID,
+    ) -> CitizenGrievanceDetail:
+        citizen = AuthorizationService.require_citizen(current_user)
+        now = ensure_utc(self._clock())
+        try:
+            row = self._grievances.get_for_citizen_by_id(citizen.user_id, grievance_id)
+        except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+            raise self._translate_repo_error(exc) from None
+        if row is None:
+            raise GrievanceNotFoundError("Grievance was not found.")
+        return self._build_citizen_detail(row, now=now)
+
+    def track_my_grievance(
+        self,
+        current_user: AuthenticatedUserContext,
+        raw_tracking_number: str,
+    ) -> CitizenGrievanceDetail:
+        citizen = AuthorizationService.require_citizen(current_user)
+        try:
+            tracking_number = normalize_tracking_number(raw_tracking_number)
+        except ValueError:
+            raise ServiceValidationError("tracking_number format is invalid.") from None
+        now = ensure_utc(self._clock())
+        try:
+            row = self._grievances.get_for_citizen_by_tracking_number(
+                citizen.user_id,
+                tracking_number,
+            )
+        except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+            raise self._translate_repo_error(exc) from None
+        if row is None:
+            raise GrievanceNotFoundError("Grievance was not found.")
+        return self._build_citizen_detail(row, now=now)
+
+    def get_my_grievance_timeline(
+        self,
+        current_user: AuthenticatedUserContext,
+        grievance_id: UUID,
+        *,
+        pagination: PaginationParams | PaginationRequest | None = None,
+    ) -> PaginatedResponse[CitizenTimelineEvent]:
+        citizen = AuthorizationService.require_citizen(current_user)
+        try:
+            owns = self._grievances.citizen_owns_grievance(citizen.user_id, grievance_id)
+            if not owns:
+                raise GrievanceNotFoundError("Grievance was not found.")
+            page = self._events.list_citizen_visible_events(
+                citizen_id=citizen.user_id,
+                grievance_id=grievance_id,
+                pagination=repository_pagination(pagination),
+            )
+        except GrievanceNotFoundError:
+            raise
+        except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+            raise self._translate_repo_error(exc) from None
+
+        items = tuple(
+            CitizenTimelineEvent(
+                event_id=row.id,
+                grievance_id=row.grievance_id,
+                event_sequence=row.event_sequence,
+                event_type=GrievanceEventType(row.event_type),
+                previous_status=(
+                    GrievanceStatus(row.previous_status)
+                    if row.previous_status is not None
+                    else None
+                ),
+                new_status=GrievanceStatus(row.new_status),
+                actor_type=GrievanceActorType(row.actor_type),
+                occurred_at=ensure_utc(row.occurred_at),
+                metadata=sanitize_event_metadata(
+                    GrievanceEventType(row.event_type),
+                    row.metadata,
+                ),
+            )
+            for row in page.items
+        )
+        return PaginatedResponse(
+            page=page.page,
+            page_size=page.page_size,
+            total_items=page.total,
+            total_pages=page.total_pages,
+            has_next=page.has_next,
+            has_previous=page.has_previous,
+            items=items,
+        )
+
+    def _require_staff_departments(
+        self,
+        current_user: AuthenticatedUserContext,
+    ) -> frozenset[str]:
+        AuthorizationService.require_staff(current_user, allow_admin=False)
+        AuthorizationService.require_any_department_role(
+            current_user,
+            allowed_roles=(DepartmentRole.OFFICER, DepartmentRole.SUPERVISOR),
+        )
+        authorized = current_user.department_ids()
+        if not authorized:
+            raise AuthorizationError("Active department membership is required.")
+        return authorized
+
+    def list_staff_grievances(
+        self,
+        current_user: AuthenticatedUserContext,
+        *,
+        department_id: str | None = None,
+        status: GrievanceStatus | None = None,
+        category_id: str | None = None,
+        priority: GrievancePriority | None = None,
+        overdue: bool | None = None,
+        pagination: PaginationParams | PaginationRequest | None = None,
+    ) -> PaginatedResponse[StaffGrievanceQueueItem]:
+        authorized = self._require_staff_departments(current_user)
+        clean_department_id: str | None = None
+        if department_id is not None:
+            clean_department_id = department_id.strip()
+            if not clean_department_id:
+                raise ServiceValidationError("department_id must not be blank.")
+            if clean_department_id not in authorized:
+                raise AuthorizationError("Requested department is outside authorized scope.")
+
+        filters = StaffGrievanceFilters(
+            department_id=clean_department_id,
+            status=status.value if status is not None else None,
+            category_id=category_id.strip() if isinstance(category_id, str) else None,
+            priority=priority.value if priority is not None else None,
+            overdue=overdue,
+        )
+        now = ensure_utc(self._clock())
+        try:
+            page = self._grievances.list_for_staff_departments(
+                authorized,
+                filters=filters,
+                now=now,
+                pagination=repository_pagination(pagination),
+            )
+        except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+            raise self._translate_repo_error(exc) from None
+
+        items = tuple(self._build_staff_queue_item(row, now=now) for row in page.items)
+        return PaginatedResponse(
+            page=page.page,
+            page_size=page.page_size,
+            total_items=page.total,
+            total_pages=page.total_pages,
+            has_next=page.has_next,
+            has_previous=page.has_previous,
+            items=items,
+        )
+
+    def get_staff_grievance(
+        self,
+        current_user: AuthenticatedUserContext,
+        grievance_id: UUID,
+    ) -> StaffGrievanceDetail:
+        authorized = self._require_staff_departments(current_user)
+        now = ensure_utc(self._clock())
+        try:
+            row = self._grievances.get_for_staff_departments(authorized, grievance_id)
+        except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
+            raise self._translate_repo_error(exc) from None
+        if row is None:
+            raise GrievanceNotFoundError("Grievance was not found.")
+        return self._build_staff_detail(row, now=now)

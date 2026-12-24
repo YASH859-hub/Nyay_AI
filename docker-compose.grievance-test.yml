@@ -1,0 +1,25 @@
+name: nyay-saathi-grievance-test
+
+services:
+  grievance-postgres:
+    image: pgvector/pgvector:pg17
+    network_mode: bridge
+    environment:
+      POSTGRES_DB: nyay_grievance_test
+      POSTGRES_USER: nyay_grievance_test
+      POSTGRES_PASSWORD: nyay_local_grievance_password
+    ports:
+      - "127.0.0.1:54331:5432"
+    volumes:
+      - nyay_grievance_test_data:/var/lib/postgresql/data
+      - ./scripts/sql/test/init_grievance_test.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+      - ./scripts/sql/migrations/004_identity_schema.sql:/docker-entrypoint-initdb.d/002-identity.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nyay_grievance_test -d nyay_grievance_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  nyay_grievance_test_data:
