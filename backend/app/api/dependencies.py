@@ -1,6 +1,8 @@
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import Annotated
 
-from fastapi import Depends, Path, Query, Request
+from fastapi import Depends, Path, Query, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -33,6 +35,26 @@ def get_reference_db():
         if read_only != "on":
             raise DatabaseConfigurationError(
                 "The database transaction could not be set read-only."
+            )
+        yield session
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def get_writable_db():
+    """Yield a request-scoped writable session; rolls back on error and closes."""
+    session = get_session_factory()()
+    try:
+        connection = session.connection()
+        read_only = connection.execute(
+            text("SHOW transaction_read_only")
+        ).scalar_one()
+        if read_only == "on":
+            raise DatabaseConfigurationError(
+                "The writable database transaction is read-only."
             )
         yield session
     except BaseException:
@@ -205,9 +227,47 @@ def validate_taluka_validation_query(request: Request) -> None:
     validate_reference_query(request, {"name"})
 
 
+def get_writable_session_opener(
+    request: Request,
+) -> Callable[[], AbstractContextManager[Session]]:
+    factory: Callable[[], Iterator[Session]] = request.app.dependency_overrides.get(
+        get_writable_db,
+        get_writable_db,
+    )
+
+    @contextmanager
+    def _open_session() -> Iterator[Session]:
+        generator = factory()
+        session = next(generator)
+        try:
+            yield session
+        except BaseException as exc:
+            try:
+                generator.throw(exc)
+            except StopIteration:
+                pass
+            raise
+        else:
+            try:
+                next(generator)
+            except StopIteration:
+                pass
+
+    return _open_session
+
+
+def set_private_cache_headers(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Vary"] = "Authorization"
+
+
 __all__ = [
     "get_db",
     "get_reference_db",
+    "get_writable_db",
+    "get_writable_session_opener",
+    "set_private_cache_headers",
     "get_category_repository",
     "get_department_repository",
     "get_taluka_repository",

@@ -36,3 +36,17 @@ Codes include `VALIDATION_ERROR`, `RESOURCE_NOT_FOUND`,
 
 Legacy `/health`, `/api/v1/health/database`, and
 `/api/v1/policy/preview` remain available.
+
+
+## Authenticated Identity Endpoint (Phase 4B)
+
+### `GET /api/v1/auth/me`
+
+Requires `Authorization: Bearer <supabase_access_token>` (`HTTPBearer` scheme).
+
+- **200 OK**: Returns `CurrentUserResponse` (`user_id`, `display_name`, `platform_role`, `preferred_language`, `taluka_name`, `is_active`, `department_memberships`) with `Cache-Control: no-store, private` and `Pragma: no-cache`.
+- **401 Unauthorized**: Missing, malformed, invalid, or expired token (includes `WWW-Authenticate: Bearer`).
+- **403 Forbidden**: Authenticated subject has no profile row or `is_active = false`.
+- **503 Service Unavailable**: Authentication configuration, JWKS upstream, or identity database is unavailable.
+
+All Phase 3 public reference endpoints (`/api/v1/categories*`, `/api/v1/departments*`, `/api/v1/talukas*`), `/health`, and `/api/v1/policy/preview` remain publicly accessible without authentication.

@@ -55,8 +55,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "Idempotency-Key"],
 )
 
 app.add_exception_handler(RequestValidationError, request_validation_handler)
@@ -66,6 +66,9 @@ app.add_exception_handler(ServiceDataIntegrityError, service_integrity_handler)
 app.add_exception_handler(ServiceUnavailableError, service_unavailable_handler)
 app.add_exception_handler(DatabaseConfigurationError, database_configuration_handler)
 app.add_exception_handler(SQLAlchemyError, sqlalchemy_handler)
+from .api.exception_handlers import register_auth_exception_handlers
+
+register_auth_exception_handlers(app)
 app.add_exception_handler(Exception, unexpected_error_handler)
 
 

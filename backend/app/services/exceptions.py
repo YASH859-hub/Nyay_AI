@@ -16,3 +16,64 @@ class ServiceDataIntegrityError(ServiceError):
 
 class ServiceUnavailableError(ServiceError):
     """A repository or database operation is unavailable."""
+
+
+class GrievanceApplicationError(ServiceError):
+    """Controlled API-level grievance error with explicit code, status, and safe fields."""
+
+    status_code: int = 400
+    error_code: str = "GRIEVANCE_ERROR"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        error_code: str | None = None,
+        fields: tuple[dict[str, str], ...] | None = None,
+    ) -> None:
+        super().__init__(message)
+        if status_code is not None:
+            self.status_code = status_code
+        if error_code is not None:
+            self.error_code = error_code
+        self.message = message
+        self.fields = fields
+
+
+class BadRequestError(GrievanceApplicationError):
+    status_code = 400
+    error_code = "BAD_REQUEST"
+
+
+class ProfileIncompleteError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "PROFILE_INCOMPLETE"
+
+
+class IdempotencyConflictError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "IDEMPOTENCY_CONFLICT"
+
+
+class InvalidCategoryError(GrievanceApplicationError):
+    status_code = 422
+    error_code = "INVALID_CATEGORY"
+
+
+class InvalidTalukaError(GrievanceApplicationError):
+    status_code = 422
+    error_code = "INVALID_TALUKA"
+
+
+class DepartmentUnavailableError(GrievanceApplicationError):
+    status_code = 422
+    error_code = "DEPARTMENT_UNAVAILABLE"
+
+
+class GrievanceNotFoundError(ResourceNotFoundError):
+    """Requested grievance was not found or is outside the caller's scope (HTTP 404)."""
+
+
+class GrievanceUnavailableError(ServiceUnavailableError):
+    """Operational grievance persistence or database dependency is unavailable (HTTP 503)."""
