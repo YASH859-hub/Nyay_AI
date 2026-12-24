@@ -1,7 +1,7 @@
 # Scoped MCP Read Tools Contract (D04)
 
-> **Status:** Draft for review with **Yash** (`dev/yash`, MCP client & caller scope owner).  
-> **Server:** One internal Streamable HTTP MCP server (`mcp_server/server.py`).  
+> **Status:** Draft for review with **Yash** (`dev/yash`, MCP client & caller scope owner).
+> **Server:** One internal Streamable HTTP MCP server (`mcp_server/server.py`).
 > **Safety rule:** Read-only only. **No arbitrary SQL, no write tools, no outbound network/directory contacts.** Caller scope is enforced on the server *before ranking* and *before returning records*.
 
 ---

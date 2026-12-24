@@ -285,3 +285,132 @@ def test_offline_cache_prunes_category_master_reclassified_records(tmp_path: Pat
     )
     assert refreshed.pruned_count == expected_pruned
     assert all(r["category_id"] != victim_category for r in _read_jsonl(cache_file))
+
+
+def _load_eligible_category(raw_dir: Path, exclude_category_id: str) -> dict[str, str]:
+    with (raw_dir / "grievance_category_master.csv").open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            if (
+                row["category_id"] != exclude_category_id
+                and row["sensitive"].lower() == "false"
+                and row["identity_hiding"].lower() == "false"
+            ):
+                return row
+    raise AssertionError("No alternate eligible category found in test fixture")
+
+
+def test_offline_cache_refreshes_department_without_reembedding(tmp_path: Path):
+    raw_copy = copytree(RAW_DIR, tmp_path / "raw")
+    cache_file = tmp_path / "embeddings_cache.jsonl"
+    encode_calls = 0
+
+    def counting_encoder(texts: list[str], batch_size: int):
+        nonlocal encode_calls
+        encode_calls += len(texts)
+        return [_unit_vec(i) for i in range(len(texts))]
+
+    embedder = E5Embedder(revision=PINNED_SHA, encoder_fn=counting_encoder)
+    first = run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=3,
+    )
+    assert first.inserted_count == 3
+    original_rows = {r["grievance_id"]: r for r in _read_jsonl(cache_file)}
+    victim = next(iter(original_rows.values()))
+    new_dept = "D002" if victim["department_id"] != "D002" else "D001"
+
+    _rewrite_csv(
+        raw_copy / "mock_grievance_history.csv",
+        lambda r: r.__setitem__("department_id", new_dept) if r["grievance_id"] == victim["grievance_id"] else None,
+    )
+
+    dry = run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=3,
+        dry_run=True,
+    )
+    assert dry.metadata_refreshed_count == 1
+    assert dry.encoded_count == 0
+    assert {r["grievance_id"]: r for r in _read_jsonl(cache_file)}[victim["grievance_id"]]["department_id"] == victim["department_id"]
+
+    refreshed = run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=3,
+    )
+    assert refreshed.encoded_count == 0
+    assert encode_calls == 3
+    assert refreshed.metadata_refreshed_count == 1
+    updated_victim = {r["grievance_id"]: r for r in _read_jsonl(cache_file)}[victim["grievance_id"]]
+    assert updated_victim["department_id"] == new_dept
+    assert updated_victim["embedding"] == victim["embedding"]
+    assert updated_victim["content_hash"] == victim["content_hash"]
+
+
+def test_offline_cache_refreshes_category_and_taluka_without_reembedding(tmp_path: Path):
+    raw_copy = copytree(RAW_DIR, tmp_path / "raw")
+    cache_file = tmp_path / "embeddings_cache.jsonl"
+    encode_calls = 0
+
+    def counting_encoder(texts: list[str], batch_size: int):
+        nonlocal encode_calls
+        encode_calls += len(texts)
+        return [_unit_vec(i) for i in range(len(texts))]
+
+    embedder = E5Embedder(revision=PINNED_SHA, encoder_fn=counting_encoder)
+    run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=3,
+    )
+    original_rows = {r["grievance_id"]: r for r in _read_jsonl(cache_file)}
+    victim = next(iter(original_rows.values()))
+    alt_cat = _load_eligible_category(raw_copy, victim["category_id"])
+    new_taluka = "Nanded" if victim["broad_location_taluka"] != "Nanded" else "Kinwat"
+
+    def _mutate(row: dict[str, str]) -> None:
+        if row["grievance_id"] == victim["grievance_id"]:
+            row["category_id"] = alt_cat["category_id"]
+            row["department_id"] = alt_cat["responsible_department_id"]
+            row["broad_location_taluka"] = new_taluka
+
+    _rewrite_csv(raw_copy / "mock_grievance_history.csv", _mutate)
+
+    refreshed = run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=3,
+    )
+    assert refreshed.encoded_count == 0
+    assert encode_calls == 3
+    assert refreshed.metadata_refreshed_count == 1
+    updated_victim = {r["grievance_id"]: r for r in _read_jsonl(cache_file)}[victim["grievance_id"]]
+    assert updated_victim["category_id"] == alt_cat["category_id"]
+    assert updated_victim["department_id"] == alt_cat["responsible_department_id"]
+    assert updated_victim["broad_location_taluka"] == new_taluka
+    assert updated_victim["embedding"] == victim["embedding"]
+    assert updated_victim["content_hash"] == victim["content_hash"]
+
+    # Repeat run with no further changes is completely unchanged.
+    noop = run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=3,
+    )
+    assert noop.encoded_count == 0
+    assert noop.metadata_refreshed_count == 0
+    assert noop.unchanged_count == 3

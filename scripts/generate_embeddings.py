@@ -47,6 +47,7 @@ class IngestionSummary:
     unchanged_count: int
     elapsed_seconds: float
     pruned_count: int = 0
+    metadata_refreshed_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -61,6 +62,7 @@ class IngestionSummary:
             "updated_count": self.updated_count,
             "unchanged_count": self.unchanged_count,
             "pruned_count": self.pruned_count,
+            "metadata_refreshed_count": self.metadata_refreshed_count,
             "elapsed_seconds": round(self.elapsed_seconds, 4),
         }
 
@@ -235,6 +237,28 @@ def _write_offline_cache(path: Path, rows: Sequence[dict[str, Any]]) -> None:
             stream.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def _metadata_matches(cached: dict[str, Any], row: dict[str, Any]) -> bool:
+    """Return True when all cached routing and privacy metadata match the current row."""
+    return (
+        cached.get("category_id") == row["category_id"]
+        and cached.get("department_id") == row["department_id"]
+        and cached.get("broad_location_taluka") == row["broad_location_taluka"]
+        and cached.get("sensitive") is False
+        and cached.get("identity_hiding") is False
+    )
+
+
+def _refresh_cached_metadata(cached: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of the cached row with refreshed metadata and preserved vector."""
+    refreshed = dict(cached)
+    refreshed["category_id"] = row["category_id"]
+    refreshed["department_id"] = row["department_id"]
+    refreshed["broad_location_taluka"] = row["broad_location_taluka"]
+    refreshed["sensitive"] = False
+    refreshed["identity_hiding"] = False
+    return refreshed
+
+
 def run_offline_ingestion(
     *,
     raw_dir: Path = RAW_DIR,
@@ -264,6 +288,7 @@ def run_offline_ingestion(
 
     to_embed: list[tuple[dict[str, Any], str, str, bool]] = []
     unchanged = 0
+    metadata_refreshed_count = 0
 
     for row in eligible:
         passage = build_canonical_passage(
@@ -274,8 +299,12 @@ def run_offline_ingestion(
         digest = compute_content_hash(passage)
         key = (row["grievance_id"], embedding_model, pinned_version, preprocessing_version)
         prev = existing.get(key)
-        if prev is not None and prev.get("content_hash") == digest:
-            unchanged += 1
+        if prev is not None and prev.get("content_hash") == digest and "embedding" in prev:
+            if _metadata_matches(prev, row):
+                unchanged += 1
+            else:
+                existing[key] = _refresh_cached_metadata(prev, row)
+                metadata_refreshed_count += 1
             continue
         to_embed.append((row, passage, digest, prev is not None))
 
@@ -292,11 +321,12 @@ def run_offline_ingestion(
             updated_count=0,
             unchanged_count=unchanged,
             pruned_count=pruned_count,
+            metadata_refreshed_count=metadata_refreshed_count,
             elapsed_seconds=time.perf_counter() - t0,
         )
 
     if not to_embed:
-        if pruned_count > 0:
+        if pruned_count > 0 or metadata_refreshed_count > 0:
             ordered = sorted(
                 existing.values(),
                 key=lambda r: (
@@ -319,6 +349,7 @@ def run_offline_ingestion(
             updated_count=0,
             unchanged_count=unchanged,
             pruned_count=pruned_count,
+            metadata_refreshed_count=metadata_refreshed_count,
             elapsed_seconds=time.perf_counter() - t0,
         )
 
@@ -385,6 +416,7 @@ def run_offline_ingestion(
         updated_count=updated,
         unchanged_count=unchanged,
         pruned_count=pruned_count,
+        metadata_refreshed_count=metadata_refreshed_count,
         elapsed_seconds=time.perf_counter() - t0,
     )
 
