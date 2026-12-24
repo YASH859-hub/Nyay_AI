@@ -1,8 +1,11 @@
 """Offline unit tests for D06 incremental batch embedding generator."""
 from __future__ import annotations
 
+import csv
+import json
 from dataclasses import dataclass
 from pathlib import Path
+from shutil import copytree
 
 import pytest
 
@@ -15,6 +18,7 @@ from backend.app.schemas.embedding import (
     compute_content_hash,
 )
 from scripts.generate_embeddings import run_db_ingestion, run_offline_ingestion
+from scripts.index_history import RAW_DIR
 
 PINNED_SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
@@ -174,3 +178,110 @@ def test_rejects_batch_size_over_contract_limit():
             model_version=PINNED_SHA,
             batch_size=101,
         )
+
+
+def _rewrite_csv(path: Path, mutate_fn) -> None:
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        fieldnames = reader.fieldnames
+        rows = list(reader)
+    for row in rows:
+        mutate_fn(row)
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+@pytest.mark.parametrize("flag", ["sensitive", "identity_hiding"])
+def test_offline_cache_prunes_history_reclassified_records(tmp_path: Path, flag: str):
+    raw_copy = copytree(RAW_DIR, tmp_path / "raw")
+    cache_file = tmp_path / "embeddings_cache.jsonl"
+    embedder = E5Embedder(
+        revision=PINNED_SHA,
+        encoder_fn=lambda texts, _: [_unit_vec(i) for i in range(len(texts))],
+    )
+
+    first = run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=3,
+    )
+    assert first.inserted_count == 3
+    cached_rows = _read_jsonl(cache_file)
+    assert len(cached_rows) == 3
+    assert all(r["sensitive"] is False and r["identity_hiding"] is False for r in cached_rows)
+
+    victim_id = cached_rows[0]["grievance_id"]
+    _rewrite_csv(
+        raw_copy / "mock_grievance_history.csv",
+        lambda r: r.__setitem__(flag, "True") if r["grievance_id"] == victim_id else None,
+    )
+
+    # Dry run reports pruned_count without modifying the cache on disk.
+    dry = run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=2,
+        dry_run=True,
+    )
+    assert dry.pruned_count == 1
+    assert len(_read_jsonl(cache_file)) == 3
+
+    # Real refresh prunes restricted record even when zero new rows need encoding.
+    refreshed = run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=2,
+    )
+    assert refreshed.encoded_count == 0
+    assert refreshed.pruned_count == 1
+    remaining_ids = {r["grievance_id"] for r in _read_jsonl(cache_file)}
+    assert victim_id not in remaining_ids
+    assert len(remaining_ids) == 2
+
+
+def test_offline_cache_prunes_category_master_reclassified_records(tmp_path: Path):
+    raw_copy = copytree(RAW_DIR, tmp_path / "raw")
+    cache_file = tmp_path / "embeddings_cache.jsonl"
+    embedder = E5Embedder(
+        revision=PINNED_SHA,
+        encoder_fn=lambda texts, _: [_unit_vec(i) for i in range(len(texts))],
+    )
+
+    first = run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=5,
+    )
+    assert first.inserted_count == 5
+    cached_rows = _read_jsonl(cache_file)
+    victim_category = cached_rows[0]["category_id"]
+    expected_pruned = sum(1 for r in cached_rows if r["category_id"] == victim_category)
+
+    _rewrite_csv(
+        raw_copy / "grievance_category_master.csv",
+        lambda r: r.__setitem__("sensitive", "True") if r["category_id"] == victim_category else None,
+    )
+
+    refreshed = run_offline_ingestion(
+        raw_dir=raw_copy,
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=5,
+    )
+    assert refreshed.pruned_count == expected_pruned
+    assert all(r["category_id"] != victim_category for r in _read_jsonl(cache_file))

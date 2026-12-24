@@ -153,6 +153,14 @@ def profile_and_split(raw_dir: Path = RAW_DIR) -> HistorySplit:
             devanagari_rows += 1
 
         record = _normalize_record(raw)
+        # Re-evaluate against current category master privacy flags (fail closed).
+        master_sensitive = parse_bool(categories[cat_id]["sensitive"])
+        master_identity_hiding = parse_bool(categories[cat_id]["identity_hiding"])
+        if master_sensitive and not record["sensitive"]:
+            record["sensitive"] = True
+        if master_identity_hiding and not record["identity_hiding"]:
+            record["identity_hiding"] = True
+
         status_counts[record["status"]] += 1
         actor_counts[record["resolution_actor"]] += 1
         origin_counts[record["data_origin"]] += 1

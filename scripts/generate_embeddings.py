@@ -46,6 +46,7 @@ class IngestionSummary:
     updated_count: int
     unchanged_count: int
     elapsed_seconds: float
+    pruned_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -59,6 +60,7 @@ class IngestionSummary:
             "inserted_count": self.inserted_count,
             "updated_count": self.updated_count,
             "unchanged_count": self.unchanged_count,
+            "pruned_count": self.pruned_count,
             "elapsed_seconds": round(self.elapsed_seconds, 4),
         }
 
@@ -251,8 +253,14 @@ def run_offline_ingestion(
     validated_batch = _validate_batch_size(batch_size)
 
     split = profile_and_split(raw_dir)
+    # Revalidate cached rows against the FULL current eligible set (never truncated by limit).
+    eligible_ids = {row["grievance_id"] for row in split.eligible_evidence}
     eligible = split.eligible_evidence[:limit] if limit is not None else split.eligible_evidence
-    existing = _load_offline_cache(output_path)
+    raw_existing = _load_offline_cache(output_path)
+    existing = {
+        key: rec for key, rec in raw_existing.items() if rec.get("grievance_id") in eligible_ids
+    }
+    pruned_count = len(raw_existing) - len(existing)
 
     to_embed: list[tuple[dict[str, Any], str, str, bool]] = []
     unchanged = 0
@@ -271,10 +279,10 @@ def run_offline_ingestion(
             continue
         to_embed.append((row, passage, digest, prev is not None))
 
-    if dry_run or not to_embed:
+    if dry_run:
         return IngestionSummary(
             mode="offline",
-            dry_run=dry_run,
+            dry_run=True,
             embedding_model=embedding_model,
             model_version=pinned_version,
             preprocessing_version=preprocessing_version,
@@ -283,6 +291,34 @@ def run_offline_ingestion(
             inserted_count=0,
             updated_count=0,
             unchanged_count=unchanged,
+            pruned_count=pruned_count,
+            elapsed_seconds=time.perf_counter() - t0,
+        )
+
+    if not to_embed:
+        if pruned_count > 0:
+            ordered = sorted(
+                existing.values(),
+                key=lambda r: (
+                    r["grievance_id"],
+                    r["embedding_model"],
+                    r["model_version"],
+                    r["preprocessing_version"],
+                ),
+            )
+            _write_offline_cache(output_path, ordered)
+        return IngestionSummary(
+            mode="offline",
+            dry_run=False,
+            embedding_model=embedding_model,
+            model_version=pinned_version,
+            preprocessing_version=preprocessing_version,
+            candidate_count=0,
+            encoded_count=0,
+            inserted_count=0,
+            updated_count=0,
+            unchanged_count=unchanged,
+            pruned_count=pruned_count,
             elapsed_seconds=time.perf_counter() - t0,
         )
 
@@ -316,6 +352,8 @@ def run_offline_ingestion(
                 "model_version": pinned_version,
                 "preprocessing_version": preprocessing_version,
                 "embedding_dimension": DEFAULT_EMBEDDING_DIMENSION,
+                "sensitive": False,
+                "identity_hiding": False,
                 "content_hash": enc.content_hash,
                 "embedding": list(enc.vector),
             }
@@ -346,6 +384,7 @@ def run_offline_ingestion(
         inserted_count=inserted,
         updated_count=updated,
         unchanged_count=unchanged,
+        pruned_count=pruned_count,
         elapsed_seconds=time.perf_counter() - t0,
     )
 

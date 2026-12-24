@@ -110,6 +110,37 @@ def test_min_similarity_returns_empty_on_weak_matches():
     assert results == []
 
 
+@pytest.mark.parametrize(
+    "privacy_override",
+    [
+        {"drop": "sensitive"},
+        {"drop": "identity_hiding"},
+        {"sensitive": None},
+        {"identity_hiding": None},
+        {"sensitive": "false"},
+        {"identity_hiding": "false"},
+        {"sensitive": 0},
+        {"identity_hiding": 0},
+    ],
+)
+def test_missing_or_non_boolean_privacy_flags_fail_closed(privacy_override: dict):
+    bad = _record("GRV-UNKNOWN-PRIVACY", _basis(0))
+    if "drop" in privacy_override:
+        bad.pop(privacy_override["drop"])
+    else:
+        bad.update(privacy_override)
+
+    safe = _record("GRV-SAFE", _mix(0.8, 0.6))
+    results = search_dense_local(
+        query_embedding=_basis(0),
+        records=[bad, safe],
+        model_version=PINNED_SHA,
+        top_k=5,
+        include_sensitive=False,
+    )
+    assert [r.grievance_id for r in results] == ["GRV-SAFE"]
+
+
 @dataclass(frozen=True)
 class _FakeSearchItem:
     grievance_id: str

@@ -137,9 +137,9 @@ def search_dense_local(
         ):
             continue
 
-        # Privacy & scope filtering BEFORE ranking / top-k truncation.
+        # Fail-closed privacy & scope filtering BEFORE ranking / top-k truncation.
         if not include_sensitive and (
-            bool(rec.get("sensitive", False)) or bool(rec.get("identity_hiding", False))
+            rec.get("sensitive") is not False or rec.get("identity_hiding") is not False
         ):
             continue
         if category_id is not None and rec.get("category_id") != category_id:
