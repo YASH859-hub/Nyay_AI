@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from backend.app.intelligence.retrieval.embeddings import cosine_similarity
+from backend.app.intelligence.retrieval.scope import RetrievalScope, is_record_in_scope, record_taluka
 from backend.app.schemas.embedding import (
     DEFAULT_EMBEDDING_DIMENSION,
     DEFAULT_EMBEDDING_MODEL,
@@ -115,11 +116,19 @@ def search_dense_local(
     department_id: str | None = None,
     taluka: str | None = None,
     include_sensitive: bool = False,
+    scope: RetrievalScope | None = None,
 ) -> list[DenseCandidate]:
     """Exact cosine-distance scan over scoped, contract-matched cached vector records."""
     validated_k = _validate_top_k(top_k)
     if min_similarity is not None and not (-1.0 <= min_similarity <= 1.0):
         raise ValueError("min_similarity must be between -1.0 and 1.0.")
+
+    effective_scope = scope or RetrievalScope(
+        category_id=category_id,
+        department_id=department_id,
+        taluka=taluka,
+        include_sensitive=include_sensitive,
+    )
 
     query_vec = validate_embedding_vector(
         query_embedding,
@@ -138,17 +147,9 @@ def search_dense_local(
             continue
 
         # Fail-closed privacy & scope filtering BEFORE ranking / top-k truncation.
-        if not include_sensitive and (
-            rec.get("sensitive") is not False or rec.get("identity_hiding") is not False
-        ):
+        if not is_record_in_scope(rec, effective_scope):
             continue
-        if category_id is not None and rec.get("category_id") != category_id:
-            continue
-        if department_id is not None and rec.get("department_id") != department_id:
-            continue
-        rec_taluka = rec.get("taluka", rec.get("broad_location_taluka"))
-        if taluka is not None and rec_taluka != taluka:
-            continue
+        rec_taluka = record_taluka(rec)
 
         vec = validate_embedding_vector(
             rec["embedding"],
