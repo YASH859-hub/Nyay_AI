@@ -1,6 +1,6 @@
 # Phase 5B — Assignment & Resolution Security Model
 
-Phase 5B preserves fail-closed RBAC, department scoping, sensitive content redaction, and PostgreSQL trigger enforcement across both application and database layers.
+Phase 5B preserves fail-closed RBAC, department scoping, role-based internal confidentiality, concurrency isolation, and PostgreSQL trigger enforcement across both application and database layers.
 
 ## Role & Ownership Separation
 
@@ -9,18 +9,34 @@ Phase 5B preserves fail-closed RBAC, department scoping, sensitive content redac
 - **Officer Ownership Enforcement**: Only the currently active assigned `OFFICER` (`active_assignment.officer_membership_id == actor_membership_id`) can transition `ASSIGNED -> IN_PROGRESS` or `IN_PROGRESS -> RESOLVED`.
 - **Anti-Enumeration**: Accessing grievances in other departments returns `404 GRIEVANCE_NOT_FOUND`.
 
-## Live Database Revalidation
+## Confidentiality & Peer Redaction (`WorkflowVisibilityContext`)
 
-All workflow reads and writes query `app.department_memberships` joined with `app.profiles` inside the request (and inside the `FOR UPDATE` transaction for mutations) instead of trusting stale token metadata alone. Target officers must have:
-- `department_id == grievance.department_id`
-- `department_role == 'OFFICER'`
-- `department_memberships.is_active IS TRUE`
-- `profiles.platform_role == 'STAFF'`
-- `profiles.is_active IS TRUE`
+Internal workflow metadata is governed deterministically by `resolve_visibility_context`:
+- **`SUPERVISOR`**: Authorized view of full `assignment_history`, `audit_trail`, `internal_reason`, `end_reason`, and `internal_resolution_notes` (strictly masked if `is_sensitive` or `identity_hiding`).
+- **`CURRENT_ASSIGNEE`**: Receives active assignment details and initial assignment metadata without supervisor `REASSIGN` `internal_reason`, prior assignees' `end_reason`, or another officer's `internal_resolution_notes`. When `SUPERVISOR` reassigns a grievance, the new assignment row sets `assignment_reason = NULL` so the departing handoff rationale is never exposed to the incoming officer.
+- **`RESOLUTION_AUTHOR`**: Former assignee who submitted the resolution retains visibility of their own resolution cycle and their own `internal_resolution_notes`, without prior supervisor handoff reasons.
+- **`DEPARTMENT_PEER` (unassigned or former officer without authorship)**: Receives grievance status and sanitized `public_resolution_summary` only; `active_assignment = None`, `internal_resolution_notes = None`, `assignment_history = []`, and `audit_trail = []`.
+
+## Safe Idempotent Replay Protection
+
+`_build_safe_replay_response` re-checks current actor authorization, current sensitivity/identity-hiding policy, and action ownership before returning any cached idempotent response:
+- Stale `START_WORK` replay by a reassigned former officer fails closed with `403`.
+- Replay after sensitive category reclassification fails closed with `403 SENSITIVE_WORKFLOW_RESTRICTED`.
+- Replay constructs output exclusively from recorded `app.grievance_workflow_requests` outcome state (`result_status`, `resulting_version`, `result_reference`, `created_at`) and caller-permitted projections so post-mutation state or peer confidential data cannot leak via an old `Idempotency-Key`.
+
+## Live Database Revalidation & Concurrency Lock Ordering
+
+All workflow reads query `app.department_memberships` joined with `app.profiles` inside the request. Every write acquires deterministic row-level locks (`lock_authorization_records_for_update`) in fixed order:
+1. `app.grievances` (`FOR UPDATE`)
+2. `app.profiles` (`ORDER BY id ASC FOR UPDATE`)
+3. `app.department_memberships` (`ORDER BY id ASC FOR UPDATE`)
+4. `app.grievance_assignments` (active assignment `FOR UPDATE`)
+
+Target officers must satisfy `department_id == grievance.department_id`, `department_role == 'OFFICER'`, `department_memberships.is_active IS TRUE`, `profiles.platform_role == 'STAFF'`, and `profiles.is_active IS TRUE`. Concurrent profile/membership deactivation or cross-officer races serialize deterministically at the PostgreSQL lock barrier with zero deadlocks.
 
 ## Sensitive & Identity-Hiding Protection
 
-- Grievances where `is_sensitive IS TRUE` or `identity_hiding IS TRUE` (including current category policy flags via `effective_privacy_flags`) remain strictly masked (`title = None`, `description = None`, `location_description = None`, `content_redacted = True`) across list, detail, and `/assigned-to-me` responses even after assignment.
+- Grievances where `is_sensitive IS TRUE` or `identity_hiding IS TRUE` (including current category policy flags via `effective_privacy_flags`) remain strictly masked (`title = None`, `description = None`, `location_description = None`, `content_redacted = True`, `resolution = None`) across list, detail, workflow, and `/assigned-to-me` responses even after assignment.
 - `START_WORK` and `RESOLVE` fail closed at the service layer (`403 SENSITIVE_WORKFLOW_RESTRICTED`), report `workflow_restricted = true` and `allowed_actions = []` for officers, and are additionally blocked at PostgreSQL level by `enforce_grievance_resolution_integrity`.
 
 ## PostgreSQL Hardening

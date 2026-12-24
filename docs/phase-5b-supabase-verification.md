@@ -5,7 +5,7 @@
 ## 1. Preconditions
 
 - Confirm Migrations `004_identity_schema.sql` and `006_grievance_foundation.sql` are present and verified on hosted Supabase.
-- Confirm `.github/workflows/phase-5b-postgres.yml` and `.github/workflows/verify.yml` pass on `dev/yash`.
+- Confirm `.github/workflows/phase-5b-postgres.yml` (including `test_grievance_workflow_concurrency` and `verify-sql`) and `.github/workflows/verify.yml` pass on `dev/yash`.
 
 ## 2. Manual Migration Execution (Supabase SQL Editor)
 
@@ -15,7 +15,7 @@ Expected behavior:
 - Runs `$prereq$` and `$preflight_security$` checks before creating any objects.
 - Creates additive tables `app.grievance_assignments`, `app.grievance_resolutions`, `app.grievance_workflow_audit`, and `app.grievance_workflow_requests`.
 - Enables RLS with zero client policies and revokes all table/column/function privileges from `PUBLIC`, `anon`, and `authenticated`.
-- Executes `$verify$` catalog assertions and commits cleanly without touching `app.grievances` (800 history rows remain untouched).
+- Executes `$verify$` catalog assertions (covering all 22 semantic `pg_get_expr` CHECK patterns, 16 `RESTRICT` FKs, 11 indexes, 11 triggers, and 4 `SECURITY INVOKER` functions) and commits cleanly without touching `app.grievances` (800 history rows remain untouched).
 
 ## 3. Read-Only SQL Verification Query
 

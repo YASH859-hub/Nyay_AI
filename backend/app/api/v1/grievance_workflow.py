@@ -215,8 +215,9 @@ def assign_staff_grievance(
     },
     summary="Reassign an active grievance to a different department officer",
     description=(
-        "Closes the current active assignment cleanly and creates a new active assignment "
-        "for a different active department OFFICER, transitioning status to ASSIGNED."
+        "Closes the current active assignment cleanly with a mandatory internal handoff reason "
+        "(10-500 characters) and creates a new active assignment for a different active department "
+        "OFFICER while preserving the grievance's current status (ASSIGNED or IN_PROGRESS)."
     ),
     operation_id="reassignStaffGrievance",
 )

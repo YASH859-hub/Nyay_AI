@@ -122,6 +122,20 @@ def test_workflow_api_full_lifecycle_headers_filters_and_openapi():
         assert track_resp.json()["resolution"]["resolved_within_sla"] is True
         assert "telemetry pressure" not in json.dumps(track_resp.json())
 
+        # Mandatory reassignment reason rejected cleanly when missing or < 10 chars
+        for bad_payload in (
+            {"officer_membership_id": str(mem_ids["off_d001_a"]), "expected_version": 2},
+            {"officer_membership_id": str(mem_ids["off_d001_a"]), "expected_version": 2, "reason": "   "},
+            {"officer_membership_id": str(mem_ids["off_d001_a"]), "expected_version": 2, "reason": "Short"},
+        ):
+            bad_re = client.post(
+                f"/api/v1/staff/grievances/{gid1}/reassign",
+                headers=sup_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json=bad_payload,
+            )
+            assert bad_re.status_code == 422
+            assert bad_re.json()["error"]["code"] == "VALIDATION_ERROR"
+
         # Supervisor workflow history contains full audit + both assignments
         hist = client.get(f"/api/v1/staff/grievances/{gid1}/workflow", headers=sup_hdr)
         assert hist.status_code == 200

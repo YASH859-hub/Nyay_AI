@@ -12,10 +12,13 @@ This guide summarizes how the citizen and staff portals consume Phase 5B endpoin
 
 Render action buttons exclusively from `allowed_actions` on `StaffGrievanceDetail` or `StaffGrievanceWorkflowHistoryResponse`:
 - If `workflow_restricted` is `true`, display `workflow_restriction_reason` and do not render `Start Work` or `Resolve` controls.
-- For `SUPERVISOR`: render **Assign Officer** (`ASSIGN`) from `GET /api/v1/departments/{department_id}/officers` when `SUBMITTED`, or **Reassign** (`REASSIGN`) when `ASSIGNED`/`IN_PROGRESS`.
+- For `SUPERVISOR`: render **Assign Officer** (`ASSIGN`) from `GET /api/v1/departments/{department_id}/officers` when `SUBMITTED`, or **Reassign** (`REASSIGN`) when `ASSIGNED` or `IN_PROGRESS`.
+  - **Mandatory Reassignment Reason**: `POST .../reassign` requires a `reason` between `10` and `500` trimmed characters (supports English, Marathi, and Hindi). Reassignment preserves `IN_PROGRESS` work status and active SLA deadline and does not alter the citizen timeline.
 - For assigned `OFFICER`: render **Start Work** (`START_WORK`) when `ASSIGNED`, and **Resolve** (`RESOLVE`, requiring `public_resolution_summary` >= 20 trimmed chars) when `IN_PROGRESS`.
 
-## Officer Workload Queue & Citizen Resolution Display
+## Role-Scoped Staff Confidentiality & Officer Queue
 
+- Unassigned or former officers (`DEPARTMENT_PEER`) viewing `/staff/grievances/{id}` or `/workflow` receive redacted responses (`active_assignment: null`, `internal_resolution_notes: null`, `assignment_history: []`, `audit_trail: []`) while seeing public resolution status if resolved.
+- Currently assigned officers do not receive confidential supervisor reassignment `internal_reason` or another officer's `internal_resolution_notes`.
 - Officer dashboards should call `GET /api/v1/staff/grievances/assigned-to-me` (ordered by `sla_due_at ASC`).
 - Citizen detail (`GET /api/v1/grievances/{id}`) and tracking (`GET /api/v1/grievances/track/{tracking_number}`) render `resolution.public_resolution_summary`, `resolution.resolved_at`, and `resolution.resolved_within_sla` when non-null.

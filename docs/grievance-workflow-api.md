@@ -23,30 +23,36 @@ All Phase 5B endpoints require `Authorization: Bearer <Supabase ES256 JWT>` and 
 
 - **`POST /api/v1/staff/grievances/{grievance_id}/assign`** (`assignStaffGrievance`)
   - **Access**: Active department `SUPERVISOR` in the grievance's department (`404` for cross-department/missing grievances, `403` for non-supervisors).
-  - **Body**: `{"officer_membership_id": UUID, "expected_version": int >= 1, "assignment_reason": str?}`.
+  - **Body**: `{"officer_membership_id": UUID, "expected_version": int >= 1, "assignment_reason": str? (<=500)}`.
   - **Errors**: `409 OFFICER_NOT_ELIGIBLE`, `409 GRIEVANCE_VERSION_CONFLICT`, `409 ASSIGNMENT_CONFLICT`, `409 INVALID_STATUS_TRANSITION`, `409 IDEMPOTENCY_CONFLICT`.
 
 - **`POST /api/v1/staff/grievances/{grievance_id}/reassign`** (`reassignStaffGrievance`)
   - **Access**: Active department `SUPERVISOR` in the grievance's department.
-  - **Body**: `{"officer_membership_id": UUID, "expected_version": int >= 1, "reason": str?}`.
-  - **Behavior**: Ends previous active assignment, creates new active assignment, resets status to `ASSIGNED`, increments `version`. Rejects reassigning to the same active officer (`409 ASSIGNMENT_CONFLICT`) or unassigned grievance (`409 ASSIGNMENT_REQUIRED`).
+  - **Body**: `{"officer_membership_id": UUID, "expected_version": int >= 1, "reason": str (10..500 trimmed chars)}`.
+  - **Behavior**: Ends previous active assignment with `end_reason = reason`, creates new active assignment with `assignment_reason = null`, preserves current status (`ASSIGNED` or `IN_PROGRESS`), preserves `sla_due_at`, records an internal audit row without emitting a citizen timeline event, and increments `version`. Rejects missing/short reasons (`422`), reassigning to the same active officer (`409 ASSIGNMENT_CONFLICT`), or unassigned grievances (`409 ASSIGNMENT_REQUIRED`).
 
 - **`POST /api/v1/staff/grievances/{grievance_id}/start`** (`startStaffGrievanceWork`)
   - **Access**: Currently assigned active `OFFICER` for the grievance.
   - **Body**: `{"expected_version": int >= 1}`.
   - **Sensitive Protection**: Fails closed with `403 SENSITIVE_WORKFLOW_RESTRICTED` if `is_sensitive` or `identity_hiding` applies (including current category policy flags).
+  - **Replay Protection**: Replaying a previous `START_WORK` key after reassignment or resolution fails closed with `403 WORKFLOW_ACTION_FORBIDDEN`.
 
 - **`POST /api/v1/staff/grievances/{grievance_id}/resolve`** (`resolveStaffGrievance`)
   - **Access**: Currently assigned active `OFFICER` for the grievance while status is `IN_PROGRESS`.
   - **Body**: `{"expected_version": int >= 1, "public_resolution_summary": str (20..2000), "internal_resolution_notes": str? (<=2000)}`.
   - **Sensitive Protection**: Fails closed with `403 SENSITIVE_WORKFLOW_RESTRICTED`.
+  - **Replay Protection**: Preserves `Idempotency-Replayed: true` strictly for the resolution author when sensitivity constraints still allow access, returning the immutable recorded resolution snapshot rather than later live modifications.
 
 - **`GET /api/v1/staff/grievances/{grievance_id}/workflow`** (`getStaffGrievanceWorkflowHistory`)
   - **Access**: Active `STAFF` (`OFFICER` or `SUPERVISOR`) in the grievance's department (`404` otherwise).
-  - **Response**: `StaffGrievanceWorkflowHistoryResponse` with `assignment_history`, `resolution`, `audit_trail`, `active_assignment`, `allowed_actions`, and `workflow_restricted`.
+  - **Role & Ownership Scoped Projection**:
+    - `SUPERVISOR`: full assignment history, internal reasons, and internal resolution notes (redacted when `is_sensitive` or `identity_hiding`).
+    - `CURRENT_ASSIGNEE`: current active assignment and own/assign entries; confidential supervisor `internal_reason` / prior `end_reason` and other officers' `internal_resolution_notes` are withheld (`null` / filtered).
+    - `RESOLUTION_AUTHOR`: resolved assignment cycle and own `internal_resolution_notes` without supervisor reassignment reasons or prior officers' assignment history.
+    - `DEPARTMENT_PEER` (unassigned / former assignee): public `resolution` summary only (`internal_resolution_notes: null`, `active_assignment: null`, `assignment_history: []`, `audit_trail: []`).
 
 ## Enriched Citizen & Staff Detail Projections
 
 - `GET /api/v1/grievances/{grievance_id}` and `GET /api/v1/grievances/track/{tracking_number}` include optional `resolution` (`CitizenPublicResolution`: `resolution_id`, `resolution_cycle`, `public_resolution_summary`, `resolved_at`, `resolved_within_sla`) without any internal notes or staff identifiers.
 - `GET /api/v1/staff/grievances` includes `active_assignment` and `is_assigned`.
-- `GET /api/v1/staff/grievances/{grievance_id}` includes `active_assignment`, `is_assigned`, `resolution`, `allowed_actions`, `workflow_restricted`, and `workflow_restriction_reason`.
+- `GET /api/v1/staff/grievances/{grievance_id}` includes role-scoped `active_assignment`, `is_assigned`, `resolution` (`internal_resolution_notes` stripped for non-supervisors/non-authors), `allowed_actions`, `workflow_restricted`, and `workflow_restriction_reason`.

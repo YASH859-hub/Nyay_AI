@@ -119,7 +119,11 @@ def test_workflow_rbac_and_cross_department_and_officer_ownership():
             resp = client.post(
                 f"/api/v1/staff/grievances/{gid}/reassign",
                 headers=sup1_hdr | {"Idempotency-Key": str(uuid.uuid4())},
-                json={"officer_membership_id": str(mem_ids[bad_mem]), "expected_version": 2},
+                json={
+                    "officer_membership_id": str(mem_ids[bad_mem]),
+                    "expected_version": 2,
+                    "reason": "Testing ineligible officer target rejection.",
+                },
             )
             assert resp.status_code == 409
             assert resp.json()["error"]["code"] == "OFFICER_NOT_ELIGIBLE"

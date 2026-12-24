@@ -1,6 +1,6 @@
-# Authorization Matrix (Phase 4B)
+# Authorization Matrix (Phase 4B & Phase 5)
 
-Authorization decisions are computed deterministically per request from PostgreSQL (`app.profiles` + active rows in `app.department_memberships`) with zero cross-request role caching.
+Authorization decisions are computed deterministically per request from PostgreSQL (`app.profiles` + active rows in `app.department_memberships`) with zero cross-request role caching. Mutating workflow handlers acquire deterministic `FOR UPDATE` locks across the grievance, actor/target profiles, actor/target department memberships, and active assignment before evaluating state, idempotency replay permissions, or writes.
 
 ## Public vs Authenticated Endpoints
 
@@ -13,11 +13,11 @@ Authorization decisions are computed deterministically per request from PostgreS
 | `GET /api/v1/profiles/me`, `PATCH /api/v1/profiles/me` | `require_citizen` | `401` | `403` | Active `CITIZEN` only |
 | `POST /api/v1/grievances` | `require_citizen` + complete profile + `Idempotency-Key` | `401` | `403` (`409` if incomplete) | Active complete `CITIZEN` only |
 | `GET /api/v1/grievances/me`, `/{grievance_id}`, `/{grievance_id}/timeline`, `/track/{tracking_number}` | `require_citizen` + owner scope | `401` | `403` (`404` if not owner) | Active `CITIZEN` owner only |
-| `GET /api/v1/staff/grievances`, `/{grievance_id}`, `/{grievance_id}/workflow` | `require_authorized_department_staff` | `401` | `403` (`404` out-of-scope detail) | Active `STAFF` with active `OFFICER` or `SUPERVISOR` membership |
+| `GET /api/v1/staff/grievances`, `/{grievance_id}`, `/{grievance_id}/workflow` | `require_authorized_department_staff` | `401` | `403` (`404` out-of-scope detail) | Active `STAFF` with active `OFFICER` or `SUPERVISOR` membership (confidential fields scoped by supervisor / current assignee / resolution author vs peer) |
 | `GET /api/v1/departments/{department_id}/officers`, `/workload` | `require_department_staff` + DB `SUPERVISOR` check | `401` | `403` | Active `STAFF` with active `SUPERVISOR` membership in exact `{department_id}` |
 | `GET /api/v1/staff/grievances/assigned-to-me` | `require_authorized_department_staff` + `OFFICER` role | `401` | `403` | Active `STAFF` with active `OFFICER` membership |
 | `POST /api/v1/staff/grievances/{grievance_id}/assign`, `/reassign` | `require_department_staff` + `Idempotency-Key` | `401` | `403` (`404` out-of-scope grievance) | Active `STAFF` `SUPERVISOR` in grievance department |
-| `POST /api/v1/staff/grievances/{grievance_id}/start`, `/resolve` | `require_department_staff` + `Idempotency-Key` | `401` | `403` (`404` out-of-scope grievance) | Currently assigned active `OFFICER` (blocked `403` if sensitive) |
+| `POST /api/v1/staff/grievances/{grievance_id}/start`, `/resolve` | `require_department_staff` + `Idempotency-Key` | `401` | `403` (`404` out-of-scope grievance) | Currently assigned active `OFFICER` (blocked `403` if sensitive; stale replays rejected `403` on ownership loss) |
 
 ## Composable FastAPI Dependencies (`backend/app/api/auth_dependencies.py`)
 

@@ -45,17 +45,18 @@ def isolated_workflow_db():
             assert before_parent == after_parent
 
 
-def test_postgres_workflow_e2e_concurrency_and_privacy(isolated_workflow_db):
-    # Reapply migration 007 to verify strict idempotency on live PostgreSQL 17
+def test_postgres_workflow_e2e_privacy_replay_and_reassignment_continuity(isolated_workflow_db):
     apply_migration_007(isolated_workflow_db.engine)
 
     cit_id = uuid.uuid4()
     sup_id = uuid.uuid4()
     off_a_id = uuid.uuid4()
     off_b_id = uuid.uuid4()
+    off_c_id = uuid.uuid4()
     sup_mem = uuid.uuid4()
     off_a_mem = uuid.uuid4()
     off_b_mem = uuid.uuid4()
+    off_c_mem = uuid.uuid4()
 
     with isolated_workflow_db.engine.begin() as tx:
         sens_cat, sens_dept = tx.execute(
@@ -66,7 +67,7 @@ def test_postgres_workflow_e2e_concurrency_and_privacy(isolated_workflow_db):
             )
         ).one()
 
-        for uid in (cit_id, sup_id, off_a_id, off_b_id):
+        for uid in (cit_id, sup_id, off_a_id, off_b_id, off_c_id):
             tx.execute(text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": uid})
 
         for uid, name, role, lang, taluka in (
@@ -74,6 +75,7 @@ def test_postgres_workflow_e2e_concurrency_and_privacy(isolated_workflow_db):
             (sup_id, "PG Sup", "STAFF", "en", None),
             (off_a_id, "PG Off A", "STAFF", "en", None),
             (off_b_id, "PG Off B", "STAFF", "mr", None),
+            (off_c_id, "PG Off C", "STAFF", "hi", None),
         ):
             tx.execute(
                 text(
@@ -90,7 +92,8 @@ def test_postgres_workflow_e2e_concurrency_and_privacy(isolated_workflow_db):
                 "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
                 "VALUES (:sm, :sup, 'D001', 'SUPERVISOR', true), "
                 "(:oam, :oa, 'D001', 'OFFICER', true), "
-                "(:obm, :ob, 'D001', 'OFFICER', true)"
+                "(:obm, :ob, 'D001', 'OFFICER', true), "
+                "(:ocm, :oc, 'D001', 'OFFICER', true)"
             ),
             {
                 "sm": sup_mem,
@@ -99,6 +102,8 @@ def test_postgres_workflow_e2e_concurrency_and_privacy(isolated_workflow_db):
                 "oa": off_a_id,
                 "obm": off_b_mem,
                 "ob": off_b_id,
+                "ocm": off_c_mem,
+                "oc": off_c_id,
             },
         )
         tx.execute(
@@ -162,13 +167,14 @@ def test_postgres_workflow_e2e_concurrency_and_privacy(isolated_workflow_db):
         s_hdr = {"Authorization": f"Bearer {sign(sup_id)}"}
         oa_hdr = {"Authorization": f"Bearer {sign(off_a_id)}"}
         ob_hdr = {"Authorization": f"Bearer {sign(off_b_id)}"}
+        oc_hdr = {"Authorization": f"Bearer {sign(off_c_id)}"}
 
         sub = client.post(
             "/api/v1/grievances",
             headers=c_hdr | {"Idempotency-Key": str(uuid.uuid4())},
             json={
                 "title": "PostgreSQL integration grievance",
-                "description": "Live PG17 workflow test case for assign reassign resolve.",
+                "description": "Live PG17 workflow test case for Scenarios A, B, and C.",
                 "category_id": "C001",
                 "taluka_name": "Nanded",
                 "original_language": "en",
@@ -176,55 +182,132 @@ def test_postgres_workflow_e2e_concurrency_and_privacy(isolated_workflow_db):
         )
         assert sub.status_code == 201
         gid = sub.json()["grievance_id"]
+        orig_sla = sub.json()["sla_due_at"]
 
-        # Concurrent assign race: one succeeds (200), one sees version conflict (409)
-        def _attempt_assign(officer_mem: uuid.UUID):
+        # Concurrent assign race
+        k_assign_a = str(uuid.uuid4())
+        k_assign_b = str(uuid.uuid4())
+
+        def _attempt_assign(officer_mem: uuid.UUID, key: str):
             return client.post(
                 f"/api/v1/staff/grievances/{gid}/assign",
-                headers=s_hdr | {"Idempotency-Key": str(uuid.uuid4())},
-                json={"officer_membership_id": str(officer_mem), "expected_version": 1},
+                headers=s_hdr | {"Idempotency-Key": key},
+                json={
+                    "officer_membership_id": str(officer_mem),
+                    "expected_version": 1,
+                    "assignment_reason": "PG17_CANARY_ASSIGN_REASON",
+                },
             )
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            f1 = pool.submit(_attempt_assign, off_a_mem)
-            f2 = pool.submit(_attempt_assign, off_b_mem)
+            f1 = pool.submit(_attempt_assign, off_a_mem, k_assign_a)
+            f2 = pool.submit(_attempt_assign, off_b_mem, k_assign_b)
             r1, r2 = f1.result(), f2.result()
 
-        statuses = sorted((r1.status_code, r2.status_code))
-        assert statuses == [200, 409]
+        assert sorted((r1.status_code, r2.status_code)) == [200, 409]
         winner = r1 if r1.status_code == 200 else r2
-        next_officer = off_b_mem if winner.json()["active_assignment"]["officer_membership_id"] == str(off_a_mem) else off_a_mem
-        next_hdr = ob_hdr if next_officer == off_b_mem else oa_hdr
+        win_key = k_assign_a if winner is r1 else k_assign_b
+        win_off_mem = uuid.UUID(winner.json()["active_assignment"]["officer_membership_id"])
+        first_hdr = oa_hdr if win_off_mem == off_a_mem else ob_hdr
+        second_mem = off_b_mem if win_off_mem == off_a_mem else off_a_mem
+        second_hdr = ob_hdr if second_mem == off_b_mem else oa_hdr
 
+        # First assignee starts work (IN_PROGRESS, v3)
+        k_start = str(uuid.uuid4())
+        r_st = client.post(
+            f"/api/v1/staff/grievances/{gid}/start",
+            headers=first_hdr | {"Idempotency-Key": k_start},
+            json={"expected_version": 2},
+        )
+        assert r_st.status_code == 200 and r_st.json()["status"] == "IN_PROGRESS" and r_st.json()["version"] == 3
+
+        # Scenario C: Reassign IN_PROGRESS grievance with mandatory Marathi reason -> stays IN_PROGRESS
         r_re = client.post(
             f"/api/v1/staff/grievances/{gid}/reassign",
             headers=s_hdr | {"Idempotency-Key": str(uuid.uuid4())},
-            json={"officer_membership_id": str(next_officer), "expected_version": 2, "reason": "Handoff"},
+            json={
+                "officer_membership_id": str(second_mem),
+                "expected_version": 3,
+                "reason": "PG17_CANARY_REASSIGN_REASON क्षेत्रीय कार्यभार संतुलन",
+            },
         )
-        assert r_re.status_code == 200 and r_re.json()["version"] == 3
+        assert r_re.status_code == 200
+        assert r_re.json()["status"] == "IN_PROGRESS"
+        assert r_re.json()["version"] == 4
+        assert r_re.json()["allowed_actions"] == ["REASSIGN"]
 
-        r_st = client.post(
-            f"/api/v1/staff/grievances/{gid}/start",
-            headers=next_hdr | {"Idempotency-Key": str(uuid.uuid4())},
-            json={"expected_version": 3},
+        # Scenario B: Assign replay after reassignment returns ORIGINAL v2 ASSIGNED without leaking v4
+        r_assign_replay = client.post(
+            f"/api/v1/staff/grievances/{gid}/assign",
+            headers=s_hdr | {"Idempotency-Key": win_key},
+            json={
+                "officer_membership_id": str(win_off_mem),
+                "expected_version": 1,
+                "assignment_reason": "PG17_CANARY_ASSIGN_REASON",
+            },
         )
-        assert r_st.status_code == 200 and r_st.json()["version"] == 4
+        assert r_assign_replay.status_code == 200
+        assert r_assign_replay.json()["idempotent_replay"] is True
+        assert r_assign_replay.json()["status"] == "ASSIGNED"
+        assert r_assign_replay.json()["version"] == 2
+        assert r_assign_replay.headers.get("Idempotency-Replayed") == "true"
 
+        # New assignee resolves directly without restarting!
+        k_res = str(uuid.uuid4())
         r_res = client.post(
             f"/api/v1/staff/grievances/{gid}/resolve",
-            headers=next_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+            headers=second_hdr | {"Idempotency-Key": k_res},
             json={
                 "expected_version": 4,
                 "public_resolution_summary": "PG17 integration verification repair completed cleanly.",
-                "internal_resolution_notes": "PG17 confidential notes never shown to citizen.",
+                "internal_resolution_notes": "PG17_CANARY_CONFIDENTIAL_NOTES",
             },
         )
-        assert r_res.status_code == 200 and r_res.json()["status"] == "RESOLVED"
+        assert r_res.status_code == 200 and r_res.json()["status"] == "RESOLVED" and r_res.json()["version"] == 5
+
+        # Scenario B: Former assignee retrying START_WORK after reassignment + resolution -> DENIED (403)
+        r_st_replay = client.post(
+            f"/api/v1/staff/grievances/{gid}/start",
+            headers=first_hdr | {"Idempotency-Key": k_start},
+            json={"expected_version": 2},
+        )
+        assert r_st_replay.status_code == 403
+        assert "PG17_CANARY_CONFIDENTIAL_NOTES" not in json.dumps(r_st_replay.json())
+
+        # Legitimate resolution author replay succeeds safely
+        r_res_replay = client.post(
+            f"/api/v1/staff/grievances/{gid}/resolve",
+            headers=second_hdr | {"Idempotency-Key": k_res},
+            json={
+                "expected_version": 4,
+                "public_resolution_summary": "PG17 integration verification repair completed cleanly.",
+                "internal_resolution_notes": "PG17_CANARY_CONFIDENTIAL_NOTES",
+            },
+        )
+        assert r_res_replay.status_code == 200 and r_res_replay.json()["idempotent_replay"] is True
+
+        # Scenario A: Former officer & unassigned peer see ZERO confidential notes/reasons; SLA unchanged; timeline has 4 events
+        for unauth_hdr in (first_hdr, oc_hdr):
+            d = client.get(f"/api/v1/staff/grievances/{gid}", headers=unauth_hdr)
+            w = client.get(f"/api/v1/staff/grievances/{gid}/workflow", headers=unauth_hdr)
+            assert d.status_code == 200 and w.status_code == 200
+            raw = json.dumps([d.json(), w.json()])
+            for secret in ("PG17_CANARY_CONFIDENTIAL_NOTES", "PG17_CANARY_REASSIGN_REASON", "PG17_CANARY_ASSIGN_REASON"):
+                assert secret not in raw
+
+        # Author sees own internal notes; Supervisor sees all
+        d_author = client.get(f"/api/v1/staff/grievances/{gid}", headers=second_hdr)
+        assert d_author.json()["resolution"]["internal_resolution_notes"] == "PG17_CANARY_CONFIDENTIAL_NOTES"
+        w_sup = client.get(f"/api/v1/staff/grievances/{gid}/workflow", headers=s_hdr)
+        assert "PG17_CANARY_REASSIGN_REASON" in json.dumps(w_sup.json())
 
         cit_detail = client.get(f"/api/v1/grievances/{gid}", headers=c_hdr)
+        cit_tl = client.get(f"/api/v1/grievances/{gid}/timeline", headers=c_hdr)
         assert cit_detail.status_code == 200
+        assert cit_detail.json()["sla_due_at"] == orig_sla
         assert cit_detail.json()["resolution"]["public_resolution_summary"].startswith("PG17 integration verification")
-        assert "PG17 confidential notes" not in json.dumps(cit_detail.json())
+        assert "PG17_CANARY_CONFIDENTIAL_NOTES" not in json.dumps(cit_detail.json())
+        assert [ev["event_type"] for ev in cit_tl.json()["items"]] == ["SUBMITTED", "ASSIGNED", "IN_PROGRESS", "RESOLVED"]
 
         # Sensitive grievance fail closed on PG17
         sens = client.post(

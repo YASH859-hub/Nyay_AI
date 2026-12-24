@@ -846,6 +846,7 @@ class GrievanceWorkflowRepository:
             raise translate_sqlalchemy_error(exc) from None
 
     def lock_grievance_for_update(self, grievance_id: UUID) -> Grievance | None:
+        """Step 1 of deterministic workflow lock hierarchy: lock target grievance row."""
         if not isinstance(grievance_id, UUID):
             raise RepositoryValidationError("grievance_id must be a UUID.")
         stmt = (
@@ -855,6 +856,213 @@ class GrievanceWorkflowRepository:
             .limit(1)
         )
         return one_or_none(self._session, stmt)
+
+    def lock_authorization_records_for_update(
+        self,
+        *,
+        actor_user_id: UUID,
+        department_id: str,
+        target_membership_id: UUID | None = None,
+    ) -> tuple[StaffMembershipSnapshot | None, StaffMembershipSnapshot | None]:
+        """Step 2-3 of lock hierarchy: lock profiles (id ASC) then memberships (id ASC) FOR UPDATE.
+
+        Never downgrades to FOR KEY SHARE so concurrent active-status/role changes serialize cleanly.
+        """
+        if not isinstance(actor_user_id, UUID):
+            raise RepositoryValidationError("actor_user_id must be a UUID.")
+
+        target_user_id: UUID | None = None
+        if target_membership_id is not None:
+            if not isinstance(target_membership_id, UUID):
+                raise RepositoryValidationError("target_membership_id must be a UUID.")
+            with self._session.no_autoflush:
+                target_user_id = self._session.execute(
+                    select(DepartmentMembership.user_id)
+                    .where(DepartmentMembership.id == target_membership_id)
+                    .limit(1)
+                ).scalar_one_or_none()
+
+        profile_ids = sorted(
+            {uid for uid in (actor_user_id, target_user_id) if uid is not None},
+            key=lambda u: str(u),
+        )
+        try:
+            with self._session.no_autoflush:
+                locked_profiles = {
+                    row[0]: (row[1], bool(row[2]), row[3])
+                    for row in self._session.execute(
+                        select(
+                            Profile.id,
+                            Profile.platform_role,
+                            Profile.is_active,
+                            Profile.display_name,
+                        )
+                        .where(Profile.id.in_(profile_ids))
+                        .order_by(Profile.id.asc())
+                        .with_for_update()
+                    ).all()
+                }
+
+                mem_condition = and_(
+                    DepartmentMembership.user_id == actor_user_id,
+                    DepartmentMembership.department_id == department_id,
+                )
+                if target_membership_id is not None:
+                    mem_condition = or_(
+                        mem_condition,
+                        DepartmentMembership.id == target_membership_id,
+                    )
+
+                locked_memberships = self._session.execute(
+                    select(
+                        DepartmentMembership.id,
+                        DepartmentMembership.user_id,
+                        DepartmentMembership.department_id,
+                        DepartmentMembership.department_role,
+                        DepartmentMembership.is_active,
+                    )
+                    .where(mem_condition)
+                    .order_by(DepartmentMembership.id.asc())
+                    .with_for_update()
+                ).all()
+        except SQLAlchemyError as exc:
+            raise translate_sqlalchemy_error(exc) from None
+
+        actor_snapshot: StaffMembershipSnapshot | None = None
+        target_snapshot: StaffMembershipSnapshot | None = None
+        for mem_id, uid, dept_id, dept_role, mem_active in locked_memberships:
+            prof = locked_profiles.get(uid)
+            if prof is None:
+                continue
+            plat_role, prof_active, disp_name = prof
+            snap = StaffMembershipSnapshot(
+                membership_id=mem_id,
+                user_id=uid,
+                department_id=dept_id,
+                department_role=dept_role,
+                membership_active=bool(mem_active),
+                platform_role=plat_role,
+                profile_active=prof_active,
+                display_name=disp_name,
+            )
+            if uid == actor_user_id and dept_id == department_id and mem_active:
+                actor_snapshot = snap
+            if target_membership_id is not None and mem_id == target_membership_id:
+                target_snapshot = snap
+
+        return actor_snapshot, target_snapshot
+
+    def get_assignment_by_id(
+        self,
+        assignment_id: UUID,
+    ) -> AssignmentProjectionRow | None:
+        if not isinstance(assignment_id, UUID):
+            raise RepositoryValidationError("assignment_id must be a UUID.")
+        officer_mem = aliased(DepartmentMembership)
+        sup_mem = aliased(DepartmentMembership)
+        end_mem = aliased(DepartmentMembership)
+        officer_prof = aliased(Profile)
+        sup_prof = aliased(Profile)
+        end_prof = aliased(Profile)
+        stmt = (
+            select(
+                GrievanceAssignment.id,
+                GrievanceAssignment.grievance_id,
+                GrievanceAssignment.department_id,
+                GrievanceAssignment.officer_membership_id,
+                officer_prof.display_name,
+                GrievanceAssignment.assigned_by_membership_id,
+                sup_prof.display_name,
+                GrievanceAssignment.officer_role_snapshot,
+                GrievanceAssignment.assigned_by_role_snapshot,
+                GrievanceAssignment.assigned_at,
+                GrievanceAssignment.assignment_reason,
+                GrievanceAssignment.is_active,
+                GrievanceAssignment.ended_at,
+                GrievanceAssignment.ended_by_membership_id,
+                end_prof.display_name,
+                GrievanceAssignment.end_reason,
+            )
+            .join(officer_mem, officer_mem.id == GrievanceAssignment.officer_membership_id)
+            .join(officer_prof, officer_prof.id == officer_mem.user_id)
+            .join(sup_mem, sup_mem.id == GrievanceAssignment.assigned_by_membership_id)
+            .join(sup_prof, sup_prof.id == sup_mem.user_id)
+            .outerjoin(end_mem, end_mem.id == GrievanceAssignment.ended_by_membership_id)
+            .outerjoin(end_prof, end_prof.id == end_mem.user_id)
+            .where(GrievanceAssignment.id == assignment_id)
+            .limit(1)
+        )
+        try:
+            with self._session.no_autoflush:
+                r = self._session.execute(stmt).first()
+                if r is None:
+                    return None
+                return AssignmentProjectionRow(
+                    id=r[0],
+                    grievance_id=r[1],
+                    department_id=r[2],
+                    officer_membership_id=r[3],
+                    officer_display_name=r[4],
+                    assigned_by_membership_id=r[5],
+                    assigned_by_display_name=r[6],
+                    officer_role_snapshot=r[7],
+                    assigned_by_role_snapshot=r[8],
+                    assigned_at=r[9],
+                    assignment_reason=r[10],
+                    is_active=bool(r[11]),
+                    ended_at=r[12],
+                    ended_by_membership_id=r[13],
+                    ended_by_display_name=r[14],
+                    end_reason=r[15],
+                )
+        except SQLAlchemyError as exc:
+            raise translate_sqlalchemy_error(exc) from None
+
+    def get_resolution_by_id(
+        self,
+        resolution_id: UUID,
+    ) -> ResolutionProjectionRow | None:
+        if not isinstance(resolution_id, UUID):
+            raise RepositoryValidationError("resolution_id must be a UUID.")
+        res_mem = aliased(DepartmentMembership)
+        res_prof = aliased(Profile)
+        stmt = (
+            select(
+                GrievanceResolution.id,
+                GrievanceResolution.grievance_id,
+                GrievanceResolution.assignment_id,
+                GrievanceResolution.resolved_by_membership_id,
+                res_prof.display_name,
+                GrievanceResolution.department_id,
+                GrievanceResolution.resolution_cycle,
+                GrievanceResolution.public_resolution_summary,
+                GrievanceResolution.internal_resolution_notes,
+                GrievanceResolution.resolved_at,
+            )
+            .join(res_mem, res_mem.id == GrievanceResolution.resolved_by_membership_id)
+            .join(res_prof, res_prof.id == res_mem.user_id)
+            .where(GrievanceResolution.id == resolution_id)
+            .limit(1)
+        )
+        try:
+            with self._session.no_autoflush:
+                row = self._session.execute(stmt).first()
+                if row is None:
+                    return None
+                return ResolutionProjectionRow(
+                    id=row[0],
+                    grievance_id=row[1],
+                    assignment_id=row[2],
+                    resolved_by_membership_id=row[3],
+                    resolved_by_display_name=row[4],
+                    department_id=row[5],
+                    resolution_cycle=int(row[6]),
+                    public_resolution_summary=row[7],
+                    internal_resolution_notes=row[8],
+                    resolved_at=row[9],
+                )
+        except SQLAlchemyError as exc:
+            raise translate_sqlalchemy_error(exc) from None
 
     def get_active_assignment_for_update(
         self,

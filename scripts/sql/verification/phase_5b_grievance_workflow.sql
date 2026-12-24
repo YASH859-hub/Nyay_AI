@@ -268,31 +268,31 @@ LEFT JOIN pg_catalog.pg_am AS am
   ON am.oid = ic.relam
 ORDER BY ei.table_name, ei.index_name;
 
--- 06. Semantic CHECK constraints (anti-tautology & exact expressions)
-WITH expected_checks(table_name, constraint_name) AS (
+-- 06. Semantic CHECK constraints (anti-tautology & exact canonical PG 17 expressions)
+WITH expected_checks(table_name, constraint_name, pattern) AS (
     VALUES
-        ('grievance_assignments', 'grievance_assignments_officer_role_snapshot_check'),
-        ('grievance_assignments', 'grievance_assignments_assigned_by_role_snapshot_check'),
-        ('grievance_assignments', 'grievance_assignments_distinct_memberships_check'),
-        ('grievance_assignments', 'grievance_assignments_assigned_at_finite_check'),
-        ('grievance_assignments', 'grievance_assignments_reason_check'),
-        ('grievance_assignments', 'grievance_assignments_end_reason_check'),
-        ('grievance_assignments', 'grievance_assignments_lifecycle_consistency_check'),
-        ('grievance_resolutions', 'grievance_resolutions_cycle_check'),
-        ('grievance_resolutions', 'grievance_resolutions_public_summary_check'),
-        ('grievance_resolutions', 'grievance_resolutions_internal_notes_check'),
-        ('grievance_resolutions', 'grievance_resolutions_resolved_at_finite_check'),
-        ('grievance_workflow_audit', 'grievance_workflow_audit_action_type_check'),
-        ('grievance_workflow_audit', 'grievance_workflow_audit_previous_status_check'),
-        ('grievance_workflow_audit', 'grievance_workflow_audit_new_status_check'),
-        ('grievance_workflow_audit', 'grievance_workflow_audit_actor_role_check'),
-        ('grievance_workflow_audit', 'grievance_workflow_audit_internal_reason_check'),
-        ('grievance_workflow_audit', 'grievance_workflow_audit_version_check'),
-        ('grievance_workflow_audit', 'grievance_workflow_audit_occurred_at_finite_check'),
-        ('grievance_workflow_requests', 'grievance_workflow_requests_action_type_check'),
-        ('grievance_workflow_requests', 'grievance_workflow_requests_fingerprint_check'),
-        ('grievance_workflow_requests', 'grievance_workflow_requests_version_check'),
-        ('grievance_workflow_requests', 'grievance_workflow_requests_result_status_check')
+        ('grievance_assignments', 'grievance_assignments_officer_role_snapshot_check', '^\(?(?:officer_role_snapshot = ''OFFICER''::text|officer_role_snapshot = ANY \(ARRAY\[''OFFICER''::text\]\))\)?$'),
+        ('grievance_assignments', 'grievance_assignments_assigned_by_role_snapshot_check', '^\(?(?:assigned_by_role_snapshot = ''SUPERVISOR''::text|assigned_by_role_snapshot = ANY \(ARRAY\[''SUPERVISOR''::text\]\))\)?$'),
+        ('grievance_assignments', 'grievance_assignments_distinct_memberships_check', '^\(?officer_membership_id <> assigned_by_membership_id\)?$'),
+        ('grievance_assignments', 'grievance_assignments_assigned_at_finite_check', '^\(?(?:pg_catalog\.)?isfinite\(assigned_at\)\)?$'),
+        ('grievance_assignments', 'grievance_assignments_reason_check', '^\(?\(?assignment_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(assignment_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(assignment_reason\)::text\)\) <= 500\)?\)? AND \(?\(assignment_reason\)::text = btrim\(\(assignment_reason\)::text\)\)?\)?\)?$'),
+        ('grievance_assignments', 'grievance_assignments_end_reason_check', '^\(?\(?end_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(end_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(end_reason\)::text\)\) <= 500\)?\)? AND \(?\(end_reason\)::text = btrim\(\(end_reason\)::text\)\)?\)?\)?$'),
+        ('grievance_assignments', 'grievance_assignments_lifecycle_consistency_check', '^\(?\(?\(?is_active IS TRUE\)? AND \(?ended_at IS NULL\)? AND \(?ended_by_membership_id IS NULL\)? AND \(?end_reason IS NULL\)?\)? OR \(?\(?is_active IS FALSE\)? AND \(?ended_at IS NOT NULL\)? AND \(?(?:pg_catalog\.)?isfinite\(ended_at\)\)? AND \(?ended_at >= assigned_at\)? AND \(?ended_by_membership_id IS NOT NULL\)? AND \(?end_reason IS NOT NULL\)?\)?\)?$'),
+        ('grievance_resolutions', 'grievance_resolutions_cycle_check', '^\(?resolution_cycle >= 1\)?$'),
+        ('grievance_resolutions', 'grievance_resolutions_public_summary_check', '^\(?\(?\(?char_length\(btrim\(public_resolution_summary\)\) >= 20\)? AND \(?char_length\(btrim\(public_resolution_summary\)\) <= 2000\)?\)? AND \(?public_resolution_summary = btrim\(public_resolution_summary\)\)?\)?$'),
+        ('grievance_resolutions', 'grievance_resolutions_internal_notes_check', '^\(?\(?internal_resolution_notes IS NULL\)? OR \(?\(?\(?char_length\(btrim\(internal_resolution_notes\)\) >= 1\)? AND \(?char_length\(btrim\(internal_resolution_notes\)\) <= 2000\)?\)? AND \(?internal_resolution_notes = btrim\(internal_resolution_notes\)\)?\)?\)?$'),
+        ('grievance_resolutions', 'grievance_resolutions_resolved_at_finite_check', '^\(?(?:pg_catalog\.)?isfinite\(resolved_at\)\)?$'),
+        ('grievance_workflow_audit', 'grievance_workflow_audit_action_type_check', '^\(?action_type = ANY \(ARRAY\[''ASSIGN''::text, ''REASSIGN''::text, ''START_WORK''::text, ''RESOLVE''::text\]\)\)?$'),
+        ('grievance_workflow_audit', 'grievance_workflow_audit_previous_status_check', '^\(?previous_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+        ('grievance_workflow_audit', 'grievance_workflow_audit_new_status_check', '^\(?new_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+        ('grievance_workflow_audit', 'grievance_workflow_audit_actor_role_check', '^\(?actor_role_snapshot = ANY \(ARRAY\[''OFFICER''::text, ''SUPERVISOR''::text\]\)\)?$'),
+        ('grievance_workflow_audit', 'grievance_workflow_audit_internal_reason_check', '^\(?\(?internal_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(internal_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(internal_reason\)::text\)\) <= 500\)?\)? AND \(?\(internal_reason\)::text = btrim\(\(internal_reason\)::text\)\)?\)?\)?$'),
+        ('grievance_workflow_audit', 'grievance_workflow_audit_version_check', '^\(?grievance_version >= 2\)?$'),
+        ('grievance_workflow_audit', 'grievance_workflow_audit_occurred_at_finite_check', '^\(?(?:pg_catalog\.)?isfinite\(occurred_at\)\)?$'),
+        ('grievance_workflow_requests', 'grievance_workflow_requests_action_type_check', '^\(?action_type = ANY \(ARRAY\[''ASSIGN''::text, ''REASSIGN''::text, ''START_WORK''::text, ''RESOLVE''::text\]\)\)?$'),
+        ('grievance_workflow_requests', 'grievance_workflow_requests_fingerprint_check', '^\(?request_fingerprint ~ ''\^\[0-9a-f\]\{64\}\$''::text\)?$'),
+        ('grievance_workflow_requests', 'grievance_workflow_requests_version_check', '^\(?resulting_version >= 2\)?$'),
+        ('grievance_workflow_requests', 'grievance_workflow_requests_result_status_check', '^\(?result_status = ANY \(ARRAY\[''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text\]\)\)?$')
 )
 SELECT
     ec.table_name,
@@ -303,8 +303,9 @@ SELECT
         con.oid IS NOT NULL
         AND con.contype = 'c'
         AND con.convalidated IS TRUE
-        AND pg_catalog.pg_get_expr(con.conbin, con.conrelid) !~* '(^|\W)or\s+true\M'
-        AND pg_catalog.pg_get_expr(con.conbin, con.conrelid) NOT IN ('true', '(true)')
+        AND regexp_replace(pg_catalog.pg_get_expr(con.conbin, con.conrelid), '\s+', ' ', 'g') !~* '(^|\W)or\s+true\M'
+        AND regexp_replace(pg_catalog.pg_get_expr(con.conbin, con.conrelid), '\s+', ' ', 'g') NOT IN ('true', '(true)')
+        AND regexp_replace(pg_catalog.pg_get_expr(con.conbin, con.conrelid), '\s+', ' ', 'g') ~ ec.pattern
     ) AS contract_valid
 FROM expected_checks AS ec
 LEFT JOIN pg_catalog.pg_class AS c
@@ -574,34 +575,35 @@ chk_check AS (
     SELECT COUNT(*) AS valid_checks
     FROM (
         VALUES
-            ('grievance_assignments', 'grievance_assignments_officer_role_snapshot_check'),
-            ('grievance_assignments', 'grievance_assignments_assigned_by_role_snapshot_check'),
-            ('grievance_assignments', 'grievance_assignments_distinct_memberships_check'),
-            ('grievance_assignments', 'grievance_assignments_assigned_at_finite_check'),
-            ('grievance_assignments', 'grievance_assignments_reason_check'),
-            ('grievance_assignments', 'grievance_assignments_end_reason_check'),
-            ('grievance_assignments', 'grievance_assignments_lifecycle_consistency_check'),
-            ('grievance_resolutions', 'grievance_resolutions_cycle_check'),
-            ('grievance_resolutions', 'grievance_resolutions_public_summary_check'),
-            ('grievance_resolutions', 'grievance_resolutions_internal_notes_check'),
-            ('grievance_resolutions', 'grievance_resolutions_resolved_at_finite_check'),
-            ('grievance_workflow_audit', 'grievance_workflow_audit_action_type_check'),
-            ('grievance_workflow_audit', 'grievance_workflow_audit_previous_status_check'),
-            ('grievance_workflow_audit', 'grievance_workflow_audit_new_status_check'),
-            ('grievance_workflow_audit', 'grievance_workflow_audit_actor_role_check'),
-            ('grievance_workflow_audit', 'grievance_workflow_audit_internal_reason_check'),
-            ('grievance_workflow_audit', 'grievance_workflow_audit_version_check'),
-            ('grievance_workflow_audit', 'grievance_workflow_audit_occurred_at_finite_check'),
-            ('grievance_workflow_requests', 'grievance_workflow_requests_action_type_check'),
-            ('grievance_workflow_requests', 'grievance_workflow_requests_fingerprint_check'),
-            ('grievance_workflow_requests', 'grievance_workflow_requests_version_check'),
-            ('grievance_workflow_requests', 'grievance_workflow_requests_result_status_check')
-    ) AS ec(tbl, cname)
+            ('grievance_assignments', 'grievance_assignments_officer_role_snapshot_check', '^\(?(?:officer_role_snapshot = ''OFFICER''::text|officer_role_snapshot = ANY \(ARRAY\[''OFFICER''::text\]\))\)?$'),
+            ('grievance_assignments', 'grievance_assignments_assigned_by_role_snapshot_check', '^\(?(?:assigned_by_role_snapshot = ''SUPERVISOR''::text|assigned_by_role_snapshot = ANY \(ARRAY\[''SUPERVISOR''::text\]\))\)?$'),
+            ('grievance_assignments', 'grievance_assignments_distinct_memberships_check', '^\(?officer_membership_id <> assigned_by_membership_id\)?$'),
+            ('grievance_assignments', 'grievance_assignments_assigned_at_finite_check', '^\(?(?:pg_catalog\.)?isfinite\(assigned_at\)\)?$'),
+            ('grievance_assignments', 'grievance_assignments_reason_check', '^\(?\(?assignment_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(assignment_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(assignment_reason\)::text\)\) <= 500\)?\)? AND \(?\(assignment_reason\)::text = btrim\(\(assignment_reason\)::text\)\)?\)?\)?$'),
+            ('grievance_assignments', 'grievance_assignments_end_reason_check', '^\(?\(?end_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(end_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(end_reason\)::text\)\) <= 500\)?\)? AND \(?\(end_reason\)::text = btrim\(\(end_reason\)::text\)\)?\)?\)?$'),
+            ('grievance_assignments', 'grievance_assignments_lifecycle_consistency_check', '^\(?\(?\(?is_active IS TRUE\)? AND \(?ended_at IS NULL\)? AND \(?ended_by_membership_id IS NULL\)? AND \(?end_reason IS NULL\)?\)? OR \(?\(?is_active IS FALSE\)? AND \(?ended_at IS NOT NULL\)? AND \(?(?:pg_catalog\.)?isfinite\(ended_at\)\)? AND \(?ended_at >= assigned_at\)? AND \(?ended_by_membership_id IS NOT NULL\)? AND \(?end_reason IS NOT NULL\)?\)?\)?$'),
+            ('grievance_resolutions', 'grievance_resolutions_cycle_check', '^\(?resolution_cycle >= 1\)?$'),
+            ('grievance_resolutions', 'grievance_resolutions_public_summary_check', '^\(?\(?\(?char_length\(btrim\(public_resolution_summary\)\) >= 20\)? AND \(?char_length\(btrim\(public_resolution_summary\)\) <= 2000\)?\)? AND \(?public_resolution_summary = btrim\(public_resolution_summary\)\)?\)?$'),
+            ('grievance_resolutions', 'grievance_resolutions_internal_notes_check', '^\(?\(?internal_resolution_notes IS NULL\)? OR \(?\(?\(?char_length\(btrim\(internal_resolution_notes\)\) >= 1\)? AND \(?char_length\(btrim\(internal_resolution_notes\)\) <= 2000\)?\)? AND \(?internal_resolution_notes = btrim\(internal_resolution_notes\)\)?\)?\)?$'),
+            ('grievance_resolutions', 'grievance_resolutions_resolved_at_finite_check', '^\(?(?:pg_catalog\.)?isfinite\(resolved_at\)\)?$'),
+            ('grievance_workflow_audit', 'grievance_workflow_audit_action_type_check', '^\(?action_type = ANY \(ARRAY\[''ASSIGN''::text, ''REASSIGN''::text, ''START_WORK''::text, ''RESOLVE''::text\]\)\)?$'),
+            ('grievance_workflow_audit', 'grievance_workflow_audit_previous_status_check', '^\(?previous_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+            ('grievance_workflow_audit', 'grievance_workflow_audit_new_status_check', '^\(?new_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+            ('grievance_workflow_audit', 'grievance_workflow_audit_actor_role_check', '^\(?actor_role_snapshot = ANY \(ARRAY\[''OFFICER''::text, ''SUPERVISOR''::text\]\)\)?$'),
+            ('grievance_workflow_audit', 'grievance_workflow_audit_internal_reason_check', '^\(?\(?internal_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(internal_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(internal_reason\)::text\)\) <= 500\)?\)? AND \(?\(internal_reason\)::text = btrim\(\(internal_reason\)::text\)\)?\)?\)?$'),
+            ('grievance_workflow_audit', 'grievance_workflow_audit_version_check', '^\(?grievance_version >= 2\)?$'),
+            ('grievance_workflow_audit', 'grievance_workflow_audit_occurred_at_finite_check', '^\(?(?:pg_catalog\.)?isfinite\(occurred_at\)\)?$'),
+            ('grievance_workflow_requests', 'grievance_workflow_requests_action_type_check', '^\(?action_type = ANY \(ARRAY\[''ASSIGN''::text, ''REASSIGN''::text, ''START_WORK''::text, ''RESOLVE''::text\]\)\)?$'),
+            ('grievance_workflow_requests', 'grievance_workflow_requests_fingerprint_check', '^\(?request_fingerprint ~ ''\^\[0-9a-f\]\{64\}\$''::text\)?$'),
+            ('grievance_workflow_requests', 'grievance_workflow_requests_version_check', '^\(?resulting_version >= 2\)?$'),
+            ('grievance_workflow_requests', 'grievance_workflow_requests_result_status_check', '^\(?result_status = ANY \(ARRAY\[''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text\]\)\)?$')
+    ) AS ec(tbl, cname, pattern)
     JOIN pg_catalog.pg_class c ON c.relname = ec.tbl AND c.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = 'app')
     JOIN pg_catalog.pg_constraint con ON con.conrelid = c.oid AND con.conname = ec.cname AND con.contype = 'c'
     WHERE con.convalidated IS TRUE
-      AND pg_catalog.pg_get_expr(con.conbin, con.conrelid) !~* '(^|\W)or\s+true\M'
-      AND pg_catalog.pg_get_expr(con.conbin, con.conrelid) NOT IN ('true', '(true)')
+      AND regexp_replace(pg_catalog.pg_get_expr(con.conbin, con.conrelid), '\s+', ' ', 'g') !~* '(^|\W)or\s+true\M'
+      AND regexp_replace(pg_catalog.pg_get_expr(con.conbin, con.conrelid), '\s+', ' ', 'g') NOT IN ('true', '(true)')
+      AND regexp_replace(pg_catalog.pg_get_expr(con.conbin, con.conrelid), '\s+', ' ', 'g') ~ ec.pattern
 ),
 trig_check AS (
     SELECT COUNT(*) FILTER (WHERE

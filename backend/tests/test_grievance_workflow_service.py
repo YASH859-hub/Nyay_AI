@@ -241,7 +241,11 @@ def test_workflow_service_lifecycle_conflicts_and_idempotency():
             wfs2.reassign_grievance(
                 sup,
                 gid,
-                GrievanceReassignRequest(officer_membership_id=mem_ids["off_d1_a"], expected_version=1),
+                GrievanceReassignRequest(
+                    officer_membership_id=mem_ids["off_d1_a"],
+                    expected_version=1,
+                    reason="Testing unassigned reassignment rejection.",
+                ),
                 idempotency_key=uuid.uuid4(),
             )
         with pytest.raises(AssignmentRequiredError):
@@ -321,6 +325,7 @@ def test_workflow_service_lifecycle_conflicts_and_idempotency():
                 GrievanceReassignRequest(
                     officer_membership_id=mem_ids["off_d1_a"],
                     expected_version=2,
+                    reason="Testing duplicate officer conflict guard.",
                 ),
                 idempotency_key=uuid.uuid4(),
             )
@@ -429,6 +434,204 @@ def test_sensitive_workflow_fails_closed_at_service_layer():
         assert detail.description is None
         assert detail.workflow_restricted is True
         assert detail.allowed_actions == []
+        s.close()
+    finally:
+        engine.dispose()
+
+
+def test_workflow_safe_replay_continuity_and_revocation_offline():
+    from backend.app.services.authorization import AuthorizationError
+    from backend.app.services.exceptions import WorkflowActionForbiddenError
+
+    engine, ids, mem_ids, _ctx, clock_val, _open = _build_sqlite_services()
+    try:
+        citizen = _ctx(ids["citizen"], PlatformRole.CITIZEN)
+        sup = _ctx(ids["sup_d1"], PlatformRole.STAFF, (("D001", DepartmentRole.SUPERVISOR),))
+        off_a = _ctx(ids["off_d1_a"], PlatformRole.STAFF, (("D001", DepartmentRole.OFFICER),))
+        off_b = _ctx(ids["off_d1_b"], PlatformRole.STAFF, (("D001", DepartmentRole.OFFICER),))
+
+        s, gs, wfs = _open()
+        rec1, _ = gs.submit_grievance(
+            citizen,
+            GrievanceCreateRequest(
+                title="Main pipeline burst on Market Road",
+                description="Heavy potable water leakage since morning.",
+                category_id="C001",
+                taluka_name="Nanded",
+                original_language=PreferredLanguage("en"),
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        rec2, _ = gs.submit_grievance(
+            citizen,
+            GrievanceCreateRequest(
+                title="Open manhole cover missing near station",
+                description="Safety hazard for pedestrians near east exit.",
+                category_id="C001",
+                taluka_name="Nanded",
+                original_language=PreferredLanguage("en"),
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        gid1, gid2 = rec1.grievance_id, rec2.grievance_id
+
+        # 1. Failed version transaction followed by legitimate retry with same Idempotency-Key
+        shared_retry_key = uuid.uuid4()
+        with pytest.raises(GrievanceVersionConflictError):
+            wfs.assign_grievance(
+                sup,
+                gid1,
+                GrievanceAssignRequest(officer_membership_id=mem_ids["off_d1_a"], expected_version=99),
+                idempotency_key=shared_retry_key,
+            )
+        assign_1 = wfs.assign_grievance(
+            sup,
+            gid1,
+            GrievanceAssignRequest(
+                officer_membership_id=mem_ids["off_d1_a"],
+                expected_version=1,
+                assignment_reason="Primary engineer assigned",
+            ),
+            idempotency_key=shared_retry_key,
+        )
+        assert assign_1.version == 2 and assign_1.idempotent_replay is False
+
+        # Same Idempotency-Key works independently on gid2 without leaking gid1
+        assign_2 = wfs.assign_grievance(
+            sup,
+            gid2,
+            GrievanceAssignRequest(
+                officer_membership_id=mem_ids["off_d1_a"],
+                expected_version=1,
+            ),
+            idempotency_key=shared_retry_key,
+        )
+        assert assign_2.grievance_id == gid2 and assign_2.idempotent_replay is False
+
+        # 2. Officer A starts work on gid1
+        k_start = uuid.uuid4()
+        st1 = wfs.start_work(off_a, gid1, GrievanceStartWorkRequest(expected_version=2), idempotency_key=k_start)
+        assert st1.status == GrievanceStatus.IN_PROGRESS and st1.version == 3
+
+        # 3. Supervisor reassigns IN_PROGRESS gid1 to Officer B -> status stays IN_PROGRESS, SLA preserved
+        re1 = wfs.reassign_grievance(
+            sup,
+            gid1,
+            GrievanceReassignRequest(
+                officer_membership_id=mem_ids["off_d1_b"],
+                expected_version=3,
+                reason="क्षेत्रीय कार्यभार संतुलनासाठी बदली केली आहे",
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        assert re1.status == GrievanceStatus.IN_PROGRESS
+        assert re1.version == 4
+
+        # Supervisor replaying initial ASSIGN key returns ORIGINAL ASSIGNED v2 state, NOT v4!
+        assign_replay = wfs.assign_grievance(
+            sup,
+            gid1,
+            GrievanceAssignRequest(
+                officer_membership_id=mem_ids["off_d1_a"],
+                expected_version=1,
+                assignment_reason="Primary engineer assigned",
+            ),
+            idempotency_key=shared_retry_key,
+        )
+        assert assign_replay.idempotent_replay is True
+        assert assign_replay.status == GrievanceStatus.ASSIGNED
+        assert assign_replay.version == 2
+        assert assign_replay.active_assignment is not None
+        assert assign_replay.active_assignment.officer_membership_id == mem_ids["off_d1_a"]
+
+        # Officer A retrying old START_WORK key after reassignment is DENIED (403)
+        with pytest.raises(WorkflowActionForbiddenError):
+            wfs.start_work(off_a, gid1, GrievanceStartWorkRequest(expected_version=2), idempotency_key=k_start)
+
+        # Officer B resolves directly WITHOUT calling start_work again!
+        k_resolve = uuid.uuid4()
+        res1 = wfs.resolve_grievance(
+            off_b,
+            gid1,
+            GrievanceResolveRequest(
+                expected_version=4,
+                public_resolution_summary="Replaced broken main joint and restored full water supply.",
+                internal_resolution_notes="CONFIDENTIAL_NOTES_REPLAY_ONLY",
+            ),
+            idempotency_key=k_resolve,
+        )
+        assert res1.status == GrievanceStatus.RESOLVED and res1.version == 5
+        assert gs.get_my_grievance(citizen, gid1).sla_due_at == rec1.sla_due_at
+
+        # Officer A still cannot replay START_WORK after resolution
+        with pytest.raises(WorkflowActionForbiddenError):
+            wfs.start_work(off_a, gid1, GrievanceStartWorkRequest(expected_version=2), idempotency_key=k_start)
+
+        # Author Officer B CAN replay RESOLVE even though active assignment ended!
+        res_replay = wfs.resolve_grievance(
+            off_b,
+            gid1,
+            GrievanceResolveRequest(
+                expected_version=4,
+                public_resolution_summary="Replaced broken main joint and restored full water supply.",
+                internal_resolution_notes="CONFIDENTIAL_NOTES_REPLAY_ONLY",
+            ),
+            idempotency_key=k_resolve,
+        )
+        assert res_replay.idempotent_replay is True
+        assert res_replay.status == GrievanceStatus.RESOLVED
+        assert res_replay.version == 5
+        assert res_replay.resolution is not None
+        assert res_replay.resolution.internal_resolution_notes == "CONFIDENTIAL_NOTES_REPLAY_ONLY"
+
+        # Role change blocks RESOLVE replay
+        mem_b = s.query(DepartmentMembership).filter(DepartmentMembership.id == mem_ids["off_d1_b"]).one()
+        mem_b.department_role = "SUPERVISOR"
+        s.commit()
+        with pytest.raises(WorkflowActionForbiddenError):
+            wfs.resolve_grievance(
+                off_b,
+                gid1,
+                GrievanceResolveRequest(
+                    expected_version=4,
+                    public_resolution_summary="Replaced broken main joint and restored full water supply.",
+                    internal_resolution_notes="CONFIDENTIAL_NOTES_REPLAY_ONLY",
+                ),
+                idempotency_key=k_resolve,
+            )
+
+        # Restore role, then test sensitivity tightening blocks RESOLVE replay (403)
+        mem_b.department_role = "OFFICER"
+        cat = s.query(GrievanceCategory).filter(GrievanceCategory.category_id == "C001").one()
+        cat.sensitive = True
+        s.commit()
+        with pytest.raises(SensitiveWorkflowRestrictedError):
+            wfs.resolve_grievance(
+                off_b,
+                gid1,
+                GrievanceResolveRequest(
+                    expected_version=4,
+                    public_resolution_summary="Replaced broken main joint and restored full water supply.",
+                    internal_resolution_notes="CONFIDENTIAL_NOTES_REPLAY_ONLY",
+                ),
+                idempotency_key=k_resolve,
+            )
+
+        # Membership & profile deactivation block replay (403)
+        mem_sup = s.query(DepartmentMembership).filter(DepartmentMembership.id == mem_ids["sup_d1"]).one()
+        mem_sup.is_active = False
+        s.commit()
+        with pytest.raises(AuthorizationError):
+            wfs.assign_grievance(
+                sup,
+                gid1,
+                GrievanceAssignRequest(
+                    officer_membership_id=mem_ids["off_d1_a"],
+                    expected_version=1,
+                    assignment_reason="Primary engineer assigned",
+                ),
+                idempotency_key=shared_retry_key,
+            )
         s.close()
     finally:
         engine.dispose()

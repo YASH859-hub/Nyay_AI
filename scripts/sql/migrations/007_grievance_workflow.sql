@@ -1090,45 +1090,52 @@ BEGIN
         END IF;
     END LOOP;
 
-    -- 6.4 Semantic CHECK constraints present, validated, and free of CHECK (true) / OR true
-    SELECT COUNT(*)
-      INTO bad_count
-      FROM (
-          VALUES
-              (assign_oid, 'grievance_assignments_officer_role_snapshot_check'),
-              (assign_oid, 'grievance_assignments_assigned_by_role_snapshot_check'),
-              (assign_oid, 'grievance_assignments_distinct_memberships_check'),
-              (assign_oid, 'grievance_assignments_assigned_at_finite_check'),
-              (assign_oid, 'grievance_assignments_reason_check'),
-              (assign_oid, 'grievance_assignments_end_reason_check'),
-              (assign_oid, 'grievance_assignments_lifecycle_consistency_check'),
-              (res_oid, 'grievance_resolutions_cycle_check'),
-              (res_oid, 'grievance_resolutions_public_summary_check'),
-              (res_oid, 'grievance_resolutions_internal_notes_check'),
-              (res_oid, 'grievance_resolutions_resolved_at_finite_check'),
-              (audit_oid, 'grievance_workflow_audit_action_type_check'),
-              (audit_oid, 'grievance_workflow_audit_previous_status_check'),
-              (audit_oid, 'grievance_workflow_audit_new_status_check'),
-              (audit_oid, 'grievance_workflow_audit_actor_role_check'),
-              (audit_oid, 'grievance_workflow_audit_internal_reason_check'),
-              (audit_oid, 'grievance_workflow_audit_version_check'),
-              (audit_oid, 'grievance_workflow_audit_occurred_at_finite_check'),
-              (req_oid, 'grievance_workflow_requests_action_type_check'),
-              (req_oid, 'grievance_workflow_requests_fingerprint_check'),
-              (req_oid, 'grievance_workflow_requests_version_check'),
-              (req_oid, 'grievance_workflow_requests_result_status_check')
-      ) AS expected_chk(rel_oid, chk_name)
-      LEFT JOIN pg_catalog.pg_constraint AS con
-        ON con.conrelid = expected_chk.rel_oid
-       AND con.conname = expected_chk.chk_name
-       AND con.contype = 'c'
-     WHERE con.oid IS NULL
-        OR con.convalidated IS NOT TRUE
-        OR pg_catalog.pg_get_expr(con.conbin, con.conrelid) ~* '(^|\W)or\s+true\M'
-        OR pg_catalog.pg_get_expr(con.conbin, con.conrelid) IN ('true', '(true)');
-    IF bad_count > 0 THEN
-        RAISE EXCEPTION 'Schema drift: one or more Phase 5B CHECK constraints failed validation';
-    END IF;
+    -- 6.4 Semantic CHECK constraints present, validated, and exact canonical PG 17 semantics
+    FOR spec IN
+        SELECT * FROM (
+            VALUES
+                (assign_oid, 'grievance_assignments_officer_role_snapshot_check', '^\(?(?:officer_role_snapshot = ''OFFICER''::text|officer_role_snapshot = ANY \(ARRAY\[''OFFICER''::text\]\))\)?$'),
+                (assign_oid, 'grievance_assignments_assigned_by_role_snapshot_check', '^\(?(?:assigned_by_role_snapshot = ''SUPERVISOR''::text|assigned_by_role_snapshot = ANY \(ARRAY\[''SUPERVISOR''::text\]\))\)?$'),
+                (assign_oid, 'grievance_assignments_distinct_memberships_check', '^\(?officer_membership_id <> assigned_by_membership_id\)?$'),
+                (assign_oid, 'grievance_assignments_assigned_at_finite_check', '^\(?(?:pg_catalog\.)?isfinite\(assigned_at\)\)?$'),
+                (assign_oid, 'grievance_assignments_reason_check', '^\(?\(?assignment_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(assignment_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(assignment_reason\)::text\)\) <= 500\)?\)? AND \(?\(assignment_reason\)::text = btrim\(\(assignment_reason\)::text\)\)?\)?\)?$'),
+                (assign_oid, 'grievance_assignments_end_reason_check', '^\(?\(?end_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(end_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(end_reason\)::text\)\) <= 500\)?\)? AND \(?\(end_reason\)::text = btrim\(\(end_reason\)::text\)\)?\)?\)?$'),
+                (assign_oid, 'grievance_assignments_lifecycle_consistency_check', '^\(?\(?\(?is_active IS TRUE\)? AND \(?ended_at IS NULL\)? AND \(?ended_by_membership_id IS NULL\)? AND \(?end_reason IS NULL\)?\)? OR \(?\(?is_active IS FALSE\)? AND \(?ended_at IS NOT NULL\)? AND \(?(?:pg_catalog\.)?isfinite\(ended_at\)\)? AND \(?ended_at >= assigned_at\)? AND \(?ended_by_membership_id IS NOT NULL\)? AND \(?end_reason IS NOT NULL\)?\)?\)?$'),
+                (res_oid, 'grievance_resolutions_cycle_check', '^\(?resolution_cycle >= 1\)?$'),
+                (res_oid, 'grievance_resolutions_public_summary_check', '^\(?\(?\(?char_length\(btrim\(public_resolution_summary\)\) >= 20\)? AND \(?char_length\(btrim\(public_resolution_summary\)\) <= 2000\)?\)? AND \(?public_resolution_summary = btrim\(public_resolution_summary\)\)?\)?$'),
+                (res_oid, 'grievance_resolutions_internal_notes_check', '^\(?\(?internal_resolution_notes IS NULL\)? OR \(?\(?\(?char_length\(btrim\(internal_resolution_notes\)\) >= 1\)? AND \(?char_length\(btrim\(internal_resolution_notes\)\) <= 2000\)?\)? AND \(?internal_resolution_notes = btrim\(internal_resolution_notes\)\)?\)?\)?$'),
+                (res_oid, 'grievance_resolutions_resolved_at_finite_check', '^\(?(?:pg_catalog\.)?isfinite\(resolved_at\)\)?$'),
+                (audit_oid, 'grievance_workflow_audit_action_type_check', '^\(?action_type = ANY \(ARRAY\[''ASSIGN''::text, ''REASSIGN''::text, ''START_WORK''::text, ''RESOLVE''::text\]\)\)?$'),
+                (audit_oid, 'grievance_workflow_audit_previous_status_check', '^\(?previous_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+                (audit_oid, 'grievance_workflow_audit_new_status_check', '^\(?new_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+                (audit_oid, 'grievance_workflow_audit_actor_role_check', '^\(?actor_role_snapshot = ANY \(ARRAY\[''OFFICER''::text, ''SUPERVISOR''::text\]\)\)?$'),
+                (audit_oid, 'grievance_workflow_audit_internal_reason_check', '^\(?\(?internal_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(internal_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(internal_reason\)::text\)\) <= 500\)?\)? AND \(?\(internal_reason\)::text = btrim\(\(internal_reason\)::text\)\)?\)?\)?$'),
+                (audit_oid, 'grievance_workflow_audit_version_check', '^\(?grievance_version >= 2\)?$'),
+                (audit_oid, 'grievance_workflow_audit_occurred_at_finite_check', '^\(?(?:pg_catalog\.)?isfinite\(occurred_at\)\)?$'),
+                (req_oid, 'grievance_workflow_requests_action_type_check', '^\(?action_type = ANY \(ARRAY\[''ASSIGN''::text, ''REASSIGN''::text, ''START_WORK''::text, ''RESOLVE''::text\]\)\)?$'),
+                (req_oid, 'grievance_workflow_requests_fingerprint_check', '^\(?request_fingerprint ~ ''\^\[0-9a-f\]\{64\}\$''::text\)?$'),
+                (req_oid, 'grievance_workflow_requests_version_check', '^\(?resulting_version >= 2\)?$'),
+                (req_oid, 'grievance_workflow_requests_result_status_check', '^\(?result_status = ANY \(ARRAY\[''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text\]\)\)?$')
+        ) AS expected_chk(rel_oid, chk_name, pattern)
+    LOOP
+        actual_expr := NULL;
+        SELECT pg_catalog.pg_get_expr(con.conbin, con.conrelid)
+          INTO actual_expr
+          FROM pg_catalog.pg_constraint AS con
+         WHERE con.conrelid = spec.rel_oid
+           AND con.conname = spec.chk_name
+           AND con.contype = 'c'
+           AND con.convalidated IS TRUE;
+        IF actual_expr IS NULL THEN
+            RAISE EXCEPTION 'Schema drift: CHECK constraint % missing or unvalidated', spec.chk_name;
+        END IF;
+        actual_expr := regexp_replace(actual_expr, '\s+', ' ', 'g');
+        IF actual_expr ~* '(^|\W)or\s+true\M'
+           OR actual_expr IN ('true', '(true)')
+           OR actual_expr !~ spec.pattern THEN
+            RAISE EXCEPTION 'Schema drift: CHECK constraint % failed semantic validation: %', spec.chk_name, actual_expr;
+        END IF;
+    END LOOP;
 
     -- 6.5 Triggers and functions (unambiguous alias trig_contract)
     SELECT COUNT(*)

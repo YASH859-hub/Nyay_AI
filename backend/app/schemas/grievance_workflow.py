@@ -43,6 +43,17 @@ def normalize_optional_workflow_reason(
     return trimmed
 
 
+def normalize_mandatory_reassignment_reason(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("reason must be a string.")
+    if _has_disallowed_control_chars(value, allow_multiline=False):
+        raise ValueError("reason must not contain control characters.")
+    trimmed = value.strip()
+    if len(trimmed) < 10 or len(trimmed) > 500:
+        raise ValueError("reason must be between 10 and 500 characters.")
+    return trimmed
+
+
 def normalize_public_resolution_summary(value: object) -> str:
     if not isinstance(value, str):
         raise ValueError("public_resolution_summary must be a string.")
@@ -112,7 +123,7 @@ class GrievanceReassignRequest(BaseModel):
 
     officer_membership_id: UUID
     expected_version: int = Field(ge=1)
-    reason: str | None = Field(default=None, max_length=500, repr=False)
+    reason: str = Field(min_length=10, max_length=500, repr=False)
 
     @field_validator("expected_version", mode="before")
     @classmethod
@@ -121,8 +132,8 @@ class GrievanceReassignRequest(BaseModel):
 
     @field_validator("reason", mode="before")
     @classmethod
-    def _validate_reason(cls, value: object) -> str | None:
-        return normalize_optional_workflow_reason(value, field_name="reason")
+    def _validate_reason(cls, value: object) -> str:
+        return normalize_mandatory_reassignment_reason(value)
 
     def __repr__(self) -> str:
         return (

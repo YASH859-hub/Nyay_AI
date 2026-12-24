@@ -126,6 +126,11 @@ jobs:
         run: |
           python -m pytest -vv -rs backend/tests/test_grievance_workflow_integration.py --junitxml="${{ runner.temp }}/phase5b/junit_integration.xml"
 
+      - name: Run Phase 5B PostgreSQL concurrency tests
+        id: pytest_concurrency
+        run: |
+          python -m pytest -vv -rs backend/tests/test_grievance_workflow_concurrency.py --junitxml="${{ runner.temp }}/phase5b/junit_concurrency.xml"
+
       - name: Run Phase 5B database fault-injection tests
         id: pytest_fault
         run: |
@@ -147,6 +152,7 @@ jobs:
         run: |
           python -m scripts.ci.verify_phase_5b_postgres check-junit \
             --suite "test_grievance_workflow_integration=${{ runner.temp }}/phase5b/junit_integration.xml" \
+            --suite "test_grievance_workflow_concurrency=${{ runner.temp }}/phase5b/junit_concurrency.xml" \
             --suite "test_grievance_workflow_fault_injection=${{ runner.temp }}/phase5b/junit_fault.xml" \
             --suite "test_grievance_workflow_verifier_fault_injection=${{ runner.temp }}/phase5b/junit_verifier_fault.xml" \
             --output "${{ runner.temp }}/phase5b/junit_summary.json"
@@ -170,6 +176,7 @@ jobs:
         run: |
           python -m scripts.ci.verify_phase_5b_postgres write-summary \
             --suite "test_grievance_workflow_integration=${{ runner.temp }}/phase5b/junit_integration.xml" \
+            --suite "test_grievance_workflow_concurrency=${{ runner.temp }}/phase5b/junit_concurrency.xml" \
             --suite "test_grievance_workflow_fault_injection=${{ runner.temp }}/phase5b/junit_fault.xml" \
             --suite "test_grievance_workflow_verifier_fault_injection=${{ runner.temp }}/phase5b/junit_verifier_fault.xml" \
             --stage "PG Client & Preflight=${{ steps.preflight.outcome }}" \
@@ -178,6 +185,7 @@ jobs:
             --stage "Initial SQL Audit=${{ steps.sql_initial.outcome }}" \
             --stage "Preservation Fixture=${{ steps.baseline_b.outcome }}" \
             --stage "Pytest Integration=${{ steps.pytest_integration.outcome }}" \
+            --stage "Pytest Concurrency=${{ steps.pytest_concurrency.outcome }}" \
             --stage "Pytest Fault Injection=${{ steps.pytest_fault.outcome }}" \
             --stage "Pytest Verifier Fault=${{ steps.pytest_verifier_fault.outcome }}" \
             --stage "verify_grievance_workflow --docker x2=${{ steps.docker_verifier.outcome }}" \

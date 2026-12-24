@@ -947,21 +947,16 @@
             "type": "string"
           },
           "reason": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
+            "maxLength": 500,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
           }
         },
         "required": [
           "officer_membership_id",
-          "expected_version"
+          "expected_version",
+          "reason"
         ],
         "title": "GrievanceReassignRequest",
         "type": "object"
@@ -4671,7 +4666,7 @@
     },
     "/api/v1/staff/grievances/{grievance_id}/reassign": {
       "post": {
-        "description": "Closes the current active assignment cleanly and creates a new active assignment for a different active department OFFICER, transitioning status to ASSIGNED.",
+        "description": "Closes the current active assignment cleanly with a mandatory internal handoff reason (10-500 characters) and creates a new active assignment for a different active department OFFICER while preserving the grievance's current status (ASSIGNED or IN_PROGRESS).",
         "operationId": "reassignStaffGrievance",
         "parameters": [
           {

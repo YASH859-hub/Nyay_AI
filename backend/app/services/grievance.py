@@ -86,6 +86,9 @@ from .grievance_workflow_policy import (
     compute_allowed_workflow_actions,
     compute_resolution_sla_metrics,
     get_workflow_restriction,
+    project_assignment_summary,
+    project_staff_resolution_summary,
+    resolve_visibility_context,
 )
 from .profile import compute_missing_profile_fields
 from .taluka import TalukaService
@@ -306,6 +309,8 @@ class GrievanceService:
         *,
         now: datetime,
         active_assignment_row: AssignmentProjectionRow | None = None,
+        actor_role_val: str | None = None,
+        actor_mem_id: UUID | None = None,
     ) -> StaffGrievanceQueueItem:
         is_sensitive, identity_hiding, _ = effective_privacy_flags(row)
         redacted = is_sensitive or identity_hiding
@@ -314,7 +319,15 @@ class GrievanceService:
             sla_due_at=row.sla_due_at,
             now=now,
         )
-        assignment_summary = self._to_staff_assignment_summary(active_assignment_row)
+        visibility = resolve_visibility_context(
+            actor_role=actor_role_val,
+            actor_membership_id=actor_mem_id,
+            active_assignment=active_assignment_row,
+            resolution=None,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+        assignment_summary = project_assignment_summary(active_assignment_row, visibility)
         return StaffGrievanceQueueItem(
             grievance_id=row.id,
             tracking_number=row.tracking_number,
@@ -337,7 +350,7 @@ class GrievanceService:
             is_sensitive=is_sensitive,
             identity_hiding=identity_hiding,
             active_assignment=assignment_summary,
-            is_assigned=assignment_summary is not None,
+            is_assigned=active_assignment_row is not None and active_assignment_row.is_active,
         )
 
     def _build_staff_detail(
@@ -356,29 +369,6 @@ class GrievanceService:
             sla_due_at=row.sla_due_at,
             now=now,
         )
-        assignment_summary = self._to_staff_assignment_summary(active_assignment_row)
-        resolution_summary = (
-            StaffResolutionSummary(
-                resolution_id=resolution_row.id,
-                assignment_id=resolution_row.assignment_id,
-                resolution_cycle=resolution_row.resolution_cycle,
-                resolved_by_membership_id=resolution_row.resolved_by_membership_id,
-                resolved_by_display_name=resolution_row.resolved_by_display_name,
-                public_resolution_summary=resolution_row.public_resolution_summary,
-                internal_resolution_notes=resolution_row.internal_resolution_notes,
-                resolved_at=ensure_utc(resolution_row.resolved_at),
-                resolved_within_sla=compute_resolution_sla_metrics(
-                    sla_due_at=row.sla_due_at,
-                    resolved_at=resolution_row.resolved_at,
-                ),
-            )
-            if resolution_row is not None
-            else None
-        )
-        workflow_restricted, workflow_restriction_reason = get_workflow_restriction(
-            is_sensitive=is_sensitive,
-            identity_hiding=identity_hiding,
-        )
         actor_mem_id: UUID | None = None
         actor_role_val: str | None = None
         if current_user is not None:
@@ -392,6 +382,24 @@ class GrievanceService:
                 if db_actor is not None:
                     actor_mem_id = db_actor.membership_id
                     actor_role_val = db_actor.department_role
+        visibility = resolve_visibility_context(
+            actor_role=actor_role_val,
+            actor_membership_id=actor_mem_id,
+            active_assignment=active_assignment_row,
+            resolution=resolution_row,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+        assignment_summary = project_assignment_summary(active_assignment_row, visibility)
+        resolution_summary = project_staff_resolution_summary(
+            resolution_row,
+            sla_due_at=row.sla_due_at,
+            visibility=visibility,
+        )
+        workflow_restricted, workflow_restriction_reason = get_workflow_restriction(
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
         allowed_actions: list[WorkflowAction] = compute_allowed_workflow_actions(
             status=GrievanceStatus(row.status),
             actor_department_role=actor_role_val,
@@ -432,7 +440,7 @@ class GrievanceService:
             submission_channel=SubmissionChannel(row.submission_channel),
             version=row.version,
             active_assignment=assignment_summary,
-            is_assigned=assignment_summary is not None,
+            is_assigned=active_assignment_row is not None and active_assignment_row.is_active,
             resolution=resolution_summary,
             allowed_actions=allowed_actions,
             workflow_restricted=workflow_restricted,
@@ -866,11 +874,37 @@ class GrievanceService:
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
 
+        actor_mem_by_dept: dict[str, tuple[UUID, str]] = {}
+        if self._workflow is not None:
+            for dept_id in {r.department_id for r in page.items}:
+                db_actor = self._workflow.get_active_membership_for_user_in_department(
+                    current_user.user_id,
+                    dept_id,
+                )
+                if db_actor is not None:
+                    actor_mem_by_dept[dept_id] = (
+                        db_actor.membership_id,
+                        db_actor.department_role,
+                    )
         items = tuple(
             self._build_staff_queue_item(
                 row,
                 now=now,
                 active_assignment_row=active_assignments.get(row.id),
+                actor_mem_id=(
+                    actor_mem_by_dept[row.department_id][0]
+                    if row.department_id in actor_mem_by_dept
+                    else None
+                ),
+                actor_role_val=(
+                    actor_mem_by_dept[row.department_id][1]
+                    if row.department_id in actor_mem_by_dept
+                    else (
+                        current_user.role_for_department(row.department_id).value
+                        if current_user.role_for_department(row.department_id) is not None
+                        else None
+                    )
+                ),
             )
             for row in page.items
         )

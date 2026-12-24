@@ -14,7 +14,11 @@ from ..models.grievance_workflow import (
 )
 from ..repositories.category import CategoryRepository
 from ..repositories.department import DepartmentRepository
-from ..repositories.grievance import GrievanceProjectionRow, GrievanceRepository, StaffGrievanceFilters
+from ..repositories.grievance import (
+    GrievanceProjectionRow,
+    GrievanceRepository,
+    StaffGrievanceFilters,
+)
 from ..repositories.grievance_workflow import (
     AssignmentProjectionRow,
     GrievanceWorkflowRepository,
@@ -28,13 +32,13 @@ from ..repositories.pagination import (
     RepositoryUnavailableError,
     RepositoryValidationError,
 )
+from ..schemas.auth import AuthenticatedUserContext
 from ..schemas.common import PaginatedResponse, PaginationParams
 from ..schemas.grievance import (
     GrievancePriority,
     GrievanceStatus,
     StaffAssignmentSummary,
     StaffGrievanceQueueItem,
-    StaffResolutionSummary,
     WorkflowAction,
 )
 from ..schemas.grievance_event import GrievanceActorType
@@ -51,10 +55,9 @@ from ..schemas.grievance_workflow import (
     StaffWorkflowAssignmentHistoryItem,
     StaffWorkflowAuditItem,
 )
-from ..schemas.auth import AuthenticatedUserContext
 from ..schemas.identity import DepartmentRole, PreferredLanguage
-from .authorization import AuthorizationError, AuthorizationService
 from ._support import repository_pagination
+from .authorization import AuthorizationError, AuthorizationService
 from .exceptions import (
     AssignmentConflictError,
     AssignmentRequiredError,
@@ -81,13 +84,21 @@ from .grievance_policy import (
 from .grievance_workflow_policy import (
     WORKFLOW_ACTION_SPECS,
     compute_allowed_workflow_actions,
-    compute_resolution_sla_metrics,
     compute_workflow_request_fingerprint,
     get_workflow_restriction,
+    project_assignment_history,
+    project_assignment_summary,
+    project_staff_resolution_summary,
+    project_workflow_audit_trail,
+    resolve_next_status,
+    resolve_visibility_context,
+    should_emit_citizen_timeline_event,
 )
 
 
-def _to_assignment_summary(row: AssignmentProjectionRow | None) -> StaffAssignmentSummary | None:
+def _to_assignment_summary_unfiltered(
+    row: AssignmentProjectionRow | None,
+) -> StaffAssignmentSummary | None:
     if row is None:
         return None
     return StaffAssignmentSummary(
@@ -103,31 +114,15 @@ def _to_assignment_summary(row: AssignmentProjectionRow | None) -> StaffAssignme
     )
 
 
-def _to_resolution_summary(
-    row: ResolutionProjectionRow | None,
-    *,
-    sla_due_at: datetime,
-) -> StaffResolutionSummary | None:
-    if row is None:
-        return None
-    return StaffResolutionSummary(
-        resolution_id=row.id,
-        assignment_id=row.assignment_id,
-        resolution_cycle=row.resolution_cycle,
-        resolved_by_membership_id=row.resolved_by_membership_id,
-        resolved_by_display_name=row.resolved_by_display_name,
-        public_resolution_summary=row.public_resolution_summary,
-        internal_resolution_notes=row.internal_resolution_notes,
-        resolved_at=ensure_utc(row.resolved_at),
-        resolved_within_sla=compute_resolution_sla_metrics(
-            sla_due_at=sla_due_at,
-            resolved_at=row.resolved_at,
-        ),
-    )
-
-
 class GrievanceWorkflowService:
-    """Application service orchestrating staff grievance assignment and resolution workflows."""
+    """Application service orchestrating staff grievance assignment and resolution workflows.
+
+    PostgreSQL write lock ordering (deadlock-free hierarchy):
+      1. app.grievances (FOR UPDATE)
+      2. app.profiles (ORDER BY id ASC FOR UPDATE)
+      3. app.department_memberships (ORDER BY id ASC FOR UPDATE)
+      4. app.grievance_assignments (FOR UPDATE)
+    """
 
     def __init__(
         self,
@@ -366,7 +361,7 @@ class GrievanceWorkflowService:
             sla_due_at=row.sla_due_at,
             now=now,
         )
-        summary = _to_assignment_summary(active_assignment)
+        summary = _to_assignment_summary_unfiltered(active_assignment)
         return StaffGrievanceQueueItem(
             grievance_id=row.id,
             tracking_number=row.tracking_number,
@@ -392,11 +387,13 @@ class GrievanceWorkflowService:
             is_assigned=summary is not None,
         )
 
-    def _authorize_and_lock_grievance(
+    def _authorize_and_lock_for_mutation(
         self,
         current_user: AuthenticatedUserContext,
         grievance_id: UUID,
-    ):
+        *,
+        target_membership_id: UUID | None = None,
+    ) -> tuple[object, StaffMembershipSnapshot, StaffMembershipSnapshot | None]:
         AuthorizationService.require_staff(current_user, allow_admin=False)
         AuthorizationService.require_any_department_role(
             current_user,
@@ -411,9 +408,10 @@ class GrievanceWorkflowService:
             self._workflow.rollback()
             raise GrievanceNotFoundError("Grievance was not found.")
 
-        actor_db = self._workflow.get_active_membership_for_user_in_department(
-            current_user.user_id,
-            grievance.department_id,
+        actor_db, target_db = self._workflow.lock_authorization_records_for_update(
+            actor_user_id=current_user.user_id,
+            department_id=grievance.department_id,
+            target_membership_id=target_membership_id,
         )
         if (
             actor_db is None
@@ -423,7 +421,7 @@ class GrievanceWorkflowService:
         ):
             self._workflow.rollback()
             raise AuthorizationError("Active department membership is required.")
-        return grievance, actor_db
+        return grievance, actor_db, target_db
 
     def _effective_sensitivity_for_locked(self, grievance) -> tuple[bool, bool]:
         cat = self._categories.get_by_id(grievance.category_id)
@@ -435,14 +433,13 @@ class GrievanceWorkflowService:
         )
         return is_sensitive, identity_hiding
 
-    def _validate_target_officer(
+    def _validate_locked_target_officer(
         self,
         *,
-        officer_membership_id: UUID,
+        target: StaffMembershipSnapshot | None,
         department_id: str,
         supervisor_membership_id: UUID,
     ) -> StaffMembershipSnapshot:
-        target = self._workflow.get_membership_with_profile(officer_membership_id)
         if (
             target is None
             or target.department_id != department_id
@@ -474,6 +471,14 @@ class GrievanceWorkflowService:
             is_sensitive=is_sensitive,
             identity_hiding=identity_hiding,
         )
+        visibility = resolve_visibility_context(
+            actor_role=actor_db.department_role,
+            actor_membership_id=actor_db.membership_id,
+            active_assignment=active_row,
+            resolution=resolution_row,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
         current_status = GrievanceStatus(grievance.status)
         allowed = compute_allowed_workflow_actions(
             status=current_status,
@@ -493,15 +498,161 @@ class GrievanceWorkflowService:
             status=current_status,
             version=grievance.version,
             department_id=grievance.department_id,
-            active_assignment=_to_assignment_summary(active_row),
-            resolution=_to_resolution_summary(
+            active_assignment=project_assignment_summary(active_row, visibility),
+            resolution=project_staff_resolution_summary(
                 resolution_row,
                 sla_due_at=grievance.sla_due_at,
+                visibility=visibility,
             ),
             allowed_actions=allowed,
             workflow_restricted=workflow_restricted,
             idempotent_replay=idempotent_replay,
             updated_at=ensure_utc(grievance.updated_at),
+        )
+
+    def _build_safe_replay_response(
+        self,
+        *,
+        grievance,
+        existing_req: GrievanceWorkflowRequest,
+        actor_db: StaffMembershipSnapshot,
+    ) -> StaffWorkflowActionResponse:
+        """Reconstruct a strictly scoped idempotent replay from the original request record.
+
+        Enforces current authorization, ownership, and sensitivity policy, and never exposes
+        unrelated workflow objects created after the original request.
+        """
+        action = WorkflowAction(existing_req.action_type)
+        spec = WORKFLOW_ACTION_SPECS[action]
+
+        if actor_db.department_role != spec.required_department_role:
+            raise WorkflowActionForbiddenError(
+                f"Actor no longer holds required {spec.required_department_role} role for replay."
+            )
+
+        is_sensitive, identity_hiding = self._effective_sensitivity_for_locked(grievance)
+        workflow_restricted, restriction_reason = get_workflow_restriction(
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+        if spec.restrict_when_sensitive and workflow_restricted:
+            raise SensitiveWorkflowRestrictedError(
+                restriction_reason or "Sensitive grievance workflow is restricted."
+            )
+
+        current_active_row = self._workflow.get_active_assignments_for_grievances([grievance.id]).get(
+            grievance.id
+        )
+        orig_assignment_row: AssignmentProjectionRow | None = None
+        orig_resolution_row: ResolutionProjectionRow | None = None
+
+        if action == WorkflowAction.START_WORK:
+            if (
+                current_active_row is None
+                or current_active_row.officer_membership_id != actor_db.membership_id
+            ):
+                raise WorkflowActionForbiddenError(
+                    "Only the currently assigned officer may replay work start."
+                )
+            if existing_req.result_reference is not None:
+                orig_assignment_row = self._workflow.get_assignment_by_id(
+                    existing_req.result_reference
+                )
+        elif action == WorkflowAction.RESOLVE:
+            if existing_req.result_reference is not None:
+                orig_resolution_row = self._workflow.get_resolution_by_id(
+                    existing_req.result_reference
+                )
+            if (
+                orig_resolution_row is None
+                or orig_resolution_row.resolved_by_membership_id != actor_db.membership_id
+            ):
+                raise WorkflowActionForbiddenError(
+                    "Only the resolution author may replay this resolution."
+                )
+        else:
+            if existing_req.result_reference is not None:
+                orig_assignment_row = self._workflow.get_assignment_by_id(
+                    existing_req.result_reference
+                )
+
+        visibility = resolve_visibility_context(
+            actor_role=actor_db.department_role,
+            actor_membership_id=actor_db.membership_id,
+            active_assignment=(
+                orig_assignment_row
+                if orig_assignment_row is not None and orig_assignment_row.is_active
+                else None
+            ),
+            resolution=orig_resolution_row,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+
+        # Preserve original transition semantics
+        replay_result_status = GrievanceStatus(existing_req.result_status)
+        if action == WorkflowAction.ASSIGN:
+            previous_status = GrievanceStatus.SUBMITTED
+        elif action == WorkflowAction.START_WORK:
+            previous_status = GrievanceStatus.ASSIGNED
+        elif action == WorkflowAction.RESOLVE:
+            previous_status = GrievanceStatus.IN_PROGRESS
+        else:
+            previous_status = replay_result_status
+
+        allowed_now = compute_allowed_workflow_actions(
+            status=GrievanceStatus(grievance.status),
+            actor_department_role=actor_db.department_role,
+            actor_membership_id=actor_db.membership_id,
+            active_officer_membership_id=(
+                current_active_row.officer_membership_id
+                if current_active_row is not None
+                else None
+            ),
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+
+        # Reconstruct active_assignment safely using original request reference without leaking newer rows
+        replay_assignment_summary = (
+            StaffAssignmentSummary(
+                assignment_id=orig_assignment_row.id,
+                officer_membership_id=orig_assignment_row.officer_membership_id,
+                officer_display_name=orig_assignment_row.officer_display_name,
+                assigned_by_membership_id=orig_assignment_row.assigned_by_membership_id,
+                assigned_by_display_name=orig_assignment_row.assigned_by_display_name,
+                department_id=orig_assignment_row.department_id,
+                assigned_at=ensure_utc(orig_assignment_row.assigned_at),
+                is_active=orig_assignment_row.is_active,
+                ended_at=(
+                    ensure_utc(orig_assignment_row.ended_at)
+                    if orig_assignment_row.ended_at is not None
+                    else None
+                ),
+            )
+            if orig_assignment_row is not None
+            and (visibility.is_supervisor or orig_assignment_row.officer_membership_id == actor_db.membership_id)
+            else None
+        )
+
+        return StaffWorkflowActionResponse(
+            grievance_id=grievance.id,
+            tracking_number=grievance.tracking_number,
+            action=action,
+            previous_status=previous_status,
+            status=replay_result_status,
+            version=existing_req.resulting_version,
+            department_id=grievance.department_id,
+            active_assignment=replay_assignment_summary,
+            resolution=project_staff_resolution_summary(
+                orig_resolution_row,
+                sla_due_at=grievance.sla_due_at,
+                visibility=visibility,
+            ),
+            allowed_actions=allowed_now,
+            workflow_restricted=workflow_restricted,
+            idempotent_replay=True,
+            updated_at=ensure_utc(existing_req.created_at),
         )
 
     def assign_grievance(
@@ -515,7 +666,11 @@ class GrievanceWorkflowService:
         spec = WORKFLOW_ACTION_SPECS[WorkflowAction.ASSIGN]
         now = ensure_utc(self._clock())
         try:
-            grievance, actor_db = self._authorize_and_lock_grievance(current_user, grievance_id)
+            grievance, actor_db, target_db = self._authorize_and_lock_for_mutation(
+                current_user,
+                grievance_id,
+                target_membership_id=payload.officer_membership_id,
+            )
             if actor_db.department_role != spec.required_department_role:
                 raise WorkflowActionForbiddenError(
                     "Only an active department SUPERVISOR may assign a grievance."
@@ -541,12 +696,10 @@ class GrievanceWorkflowService:
                     raise IdempotencyConflictError(
                         "Idempotency-Key was already used with different assignment parameters."
                     )
-                response = self._build_action_response(
+                response = self._build_safe_replay_response(
                     grievance=grievance,
-                    action=WorkflowAction.ASSIGN,
-                    previous_status=GrievanceStatus.SUBMITTED,
+                    existing_req=existing_req,
                     actor_db=actor_db,
-                    idempotent_replay=True,
                 )
                 self._workflow.rollback()
                 return response
@@ -566,11 +719,12 @@ class GrievanceWorkflowService:
                     f"Cannot assign grievance in status {previous_status.value}."
                 )
 
-            target = self._validate_target_officer(
-                officer_membership_id=payload.officer_membership_id,
+            target = self._validate_locked_target_officer(
+                target=target_db,
                 department_id=grievance.department_id,
                 supervisor_membership_id=actor_db.membership_id,
             )
+            next_status = resolve_next_status(WorkflowAction.ASSIGN, previous_status)
 
             assignment = GrievanceAssignment(
                 grievance_id=grievance.id,
@@ -588,33 +742,39 @@ class GrievanceWorkflowService:
             self._workflow.add_and_flush(assignment)
 
             new_version = grievance.version + 1
-            grievance.status = spec.next_status.value
+            grievance.status = next_status.value
             grievance.version = new_version
             grievance.updated_at = now
             self._workflow.flush()
 
-            event_seq = self._workflow.get_next_event_sequence(grievance.id)
-            self._workflow.add_and_flush(
-                GrievanceEvent(
-                    grievance_id=grievance.id,
-                    event_type=spec.event_type.value,
-                    previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
-                    actor_type=GrievanceActorType.STAFF.value,
-                    actor_user_id=actor_db.user_id,
-                    occurred_at=now,
-                    event_sequence=event_seq,
-                    citizen_visible=True,
-                    metadata_json={"department_id": grievance.department_id},
+            if should_emit_citizen_timeline_event(
+                WorkflowAction.ASSIGN,
+                previous_status,
+                next_status,
+            ) and spec.event_type is not None:
+                event_seq = self._workflow.get_next_event_sequence(grievance.id)
+                self._workflow.add_and_flush(
+                    GrievanceEvent(
+                        grievance_id=grievance.id,
+                        event_type=spec.event_type.value,
+                        previous_status=previous_status.value,
+                        new_status=next_status.value,
+                        actor_type=GrievanceActorType.STAFF.value,
+                        actor_user_id=actor_db.user_id,
+                        occurred_at=now,
+                        event_sequence=event_seq,
+                        citizen_visible=True,
+                        metadata_json={"department_id": grievance.department_id},
+                    )
                 )
-            )
+
             self._workflow.add_and_flush(
                 GrievanceWorkflowAudit(
                     grievance_id=grievance.id,
                     assignment_id=assignment.id,
                     action_type=WorkflowAction.ASSIGN.value,
                     previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
+                    new_status=next_status.value,
                     actor_membership_id=actor_db.membership_id,
                     actor_role_snapshot=actor_db.department_role,
                     department_id=grievance.department_id,
@@ -632,7 +792,7 @@ class GrievanceWorkflowService:
                     idempotency_key=idempotency_key,
                     request_fingerprint=fingerprint,
                     resulting_version=new_version,
-                    result_status=spec.next_status.value,
+                    result_status=next_status.value,
                     result_reference=assignment.id,
                     created_at=now,
                 )
@@ -649,6 +809,7 @@ class GrievanceWorkflowService:
             AuthorizationError,
             GrievanceNotFoundError,
             WorkflowActionForbiddenError,
+            SensitiveWorkflowRestrictedError,
             IdempotencyConflictError,
             GrievanceVersionConflictError,
             AssignmentConflictError,
@@ -672,7 +833,11 @@ class GrievanceWorkflowService:
         spec = WORKFLOW_ACTION_SPECS[WorkflowAction.REASSIGN]
         now = ensure_utc(self._clock())
         try:
-            grievance, actor_db = self._authorize_and_lock_grievance(current_user, grievance_id)
+            grievance, actor_db, target_db = self._authorize_and_lock_for_mutation(
+                current_user,
+                grievance_id,
+                target_membership_id=payload.officer_membership_id,
+            )
             if actor_db.department_role != spec.required_department_role:
                 raise WorkflowActionForbiddenError(
                     "Only an active department SUPERVISOR may reassign a grievance."
@@ -698,12 +863,10 @@ class GrievanceWorkflowService:
                     raise IdempotencyConflictError(
                         "Idempotency-Key was already used with different reassignment parameters."
                     )
-                response = self._build_action_response(
+                response = self._build_safe_replay_response(
                     grievance=grievance,
-                    action=WorkflowAction.REASSIGN,
-                    previous_status=GrievanceStatus(grievance.status),
+                    existing_req=existing_req,
                     actor_db=actor_db,
-                    idempotent_replay=True,
                 )
                 self._workflow.rollback()
                 return response
@@ -731,17 +894,17 @@ class GrievanceWorkflowService:
                     "Grievance is already actively assigned to the requested officer."
                 )
 
-            target = self._validate_target_officer(
-                officer_membership_id=payload.officer_membership_id,
+            target = self._validate_locked_target_officer(
+                target=target_db,
                 department_id=grievance.department_id,
                 supervisor_membership_id=actor_db.membership_id,
             )
+            next_status = resolve_next_status(WorkflowAction.REASSIGN, previous_status)
 
-            end_reason = payload.reason or "Reassigned to another department officer"
             active_assignment.is_active = False
             active_assignment.ended_at = now
             active_assignment.ended_by_membership_id = actor_db.membership_id
-            active_assignment.end_reason = end_reason
+            active_assignment.end_reason = payload.reason
             active_assignment.updated_at = now
             self._workflow.flush()
 
@@ -753,7 +916,7 @@ class GrievanceWorkflowService:
                 officer_role_snapshot="OFFICER",
                 assigned_by_role_snapshot="SUPERVISOR",
                 assigned_at=now,
-                assignment_reason=payload.reason,
+                assignment_reason=None,
                 is_active=True,
                 created_at=now,
                 updated_at=now,
@@ -761,38 +924,23 @@ class GrievanceWorkflowService:
             self._workflow.add_and_flush(new_assignment)
 
             new_version = grievance.version + 1
-            grievance.status = spec.next_status.value
+            grievance.status = next_status.value
             grievance.version = new_version
             grievance.updated_at = now
             self._workflow.flush()
 
-            event_seq = self._workflow.get_next_event_sequence(grievance.id)
-            self._workflow.add_and_flush(
-                GrievanceEvent(
-                    grievance_id=grievance.id,
-                    event_type=spec.event_type.value,
-                    previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
-                    actor_type=GrievanceActorType.STAFF.value,
-                    actor_user_id=actor_db.user_id,
-                    occurred_at=now,
-                    event_sequence=event_seq,
-                    citizen_visible=True,
-                    metadata_json={"department_id": grievance.department_id},
-                )
-            )
             self._workflow.add_and_flush(
                 GrievanceWorkflowAudit(
                     grievance_id=grievance.id,
                     assignment_id=new_assignment.id,
                     action_type=WorkflowAction.REASSIGN.value,
                     previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
+                    new_status=next_status.value,
                     actor_membership_id=actor_db.membership_id,
                     actor_role_snapshot=actor_db.department_role,
                     department_id=grievance.department_id,
                     target_officer_membership_id=target.membership_id,
-                    internal_reason=end_reason,
+                    internal_reason=payload.reason,
                     grievance_version=new_version,
                     occurred_at=now,
                 )
@@ -805,7 +953,7 @@ class GrievanceWorkflowService:
                     idempotency_key=idempotency_key,
                     request_fingerprint=fingerprint,
                     resulting_version=new_version,
-                    result_status=spec.next_status.value,
+                    result_status=next_status.value,
                     result_reference=new_assignment.id,
                     created_at=now,
                 )
@@ -822,6 +970,7 @@ class GrievanceWorkflowService:
             AuthorizationError,
             GrievanceNotFoundError,
             WorkflowActionForbiddenError,
+            SensitiveWorkflowRestrictedError,
             IdempotencyConflictError,
             GrievanceVersionConflictError,
             AssignmentRequiredError,
@@ -846,7 +995,10 @@ class GrievanceWorkflowService:
         spec = WORKFLOW_ACTION_SPECS[WorkflowAction.START_WORK]
         now = ensure_utc(self._clock())
         try:
-            grievance, actor_db = self._authorize_and_lock_grievance(current_user, grievance_id)
+            grievance, actor_db, _ = self._authorize_and_lock_for_mutation(
+                current_user,
+                grievance_id,
+            )
             if actor_db.department_role != spec.required_department_role:
                 raise WorkflowActionForbiddenError(
                     "Only an assigned department OFFICER may start work on a grievance."
@@ -869,12 +1021,10 @@ class GrievanceWorkflowService:
                     raise IdempotencyConflictError(
                         "Idempotency-Key was already used with different workflow parameters."
                     )
-                response = self._build_action_response(
+                response = self._build_safe_replay_response(
                     grievance=grievance,
-                    action=WorkflowAction.START_WORK,
-                    previous_status=GrievanceStatus.ASSIGNED,
+                    existing_req=existing_req,
                     actor_db=actor_db,
-                    idempotent_replay=True,
                 )
                 self._workflow.rollback()
                 return response
@@ -916,34 +1066,41 @@ class GrievanceWorkflowService:
                     f"Cannot start work on grievance in status {previous_status.value}."
                 )
 
+            next_status = resolve_next_status(WorkflowAction.START_WORK, previous_status)
             new_version = grievance.version + 1
-            grievance.status = spec.next_status.value
+            grievance.status = next_status.value
             grievance.version = new_version
             grievance.updated_at = now
             self._workflow.flush()
 
-            event_seq = self._workflow.get_next_event_sequence(grievance.id)
-            self._workflow.add_and_flush(
-                GrievanceEvent(
-                    grievance_id=grievance.id,
-                    event_type=spec.event_type.value,
-                    previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
-                    actor_type=GrievanceActorType.STAFF.value,
-                    actor_user_id=actor_db.user_id,
-                    occurred_at=now,
-                    event_sequence=event_seq,
-                    citizen_visible=True,
-                    metadata_json={"department_id": grievance.department_id},
+            if should_emit_citizen_timeline_event(
+                WorkflowAction.START_WORK,
+                previous_status,
+                next_status,
+            ) and spec.event_type is not None:
+                event_seq = self._workflow.get_next_event_sequence(grievance.id)
+                self._workflow.add_and_flush(
+                    GrievanceEvent(
+                        grievance_id=grievance.id,
+                        event_type=spec.event_type.value,
+                        previous_status=previous_status.value,
+                        new_status=next_status.value,
+                        actor_type=GrievanceActorType.STAFF.value,
+                        actor_user_id=actor_db.user_id,
+                        occurred_at=now,
+                        event_sequence=event_seq,
+                        citizen_visible=True,
+                        metadata_json={"department_id": grievance.department_id},
+                    )
                 )
-            )
+
             self._workflow.add_and_flush(
                 GrievanceWorkflowAudit(
                     grievance_id=grievance.id,
                     assignment_id=active_assignment.id,
                     action_type=WorkflowAction.START_WORK.value,
                     previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
+                    new_status=next_status.value,
                     actor_membership_id=actor_db.membership_id,
                     actor_role_snapshot=actor_db.department_role,
                     department_id=grievance.department_id,
@@ -961,7 +1118,7 @@ class GrievanceWorkflowService:
                     idempotency_key=idempotency_key,
                     request_fingerprint=fingerprint,
                     resulting_version=new_version,
-                    result_status=spec.next_status.value,
+                    result_status=next_status.value,
                     result_reference=active_assignment.id,
                     created_at=now,
                 )
@@ -1001,7 +1158,10 @@ class GrievanceWorkflowService:
         spec = WORKFLOW_ACTION_SPECS[WorkflowAction.RESOLVE]
         now = ensure_utc(self._clock())
         try:
-            grievance, actor_db = self._authorize_and_lock_grievance(current_user, grievance_id)
+            grievance, actor_db, _ = self._authorize_and_lock_for_mutation(
+                current_user,
+                grievance_id,
+            )
             if actor_db.department_role != spec.required_department_role:
                 raise WorkflowActionForbiddenError(
                     "Only an assigned department OFFICER may resolve a grievance."
@@ -1027,12 +1187,10 @@ class GrievanceWorkflowService:
                     raise IdempotencyConflictError(
                         "Idempotency-Key was already used with different resolution parameters."
                     )
-                response = self._build_action_response(
+                response = self._build_safe_replay_response(
                     grievance=grievance,
-                    action=WorkflowAction.RESOLVE,
-                    previous_status=GrievanceStatus.IN_PROGRESS,
+                    existing_req=existing_req,
                     actor_db=actor_db,
-                    idempotent_replay=True,
                 )
                 self._workflow.rollback()
                 return response
@@ -1082,6 +1240,7 @@ class GrievanceWorkflowService:
                     f"Cannot resolve grievance in status {previous_status.value}."
                 )
 
+            next_status = resolve_next_status(WorkflowAction.RESOLVE, previous_status)
             next_cycle = self._workflow.get_next_resolution_cycle(grievance.id)
             resolution = GrievanceResolution(
                 grievance_id=grievance.id,
@@ -1104,33 +1263,39 @@ class GrievanceWorkflowService:
             self._workflow.flush()
 
             new_version = grievance.version + 1
-            grievance.status = spec.next_status.value
+            grievance.status = next_status.value
             grievance.version = new_version
             grievance.updated_at = now
             self._workflow.flush()
 
-            event_seq = self._workflow.get_next_event_sequence(grievance.id)
-            self._workflow.add_and_flush(
-                GrievanceEvent(
-                    grievance_id=grievance.id,
-                    event_type=spec.event_type.value,
-                    previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
-                    actor_type=GrievanceActorType.STAFF.value,
-                    actor_user_id=actor_db.user_id,
-                    occurred_at=now,
-                    event_sequence=event_seq,
-                    citizen_visible=True,
-                    metadata_json={"department_id": grievance.department_id},
+            if should_emit_citizen_timeline_event(
+                WorkflowAction.RESOLVE,
+                previous_status,
+                next_status,
+            ) and spec.event_type is not None:
+                event_seq = self._workflow.get_next_event_sequence(grievance.id)
+                self._workflow.add_and_flush(
+                    GrievanceEvent(
+                        grievance_id=grievance.id,
+                        event_type=spec.event_type.value,
+                        previous_status=previous_status.value,
+                        new_status=next_status.value,
+                        actor_type=GrievanceActorType.STAFF.value,
+                        actor_user_id=actor_db.user_id,
+                        occurred_at=now,
+                        event_sequence=event_seq,
+                        citizen_visible=True,
+                        metadata_json={"department_id": grievance.department_id},
+                    )
                 )
-            )
+
             self._workflow.add_and_flush(
                 GrievanceWorkflowAudit(
                     grievance_id=grievance.id,
                     assignment_id=active_assignment.id,
                     action_type=WorkflowAction.RESOLVE.value,
                     previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
+                    new_status=next_status.value,
                     actor_membership_id=actor_db.membership_id,
                     actor_role_snapshot=actor_db.department_role,
                     department_id=grievance.department_id,
@@ -1148,7 +1313,7 @@ class GrievanceWorkflowService:
                     idempotency_key=idempotency_key,
                     request_fingerprint=fingerprint,
                     resulting_version=new_version,
-                    result_status=spec.next_status.value,
+                    result_status=next_status.value,
                     result_reference=resolution.id,
                     created_at=now,
                 )
@@ -1196,14 +1361,22 @@ class GrievanceWorkflowService:
             row = self._grievances.get_for_staff_departments(authorized_depts, grievance_id)
             if row is None:
                 raise GrievanceNotFoundError("Grievance was not found.")
-            assignments = self._workflow.list_assignment_history(grievance_id)
-            resolution_row = self._workflow.get_latest_resolution_for_grievance(grievance_id)
-            audit_rows = self._workflow.list_workflow_audit(grievance_id)
             actor_db = self._workflow.get_active_membership_for_user_in_department(
                 current_user.user_id,
                 row.department_id,
             )
-        except GrievanceNotFoundError:
+            if (
+                actor_db is None
+                or not actor_db.membership_active
+                or not actor_db.profile_active
+                or actor_db.platform_role != "STAFF"
+            ):
+                raise AuthorizationError("Active department membership is required.")
+
+            assignments = self._workflow.list_assignment_history(grievance_id)
+            resolution_row = self._workflow.get_latest_resolution_for_grievance(grievance_id)
+            audit_rows = self._workflow.list_workflow_audit(grievance_id)
+        except (GrievanceNotFoundError, AuthorizationError):
             raise
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
@@ -1214,17 +1387,26 @@ class GrievanceWorkflowService:
             identity_hiding=identity_hiding,
         )
         active_row = next((a for a in assignments if a.is_active), None)
-        fallback_role = current_user.role_for_department(row.department_id)
+        visibility = resolve_visibility_context(
+            actor_role=actor_db.department_role,
+            actor_membership_id=actor_db.membership_id,
+            active_assignment=active_row,
+            resolution=resolution_row,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+        visible_assignments = project_assignment_history(assignments, visibility)
+        visible_audit = project_workflow_audit_trail(
+            audit_rows,
+            visibility,
+            resolved_assignment_id=(
+                resolution_row.assignment_id if resolution_row is not None else None
+            ),
+        )
         allowed = compute_allowed_workflow_actions(
             status=GrievanceStatus(row.status),
-            actor_department_role=(
-                actor_db.department_role
-                if actor_db is not None
-                else (fallback_role.value if fallback_role is not None else None)
-            ),
-            actor_membership_id=(
-                actor_db.membership_id if actor_db is not None else None
-            ),
+            actor_department_role=actor_db.department_role,
+            actor_membership_id=actor_db.membership_id,
             active_officer_membership_id=(
                 active_row.officer_membership_id if active_row is not None else None
             ),
@@ -1239,7 +1421,7 @@ class GrievanceWorkflowService:
             version=row.version,
             workflow_restricted=workflow_restricted,
             workflow_restriction_reason=restriction_reason,
-            active_assignment=_to_assignment_summary(active_row),
+            active_assignment=project_assignment_summary(active_row, visibility),
             assignment_history=[
                 StaffWorkflowAssignmentHistoryItem(
                     assignment_id=a.id,
@@ -1256,11 +1438,12 @@ class GrievanceWorkflowService:
                     ended_by_display_name=a.ended_by_display_name,
                     end_reason=a.end_reason,
                 )
-                for a in assignments
+                for a in visible_assignments
             ],
-            resolution=_to_resolution_summary(
+            resolution=project_staff_resolution_summary(
                 resolution_row,
                 sla_due_at=row.sla_due_at,
+                visibility=visibility,
             ),
             audit_trail=[
                 StaffWorkflowAuditItem(
@@ -1278,7 +1461,7 @@ class GrievanceWorkflowService:
                     grievance_version=au.grievance_version,
                     occurred_at=ensure_utc(au.occurred_at),
                 )
-                for au in audit_rows
+                for au in visible_audit
             ],
             allowed_actions=allowed,
         )

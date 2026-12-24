@@ -317,19 +317,145 @@ def seed_workflow_preservation_fixture(engine: Engine) -> dict[str, Any]:
     return {"workflow_grievance_id": str(CI_WORKFLOW_GRIEVANCE_ID)}
 
 
+_REQUIRED_SCHEMA_ZERO_FIELDS = (
+    "bad_columns",
+    "invalid_triggers",
+    "invalid_functions",
+    "missing_roles",
+    "rls_disabled_tables",
+    "unexpected_policies",
+    "exposed_table_privileges",
+    "exposed_column_privileges",
+)
+
+_REQUIRED_WORKFLOW_INTEGRITY_ZERO_FIELDS = (
+    "multiple_active_assignments",
+    "missing_active_assignment_for_status",
+    "active_assignment_on_terminal_grievance",
+    "resolved_without_resolution",
+    "sensitive_resolutions",
+    "invalid_officer_assignments",
+)
+
+
+def evaluate_sql_verification_file(
+    engine: Engine,
+    sql_path: Path,
+) -> tuple[bool, dict[str, Any], list[str]]:
+    """Execute the full Phase 5B read-only SQL verification script and validate all summary sets."""
+    if not sql_path.exists():
+        return False, {}, [f"SQL verification file does not exist: {sql_path.name}"]
+
+    sql_text = sql_path.read_text(encoding="utf-8")
+    raw_conn = engine.raw_connection()
+    result_sets: list[tuple[list[str], list[tuple[Any, ...]]]] = []
+    try:
+        raw_conn.autocommit = True
+        with raw_conn.cursor() as cur:
+            cur.execute(sql_text)
+            while True:
+                if cur.description is not None:
+                    cols = [desc.name for desc in cur.description]
+                    rows = cur.fetchall()
+                    result_sets.append((cols, rows))
+                if not cur.nextset():
+                    break
+    except Exception as exc:
+        return False, {}, [f"SQL execution failed ({exc.__class__.__name__})"]
+    finally:
+        raw_conn.close()
+
+    errors: list[str] = []
+    schema_matches: list[dict[str, Any]] = []
+    integrity_matches: list[dict[str, Any]] = []
+
+    for cols, rows in result_sets:
+        if "phase_5b_schema_and_security_ready" in cols:
+            if len(rows) != 1:
+                errors.append(f"Expected 1 row in phase_5b_schema_and_security_ready result set, got {len(rows)}")
+            else:
+                schema_matches.append(dict(zip(cols, rows[0])))
+        if "phase_5b_workflow_integrity_ready" in cols:
+            if len(rows) != 1:
+                errors.append(f"Expected 1 row in phase_5b_workflow_integrity_ready result set, got {len(rows)}")
+            else:
+                integrity_matches.append(dict(zip(cols, rows[0])))
+
+    if len(schema_matches) != 1:
+        errors.append(f"Expected exactly 1 phase_5b_schema_and_security_ready result set, found {len(schema_matches)}")
+    if len(integrity_matches) != 1:
+        errors.append(f"Expected exactly 1 phase_5b_workflow_integrity_ready result set, found {len(integrity_matches)}")
+
+    if errors:
+        return False, {}, errors
+
+    schema_summary = schema_matches[0]
+    integrity_summary = integrity_matches[0]
+
+    if schema_summary.get("phase_5b_schema_and_security_ready") is not True:
+        errors.append("phase_5b_schema_and_security_ready is not true")
+    if schema_summary.get("prerequisites_intact") is not True:
+        errors.append("prerequisites_intact is not true")
+    if int(schema_summary.get("valid_fks") if schema_summary.get("valid_fks") is not None else -1) != 16:
+        errors.append(f"valid_fks expected 16, got {schema_summary.get('valid_fks')}")
+    if int(schema_summary.get("valid_indexes") if schema_summary.get("valid_indexes") is not None else -1) != 11:
+        errors.append(f"valid_indexes expected 11, got {schema_summary.get('valid_indexes')}")
+    if int(schema_summary.get("valid_checks") if schema_summary.get("valid_checks") is not None else -1) != 22:
+        errors.append(f"valid_checks expected 22, got {schema_summary.get('valid_checks')}")
+    for field in _REQUIRED_SCHEMA_ZERO_FIELDS:
+        val = schema_summary.get(field)
+        if field not in schema_summary or val is None or int(val) != 0:
+            errors.append(f"schema field '{field}' expected 0, got {val}")
+
+    if integrity_summary.get("workflow_tables_present") is not True:
+        errors.append("workflow_tables_present is not true")
+    if integrity_summary.get("phase_5b_workflow_integrity_ready") is not True:
+        errors.append("phase_5b_workflow_integrity_ready is not true")
+    for field in _REQUIRED_WORKFLOW_INTEGRITY_ZERO_FIELDS:
+        val = integrity_summary.get(field)
+        if field not in integrity_summary or val is None or int(val) != 0:
+            errors.append(f"integrity field '{field}' expected 0, got {val}")
+
+    summary = {
+        "sql_file": sql_path.name,
+        "phase_5b_schema_and_security_ready": schema_summary.get("phase_5b_schema_and_security_ready") is True,
+        "phase_5b_workflow_integrity_ready": integrity_summary.get("phase_5b_workflow_integrity_ready") is True,
+        "valid_fks": int(schema_summary.get("valid_fks") or 0),
+        "valid_indexes": int(schema_summary.get("valid_indexes") or 0),
+        "valid_checks": int(schema_summary.get("valid_checks") or 0),
+        "errors": errors,
+    }
+    return len(errors) == 0, summary, errors
+
+
 def verify_phase_5b_sql(engine: Engine, sql_path: Path) -> dict[str, Any]:
     from scripts.verify_grievance_workflow import _run_sql_verification_assertions
 
+    sql_ok, sql_summary, sql_errors = evaluate_sql_verification_file(engine, sql_path)
+
     with engine.connect() as conn:
         conn.execute(text("SET TRANSACTION READ ONLY"))
-        s_ok, i_ok, p_ok, d_ok, diag = _run_sql_verification_assertions(conn)
+        s_ok, i_ok, p_ok, d_ok, py_diag = _run_sql_verification_assertions(conn)
         conn.rollback()
+
+    py_schema_ok = bool(s_ok and i_ok and p_ok)
+    py_integrity_ok = bool(d_ok)
+    combined_errors = list(sql_errors)
+    if not (py_schema_ok and py_integrity_ok) and py_diag:
+        combined_errors.append(f"python_verifier:{py_diag}")
 
     return {
         "sql_file": str(sql_path.name),
-        "schema_and_security_ready": bool(s_ok and i_ok and p_ok),
-        "workflow_integrity_ready": bool(d_ok),
-        "diagnostic": diag,
+        "sql_execution_ok": sql_ok,
+        "schema_and_security_ready": bool(
+            sql_ok and sql_summary.get("phase_5b_schema_and_security_ready") is True and py_schema_ok
+        ),
+        "workflow_integrity_ready": bool(
+            sql_ok and sql_summary.get("phase_5b_workflow_integrity_ready") is True and py_integrity_ok
+        ),
+        "python_verification_ok": bool(py_schema_ok and py_integrity_ok),
+        "errors": combined_errors,
+        "diagnostic": "; ".join(combined_errors) if combined_errors else None,
     }
 
 

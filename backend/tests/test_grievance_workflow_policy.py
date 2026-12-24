@@ -20,6 +20,8 @@ from backend.app.services.grievance_workflow_policy import (
     compute_resolution_sla_metrics,
     compute_workflow_request_fingerprint,
     get_workflow_restriction,
+    resolve_next_status,
+    should_emit_citizen_timeline_event,
 )
 
 
@@ -29,7 +31,11 @@ def test_workflow_action_specs_and_allowed_actions_matrix():
     sup_1 = uuid.uuid4()
 
     assert WORKFLOW_ACTION_SPECS[WorkflowAction.ASSIGN].next_status == GrievanceStatus.ASSIGNED
-    assert WORKFLOW_ACTION_SPECS[WorkflowAction.REASSIGN].next_status == GrievanceStatus.ASSIGNED
+    assert WORKFLOW_ACTION_SPECS[WorkflowAction.REASSIGN].next_status is None
+    assert resolve_next_status(WorkflowAction.REASSIGN, GrievanceStatus.ASSIGNED) == GrievanceStatus.ASSIGNED
+    assert resolve_next_status(WorkflowAction.REASSIGN, GrievanceStatus.IN_PROGRESS) == GrievanceStatus.IN_PROGRESS
+    assert should_emit_citizen_timeline_event(WorkflowAction.REASSIGN, GrievanceStatus.IN_PROGRESS, GrievanceStatus.IN_PROGRESS) is False
+    assert should_emit_citizen_timeline_event(WorkflowAction.ASSIGN, GrievanceStatus.SUBMITTED, GrievanceStatus.ASSIGNED) is True
     assert WORKFLOW_ACTION_SPECS[WorkflowAction.START_WORK].next_status == GrievanceStatus.IN_PROGRESS
     assert WORKFLOW_ACTION_SPECS[WorkflowAction.RESOLVE].next_status == GrievanceStatus.RESOLVED
 
@@ -184,9 +190,31 @@ def test_workflow_schema_strict_validation_and_redacted_repr():
     re_req = GrievanceReassignRequest(
         officer_membership_id=mid,
         expected_version=2,
-        reason="   ",
+        reason="  Reassigning due to ward duty rotation  ",
     )
-    assert re_req.reason is None
+    assert re_req.reason == "Reassigning due to ward duty rotation"
+
+    re_mr = GrievanceReassignRequest(
+        officer_membership_id=mid,
+        expected_version=2,
+        reason="  क्षेत्रीय कार्यभार संतुलनासाठी बदली  ",
+    )
+    assert "क्षेत्रीय" in re_mr.reason
+
+    re_hi = GrievanceReassignRequest(
+        officer_membership_id=mid,
+        expected_version=2,
+        reason="  क्षेत्रीय निरीक्षण हेतु अधिकारी बदली  ",
+    )
+    assert "निरीक्षण" in re_hi.reason
+
+    for bad_reason in (None, "", "   ", "Too short", "Line1\nLine2" * 2, "x" * 501):
+        with pytest.raises(ValidationError):
+            GrievanceReassignRequest(  # type: ignore[arg-type]
+                officer_membership_id=mid,
+                expected_version=2,
+                reason=bad_reason,
+            )
 
     res_req = GrievanceResolveRequest(
         expected_version=3,

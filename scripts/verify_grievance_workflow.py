@@ -499,9 +499,9 @@ def _run_offline_checks(results: VerificationResults) -> None:
         reassign_req = GrievanceReassignRequest(
             officer_membership_id=uuid.uuid4(),
             expected_version=2,
-            reason="   ",
+            reason="  Field engineer handoff for ward 3  ",
         )
-        assert reassign_req.reason is None
+        assert reassign_req.reason == "Field engineer handoff for ward 3"
         start_req = GrievanceStartWorkRequest(expected_version=2)
         assert start_req.expected_version == 2
         res_req = GrievanceResolveRequest(
@@ -519,6 +519,20 @@ def _run_offline_checks(results: VerificationResults) -> None:
             lambda: GrievanceAssignRequest(
                 officer_membership_id=uuid.uuid4(),
                 expected_version=True,  # type: ignore[arg-type]
+            ),
+            lambda: GrievanceReassignRequest(  # type: ignore[call-arg]
+                officer_membership_id=uuid.uuid4(),
+                expected_version=2,
+            ),
+            lambda: GrievanceReassignRequest(
+                officer_membership_id=uuid.uuid4(),
+                expected_version=2,
+                reason="   ",
+            ),
+            lambda: GrievanceReassignRequest(
+                officer_membership_id=uuid.uuid4(),
+                expected_version=2,
+                reason="Too short",
             ),
             lambda: GrievanceResolveRequest(
                 expected_version=3,
@@ -725,7 +739,7 @@ def _run_offline_checks(results: VerificationResults) -> None:
             and cit_detail.json()["resolution"]["public_resolution_summary"]
             == "Main pipe valve replaced and pressure restored."
             and cit_timeline.status_code == 200
-            and len(cit_timeline.json()["items"]) == 5
+            and len(cit_timeline.json()["items"]) == 4
         )
         results.record("officer_start_and_resolve_workflow", resolve_ok)
 
@@ -836,9 +850,12 @@ def _run_offline_checks(results: VerificationResults) -> None:
         )
         results.record("citizen_and_department_isolation", all(iso_checks))
 
-        # Citizen privacy: no internal notes or staff display names/IDs exposed
+        # Citizen & former-officer privacy: no internal notes or reassignment reasons exposed
         cit_raw = json.dumps(cit_detail.json())
         timeline_raw = json.dumps(cit_timeline.json())
+        former_off_detail = client.get(f"/api/v1/staff/grievances/{grievance_id}", headers=off_a_hdrs)
+        former_off_wf = client.get(f"/api/v1/staff/grievances/{grievance_id}/workflow", headers=off_a_hdrs)
+        former_raw = json.dumps([former_off_detail.json(), former_off_wf.json()])
         redact_ok = (
             "Vendor invoice #9981" not in cit_raw
             and "Officer B" not in cit_raw
@@ -846,6 +863,11 @@ def _run_offline_checks(results: VerificationResults) -> None:
             and "Shift handoff" not in timeline_raw
             and "Officer B" not in timeline_raw
             and str(mem_ids["off_d001_b"]) not in timeline_raw
+            and former_off_detail.status_code == 200
+            and former_off_wf.status_code == 200
+            and "Vendor invoice #9981" not in former_raw
+            and "Shift handoff to Officer B" not in former_raw
+            and "Closest field engineer" not in former_raw
         )
         results.record("credential_and_internal_notes_redaction", redact_ok)
     finally:
@@ -854,68 +876,309 @@ def _run_offline_checks(results: VerificationResults) -> None:
         engine.dispose()
 
 
+_EXPECTED_PHASE_5B_CHECKS: tuple[tuple[str, str, str], ...] = (
+    ("grievance_assignments", "grievance_assignments_officer_role_snapshot_check", r"^\(?(?:officer_role_snapshot = 'OFFICER'::text|officer_role_snapshot = ANY \(ARRAY\['OFFICER'::text\]\))\)?$"),
+    ("grievance_assignments", "grievance_assignments_assigned_by_role_snapshot_check", r"^\(?(?:assigned_by_role_snapshot = 'SUPERVISOR'::text|assigned_by_role_snapshot = ANY \(ARRAY\['SUPERVISOR'::text\]\))\)?$"),
+    ("grievance_assignments", "grievance_assignments_distinct_memberships_check", r"^\(?officer_membership_id <> assigned_by_membership_id\)?$"),
+    ("grievance_assignments", "grievance_assignments_assigned_at_finite_check", r"^\(?(?:pg_catalog\.)?isfinite\(assigned_at\)\)?$"),
+    ("grievance_assignments", "grievance_assignments_reason_check", r"^\(?\(?assignment_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(assignment_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(assignment_reason\)::text\)\) <= 500\)?\)? AND \(?\(assignment_reason\)::text = btrim\(\(assignment_reason\)::text\)\)?\)?\)?$"),
+    ("grievance_assignments", "grievance_assignments_end_reason_check", r"^\(?\(?end_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(end_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(end_reason\)::text\)\) <= 500\)?\)? AND \(?\(end_reason\)::text = btrim\(\(end_reason\)::text\)\)?\)?\)?$"),
+    ("grievance_assignments", "grievance_assignments_lifecycle_consistency_check", r"^\(?\(?\(?is_active IS TRUE\)? AND \(?ended_at IS NULL\)? AND \(?ended_by_membership_id IS NULL\)? AND \(?end_reason IS NULL\)?\)? OR \(?\(?is_active IS FALSE\)? AND \(?ended_at IS NOT NULL\)? AND \(?(?:pg_catalog\.)?isfinite\(ended_at\)\)? AND \(?ended_at >= assigned_at\)? AND \(?ended_by_membership_id IS NOT NULL\)? AND \(?end_reason IS NOT NULL\)?\)?\)?$"),
+    ("grievance_resolutions", "grievance_resolutions_cycle_check", r"^\(?resolution_cycle >= 1\)?$"),
+    ("grievance_resolutions", "grievance_resolutions_public_summary_check", r"^\(?\(?\(?char_length\(btrim\(public_resolution_summary\)\) >= 20\)? AND \(?char_length\(btrim\(public_resolution_summary\)\) <= 2000\)?\)? AND \(?public_resolution_summary = btrim\(public_resolution_summary\)\)?\)?$"),
+    ("grievance_resolutions", "grievance_resolutions_internal_notes_check", r"^\(?\(?internal_resolution_notes IS NULL\)? OR \(?\(?\(?char_length\(btrim\(internal_resolution_notes\)\) >= 1\)? AND \(?char_length\(btrim\(internal_resolution_notes\)\) <= 2000\)?\)? AND \(?internal_resolution_notes = btrim\(internal_resolution_notes\)\)?\)?\)?$"),
+    ("grievance_resolutions", "grievance_resolutions_resolved_at_finite_check", r"^\(?(?:pg_catalog\.)?isfinite\(resolved_at\)\)?$"),
+    ("grievance_workflow_audit", "grievance_workflow_audit_action_type_check", r"^\(?action_type = ANY \(ARRAY\['ASSIGN'::text, 'REASSIGN'::text, 'START_WORK'::text, 'RESOLVE'::text\]\)\)?$"),
+    ("grievance_workflow_audit", "grievance_workflow_audit_previous_status_check", r"^\(?previous_status = ANY \(ARRAY\['SUBMITTED'::text, 'ASSIGNED'::text, 'IN_PROGRESS'::text, 'RESOLVED'::text, 'CLOSED'::text, 'REOPENED'::text\]\)\)?$"),
+    ("grievance_workflow_audit", "grievance_workflow_audit_new_status_check", r"^\(?new_status = ANY \(ARRAY\['SUBMITTED'::text, 'ASSIGNED'::text, 'IN_PROGRESS'::text, 'RESOLVED'::text, 'CLOSED'::text, 'REOPENED'::text\]\)\)?$"),
+    ("grievance_workflow_audit", "grievance_workflow_audit_actor_role_check", r"^\(?actor_role_snapshot = ANY \(ARRAY\['OFFICER'::text, 'SUPERVISOR'::text\]\)\)?$"),
+    ("grievance_workflow_audit", "grievance_workflow_audit_internal_reason_check", r"^\(?\(?internal_reason IS NULL\)? OR \(?\(?\(?char_length\(btrim\(\(internal_reason\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(internal_reason\)::text\)\) <= 500\)?\)? AND \(?\(internal_reason\)::text = btrim\(\(internal_reason\)::text\)\)?\)?\)?$"),
+    ("grievance_workflow_audit", "grievance_workflow_audit_version_check", r"^\(?grievance_version >= 2\)?$"),
+    ("grievance_workflow_audit", "grievance_workflow_audit_occurred_at_finite_check", r"^\(?(?:pg_catalog\.)?isfinite\(occurred_at\)\)?$"),
+    ("grievance_workflow_requests", "grievance_workflow_requests_action_type_check", r"^\(?action_type = ANY \(ARRAY\['ASSIGN'::text, 'REASSIGN'::text, 'START_WORK'::text, 'RESOLVE'::text\]\)\)?$"),
+    ("grievance_workflow_requests", "grievance_workflow_requests_fingerprint_check", r"^\(?request_fingerprint ~ '\^\[0-9a-f\]\{64\}\$'::text\)?$"),
+    ("grievance_workflow_requests", "grievance_workflow_requests_version_check", r"^\(?resulting_version >= 2\)?$"),
+    ("grievance_workflow_requests", "grievance_workflow_requests_result_status_check", r"^\(?result_status = ANY \(ARRAY\['ASSIGNED'::text, 'IN_PROGRESS'::text, 'RESOLVED'::text\]\)\)?$"),
+)
+
+_EXPECTED_PHASE_5B_FKS: tuple[tuple[str, str, list[str], str, list[str]], ...] = (
+    ("grievance_assignments", "grievance_assignments_grievance_id_fkey", ["grievance_id"], "grievances", ["id"]),
+    ("grievance_assignments", "grievance_assignments_department_id_fkey", ["department_id"], "department_directory", ["department_id"]),
+    ("grievance_assignments", "grievance_assignments_officer_membership_id_fkey", ["officer_membership_id"], "department_memberships", ["id"]),
+    ("grievance_assignments", "grievance_assignments_assigned_by_membership_id_fkey", ["assigned_by_membership_id"], "department_memberships", ["id"]),
+    ("grievance_assignments", "grievance_assignments_ended_by_membership_id_fkey", ["ended_by_membership_id"], "department_memberships", ["id"]),
+    ("grievance_resolutions", "grievance_resolutions_grievance_id_fkey", ["grievance_id"], "grievances", ["id"]),
+    ("grievance_resolutions", "grievance_resolutions_assignment_id_fkey", ["assignment_id"], "grievance_assignments", ["id"]),
+    ("grievance_resolutions", "grievance_resolutions_resolved_by_membership_id_fkey", ["resolved_by_membership_id"], "department_memberships", ["id"]),
+    ("grievance_resolutions", "grievance_resolutions_department_id_fkey", ["department_id"], "department_directory", ["department_id"]),
+    ("grievance_workflow_audit", "grievance_workflow_audit_grievance_id_fkey", ["grievance_id"], "grievances", ["id"]),
+    ("grievance_workflow_audit", "grievance_workflow_audit_assignment_id_fkey", ["assignment_id"], "grievance_assignments", ["id"]),
+    ("grievance_workflow_audit", "grievance_workflow_audit_actor_membership_id_fkey", ["actor_membership_id"], "department_memberships", ["id"]),
+    ("grievance_workflow_audit", "grievance_workflow_audit_department_id_fkey", ["department_id"], "department_directory", ["department_id"]),
+    ("grievance_workflow_audit", "grievance_workflow_audit_target_officer_id_fkey", ["target_officer_membership_id"], "department_memberships", ["id"]),
+    ("grievance_workflow_requests", "grievance_workflow_requests_actor_user_id_fkey", ["actor_user_id"], "profiles", ["id"]),
+    ("grievance_workflow_requests", "grievance_workflow_requests_grievance_id_fkey", ["grievance_id"], "grievances", ["id"]),
+)
+
+_EXPECTED_PHASE_5B_INDEXES: tuple[tuple[str, str, bool, list[str], list[str], str | None], ...] = (
+    ("grievance_assignments", "grievance_assignments_one_active_per_grievance_idx", True, ["grievance_id"], ["ASC"], r"^\(?is_active IS TRUE\)?$"),
+    ("grievance_assignments", "grievance_assignments_officer_active_idx", False, ["officer_membership_id", "assigned_at", "id"], ["ASC", "DESC", "DESC"], r"^\(?is_active IS TRUE\)?$"),
+    ("grievance_assignments", "grievance_assignments_grievance_history_idx", False, ["grievance_id", "assigned_at", "id"], ["ASC", "ASC", "ASC"], None),
+    ("grievance_assignments", "grievance_assignments_department_active_idx", False, ["department_id", "assigned_at", "id"], ["ASC", "DESC", "DESC"], r"^\(?is_active IS TRUE\)?$"),
+    ("grievance_resolutions", "grievance_resolutions_assignment_key", True, ["assignment_id"], ["ASC"], None),
+    ("grievance_resolutions", "grievance_resolutions_grievance_cycle_key", True, ["grievance_id", "resolution_cycle"], ["ASC", "ASC"], None),
+    ("grievance_resolutions", "grievance_resolutions_grievance_resolved_idx", False, ["grievance_id", "resolution_cycle", "resolved_at"], ["ASC", "DESC", "DESC"], None),
+    ("grievance_resolutions", "grievance_resolutions_department_resolved_idx", False, ["department_id", "resolved_at"], ["ASC", "DESC"], None),
+    ("grievance_workflow_audit", "grievance_workflow_audit_grievance_idx", False, ["grievance_id", "occurred_at", "id"], ["ASC", "ASC", "ASC"], None),
+    ("grievance_workflow_requests", "grievance_workflow_requests_actor_action_key", True, ["actor_user_id", "grievance_id", "action_type", "idempotency_key"], ["ASC", "ASC", "ASC", "ASC"], None),
+    ("grievance_workflow_requests", "grievance_workflow_requests_lookup_idx", False, ["actor_user_id", "grievance_id", "action_type", "created_at"], ["ASC", "ASC", "ASC", "DESC"], None),
+)
+
+_EXPECTED_PHASE_5B_TRIGGERS: dict[tuple[str, str], tuple[str, int]] = {
+    ("grievance_assignments", "grievance_assignments_set_updated_at"): ("set_grievance_workflow_updated_at", 19),
+    ("grievance_assignments", "grievance_assignments_enforce_integrity"): ("enforce_grievance_assignment_integrity", 23),
+    ("grievance_assignments", "grievance_assignments_preserve_history_row"): ("prevent_grievance_workflow_history_mutation", 11),
+    ("grievance_assignments", "grievance_assignments_preserve_history_truncate"): ("prevent_grievance_workflow_history_mutation", 34),
+    ("grievance_resolutions", "grievance_resolutions_enforce_integrity"): ("enforce_grievance_resolution_integrity", 7),
+    ("grievance_resolutions", "grievance_resolutions_append_only_row"): ("prevent_grievance_workflow_history_mutation", 27),
+    ("grievance_resolutions", "grievance_resolutions_append_only_truncate"): ("prevent_grievance_workflow_history_mutation", 34),
+    ("grievance_workflow_audit", "grievance_workflow_audit_append_only_row"): ("prevent_grievance_workflow_history_mutation", 27),
+    ("grievance_workflow_audit", "grievance_workflow_audit_append_only_truncate"): ("prevent_grievance_workflow_history_mutation", 34),
+    ("grievance_workflow_requests", "grievance_workflow_requests_append_only_row"): ("prevent_grievance_workflow_history_mutation", 27),
+    ("grievance_workflow_requests", "grievance_workflow_requests_append_only_truncate"): ("prevent_grievance_workflow_history_mutation", 34),
+}
+
+
 def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str | None]:
-    schema_checks = conn.execute(
-        text(
-            """
-            SELECT
-                (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'app' AND table_name IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')) AS tbl_count,
-                (SELECT count(*) FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_class c ON c.oid = con.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-                 WHERE n.nspname = 'app' AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
-                   AND con.contype = 'f' AND con.convalidated IS TRUE AND con.confdeltype = 'r') AS fk_count,
-                (SELECT count(*) FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_class c ON c.oid = con.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-                 WHERE n.nspname = 'app' AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
-                   AND con.contype = 'c' AND con.convalidated IS TRUE
-                   AND pg_catalog.pg_get_expr(con.conbin, con.conrelid) !~* '(^|\\W)or\\s+true\\M'
-                   AND pg_catalog.pg_get_expr(con.conbin, con.conrelid) NOT IN ('true', '(true)')) AS chk_count
-            """
-        )
-    ).mappings().one()
-    schema_ok = (
-        int(schema_checks["tbl_count"]) == 4
-        and int(schema_checks["fk_count"]) == 16
-        and int(schema_checks["chk_count"]) == 22
+    import re
+
+    tbl_count = int(
+        conn.execute(
+            text(
+                "SELECT count(*) FROM pg_catalog.pg_class c "
+                "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = 'app' AND c.relkind = 'r' "
+                "AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')"
+            )
+        ).scalar_one()
     )
 
-    idx_trig = conn.execute(
+    # Exact FK verification (source table, constraint name, source cols, dst table, dst cols, RESTRICT, validated)
+    fk_rows = conn.execute(
         text(
             """
-            SELECT
-                (SELECT count(*) FROM pg_catalog.pg_index idx JOIN pg_catalog.pg_class ic ON ic.oid = idx.indexrelid JOIN pg_catalog.pg_namespace n ON n.oid = ic.relnamespace
-                 WHERE n.nspname = 'app' AND ic.relname IN (
-                     'grievance_assignments_one_active_per_grievance_idx',
-                     'grievance_assignments_officer_active_idx',
-                     'grievance_assignments_grievance_history_idx',
-                     'grievance_assignments_department_active_idx',
-                     'grievance_resolutions_assignment_key',
-                     'grievance_resolutions_grievance_cycle_key',
-                     'grievance_resolutions_grievance_resolved_idx',
-                     'grievance_resolutions_department_resolved_idx',
-                     'grievance_workflow_audit_grievance_idx',
-                     'grievance_workflow_requests_actor_action_key',
-                     'grievance_workflow_requests_lookup_idx'
-                 ) AND idx.indisvalid IS TRUE AND idx.indisready IS TRUE) AS idx_count,
-                (SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-                 WHERE n.nspname = 'app' AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
-                   AND NOT t.tgisinternal AND t.tgenabled IN ('O', 'A')) AS trig_count,
-                (SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-                 WHERE n.nspname = 'app' AND p.proname IN (
-                     'set_grievance_workflow_updated_at',
-                     'enforce_grievance_assignment_integrity',
-                     'enforce_grievance_resolution_integrity',
-                     'prevent_grievance_workflow_history_mutation'
-                 ) AND p.prosecdef IS NOT TRUE
-                   AND ARRAY(SELECT replace(cfg, ' ', '') FROM unnest(coalesce(p.proconfig, ARRAY[]::text[])) AS cfg) = ARRAY['search_path=""']::text[]
-                   AND p.proacl IS NOT NULL
-                   AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles pr WHERE pr.rolname IN ('anon', 'authenticated') AND pg_catalog.has_function_privilege(pr.rolname, p.oid, 'EXECUTE'))) AS fn_count
+            SELECT c.relname AS tbl, con.conname AS cname, con.convalidated,
+                   con.condeferrable, con.confdeltype::text AS deltype, con.confupdtype::text AS updtype,
+                   rc.relname AS dst_tbl, rn.nspname AS dst_nsp,
+                   ARRAY(
+                       SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(attnum, ord)
+                       JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+                       ORDER BY k.ord
+                   ) AS src_cols,
+                   ARRAY(
+                       SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY k(attnum, ord)
+                       JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+                       ORDER BY k.ord
+                   ) AS dst_cols
+            FROM pg_catalog.pg_constraint con
+            JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_class rc ON rc.oid = con.confrelid
+            JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
+            WHERE n.nspname = 'app'
+              AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
+              AND con.contype = 'f'
             """
         )
-    ).mappings().one()
-    idx_ok = (
-        int(idx_trig["idx_count"]) == 11
-        and int(idx_trig["trig_count"]) == 11
-        and int(idx_trig["fn_count"]) == 4
-    )
+    ).fetchall()
+    by_fk = {(r.tbl, r.cname): r for r in fk_rows}
+    bad_fks = []
+    for tbl, cname, src_cols, dst_tbl, dst_cols in _EXPECTED_PHASE_5B_FKS:
+        r = by_fk.get((tbl, cname))
+        if (
+            r is None
+            or not bool(r.convalidated)
+            or bool(r.condeferrable)
+            or r.deltype != "r"
+            or r.updtype != "a"
+            or r.dst_nsp != "app"
+            or r.dst_tbl != dst_tbl
+            or list(r.src_cols) != src_cols
+            or list(r.dst_cols) != dst_cols
+        ):
+            bad_fks.append(f"{tbl}.{cname}")
+
+    # Exact semantic CHECK constraint verification
+    chk_rows = conn.execute(
+        text(
+            """
+            SELECT c.relname AS tbl, con.conname AS cname, con.convalidated,
+                   pg_catalog.pg_get_expr(con.conbin, con.conrelid) AS expr
+            FROM pg_catalog.pg_constraint con
+            JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'app'
+              AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
+              AND con.contype = 'c'
+            """
+        )
+    ).fetchall()
+    by_chk = {(r.tbl, r.cname): r for r in chk_rows}
+    bad_checks = []
+    for tbl, cname, pattern in _EXPECTED_PHASE_5B_CHECKS:
+        r = by_chk.get((tbl, cname))
+        if r is None or not bool(r.convalidated):
+            bad_checks.append(f"{tbl}.{cname}")
+            continue
+        expr = re.sub(r"\s+", " ", str(r.expr or ""))
+        if (
+            re.search(r"(^|\W)or\s+true\b", expr, re.IGNORECASE)
+            or expr in {"true", "(true)"}
+            or re.match(pattern, expr) is None
+        ):
+            bad_checks.append(f"{tbl}.{cname}")
+
+    schema_ok = tbl_count == 4 and not bad_fks and not bad_checks
+
+    # Exact index, key columns, sort directions, partial predicates
+    idx_rows = conn.execute(
+        text(
+            """
+            SELECT c.relname AS tbl, ic.relname AS iname, am.amname,
+                   idx.indisunique, idx.indisvalid, idx.indisready, idx.indnkeyatts,
+                   ARRAY(
+                       SELECT a.attname::text FROM unnest(idx.indkey::smallint[]) WITH ORDINALITY k(attnum, ord)
+                       JOIN pg_catalog.pg_attribute a ON a.attrelid = idx.indrelid AND a.attnum = k.attnum
+                       ORDER BY k.ord
+                   ) AS cols,
+                   ARRAY(
+                       SELECT CASE WHEN (opt & 1) <> 0 THEN 'DESC' ELSE 'ASC' END
+                       FROM unnest(idx.indoption::smallint[]) WITH ORDINALITY o(opt, ord)
+                       ORDER BY o.ord
+                   ) AS dirs,
+                   pg_catalog.pg_get_expr(idx.indpred, idx.indrelid) AS pred
+            FROM pg_catalog.pg_index idx
+            JOIN pg_catalog.pg_class ic ON ic.oid = idx.indexrelid
+            JOIN pg_catalog.pg_class c ON c.oid = idx.indrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_am am ON am.oid = ic.relam
+            WHERE n.nspname = 'app'
+              AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
+            """
+        )
+    ).fetchall()
+    by_idx = {(r.tbl, r.iname): r for r in idx_rows}
+    bad_indexes = []
+    for tbl, iname, exp_unique, exp_cols, exp_dirs, exp_pred_pat in _EXPECTED_PHASE_5B_INDEXES:
+        r = by_idx.get((tbl, iname))
+        if (
+            r is None
+            or r.amname != "btree"
+            or bool(r.indisunique) != exp_unique
+            or not bool(r.indisvalid)
+            or not bool(r.indisready)
+            or int(r.indnkeyatts) != len(exp_cols)
+            or list(r.cols) != exp_cols
+            or list(r.dirs) != exp_dirs
+        ):
+            bad_indexes.append(f"{tbl}.{iname}")
+            continue
+        pred = re.sub(r"\s+", " ", str(r.pred)) if r.pred is not None else None
+        if (exp_pred_pat is None and pred is not None) or (
+            exp_pred_pat is not None and (pred is None or re.match(exp_pred_pat, pred) is None)
+        ):
+            bad_indexes.append(f"{tbl}.{iname}")
+
+    # Exact trigger contracts
+    trig_rows = conn.execute(
+        text(
+            """
+            SELECT c.relname AS tbl, t.tgname, t.tgenabled, t.tgtype,
+                   pg_catalog.cardinality(t.tgattr) AS tgattr_count,
+                   t.tgqual IS NOT NULL AS has_qual,
+                   coalesce(octet_length(t.tgargs), 0) AS args_len,
+                   p.proname AS fn_name, pn.nspname AS fn_nsp
+            FROM pg_catalog.pg_trigger t
+            JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
+            JOIN pg_catalog.pg_namespace cn ON cn.oid = c.relnamespace
+            JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
+            JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
+            WHERE cn.nspname = 'app'
+              AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
+              AND NOT t.tgisinternal
+            """
+        )
+    ).fetchall()
+    by_trig = {(r.tbl, r.tgname): r for r in trig_rows}
+    bad_triggers = []
+    for key, (exp_fn, exp_tgtype) in _EXPECTED_PHASE_5B_TRIGGERS.items():
+        r = by_trig.get(key)
+        if (
+            r is None
+            or r.tgenabled not in {"O", "A"}
+            or int(r.tgtype) != exp_tgtype
+            or int(r.tgattr_count) != 0
+            or bool(r.has_qual)
+            or int(r.args_len) > 0
+            or r.fn_nsp != "app"
+            or r.fn_name != exp_fn
+        ):
+            bad_triggers.append(f"{key[0]}.{key[1]}")
+
+    # Exact function security contracts
+    fn_rows = conn.execute(
+        text(
+            """
+            SELECT p.proname, p.prosecdef, p.pronargs, p.proconfig,
+                   rt.typname AS ret_type, l.lanname,
+                   p.proacl IS NOT NULL AS has_acl,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.aclexplode(coalesce(p.proacl, ARRAY[]::aclitem[])) ax
+                       WHERE ax.grantee = 0 AND ax.privilege_type = 'EXECUTE'
+                   ) AS public_exec,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_roles pr
+                       WHERE pr.rolname IN ('anon', 'authenticated')
+                         AND pg_catalog.has_function_privilege(pr.rolname, p.oid, 'EXECUTE')
+                   ) AS client_exec
+            FROM pg_catalog.pg_proc p
+            JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+            JOIN pg_catalog.pg_type rt ON rt.oid = p.prorettype
+            JOIN pg_catalog.pg_language l ON l.oid = p.prolang
+            WHERE n.nspname = 'app'
+              AND p.proname IN (
+                  'set_grievance_workflow_updated_at',
+                  'enforce_grievance_assignment_integrity',
+                  'enforce_grievance_resolution_integrity',
+                  'prevent_grievance_workflow_history_mutation'
+              )
+            """
+        )
+    ).fetchall()
+    by_fn = {r.proname: r for r in fn_rows}
+    bad_fns = []
+    for fn_name in (
+        "set_grievance_workflow_updated_at",
+        "enforce_grievance_assignment_integrity",
+        "enforce_grievance_resolution_integrity",
+        "prevent_grievance_workflow_history_mutation",
+    ):
+        r = by_fn.get(fn_name)
+        cfg = [str(v).replace(" ", "") for v in (r.proconfig or ())] if r else []
+        if (
+            r is None
+            or bool(r.prosecdef)
+            or int(r.pronargs) != 0
+            or r.ret_type != "trigger"
+            or r.lanname != "plpgsql"
+            or cfg != ['search_path=""']
+            or not bool(r.has_acl)
+            or bool(r.public_exec)
+            or bool(r.client_exec)
+        ):
+            bad_fns.append(fn_name)
+
+    idx_ok = not bad_indexes and not bad_triggers and not bad_fns
 
     priv = conn.execute(
         text(
@@ -929,13 +1192,20 @@ def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str 
                  CROSS JOIN (VALUES ('app.grievance_assignments'), ('app.grievance_resolutions'), ('app.grievance_workflow_audit'), ('app.grievance_workflow_requests')) tt(tbl)
                  CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')) p(priv)
                  WHERE pr.rolname IN ('anon', 'authenticated') AND pg_catalog.to_regclass(tt.tbl) IS NOT NULL
-                   AND pg_catalog.has_table_privilege(pr.rolname, tt.tbl, p.priv)) AS table_privs,
+                   AND pg_catalog.has_table_privilege(pr.rolname, tt.tbl, p.priv))
+                + CASE WHEN pg_catalog.current_setting('server_version_num')::integer >= 170000 THEN (
+                    SELECT count(*) FROM pg_catalog.pg_roles pr
+                    CROSS JOIN (VALUES ('app.grievance_assignments'), ('app.grievance_resolutions'), ('app.grievance_workflow_audit'), ('app.grievance_workflow_requests')) tt(tbl)
+                    WHERE pr.rolname IN ('anon', 'authenticated') AND pg_catalog.to_regclass(tt.tbl) IS NOT NULL
+                      AND pg_catalog.has_table_privilege(pr.rolname, tt.tbl, 'MAINTAIN')
+                ) ELSE 0 END AS table_privs,
                 (SELECT count(*) FROM pg_catalog.pg_roles pr
                  CROSS JOIN (VALUES ('app.grievance_assignments'), ('app.grievance_resolutions'), ('app.grievance_workflow_audit'), ('app.grievance_workflow_requests')) tt(tbl)
                  CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')) p(priv)
                  WHERE pr.rolname IN ('anon', 'authenticated') AND pg_catalog.to_regclass(tt.tbl) IS NOT NULL
                    AND pg_catalog.has_any_column_privilege(pr.rolname, tt.tbl, p.priv)) AS col_privs,
-                (SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'app' AND table_name IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests') AND grantee = 'PUBLIC') AS pub_privs
+                (SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'app' AND table_name IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests') AND grantee = 'PUBLIC')
+                + (SELECT count(*) FROM information_schema.role_column_grants WHERE table_schema = 'app' AND table_name IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests') AND grantee = 'PUBLIC') AS pub_privs
             """
         )
     ).mappings().one()
@@ -961,9 +1231,22 @@ def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str 
     ).mappings().one()
     data_ok = all(int(v) == 0 for v in integrity.values())
 
-    diag = None
-    if not (schema_ok and idx_ok and priv_ok and data_ok):
-        diag = f"schema={schema_ok},idx_trig={idx_ok},priv={priv_ok},data={data_ok}"
+    diag_parts = []
+    if bad_fks:
+        diag_parts.append(f"bad_fks={bad_fks}")
+    if bad_checks:
+        diag_parts.append(f"bad_checks={bad_checks}")
+    if bad_indexes:
+        diag_parts.append(f"bad_indexes={bad_indexes}")
+    if bad_triggers:
+        diag_parts.append(f"bad_triggers={bad_triggers}")
+    if bad_fns:
+        diag_parts.append(f"bad_fns={bad_fns}")
+    if not priv_ok:
+        diag_parts.append("priv=False")
+    if not data_ok:
+        diag_parts.append("data=False")
+    diag = "; ".join(diag_parts) if diag_parts else None
     return schema_ok, idx_ok, priv_ok, data_ok, diag
 
 

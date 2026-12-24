@@ -27,14 +27,24 @@ Phase 5B leaves all Phase 5A tables (`app.grievances`, `app.grievance_events`) i
 | Action | Actor Role | Previous Status | Next Status | Citizen Timeline Event (`app.grievance_events`) |
 | --- | --- | --- | --- | --- |
 | `ASSIGN` | Department `SUPERVISOR` | `SUBMITTED` | `ASSIGNED` | `ASSIGNED` (`citizen_visible = true`, sanitized metadata) |
-| `REASSIGN` | Department `SUPERVISOR` | `ASSIGNED` or `IN_PROGRESS` | `ASSIGNED` | `ASSIGNED` (`citizen_visible = true`, sanitized metadata) |
+| `REASSIGN` | Department `SUPERVISOR` | `ASSIGNED` or `IN_PROGRESS` | Preserved (`ASSIGNED` or `IN_PROGRESS`) | None (internal officer handoff only; preserves citizen timeline & SLA) |
 | `START_WORK` | Assigned `OFFICER` | `ASSIGNED` | `IN_PROGRESS` | `IN_PROGRESS` (`citizen_visible = true`, sanitized metadata) |
 | `RESOLVE` | Assigned `OFFICER` | `IN_PROGRESS` | `RESOLVED` | `RESOLVED` (`citizen_visible = true`, sanitized metadata) |
 
-## Transaction & Concurrency Guarantees
+## Reassignment Continuity & Confidentiality
 
-- Every write endpoint acquires `SELECT ... FOR UPDATE` on the target `app.grievances` row before inspecting idempotency state, version, assignment state, or executing writes.
-- `Idempotency-Key` lookup executes inside the row lock prior to version validation, ensuring safe idempotent replays (`Idempotency-Replayed: true`) even after the grievance version has incremented.
+- `REASSIGN` requires a trimmed non-empty `reason` of `10..500` Unicode characters (supporting English, Marathi, and Hindi without control characters).
+- The mandatory reason is recorded on `active_assignment.end_reason` and `grievance_workflow_audit.internal_reason`; the incoming `new_assignment.assignment_reason` is set to `None` so confidential supervisor handoff reasons never leak to the new officer.
+- `REASSIGN` preserves active `IN_PROGRESS` work (keeping status `IN_PROGRESS` and retaining `sla_due_at`), increments `app.grievances.version` once, and does not append a duplicate citizen-facing `app.grievance_events` row.
+
+## Transaction, Locking & Safe Replay Guarantees
+
+- Every write endpoint acquires deterministic `FOR UPDATE` locks in deadlock-free parent-to-child order via `lock_authorization_records_for_update`:
+  1. `app.grievances` (`FOR UPDATE`)
+  2. `app.profiles` (`ORDER BY id ASC FOR UPDATE` for actor + target officer when applicable)
+  3. `app.department_memberships` (`ORDER BY id ASC FOR UPDATE` for actor + target officer when applicable)
+  4. `app.grievance_assignments` (active assignment `FOR UPDATE`)
+- `Idempotency-Key` lookup executes inside the lock transaction prior to `expected_version` validation.
+- Safe idempotent replay (`_build_safe_replay_response`) revalidates current actor permissions, current sensitivity restriction, and action ownership (`START_WORK` requires current active assignment; `RESOLVE` requires resolution authorship) before reconstructing the response from immutable `grievance_workflow_requests` audit fields (`result_status`, `resulting_version`, `result_reference`, `created_at`) — never leaking post-handoff live mutations or peer confidential notes.
 - Optimistic concurrency (`expected_version`) rejects stale requests with `409 GRIEVANCE_VERSION_CONFLICT`.
-- During reassignment, the previous active assignment is closed and flushed before inserting the new active assignment so the partial unique index stays consistent.
 - During resolution, `app.grievance_resolutions` is inserted and flushed while the grievance is `IN_PROGRESS` and the assignment is active (satisfying `enforce_grievance_resolution_integrity`), then the assignment is ended and the grievance transitions to `RESOLVED`.
