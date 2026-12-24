@@ -19,10 +19,13 @@ Internal workflow metadata is governed deterministically by `resolve_visibility_
 
 ## Safe Idempotent Replay Protection
 
-`_build_safe_replay_response` re-checks current actor authorization, current sensitivity/identity-hiding policy, and action ownership before returning any cached idempotent response:
-- Stale `START_WORK` replay by a reassigned former officer fails closed with `403`.
-- Replay after sensitive category reclassification fails closed with `403 SENSITIVE_WORKFLOW_RESTRICTED`.
-- Replay constructs output exclusively from recorded `app.grievance_workflow_requests` outcome state (`result_status`, `resulting_version`, `result_reference`, `created_at`) and caller-permitted projections so post-mutation state or peer confidential data cannot leak via an old `Idempotency-Key`.
+`_build_safe_replay_response` cleanly isolates current authorization checks from historical result reconstruction:
+- **Current Authorization Revalidation**: Replays re-check active profile, active department membership, current department role, current sensitivity/identity-hiding flags, and action ownership before returning any cached response.
+  - Stale `START_WORK` replay after reassignment, resolution, or returning under a *different* assignment (`Officer A -> Officer B -> Officer A`, where current active `assignment_id != result_reference`) fails closed with `403`.
+  - Replay after profile/membership deactivation, role change, or sensitive category reclassification fails closed (`403`).
+- **Historical Outcome Reconstruction**: Reconstructs `status`, `version`, `updated_at`, `active_assignment` (`is_active = True`, `ended_at = None` as of `ASSIGN`/`REASSIGN`/`START_WORK`), and author `resolution` strictly from `app.grievance_workflow_requests` (`result_status`, `resulting_version`, `result_reference`, `created_at`) and the original referenced record. Subsequent reassignments, termination timestamps/reasons, and later resolution details are never exposed.
+- **`allowed_actions` Separation**: Replays always return `allowed_actions = []` so historical version acknowledgements never carry mutable current UI permissions.
+- **Database Mutation Invariant & Display-Name Limitation**: Both permitted and denied replays create zero assignments, resolutions, audit entries, timeline events, or idempotency rows. Note that officer/supervisor `display_name` values reflect live `app.profiles` rows because Migration 007 stores role snapshots rather than duplicating personal display-name strings.
 
 ## Live Database Revalidation & Concurrency Lock Ordering
 
@@ -32,7 +35,7 @@ All workflow reads query `app.department_memberships` joined with `app.profiles`
 3. `app.department_memberships` (`ORDER BY id ASC FOR UPDATE`)
 4. `app.grievance_assignments` (active assignment `FOR UPDATE`)
 
-Target officers must satisfy `department_id == grievance.department_id`, `department_role == 'OFFICER'`, `department_memberships.is_active IS TRUE`, `profiles.platform_role == 'STAFF'`, and `profiles.is_active IS TRUE`. Concurrent profile/membership deactivation or cross-officer races serialize deterministically at the PostgreSQL lock barrier with zero deadlocks.
+Administrative profile deactivation follows Migration 004 (`app.prevent_incompatible_profile_changes`) using the same lock order: `app.profiles FOR UPDATE`, deactivate active `app.department_memberships`, then set `app.profiles.is_active = false`. Target officers must satisfy `department_id == grievance.department_id`, `department_role == 'OFFICER'`, `department_memberships.is_active IS TRUE`, `profiles.platform_role == 'STAFF'`, and `profiles.is_active IS TRUE`. Concurrent deactivations and workflow transitions serialize deterministically at PostgreSQL row locks with zero deadlocks.
 
 ## Sensitive & Identity-Hiding Protection
 

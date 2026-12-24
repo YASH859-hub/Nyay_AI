@@ -548,15 +548,24 @@ class GrievanceWorkflowService:
 
         if action == WorkflowAction.START_WORK:
             if (
-                current_active_row is None
+                existing_req.result_reference is None
+                or current_active_row is None
+                or current_active_row.id != existing_req.result_reference
                 or current_active_row.officer_membership_id != actor_db.membership_id
             ):
                 raise WorkflowActionForbiddenError(
-                    "Only the currently assigned officer may replay work start."
+                    "Only the currently assigned officer holding the original assignment may replay work start."
                 )
-            if existing_req.result_reference is not None:
-                orig_assignment_row = self._workflow.get_assignment_by_id(
-                    existing_req.result_reference
+            orig_assignment_row = self._workflow.get_assignment_by_id(
+                existing_req.result_reference
+            )
+            if (
+                orig_assignment_row is None
+                or not orig_assignment_row.is_active
+                or orig_assignment_row.officer_membership_id != actor_db.membership_id
+            ):
+                raise WorkflowActionForbiddenError(
+                    "Only the currently assigned officer holding the original assignment may replay work start."
                 )
         elif action == WorkflowAction.RESOLVE:
             if existing_req.result_reference is not None:
@@ -579,11 +588,7 @@ class GrievanceWorkflowService:
         visibility = resolve_visibility_context(
             actor_role=actor_db.department_role,
             actor_membership_id=actor_db.membership_id,
-            active_assignment=(
-                orig_assignment_row
-                if orig_assignment_row is not None and orig_assignment_row.is_active
-                else None
-            ),
+            active_assignment=orig_assignment_row,
             resolution=orig_resolution_row,
             is_sensitive=is_sensitive,
             identity_hiding=identity_hiding,
@@ -600,20 +605,12 @@ class GrievanceWorkflowService:
         else:
             previous_status = replay_result_status
 
-        allowed_now = compute_allowed_workflow_actions(
-            status=GrievanceStatus(grievance.status),
-            actor_department_role=actor_db.department_role,
-            actor_membership_id=actor_db.membership_id,
-            active_officer_membership_id=(
-                current_active_row.officer_membership_id
-                if current_active_row is not None
-                else None
-            ),
-            is_sensitive=is_sensitive,
-            identity_hiding=identity_hiding,
-        )
+        # Historical replay returns an empty action list so clients refresh live
+        # grievance detail rather than combining a historical version with stale actions.
+        allowed_now: list[WorkflowAction] = []
 
-        # Reconstruct active_assignment safely using original request reference without leaking newer rows
+        # Reconstruct active_assignment at the original action's lifecycle state without
+        # leaking subsequent reassignment, termination, or resolution mutations.
         replay_assignment_summary = (
             StaffAssignmentSummary(
                 assignment_id=orig_assignment_row.id,
@@ -623,15 +620,14 @@ class GrievanceWorkflowService:
                 assigned_by_display_name=orig_assignment_row.assigned_by_display_name,
                 department_id=orig_assignment_row.department_id,
                 assigned_at=ensure_utc(orig_assignment_row.assigned_at),
-                is_active=orig_assignment_row.is_active,
-                ended_at=(
-                    ensure_utc(orig_assignment_row.ended_at)
-                    if orig_assignment_row.ended_at is not None
-                    else None
-                ),
+                is_active=True,
+                ended_at=None,
             )
             if orig_assignment_row is not None
-            and (visibility.is_supervisor or orig_assignment_row.officer_membership_id == actor_db.membership_id)
+            and (
+                visibility.is_supervisor
+                or orig_assignment_row.officer_membership_id == actor_db.membership_id
+            )
             else None
         )
 

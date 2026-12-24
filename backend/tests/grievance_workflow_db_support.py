@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from backend.tests.grievance_db_support import (
     BootstrapGrievanceDatabase,
@@ -26,6 +27,31 @@ VERIFICATION_5B_SQL_PATH = (
 )
 
 
+_OUTER_BEGIN_WRAPPER_RE = re.compile(
+    r"^(?:[ \t]*--[^\r\n]*\r?\n|[ \t]*\r?\n)*[ \t]*BEGIN;[ \t]*(?:\r?\n|$)"
+)
+_OUTER_COMMIT_WRAPPER_RE = re.compile(
+    r"\r?\n[ \t]*COMMIT;[ \t]*(?:\r?\n(?:[ \t]*--[^\r\n]*|[ \t]*))*\Z"
+)
+
+
+def strip_outer_transaction_wrapper(sql_text: str) -> str:
+    """Remove only the outer leading BEGIN; and trailing COMMIT; transaction boundary."""
+    begin_match = _OUTER_BEGIN_WRAPPER_RE.match(sql_text)
+    if begin_match is None:
+        raise ValueError(
+            "Migration SQL does not start with an identifiable outer BEGIN; transaction wrapper."
+        )
+    without_begin = sql_text[begin_match.end() :]
+
+    commit_match = _OUTER_COMMIT_WRAPPER_RE.search(without_begin)
+    if commit_match is None:
+        raise ValueError(
+            "Migration SQL does not end with an identifiable outer COMMIT; transaction wrapper."
+        )
+    return without_begin[: commit_match.start()] + "\n"
+
+
 def apply_migration_007(engine: Engine) -> None:
     sql_text = MIGRATION_007_PATH.read_text(encoding="utf-8")
     with engine.connect().execution_options(
@@ -33,6 +59,16 @@ def apply_migration_007(engine: Engine) -> None:
         no_parameters=True,
     ) as conn:
         conn.exec_driver_sql(sql_text)
+
+
+def execute_migration_007_in_transaction(conn: Connection) -> None:
+    """Execute static migration 007 body inside caller's active transaction using raw driver SQL."""
+    raw_sql = MIGRATION_007_PATH.read_text(encoding="utf-8")
+    migration_body = strip_outer_transaction_wrapper(raw_sql)
+    conn.exec_driver_sql(
+        migration_body,
+        execution_options={"no_parameters": True},
+    )
 
 
 def provision_isolated_workflow_database(
@@ -91,6 +127,8 @@ __all__ = [
     "capture_grievance_db_fingerprint",
     "capture_workflow_db_fingerprint",
     "cleanup_isolated_grievance_database",
+    "execute_migration_007_in_transaction",
     "provision_isolated_workflow_database",
+    "strip_outer_transaction_wrapper",
     "validate_disposable_grievance_bootstrap",
 ]

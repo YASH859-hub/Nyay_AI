@@ -13,6 +13,7 @@ from backend.tests.grievance_workflow_db_support import (
     apply_migration_007,
     capture_workflow_db_fingerprint,
     cleanup_isolated_grievance_database,
+    execute_migration_007_in_transaction,
     provision_isolated_workflow_database,
     validate_disposable_grievance_bootstrap,
 )
@@ -87,11 +88,12 @@ def test_migration_007_reapplication_preservation_atomicity_and_guarded_rollback
         apply_migration_007(isolated.engine)
 
         # 4. Failed migration inside an explicit TX rolls back atomically with zero partial DDL
-        with pytest.raises(DBAPIError, match="Schema drift"):
+        with pytest.raises(DBAPIError, match="Schema drift") as exc_drift:
             with isolated.engine.begin() as tx:
                 tx.execute(text("ALTER TABLE app.grievance_resolutions DROP CONSTRAINT grievance_resolutions_cycle_check"))
                 tx.execute(text("ALTER TABLE app.grievance_resolutions ADD CONSTRAINT grievance_resolutions_cycle_check CHECK (resolution_cycle >= 0)"))
-                tx.execute(text(MIGRATION_007_PATH.read_text(encoding="utf-8").replace("BEGIN;", "").replace("COMMIT;", "")))
+                execute_migration_007_in_transaction(tx)
+        assert _sqlstate(exc_drift.value) == "P0001"
         with isolated.engine.connect() as conn:
             # Because transaction rolled back, original check expression remains valid!
             expr = conn.execute(

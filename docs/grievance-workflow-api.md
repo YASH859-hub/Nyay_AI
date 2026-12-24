@@ -35,13 +35,20 @@ All Phase 5B endpoints require `Authorization: Bearer <Supabase ES256 JWT>` and 
   - **Access**: Currently assigned active `OFFICER` for the grievance.
   - **Body**: `{"expected_version": int >= 1}`.
   - **Sensitive Protection**: Fails closed with `403 SENSITIVE_WORKFLOW_RESTRICTED` if `is_sensitive` or `identity_hiding` applies (including current category policy flags).
-  - **Replay Protection**: Replaying a previous `START_WORK` key after reassignment or resolution fails closed with `403 WORKFLOW_ACTION_FORBIDDEN`.
+  - **Replay Protection**: Replaying a previous `START_WORK` key requires currently holding that exact original assignment (`result_reference`); returning to the grievance later under a different assignment (e.g., Officer A -> Officer B -> Officer A), reassignment away, or resolution fails closed with `403 WORKFLOW_ACTION_FORBIDDEN`.
 
 - **`POST /api/v1/staff/grievances/{grievance_id}/resolve`** (`resolveStaffGrievance`)
   - **Access**: Currently assigned active `OFFICER` for the grievance while status is `IN_PROGRESS`.
   - **Body**: `{"expected_version": int >= 1, "public_resolution_summary": str (20..2000), "internal_resolution_notes": str? (<=2000)}`.
   - **Sensitive Protection**: Fails closed with `403 SENSITIVE_WORKFLOW_RESTRICTED`.
-  - **Replay Protection**: Preserves `Idempotency-Replayed: true` strictly for the resolution author when sensitivity constraints still allow access, returning the immutable recorded resolution snapshot rather than later live modifications.
+  - **Replay Protection**: Preserves `Idempotency-Replayed: true` strictly for the resolution author when sensitivity constraints still allow access, returning the original recorded resolution outcome (`allowed_actions: []`, zero subsequent mutations).
+
+## Consistent Historical Replay Semantics (`Idempotency-Replayed: true`)
+
+- Valid idempotent replays across `ASSIGN`, `REASSIGN`, `START_WORK`, and `RESOLVE` return `HTTP 200`, header `Idempotency-Replayed: true`, and `"idempotent_replay": true`.
+- Replays reconstruct the original action's `status`, `version`, `updated_at`, and `active_assignment` (`is_active: true`, `ended_at: null` at the original action time for `ASSIGN`/`REASSIGN`/`START_WORK`; `active_assignment: null` + original `resolution` for `RESOLVE`) without leaking later reassignments, termination timestamps, or subsequent resolution data.
+- Replays always return `"allowed_actions": []` as a historical acknowledgement. Frontend callers must refresh `GET /api/v1/staff/grievances/{grievance_id}` before rendering live action buttons or submitting further mutations.
+- *Limitation*: Staff `display_name` fields are read from live `app.profiles` rows because historical display-name snapshots are not stored in workflow tables.
 
 - **`GET /api/v1/staff/grievances/{grievance_id}/workflow`** (`getStaffGrievanceWorkflowHistory`)
   - **Access**: Active `STAFF` (`OFFICER` or `SUPERVISOR`) in the grievance's department (`404` otherwise).

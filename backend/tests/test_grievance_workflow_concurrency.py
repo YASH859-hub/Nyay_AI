@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from threading import Barrier
+from threading import Barrier, Event
 from concurrent.futures import ThreadPoolExecutor
 import uuid
 
@@ -393,7 +393,20 @@ def test_concurrent_profile_deactivation_vs_reassign(isolated_concurrency_db):
 
     def _deact_prof():
         with isolated_concurrency_db.engine.begin() as tx:
+            tx.execute(text("SET LOCAL lock_timeout = '8s'"))
             barrier.wait(timeout=_BARRIER_TIMEOUT)
+            tx.execute(
+                text("SELECT id FROM app.profiles WHERE id = :u FOR UPDATE"),
+                {"u": actors["off2"]},
+            )
+            tx.execute(
+                text(
+                    "UPDATE app.department_memberships "
+                    "SET is_active = false "
+                    "WHERE user_id = :u AND is_active IS TRUE"
+                ),
+                {"u": actors["off2"]},
+            )
             tx.execute(
                 text("UPDATE app.profiles SET is_active = false WHERE id = :u"),
                 {"u": actors["off2"]},
@@ -426,12 +439,223 @@ def test_concurrent_profile_deactivation_vs_reassign(isolated_concurrency_db):
         outcome = f2.result(timeout=15)
 
     with isolated_concurrency_db.engine.connect() as conn:
-        active_off = conn.execute(
-            text("SELECT officer_membership_id FROM app.grievance_assignments WHERE grievance_id = :g AND is_active IS TRUE"),
+        prof_active, active_mem_cnt = conn.execute(
+            text(
+                "SELECT p.is_active, "
+                "(SELECT count(*) FROM app.department_memberships WHERE user_id = p.id AND is_active IS TRUE) "
+                "FROM app.profiles p WHERE p.id = :u"
+            ),
+            {"u": actors["off2"]},
+        ).one()
+        assert prof_active is False
+        assert active_mem_cnt == 0
+
+        active_rows = conn.execute(
+            text(
+                "SELECT officer_membership_id FROM app.grievance_assignments "
+                "WHERE grievance_id = :g AND is_active IS TRUE"
+            ),
             {"g": gid},
-        ).scalar_one()
-    expected_off = actors["mem"]["off2"] if outcome == "reassigned" else actors["mem"]["off1"]
-    assert active_off == expected_off
+        ).scalars().all()
+        assert len(active_rows) == 1
+        expected_off = actors["mem"]["off2"] if outcome == "reassigned" else actors["mem"]["off1"]
+        assert active_rows[0] == expected_off
+
+        status, ver, audit_cnt, req_cnt, res_cnt = conn.execute(
+            text(
+                "SELECT g.status, g.version, "
+                "(SELECT count(*) FROM app.grievance_workflow_audit WHERE grievance_id = g.id), "
+                "(SELECT count(*) FROM app.grievance_workflow_requests WHERE grievance_id = g.id), "
+                "(SELECT count(*) FROM app.grievance_resolutions WHERE grievance_id = g.id) "
+                "FROM app.grievances g WHERE g.id = :g"
+            ),
+            {"g": gid},
+        ).one()
+    if outcome == "reassigned":
+        assert (status, ver, audit_cnt, req_cnt, res_cnt) == ("ASSIGNED", 3, 2, 2, 0)
+        off2_ctx = _ctx(actors["off2"], PlatformRole.STAFF, (("D001", DepartmentRole.OFFICER),))
+        s_chk, wfs_chk = _open_wf(isolated_concurrency_db.engine)
+        try:
+            with pytest.raises(AuthorizationError):
+                wfs_chk.start_work(
+                    off2_ctx,
+                    gid,
+                    GrievanceStartWorkRequest(expected_version=3),
+                    idempotency_key=uuid.uuid4(),
+                )
+        finally:
+            s_chk.close()
+    else:
+        assert (status, ver, audit_cnt, req_cnt, res_cnt) == ("ASSIGNED", 2, 1, 1, 0)
+
+
+def test_deterministic_profile_deactivation_before_reassign(isolated_concurrency_db):
+    actors = _seed_case_actors(isolated_concurrency_db.engine)
+    gid = _submit_grievance(isolated_concurrency_db.engine, actors["cit"])
+    s0, wfs0 = _open_wf(isolated_concurrency_db.engine)
+    sup_ctx = _ctx(actors["sup1"], PlatformRole.STAFF, (("D001", DepartmentRole.SUPERVISOR),))
+    wfs0.assign_grievance(
+        sup_ctx,
+        gid,
+        GrievanceAssignRequest(officer_membership_id=actors["mem"]["off1"], expected_version=1),
+        idempotency_key=uuid.uuid4(),
+    )
+    s0.close()
+
+    deact_committed = Event()
+
+    def _deact_first():
+        with isolated_concurrency_db.engine.begin() as tx:
+            tx.execute(text("SET LOCAL lock_timeout = '8s'"))
+            tx.execute(text("SELECT id FROM app.profiles WHERE id = :u FOR UPDATE"), {"u": actors["off2"]})
+            tx.execute(
+                text("UPDATE app.department_memberships SET is_active = false WHERE user_id = :u AND is_active IS TRUE"),
+                {"u": actors["off2"]},
+            )
+            tx.execute(text("UPDATE app.profiles SET is_active = false WHERE id = :u"), {"u": actors["off2"]})
+        deact_committed.set()
+        return "deactivated"
+
+    def _reassign_second():
+        assert deact_committed.wait(timeout=15)
+        s, wfs = _open_wf(isolated_concurrency_db.engine)
+        try:
+            with pytest.raises(OfficerNotEligibleError):
+                wfs.reassign_grievance(
+                    sup_ctx,
+                    gid,
+                    GrievanceReassignRequest(
+                        officer_membership_id=actors["mem"]["off2"],
+                        expected_version=2,
+                        reason="Deterministic Scenario A deactivation first",
+                    ),
+                    idempotency_key=uuid.uuid4(),
+                )
+            return "rejected"
+        finally:
+            s.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1, f2 = pool.submit(_deact_first), pool.submit(_reassign_second)
+        assert f1.result(timeout=15) == "deactivated"
+        assert f2.result(timeout=15) == "rejected"
+
+    with isolated_concurrency_db.engine.connect() as conn:
+        prof_active, mem_cnt, active_off, ver, audit_cnt, req_cnt, res_cnt = conn.execute(
+            text(
+                "SELECT "
+                "(SELECT is_active FROM app.profiles WHERE id = :u), "
+                "(SELECT count(*) FROM app.department_memberships WHERE user_id = :u AND is_active IS TRUE), "
+                "(SELECT officer_membership_id FROM app.grievance_assignments WHERE grievance_id = :g AND is_active IS TRUE), "
+                "g.version, "
+                "(SELECT count(*) FROM app.grievance_workflow_audit WHERE grievance_id = g.id), "
+                "(SELECT count(*) FROM app.grievance_workflow_requests WHERE grievance_id = g.id), "
+                "(SELECT count(*) FROM app.grievance_resolutions WHERE grievance_id = g.id) "
+                "FROM app.grievances g WHERE g.id = :g"
+            ),
+            {"u": actors["off2"], "g": gid},
+        ).one()
+    assert (prof_active, mem_cnt, active_off, ver, audit_cnt, req_cnt, res_cnt) == (
+        False,
+        0,
+        actors["mem"]["off1"],
+        2,
+        1,
+        1,
+        0,
+    )
+
+
+def test_deterministic_reassign_before_profile_deactivation(isolated_concurrency_db):
+    actors = _seed_case_actors(isolated_concurrency_db.engine)
+    gid = _submit_grievance(isolated_concurrency_db.engine, actors["cit"])
+    s0, wfs0 = _open_wf(isolated_concurrency_db.engine)
+    sup_ctx = _ctx(actors["sup1"], PlatformRole.STAFF, (("D001", DepartmentRole.SUPERVISOR),))
+    wfs0.assign_grievance(
+        sup_ctx,
+        gid,
+        GrievanceAssignRequest(officer_membership_id=actors["mem"]["off1"], expected_version=1),
+        idempotency_key=uuid.uuid4(),
+    )
+    s0.close()
+
+    reassigned_done = Event()
+
+    def _reassign_first():
+        s, wfs = _open_wf(isolated_concurrency_db.engine)
+        try:
+            res = wfs.reassign_grievance(
+                sup_ctx,
+                gid,
+                GrievanceReassignRequest(
+                    officer_membership_id=actors["mem"]["off2"],
+                    expected_version=2,
+                    reason="Deterministic Scenario B reassign before deactivation",
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+            assert res.version == 3
+        finally:
+            s.close()
+            reassigned_done.set()
+        return "reassigned"
+
+    def _deact_second():
+        assert reassigned_done.wait(timeout=15)
+        with isolated_concurrency_db.engine.begin() as tx:
+            tx.execute(text("SET LOCAL lock_timeout = '8s'"))
+            tx.execute(text("SELECT id FROM app.profiles WHERE id = :u FOR UPDATE"), {"u": actors["off2"]})
+            tx.execute(
+                text("UPDATE app.department_memberships SET is_active = false WHERE user_id = :u AND is_active IS TRUE"),
+                {"u": actors["off2"]},
+            )
+            tx.execute(text("UPDATE app.profiles SET is_active = false WHERE id = :u"), {"u": actors["off2"]})
+        return "deactivated"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1, f2 = pool.submit(_reassign_first), pool.submit(_deact_second)
+        assert f1.result(timeout=15) == "reassigned"
+        assert f2.result(timeout=15) == "deactivated"
+
+    with isolated_concurrency_db.engine.connect() as conn:
+        prof_active, mem_cnt, active_cnt, active_off, ver, audit_cnt, req_cnt, res_cnt = conn.execute(
+            text(
+                "SELECT "
+                "(SELECT is_active FROM app.profiles WHERE id = :u), "
+                "(SELECT count(*) FROM app.department_memberships WHERE user_id = :u AND is_active IS TRUE), "
+                "(SELECT count(*) FROM app.grievance_assignments WHERE grievance_id = :g AND is_active IS TRUE), "
+                "(SELECT officer_membership_id FROM app.grievance_assignments WHERE grievance_id = :g AND is_active IS TRUE), "
+                "g.version, "
+                "(SELECT count(*) FROM app.grievance_workflow_audit WHERE grievance_id = g.id), "
+                "(SELECT count(*) FROM app.grievance_workflow_requests WHERE grievance_id = g.id), "
+                "(SELECT count(*) FROM app.grievance_resolutions WHERE grievance_id = g.id) "
+                "FROM app.grievances g WHERE g.id = :g"
+            ),
+            {"u": actors["off2"], "g": gid},
+        ).one()
+    assert (prof_active, mem_cnt, active_cnt, active_off, ver, audit_cnt, req_cnt, res_cnt) == (
+        False,
+        0,
+        1,
+        actors["mem"]["off2"],
+        3,
+        2,
+        2,
+        0,
+    )
+
+    off2_ctx = _ctx(actors["off2"], PlatformRole.STAFF, (("D001", DepartmentRole.OFFICER),))
+    s_chk, wfs_chk = _open_wf(isolated_concurrency_db.engine)
+    try:
+        with pytest.raises(AuthorizationError):
+            wfs_chk.start_work(
+                off2_ctx,
+                gid,
+                GrievanceStartWorkRequest(expected_version=3),
+                idempotency_key=uuid.uuid4(),
+            )
+    finally:
+        s_chk.close()
 
 
 def test_concurrent_role_change_vs_start_work(isolated_concurrency_db):

@@ -228,3 +228,46 @@ def test_ci_sql_verifier_executes_file_and_rejects_every_failure_mode(tmp_path, 
     assert res["python_verification_ok"] is True
     assert res["sql_execution_ok"] is False
     assert res["schema_and_security_ready"] is False
+
+
+def test_migration_007_in_transaction_helper_preserves_regex_and_uses_no_parameters():
+    import pytest
+    from backend.tests.grievance_workflow_db_support import (
+        MIGRATION_007_PATH,
+        execute_migration_007_in_transaction,
+        strip_outer_transaction_wrapper,
+    )
+
+    raw_sql = MIGRATION_007_PATH.read_text(encoding="utf-8")
+    stripped = strip_outer_transaction_wrapper(raw_sql)
+
+    # Outer transaction boundaries removed cleanly
+    assert not stripped.lstrip().upper().startswith("BEGIN;")
+    assert not stripped.rstrip().upper().endswith("COMMIT;")
+    # Internal PL/pgSQL BEGIN blocks and regexes containing ':name' remain completely intact
+    assert "DO $prereq$" in stripped
+    assert "DO $verify$" in stripped
+    assert "(?:officer_role_snapshot" in stripped
+    assert "BEGIN" in stripped
+
+    with pytest.raises(ValueError, match="outer BEGIN;"):
+        strip_outer_transaction_wrapper("SELECT 1;\nCOMMIT;\n")
+    with pytest.raises(ValueError, match="outer COMMIT;"):
+        strip_outer_transaction_wrapper("BEGIN;\nSELECT 1;\n")
+
+    recorded: list[tuple[str, dict[str, object] | None]] = []
+
+    class _FakeTxConn:
+        def exec_driver_sql(self, stmt: str, *, execution_options: dict[str, object] | None = None):
+            recorded.append((stmt, execution_options))
+
+        def execute(self, *_args, **_kwargs):
+            raise AssertionError("execute(text(...)) must not be called; use exec_driver_sql")
+
+    execute_migration_007_in_transaction(_FakeTxConn())  # type: ignore[arg-type]
+    assert len(recorded) == 1
+    executed_sql, exec_opts = recorded[0]
+    assert exec_opts == {"no_parameters": True}
+    assert "(?:officer_role_snapshot" in executed_sql
+    assert "DO $verify$" in executed_sql
+    assert "COMMIT;" not in executed_sql.rstrip()[-20:]

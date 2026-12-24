@@ -62,9 +62,10 @@ def test_workflow_api_full_lifecycle_headers_filters_and_openapi():
         track1 = sub1.json()["tracking_number"]
 
         # Assign to Officer A -> reassign to Officer B -> start -> resolve
+        k_assign_api = str(uuid.uuid4())
         assign_resp = client.post(
             f"/api/v1/staff/grievances/{gid1}/assign",
-            headers=sup_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+            headers=sup_hdr | {"Idempotency-Key": k_assign_api},
             json={
                 "officer_membership_id": str(mem_ids["off_d001_a"]),
                 "expected_version": 1,
@@ -74,9 +75,10 @@ def test_workflow_api_full_lifecycle_headers_filters_and_openapi():
         assert assign_resp.status_code == 200
         assert "no-store" in assign_resp.headers.get("cache-control", "")
 
+        k_reassign_api = str(uuid.uuid4())
         reassign_resp = client.post(
             f"/api/v1/staff/grievances/{gid1}/reassign",
-            headers=sup_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+            headers=sup_hdr | {"Idempotency-Key": k_reassign_api},
             json={
                 "officer_membership_id": str(mem_ids["off_d001_b"]),
                 "expected_version": 2,
@@ -95,9 +97,10 @@ def test_workflow_api_full_lifecycle_headers_filters_and_openapi():
         assert queue_b.json()["items"][0]["is_assigned"] is True
 
         # Start work & resolve
+        k_start_api = str(uuid.uuid4())
         start_resp = client.post(
             f"/api/v1/staff/grievances/{gid1}/start",
-            headers=off_b_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+            headers=off_b_hdr | {"Idempotency-Key": k_start_api},
             json={"expected_version": 3},
         )
         assert start_resp.status_code == 200
@@ -115,6 +118,59 @@ def test_workflow_api_full_lifecycle_headers_filters_and_openapi():
         assert resolve_resp.status_code == 200
         assert resolve_resp.json()["status"] == "RESOLVED"
         assert resolve_resp.json()["allowed_actions"] == []
+
+        # Historically consistent HTTP idempotent replays after resolution
+        assign_replay_http = client.post(
+            f"/api/v1/staff/grievances/{gid1}/assign",
+            headers=sup_hdr | {"Idempotency-Key": k_assign_api},
+            json={
+                "officer_membership_id": str(mem_ids["off_d001_a"]),
+                "expected_version": 1,
+                "assignment_reason": "Primary ward engineer",
+            },
+        )
+        assert assign_replay_http.status_code == 200
+        assert assign_replay_http.headers.get("Idempotency-Replayed") == "true"
+        r_body = assign_replay_http.json()
+        o_body = assign_resp.json()
+        assert r_body["status"] == o_body["status"] == "ASSIGNED"
+        assert r_body["version"] == o_body["version"] == 2
+        assert r_body["active_assignment"]["assignment_id"] == o_body["active_assignment"]["assignment_id"]
+        assert r_body["active_assignment"]["officer_membership_id"] == o_body["active_assignment"]["officer_membership_id"]
+        assert r_body["active_assignment"]["is_active"] is True
+        assert r_body["active_assignment"]["ended_at"] is None
+        assert r_body["resolution"] is None
+        assert r_body["allowed_actions"] == []
+        assert r_body["idempotent_replay"] is True
+
+        reassign_replay_http = client.post(
+            f"/api/v1/staff/grievances/{gid1}/reassign",
+            headers=sup_hdr | {"Idempotency-Key": k_reassign_api},
+            json={
+                "officer_membership_id": str(mem_ids["off_d001_b"]),
+                "expected_version": 2,
+                "reason": "Escalated priority handoff",
+            },
+        )
+        assert reassign_replay_http.status_code == 200
+        assert reassign_replay_http.headers.get("Idempotency-Replayed") == "true"
+        rr_body = reassign_replay_http.json()
+        or_body = reassign_resp.json()
+        assert rr_body["status"] == or_body["status"] == "ASSIGNED"
+        assert rr_body["version"] == or_body["version"] == 3
+        assert rr_body["active_assignment"]["assignment_id"] == or_body["active_assignment"]["assignment_id"]
+        assert rr_body["active_assignment"]["is_active"] is True
+        assert rr_body["active_assignment"]["ended_at"] is None
+        assert rr_body["resolution"] is None
+        assert rr_body["allowed_actions"] == []
+
+        # Former assignee Officer B cannot replay START_WORK after resolution (403)
+        stale_start_http = client.post(
+            f"/api/v1/staff/grievances/{gid1}/start",
+            headers=off_b_hdr | {"Idempotency-Key": k_start_api},
+            json={"expected_version": 3},
+        )
+        assert stale_start_http.status_code == 403
 
         # Track endpoint & citizen detail expose public resolution without internal notes
         track_resp = client.get(f"/api/v1/grievances/track/{track1}", headers=c_hdr)

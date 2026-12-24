@@ -222,9 +222,10 @@ def test_postgres_workflow_e2e_privacy_replay_and_reassignment_continuity(isolat
         assert r_st.status_code == 200 and r_st.json()["status"] == "IN_PROGRESS" and r_st.json()["version"] == 3
 
         # Scenario C: Reassign IN_PROGRESS grievance with mandatory Marathi reason -> stays IN_PROGRESS
+        k_reassign = str(uuid.uuid4())
         r_re = client.post(
             f"/api/v1/staff/grievances/{gid}/reassign",
-            headers=s_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+            headers=s_hdr | {"Idempotency-Key": k_reassign},
             json={
                 "officer_membership_id": str(second_mem),
                 "expected_version": 3,
@@ -236,7 +237,7 @@ def test_postgres_workflow_e2e_privacy_replay_and_reassignment_continuity(isolat
         assert r_re.json()["version"] == 4
         assert r_re.json()["allowed_actions"] == ["REASSIGN"]
 
-        # Scenario B: Assign replay after reassignment returns ORIGINAL v2 ASSIGNED without leaking v4
+        # Scenario B (R03): Assign replay after reassignment returns ORIGINAL v2 ASSIGNED without leaking v4 or ended_at
         r_assign_replay = client.post(
             f"/api/v1/staff/grievances/{gid}/assign",
             headers=s_hdr | {"Idempotency-Key": win_key},
@@ -248,22 +249,92 @@ def test_postgres_workflow_e2e_privacy_replay_and_reassignment_continuity(isolat
         )
         assert r_assign_replay.status_code == 200
         assert r_assign_replay.json()["idempotent_replay"] is True
-        assert r_assign_replay.json()["status"] == "ASSIGNED"
-        assert r_assign_replay.json()["version"] == 2
+        assert r_assign_replay.json()["status"] == winner.json()["status"] == "ASSIGNED"
+        assert r_assign_replay.json()["version"] == winner.json()["version"] == 2
+        assert r_assign_replay.json()["active_assignment"] is not None
+        assert r_assign_replay.json()["active_assignment"]["assignment_id"] == winner.json()["active_assignment"]["assignment_id"]
+        assert r_assign_replay.json()["active_assignment"]["officer_membership_id"] == winner.json()["active_assignment"]["officer_membership_id"]
+        assert r_assign_replay.json()["active_assignment"]["is_active"] is True
+        assert r_assign_replay.json()["active_assignment"]["ended_at"] is None
+        assert r_assign_replay.json()["resolution"] is None
+        assert r_assign_replay.json()["allowed_actions"] == []
         assert r_assign_replay.headers.get("Idempotency-Replayed") == "true"
 
-        # New assignee resolves directly without restarting!
+        # R08: Reassign back from second -> first (Officer A -> B -> A). Returning under a DIFFERENT
+        # active assignment must NOT allow first officer to replay original k_start!
+        k_re_back = str(uuid.uuid4())
+        r_re_back = client.post(
+            f"/api/v1/staff/grievances/{gid}/reassign",
+            headers=s_hdr | {"Idempotency-Key": k_re_back},
+            json={
+                "officer_membership_id": str(win_off_mem),
+                "expected_version": 4,
+                "reason": "PG17_CANARY_RETURN_HANDOFF वापस कार्यभार हस्तांतरण",
+            },
+        )
+        assert r_re_back.status_code == 200 and r_re_back.json()["status"] == "IN_PROGRESS" and r_re_back.json()["version"] == 5
+
+        r_st_reassigned_back = client.post(
+            f"/api/v1/staff/grievances/{gid}/start",
+            headers=first_hdr | {"Idempotency-Key": k_start},
+            json={"expected_version": 2},
+        )
+        assert r_st_reassigned_back.status_code == 403
+
+        # Returning assignee resolves directly without restarting!
         k_res = str(uuid.uuid4())
         r_res = client.post(
             f"/api/v1/staff/grievances/{gid}/resolve",
-            headers=second_hdr | {"Idempotency-Key": k_res},
+            headers=first_hdr | {"Idempotency-Key": k_res},
             json={
-                "expected_version": 4,
+                "expected_version": 5,
                 "public_resolution_summary": "PG17 integration verification repair completed cleanly.",
                 "internal_resolution_notes": "PG17_CANARY_CONFIDENTIAL_NOTES",
             },
         )
-        assert r_res.status_code == 200 and r_res.json()["status"] == "RESOLVED" and r_res.json()["version"] == 5
+        assert r_res.status_code == 200 and r_res.json()["status"] == "RESOLVED" and r_res.json()["version"] == 6
+
+        # R04 & R16: Assign replay AFTER resolution still returns ORIGINAL v2 ASSIGNED active state without resolution leak
+        r_assign_replay_final = client.post(
+            f"/api/v1/staff/grievances/{gid}/assign",
+            headers=s_hdr | {"Idempotency-Key": win_key},
+            json={
+                "officer_membership_id": str(win_off_mem),
+                "expected_version": 1,
+                "assignment_reason": "PG17_CANARY_ASSIGN_REASON",
+            },
+        )
+        assert r_assign_replay_final.status_code == 200
+        arf = r_assign_replay_final.json()
+        assert arf["idempotent_replay"] is True
+        assert arf["status"] == winner.json()["status"] == "ASSIGNED"
+        assert arf["version"] == winner.json()["version"] == 2
+        assert arf["active_assignment"]["assignment_id"] == winner.json()["active_assignment"]["assignment_id"]
+        assert arf["active_assignment"]["is_active"] is True
+        assert arf["active_assignment"]["ended_at"] is None
+        assert arf["resolution"] is None
+        assert arf["allowed_actions"] == []
+
+        # R05 & R06: IN_PROGRESS Reassignment replay after subsequent reassignment & resolution preserves IN_PROGRESS & v4
+        r_re_replay = client.post(
+            f"/api/v1/staff/grievances/{gid}/reassign",
+            headers=s_hdr | {"Idempotency-Key": k_reassign},
+            json={
+                "officer_membership_id": str(second_mem),
+                "expected_version": 3,
+                "reason": "PG17_CANARY_REASSIGN_REASON क्षेत्रीय कार्यभार संतुलन",
+            },
+        )
+        assert r_re_replay.status_code == 200
+        rrj = r_re_replay.json()
+        assert rrj["idempotent_replay"] is True
+        assert rrj["status"] == r_re.json()["status"] == "IN_PROGRESS"
+        assert rrj["version"] == r_re.json()["version"] == 4
+        assert rrj["active_assignment"]["assignment_id"] == r_re.json()["active_assignment"]["assignment_id"]
+        assert rrj["active_assignment"]["is_active"] is True
+        assert rrj["active_assignment"]["ended_at"] is None
+        assert rrj["resolution"] is None
+        assert rrj["allowed_actions"] == []
 
         # Scenario B: Former assignee retrying START_WORK after reassignment + resolution -> DENIED (403)
         r_st_replay = client.post(
@@ -277,29 +348,53 @@ def test_postgres_workflow_e2e_privacy_replay_and_reassignment_continuity(isolat
         # Legitimate resolution author replay succeeds safely
         r_res_replay = client.post(
             f"/api/v1/staff/grievances/{gid}/resolve",
-            headers=second_hdr | {"Idempotency-Key": k_res},
+            headers=first_hdr | {"Idempotency-Key": k_res},
             json={
-                "expected_version": 4,
+                "expected_version": 5,
                 "public_resolution_summary": "PG17 integration verification repair completed cleanly.",
                 "internal_resolution_notes": "PG17_CANARY_CONFIDENTIAL_NOTES",
             },
         )
         assert r_res_replay.status_code == 200 and r_res_replay.json()["idempotent_replay"] is True
+        assert r_res_replay.json()["allowed_actions"] == []
 
-        # Scenario A: Former officer & unassigned peer see ZERO confidential notes/reasons; SLA unchanged; timeline has 4 events
-        for unauth_hdr in (first_hdr, oc_hdr):
-            d = client.get(f"/api/v1/staff/grievances/{gid}", headers=unauth_hdr)
-            w = client.get(f"/api/v1/staff/grievances/{gid}/workflow", headers=unauth_hdr)
-            assert d.status_code == 200 and w.status_code == 200
-            raw = json.dumps([d.json(), w.json()])
-            for secret in ("PG17_CANARY_CONFIDENTIAL_NOTES", "PG17_CANARY_REASSIGN_REASON", "PG17_CANARY_ASSIGN_REASON"):
-                assert secret not in raw
+        # Scenario A: Unassigned peer sees ZERO confidential notes/reasons; SLA unchanged; timeline has 4 events; no duplicate rows
+        d_peer = client.get(f"/api/v1/staff/grievances/{gid}", headers=oc_hdr)
+        w_peer = client.get(f"/api/v1/staff/grievances/{gid}/workflow", headers=oc_hdr)
+        assert d_peer.status_code == 200 and w_peer.status_code == 200
+        raw_peer = json.dumps([d_peer.json(), w_peer.json()])
+        for secret in ("PG17_CANARY_CONFIDENTIAL_NOTES", "PG17_CANARY_REASSIGN_REASON", "PG17_CANARY_ASSIGN_REASON", "PG17_CANARY_RETURN_HANDOFF"):
+            assert secret not in raw_peer
 
-        # Author sees own internal notes; Supervisor sees all
-        d_author = client.get(f"/api/v1/staff/grievances/{gid}", headers=second_hdr)
+        # Former intermediate officer (second_hdr, not the resolution author!) also sees ZERO confidential notes/reasons
+        d_prev = client.get(f"/api/v1/staff/grievances/{gid}", headers=second_hdr)
+        w_prev = client.get(f"/api/v1/staff/grievances/{gid}/workflow", headers=second_hdr)
+        assert d_prev.status_code == 200 and w_prev.status_code == 200
+        raw_prev = json.dumps([d_prev.json(), w_prev.json()])
+        for secret in ("PG17_CANARY_CONFIDENTIAL_NOTES", "PG17_CANARY_REASSIGN_REASON", "PG17_CANARY_ASSIGN_REASON", "PG17_CANARY_RETURN_HANDOFF"):
+            assert secret not in raw_prev
+
+        # Author sees own internal notes; Supervisor sees all; replay wrote ZERO duplicates (3 assignments, 5 audits, 5 requests, 1 resolution)
+        d_author = client.get(f"/api/v1/staff/grievances/{gid}", headers=first_hdr)
         assert d_author.json()["resolution"]["internal_resolution_notes"] == "PG17_CANARY_CONFIDENTIAL_NOTES"
         w_sup = client.get(f"/api/v1/staff/grievances/{gid}/workflow", headers=s_hdr)
         assert "PG17_CANARY_REASSIGN_REASON" in json.dumps(w_sup.json())
+        assert len(w_sup.json()["assignment_history"]) == 3
+        assert len(w_sup.json()["audit_trail"]) == 5
+
+        with isolated_workflow_db.engine.connect() as conn:
+            cnts = conn.execute(
+                text(
+                    "SELECT "
+                    "(SELECT count(*) FROM app.grievance_assignments WHERE grievance_id = :g), "
+                    "(SELECT count(*) FROM app.grievance_resolutions WHERE grievance_id = :g), "
+                    "(SELECT count(*) FROM app.grievance_workflow_audit WHERE grievance_id = :g), "
+                    "(SELECT count(*) FROM app.grievance_workflow_requests WHERE grievance_id = :g), "
+                    "(SELECT count(*) FROM app.grievance_events WHERE grievance_id = :g)"
+                ),
+                {"g": gid},
+            ).one()
+        assert tuple(cnts) == (3, 1, 5, 5, 4)
 
         cit_detail = client.get(f"/api/v1/grievances/{gid}", headers=c_hdr)
         cit_tl = client.get(f"/api/v1/grievances/{gid}/timeline", headers=c_hdr)

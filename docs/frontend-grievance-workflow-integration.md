@@ -2,11 +2,12 @@
 
 This guide summarizes how the citizen and staff portals consume Phase 5B endpoints cleanly.
 
-## Required Request Headers
+## Required Request Headers & Idempotent Replay Handling
 
 - Include `Authorization: Bearer <access_token>` on all endpoints.
 - Generate a fresh UUID v4 `Idempotency-Key` header per user action on `POST .../assign`, `.../reassign`, `.../start`, and `.../resolve`. Reuse the exact same `Idempotency-Key` and body only when retrying an interrupted network call.
 - Pass `expected_version` from the latest `StaffGrievanceDetail` response on every mutation. Handle `409 GRIEVANCE_VERSION_CONFLICT` by refreshing the grievance detail before prompting again.
+- **Handling `{"idempotent_replay": true}`**: Replay responses return the original action's historical state (with `"allowed_actions": []` and original assignment lifecycle fields) as an acknowledgement that the original request already completed. The frontend **must not overwrite a newer in-memory grievance state with an older replay response**; instead, acknowledge success to the user and refresh `GET /api/v1/staff/grievances/{grievance_id}` before rendering current status or enabling subsequent workflow buttons. Note that `officer_display_name` / `assigned_by_display_name` reflect current `app.profiles` names rather than historical name snapshots.
 
 ## Server-Driven Action Rendering (`allowed_actions` & `workflow_restricted`)
 

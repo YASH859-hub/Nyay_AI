@@ -37,14 +37,19 @@ Phase 5B leaves all Phase 5A tables (`app.grievances`, `app.grievance_events`) i
 - The mandatory reason is recorded on `active_assignment.end_reason` and `grievance_workflow_audit.internal_reason`; the incoming `new_assignment.assignment_reason` is set to `None` so confidential supervisor handoff reasons never leak to the new officer.
 - `REASSIGN` preserves active `IN_PROGRESS` work (keeping status `IN_PROGRESS` and retaining `sla_due_at`), increments `app.grievances.version` once, and does not append a duplicate citizen-facing `app.grievance_events` row.
 
-## Transaction, Locking & Safe Replay Guarantees
+## Transaction, Locking & Safe Historical Replay Guarantees
 
 - Every write endpoint acquires deterministic `FOR UPDATE` locks in deadlock-free parent-to-child order via `lock_authorization_records_for_update`:
   1. `app.grievances` (`FOR UPDATE`)
   2. `app.profiles` (`ORDER BY id ASC FOR UPDATE` for actor + target officer when applicable)
   3. `app.department_memberships` (`ORDER BY id ASC FOR UPDATE` for actor + target officer when applicable)
   4. `app.grievance_assignments` (active assignment `FOR UPDATE`)
+- Administrative profile deactivation follows the Migration 004 contract (`app.prevent_incompatible_profile_changes`) using the same lock hierarchy: acquire `app.profiles FOR UPDATE`, deactivate active `app.department_memberships`, then deactivate `app.profiles`.
 - `Idempotency-Key` lookup executes inside the lock transaction prior to `expected_version` validation.
-- Safe idempotent replay (`_build_safe_replay_response`) revalidates current actor permissions, current sensitivity restriction, and action ownership (`START_WORK` requires current active assignment; `RESOLVE` requires resolution authorship) before reconstructing the response from immutable `grievance_workflow_requests` audit fields (`result_status`, `resulting_version`, `result_reference`, `created_at`) — never leaking post-handoff live mutations or peer confidential notes.
+- Safe historical replay (`_build_safe_replay_response`) separates **current authorization revalidation** from **original outcome reconstruction**:
+  - Revalidates active profile, active membership, current department role, current sensitivity/identity-hiding flags, and action ownership (`START_WORK` requires holding the exact original `result_reference` assignment; `RESOLVE` requires resolution authorship) before returning a replay.
+  - Reconstructs historical outcome fields strictly from `grievance_workflow_requests` (`result_status`, `resulting_version`, `result_reference`, `created_at`) and the original referenced assignment or resolution row. For `ASSIGN`, `REASSIGN`, and `START_WORK` replays, `active_assignment` represents the assignment as active at that action time (`is_active = true`, `ended_at = null`) without exposing subsequent reassignment, termination, or resolution details.
+  - Always returns `allowed_actions = []` on replay so clients treat replays as historical acknowledgements and fetch `GET /api/v1/staff/grievances/{grievance_id}` for live actionable state.
+  - *Database limitation*: Officer and supervisor `display_name` values join live `app.profiles` rows because Migration 007 records role snapshots without duplicating PII display-name snapshots; all structural state, versions, and references reflect the original action.
 - Optimistic concurrency (`expected_version`) rejects stale requests with `409 GRIEVANCE_VERSION_CONFLICT`.
 - During resolution, `app.grievance_resolutions` is inserted and flushed while the grievance is `IN_PROGRESS` and the assignment is active (satisfying `enforce_grievance_resolution_integrity`), then the assignment is ended and the grievance transitions to `RESOLVED`.
