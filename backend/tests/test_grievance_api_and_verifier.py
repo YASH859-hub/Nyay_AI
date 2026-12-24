@@ -551,3 +551,46 @@ def test_pg17_canonical_text_check_constraints_positive_and_negative():
         ok_neg, diag_neg = verify_grievances_module._verify_schema_constraints_and_fks(_FakeConn(mutated))
         assert ok_neg is False, f"{case_id} was unexpectedly accepted"
         assert target_key[1] in (diag_neg or ""), f"{case_id} missing constraint in diagnostic: {diag_neg}"
+
+
+@pytest.mark.parametrize(
+    "case_id,tbl,col,bad_default",
+    [
+        ("version_zero", "grievances", "version", "0"),
+        ("version_two", "grievances", "version", "2"),
+        ("version_negative", "grievances", "version", "-1"),
+        ("version_removed", "grievances", "version", None),
+        ("version_null_expr", "grievances", "version", "NULL::integer"),
+        ("status_wrong", "grievances", "status", "'CLOSED'::text"),
+        ("citizen_visible_true", "grievance_events", "citizen_visible", "true"),
+        ("metadata_array", "grievance_events", "metadata", "'[]'::jsonb"),
+        ("unexpected_sla_days_default", "grievances", "sla_days", "5"),
+    ],
+)
+def test_pg17_column_default_contract_enforcement(case_id: str, tbl: str, col: str, bad_default: str | None):
+    _FakeConn, base_checks = _healthy_pg17_catalog_fixture()
+
+    class _ModifiedDefaultConn(_FakeConn):
+        def execute(self, stmt):
+            res = super().execute(stmt)
+            sql = str(stmt)
+            if "a.attname AS col_name" in sql:
+                for row in res._rows:
+                    if row.table_name == tbl and row.col_name == col:
+                        row.default_expr = bad_default
+            return res
+
+    # Healthy baseline agrees on True
+    ok_base, diag_base = verify_grievances_module._verify_schema_constraints_and_fks(_FakeConn(dict(base_checks)))
+    assert ok_base is True, diag_base
+
+    # Invalid/missing/unexpected default fails Python verifier clearly
+    ok_bad, diag_bad = verify_grievances_module._verify_schema_constraints_and_fks(
+        _ModifiedDefaultConn(dict(base_checks))
+    )
+    assert ok_bad is False, f"{case_id} was not rejected"
+    assert f"{tbl}.{col}" in (diag_bad or ""), f"{case_id} missing column diagnostic: {diag_bad}"
+
+    # Restoration returns healthy PASS
+    ok_restored, diag_restored = verify_grievances_module._verify_schema_constraints_and_fks(_FakeConn(dict(base_checks)))
+    assert ok_restored is True, diag_restored

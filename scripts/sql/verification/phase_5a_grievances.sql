@@ -121,7 +121,7 @@ SELECT
         AND ac.not_null = ec.expected_notnull
         AND coalesce(ac.generated_kind::text, '') = ''
         AND (
-            ec.expected_default_kind IS NULL
+            (ec.expected_default_kind IS NULL AND ac.default_expr IS NULL)
             OR (ec.expected_default_kind = 'gen_random_uuid' AND coalesce(ac.default_expr, '') IN ('gen_random_uuid()', 'pg_catalog.gen_random_uuid()'))
             OR (ec.expected_default_kind = 'now_default' AND coalesce(ac.default_expr, '') IN ('now()', 'pg_catalog.now()'))
             OR (ec.expected_default_kind = 'submitted_default' AND replace(coalesce(ac.default_expr, ''), '::text', '') = '''SUBMITTED''')
@@ -557,42 +557,42 @@ col_check AS (
     SELECT COUNT(*) AS bad_columns
     FROM (
         VALUES
-            ('grievances', 'id', 'uuid', true),
-            ('grievances', 'tracking_number', 'text', true),
-            ('grievances', 'citizen_id', 'uuid', true),
-            ('grievances', 'title', 'character varying(200)', true),
-            ('grievances', 'description', 'text', true),
-            ('grievances', 'original_language', 'text', true),
-            ('grievances', 'category_id', 'text', true),
-            ('grievances', 'department_id', 'text', true),
-            ('grievances', 'taluka_name', 'text', true),
-            ('grievances', 'location_description', 'character varying(500)', false),
-            ('grievances', 'status', 'text', true),
-            ('grievances', 'priority', 'text', true),
-            ('grievances', 'sla_days', 'integer', true),
-            ('grievances', 'sla_due_at', 'timestamp with time zone', true),
-            ('grievances', 'is_sensitive', 'boolean', true),
-            ('grievances', 'identity_hiding', 'boolean', true),
-            ('grievances', 'auto_resolution_allowed', 'boolean', true),
-            ('grievances', 'submission_channel', 'text', true),
-            ('grievances', 'idempotency_key', 'uuid', false),
-            ('grievances', 'request_fingerprint', 'text', false),
-            ('grievances', 'submitted_at', 'timestamp with time zone', true),
-            ('grievances', 'created_at', 'timestamp with time zone', true),
-            ('grievances', 'updated_at', 'timestamp with time zone', true),
-            ('grievances', 'version', 'integer', true),
-            ('grievance_events', 'id', 'uuid', true),
-            ('grievance_events', 'grievance_id', 'uuid', true),
-            ('grievance_events', 'event_type', 'text', true),
-            ('grievance_events', 'previous_status', 'text', false),
-            ('grievance_events', 'new_status', 'text', true),
-            ('grievance_events', 'actor_type', 'text', true),
-            ('grievance_events', 'actor_user_id', 'uuid', false),
-            ('grievance_events', 'occurred_at', 'timestamp with time zone', true),
-            ('grievance_events', 'event_sequence', 'integer', true),
-            ('grievance_events', 'citizen_visible', 'boolean', true),
-            ('grievance_events', 'metadata', 'jsonb', true)
-    ) AS ec(tbl, col, typ, nn)
+            ('grievances', 'id', 'uuid', true, 'gen_random_uuid'),
+            ('grievances', 'tracking_number', 'text', true, NULL),
+            ('grievances', 'citizen_id', 'uuid', true, NULL),
+            ('grievances', 'title', 'character varying(200)', true, NULL),
+            ('grievances', 'description', 'text', true, NULL),
+            ('grievances', 'original_language', 'text', true, NULL),
+            ('grievances', 'category_id', 'text', true, NULL),
+            ('grievances', 'department_id', 'text', true, NULL),
+            ('grievances', 'taluka_name', 'text', true, NULL),
+            ('grievances', 'location_description', 'character varying(500)', false, NULL),
+            ('grievances', 'status', 'text', true, 'submitted_default'),
+            ('grievances', 'priority', 'text', true, NULL),
+            ('grievances', 'sla_days', 'integer', true, NULL),
+            ('grievances', 'sla_due_at', 'timestamp with time zone', true, NULL),
+            ('grievances', 'is_sensitive', 'boolean', true, NULL),
+            ('grievances', 'identity_hiding', 'boolean', true, NULL),
+            ('grievances', 'auto_resolution_allowed', 'boolean', true, NULL),
+            ('grievances', 'submission_channel', 'text', true, 'web_default'),
+            ('grievances', 'idempotency_key', 'uuid', false, NULL),
+            ('grievances', 'request_fingerprint', 'text', false, NULL),
+            ('grievances', 'submitted_at', 'timestamp with time zone', true, 'now_default'),
+            ('grievances', 'created_at', 'timestamp with time zone', true, 'now_default'),
+            ('grievances', 'updated_at', 'timestamp with time zone', true, 'now_default'),
+            ('grievances', 'version', 'integer', true, 'one_default'),
+            ('grievance_events', 'id', 'uuid', true, 'gen_random_uuid'),
+            ('grievance_events', 'grievance_id', 'uuid', true, NULL),
+            ('grievance_events', 'event_type', 'text', true, NULL),
+            ('grievance_events', 'previous_status', 'text', false, NULL),
+            ('grievance_events', 'new_status', 'text', true, NULL),
+            ('grievance_events', 'actor_type', 'text', true, NULL),
+            ('grievance_events', 'actor_user_id', 'uuid', false, NULL),
+            ('grievance_events', 'occurred_at', 'timestamp with time zone', true, 'now_default'),
+            ('grievance_events', 'event_sequence', 'integer', true, NULL),
+            ('grievance_events', 'citizen_visible', 'boolean', true, 'false_default'),
+            ('grievance_events', 'metadata', 'jsonb', true, 'empty_jsonb_default')
+    ) AS ec(tbl, col, typ, nn, def_kind)
     LEFT JOIN pg_catalog.pg_class c
       ON c.relname = ec.tbl
      AND c.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = 'app')
@@ -601,10 +601,23 @@ col_check AS (
       ON a.attrelid = c.oid
      AND a.attname = ec.col
      AND NOT a.attisdropped
+    LEFT JOIN pg_catalog.pg_attrdef ad
+      ON ad.adrelid = a.attrelid
+     AND ad.adnum = a.attnum
     WHERE a.attname IS NULL
        OR pg_catalog.format_type(a.atttypid, a.atttypmod) <> ec.typ
        OR a.attnotnull <> ec.nn
        OR coalesce(a.attgenerated::text, '') <> ''
+       OR NOT (
+           (ec.def_kind IS NULL AND ad.adbin IS NULL)
+           OR (ec.def_kind = 'gen_random_uuid' AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') IN ('gen_random_uuid()', 'pg_catalog.gen_random_uuid()'))
+           OR (ec.def_kind = 'now_default' AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') IN ('now()', 'pg_catalog.now()'))
+           OR (ec.def_kind = 'submitted_default' AND replace(coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), ''), '::text', '') = '''SUBMITTED''')
+           OR (ec.def_kind = 'web_default' AND replace(coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), ''), '::text', '') = '''WEB''')
+           OR (ec.def_kind = 'one_default' AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') = '1')
+           OR (ec.def_kind = 'false_default' AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') = 'false')
+           OR (ec.def_kind = 'empty_jsonb_default' AND replace(coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), ''), ' ', '') IN ('''{}''::jsonb', '''{}'''))
+       )
 ),
 fk_check AS (
     SELECT COUNT(*) AS valid_fks

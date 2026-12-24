@@ -172,6 +172,10 @@ def test_offline_strict_metadata_and_sla_hours_and_stage_isolation(monkeypatch: 
         ("T02_wrong_title_len", "ALTER TABLE app.grievances ALTER COLUMN title TYPE varchar(50)", "ALTER TABLE app.grievances ALTER COLUMN title TYPE varchar(200)"),
         ("T03_wrong_sla_ts_type", "ALTER TABLE app.grievances ALTER COLUMN sla_due_at TYPE timestamp without time zone", "ALTER TABLE app.grievances ALTER COLUMN sla_due_at TYPE timestamp with time zone"),
         ("T04_wrong_version_default", "ALTER TABLE app.grievances ALTER COLUMN version SET DEFAULT 0", "ALTER TABLE app.grievances ALTER COLUMN version SET DEFAULT 1"),
+        ("T04b_removed_version_default", "ALTER TABLE app.grievances ALTER COLUMN version DROP DEFAULT", "ALTER TABLE app.grievances ALTER COLUMN version SET DEFAULT 1"),
+        ("T04c_wrong_status_default", "ALTER TABLE app.grievances ALTER COLUMN status SET DEFAULT 'CLOSED'", "ALTER TABLE app.grievances ALTER COLUMN status SET DEFAULT 'SUBMITTED'"),
+        ("T04d_wrong_bool_default", "ALTER TABLE app.grievance_events ALTER COLUMN citizen_visible SET DEFAULT true", "ALTER TABLE app.grievance_events ALTER COLUMN citizen_visible SET DEFAULT false"),
+        ("T04e_wrong_metadata_default", "ALTER TABLE app.grievance_events ALTER COLUMN metadata SET DEFAULT '[]'::jsonb", "ALTER TABLE app.grievance_events ALTER COLUMN metadata SET DEFAULT '{}'::jsonb"),
         ("T05_wrong_fk_target", "ALTER TABLE app.grievances DROP CONSTRAINT grievances_citizen_id_fkey; ALTER TABLE app.grievances ADD CONSTRAINT grievances_citizen_id_fkey FOREIGN KEY (citizen_id) REFERENCES app.profiles(id) ON DELETE CASCADE", "ALTER TABLE app.grievances DROP CONSTRAINT grievances_citizen_id_fkey; ALTER TABLE app.grievances ADD CONSTRAINT grievances_citizen_id_fkey FOREIGN KEY (citizen_id) REFERENCES app.profiles(id) ON DELETE RESTRICT"),
         ("T06_wrong_unique_idempotency", "ALTER TABLE app.grievances DROP CONSTRAINT grievances_citizen_idempotency_key; ALTER TABLE app.grievances ADD CONSTRAINT grievances_citizen_idempotency_key UNIQUE (idempotency_key)", "ALTER TABLE app.grievances DROP CONSTRAINT grievances_citizen_idempotency_key; ALTER TABLE app.grievances ADD CONSTRAINT grievances_citizen_idempotency_key UNIQUE (citizen_id, idempotency_key)"),
         ("T07_check_true_bypass", "ALTER TABLE app.grievances DROP CONSTRAINT grievances_priority_check; ALTER TABLE app.grievances ADD CONSTRAINT grievances_priority_check CHECK (true)", "ALTER TABLE app.grievances DROP CONSTRAINT grievances_priority_check; ALTER TABLE app.grievances ADD CONSTRAINT grievances_priority_check CHECK (priority IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL'))"),
@@ -187,6 +191,7 @@ def test_offline_strict_metadata_and_sla_hours_and_stage_isolation(monkeypatch: 
         ("T17_wrong_trig_fn", "CREATE OR REPLACE FUNCTION app.decoy_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$; DROP TRIGGER grievances_set_updated_at ON app.grievances; CREATE TRIGGER grievances_set_updated_at BEFORE UPDATE ON app.grievances FOR EACH ROW EXECUTE FUNCTION app.decoy_fn()", "DROP TRIGGER grievances_set_updated_at ON app.grievances; CREATE TRIGGER grievances_set_updated_at BEFORE UPDATE ON app.grievances FOR EACH ROW EXECUTE FUNCTION app.set_grievance_updated_at(); DROP FUNCTION app.decoy_fn()"),
         ("T18_wrong_trig_level", "DROP TRIGGER grievance_events_append_only_truncate_guard ON app.grievance_events; CREATE TRIGGER grievance_events_append_only_truncate_guard AFTER TRUNCATE ON app.grievance_events FOR EACH STATEMENT EXECUTE FUNCTION app.prevent_grievance_event_mutation()", "DROP TRIGGER grievance_events_append_only_truncate_guard ON app.grievance_events; CREATE TRIGGER grievance_events_append_only_truncate_guard BEFORE TRUNCATE ON app.grievance_events FOR EACH STATEMENT EXECUTE FUNCTION app.prevent_grievance_event_mutation()"),
         ("T19_unsafe_search_path", "ALTER FUNCTION app.protect_grievance_immutability() RESET search_path", "ALTER FUNCTION app.protect_grievance_immutability() SET search_path = ''"),
+        ("T19b_metadata_fn_unsafe_search_path", "ALTER FUNCTION app.is_valid_grievance_event_metadata(text, jsonb) RESET search_path", "ALTER FUNCTION app.is_valid_grievance_event_metadata(text, jsonb) SET search_path = ''"),
         ("T20_unexpected_secdef", "ALTER FUNCTION app.set_grievance_updated_at() SECURITY DEFINER", "ALTER FUNCTION app.set_grievance_updated_at() SECURITY INVOKER"),
         ("T20b_wrong_title_bounds", "ALTER TABLE app.grievances DROP CONSTRAINT grievances_title_check; ALTER TABLE app.grievances ADD CONSTRAINT grievances_title_check CHECK (char_length(btrim(title)) BETWEEN 1 AND 200 AND title = btrim(title))", "ALTER TABLE app.grievances DROP CONSTRAINT grievances_title_check; ALTER TABLE app.grievances ADD CONSTRAINT grievances_title_check CHECK (char_length(btrim(title)) BETWEEN 5 AND 200 AND title = btrim(title))"),
         ("T20c_wrong_desc_bounds", "ALTER TABLE app.grievances DROP CONSTRAINT grievances_description_check; ALTER TABLE app.grievances ADD CONSTRAINT grievances_description_check CHECK (char_length(btrim(description)) BETWEEN 1 AND 5000 AND description = btrim(description))", "ALTER TABLE app.grievances DROP CONSTRAINT grievances_description_check; ALTER TABLE app.grievances ADD CONSTRAINT grievances_description_check CHECK (char_length(btrim(description)) BETWEEN 10 AND 5000 AND description = btrim(description))"),
@@ -213,6 +218,8 @@ def test_group1_schema_drift_fault_injection(
         assert schema_summary["phase_5a_schema_and_security_ready"] is False, f"{fault_id} was not caught by SQL verifier"
         if fault_id not in {"T13_missing_index"}:
             _assert_migration_006_fails_on_drift(engine)
+            assert _run_hosted(isolated, monkeypatch)[0] == 1, f"{fault_id} silently repaired by migration 006"
+            assert _sql_summary(engine)[0]["phase_5a_schema_and_security_ready"] is False
     finally:
         with engine.begin() as conn:
             conn.execution_options(no_parameters=True).exec_driver_sql(restore_sql)
@@ -262,6 +269,8 @@ def test_group2_privilege_and_rls_fault_injection(
         assert _run_hosted(isolated, monkeypatch)[0] == 1, f"{fault_id} passed verifier unexpectedly"
         assert _sql_summary(engine)[0]["phase_5a_schema_and_security_ready"] is False
         _assert_migration_006_fails_on_drift(engine)
+        assert _run_hosted(isolated, monkeypatch)[0] == 1, f"{fault_id} silently repaired by migration 006"
+        assert _sql_summary(engine)[0]["phase_5a_schema_and_security_ready"] is False
     finally:
         with engine.begin() as conn:
             conn.execution_options(no_parameters=True).exec_driver_sql(restore_sql)
@@ -502,6 +511,21 @@ def test_group5_migration_reapply_rollback_and_concurrency_T63_to_T80(
             with isolated.engine.connect().execution_options(isolation_level="AUTOCOMMIT", no_parameters=True) as conn:
                 conn.exec_driver_sql("SET app.allow_grievance_rollback = 'true';")
                 conn.exec_driver_sql(rb_sql)
+
+        # Security drift on populated DB: preflight rejects before repair, preserves data, and restores cleanly
+        with isolated.engine.begin() as conn:
+            conn.exec_driver_sql("GRANT SELECT ON app.grievances TO anon")
+        try:
+            _assert_migration_006_fails_on_drift(isolated.engine)
+            assert _run_hosted(isolated, monkeypatch)[0] == 1
+            assert _sql_summary(isolated.engine)[1]["total_grievances"] == 2
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.exec_driver_sql("REVOKE SELECT ON app.grievances FROM anon")
+        with isolated.engine.connect().execution_options(isolation_level="AUTOCOMMIT", no_parameters=True) as conn:
+            conn.exec_driver_sql(mig_sql)
+        assert _sql_summary(isolated.engine)[0]["phase_5a_schema_and_security_ready"] is True
+        assert _sql_summary(isolated.engine)[1]["total_grievances"] == 2
 
         # T66 & T67: Failed migration reapplication leaves existing valid data untouched
         with isolated.engine.begin() as conn:

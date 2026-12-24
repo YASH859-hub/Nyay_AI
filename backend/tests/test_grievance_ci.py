@@ -514,6 +514,21 @@ def test_canonical_pg17_deparser_expressions_and_optional_embedding_sql():
     verify_block = mig_006.split("DO $verify$", 1)[1]
     assert "AS req(" not in verify_block
     assert "#variable_conflict" not in mig_006
+    # Confirm migration 006 runs $preflight_security$ before function replacement, RLS enablement, and privilege revocation
+    preflight_idx = mig_006.find("DO $preflight_security$")
+    assert preflight_idx != -1
+    assert preflight_idx < mig_006.find("CREATE OR REPLACE FUNCTION app.is_valid_grievance_event_metadata")
+    assert preflight_idx < mig_006.find("ALTER TABLE app.grievances ENABLE ROW LEVEL SECURITY")
+    assert preflight_idx < mig_006.find("REVOKE ALL ON TABLE app.grievances FROM anon")
+
+    # Confirm Query 15 col_check in phase_5a_grievances.sql validates column defaults (FIX-01)
+    q15_section = sql_verif.split("-- 15. Consolidated Phase 5A", 1)[1].split("fk_check AS", 1)[0]
+    assert "pg_catalog.pg_attrdef" in q15_section
+    assert "one_default" in q15_section
+    assert "submitted_default" in q15_section
+    assert "empty_jsonb_default" in q15_section
+    assert "ec.def_kind IS NULL AND ad.adbin IS NULL" in q15_section
+
     for exact_expr in (
         "(((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text)))",
         "(((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000)) AND (description = btrim(description)))",

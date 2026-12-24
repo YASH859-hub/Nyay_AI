@@ -761,7 +761,9 @@ def _verify_schema_constraints_and_fks(conn) -> tuple[bool, str | None]:
             bad_cols.append(f"{tbl}.{cname}")
             continue
         expr = (row.default_expr or "").strip()
-        if exp_def_kind == "gen_random_uuid" and expr not in {"gen_random_uuid()", "pg_catalog.gen_random_uuid()"}:
+        if exp_def_kind is None and expr != "":
+            bad_cols.append(f"{tbl}.{cname}(unexpected_default)")
+        elif exp_def_kind == "gen_random_uuid" and expr not in {"gen_random_uuid()", "pg_catalog.gen_random_uuid()"}:
             bad_cols.append(f"{tbl}.{cname}(default)")
         elif exp_def_kind == "now_default" and expr not in {"now()", "pg_catalog.now()"}:
             bad_cols.append(f"{tbl}.{cname}(default)")

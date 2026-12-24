@@ -122,6 +122,197 @@ END;
 $prereq$;
 
 -- ============================================================
+-- SECTION 01B — EXISTING-OBJECT SECURITY PREFLIGHT
+-- Rejects security drift BEFORE CREATE OR REPLACE FUNCTION,
+-- ENABLE ROW LEVEL SECURITY, or REVOKE statements can overwrite it.
+-- Genuine absent objects (fresh install) pass cleanly to Sections 02-07.
+-- ============================================================
+
+DO $preflight_security$
+DECLARE
+    app_nsp oid;
+    fn_spec record;
+    existing_fn record;
+    tbl_spec record;
+    existing_tbl record;
+    exposed_detail text;
+BEGIN
+    SELECT oid INTO app_nsp FROM pg_catalog.pg_namespace WHERE nspname = 'app';
+    IF app_nsp IS NULL THEN
+        RAISE EXCEPTION 'Required schema app is missing';
+    END IF;
+
+    -- 1B.1 Existing grievance functions must not have unsafe search_path, SECURITY DEFINER, or exposed EXECUTE
+    FOR fn_spec IN
+        SELECT * FROM (
+            VALUES
+                ('set_grievance_updated_at', '', 0, 'trigger', NULL, false),
+                ('protect_grievance_immutability', '', 0, 'trigger', NULL, false),
+                ('prevent_grievance_event_mutation', '', 0, 'trigger', NULL, false),
+                ('is_valid_grievance_event_metadata', 'text, jsonb', 2, 'bool', 'i', false)
+        ) AS expected_fn(fn_name, arg_types, exp_nargs, exp_ret, exp_volatile, exp_secdef)
+    LOOP
+        SELECT p.oid,
+               p.prosecdef,
+               p.pronargs,
+               p.provolatile,
+               p.proconfig,
+               p.proacl,
+               rt.typname AS ret_type,
+               l.lanname
+          INTO existing_fn
+          FROM pg_catalog.pg_proc AS p
+          JOIN pg_catalog.pg_type AS rt ON rt.oid = p.prorettype
+          JOIN pg_catalog.pg_language AS l ON l.oid = p.prolang
+         WHERE p.pronamespace = app_nsp
+           AND p.proname = fn_spec.fn_name
+           AND pg_catalog.oidvectortypes(p.proargtypes) = fn_spec.arg_types;
+
+        IF FOUND THEN
+            IF existing_fn.prosecdef IS DISTINCT FROM fn_spec.exp_secdef THEN
+                RAISE EXCEPTION 'Security drift: existing function app.%(%) has unexpected SECURITY DEFINER configuration',
+                    fn_spec.fn_name, fn_spec.arg_types;
+            END IF;
+
+            IF existing_fn.pronargs <> fn_spec.exp_nargs
+               OR existing_fn.ret_type IS DISTINCT FROM fn_spec.exp_ret
+               OR (fn_spec.exp_volatile IS NOT NULL AND existing_fn.provolatile IS DISTINCT FROM fn_spec.exp_volatile)
+               OR existing_fn.lanname IS DISTINCT FROM 'plpgsql' THEN
+                RAISE EXCEPTION 'Schema drift: existing function app.%(%) has incompatible signature or language',
+                    fn_spec.fn_name, fn_spec.arg_types;
+            END IF;
+
+            IF ARRAY(
+                SELECT replace(cfg, ' ', '')
+                FROM unnest(coalesce(existing_fn.proconfig, ARRAY[]::text[])) AS cfg
+            ) IS DISTINCT FROM ARRAY['search_path=""']::text[] THEN
+                RAISE EXCEPTION 'Security drift: existing function app.%(%) has unsafe or missing search_path configuration',
+                    fn_spec.fn_name, fn_spec.arg_types;
+            END IF;
+
+            IF existing_fn.proacl IS NULL
+               OR EXISTS (
+                   SELECT 1 FROM pg_catalog.aclexplode(existing_fn.proacl) AS ax
+                   WHERE ax.grantee = 0 AND ax.privilege_type = 'EXECUTE'
+               )
+               OR EXISTS (
+                   SELECT 1 FROM pg_catalog.pg_roles AS pr
+                   WHERE pr.rolname IN ('anon', 'authenticated')
+                     AND pg_catalog.has_function_privilege(pr.rolname, existing_fn.oid, 'EXECUTE')
+               ) THEN
+                RAISE EXCEPTION 'Security drift: existing function app.%(%) exposes unauthorized EXECUTE privilege',
+                    fn_spec.fn_name, fn_spec.arg_types;
+            END IF;
+        END IF;
+    END LOOP;
+
+    -- 1B.2 Existing grievance tables must retain RLS, zero policies, and zero direct/inherited/PUBLIC grants
+    FOR tbl_spec IN
+        SELECT * FROM (
+            VALUES
+                ('grievances', 'app.grievances'),
+                ('grievance_events', 'app.grievance_events')
+        ) AS expected_tbl(rel_name, qual_name)
+    LOOP
+        SELECT c.oid,
+               c.relkind,
+               c.relrowsecurity,
+               c.relacl
+          INTO existing_tbl
+          FROM pg_catalog.pg_class AS c
+         WHERE c.relnamespace = app_nsp
+           AND c.relname = tbl_spec.rel_name;
+
+        IF FOUND THEN
+            IF existing_tbl.relkind IS DISTINCT FROM 'r' THEN
+                RAISE EXCEPTION 'Schema drift: existing relation % is not an ordinary table', tbl_spec.qual_name;
+            END IF;
+
+            IF existing_tbl.relrowsecurity IS NOT TRUE THEN
+                RAISE EXCEPTION 'Security drift: existing table % has Row Level Security disabled', tbl_spec.qual_name;
+            END IF;
+
+            IF EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_policies AS pol
+                WHERE pol.schemaname = 'app'
+                  AND pol.tablename = tbl_spec.rel_name
+            ) THEN
+                RAISE EXCEPTION 'Security drift: unexpected RLS policies detected on existing table %', tbl_spec.qual_name;
+            END IF;
+
+            exposed_detail := NULL;
+            SELECT string_agg(pr.rolname || ':' || priv.priv_name, ', ' ORDER BY pr.rolname, priv.priv_name)
+              INTO exposed_detail
+              FROM pg_catalog.pg_roles AS pr
+              CROSS JOIN (
+                  VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'),
+                         ('TRUNCATE'), ('REFERENCES'), ('TRIGGER'), ('MAINTAIN')
+              ) AS priv(priv_name)
+             WHERE pr.rolname IN ('anon', 'authenticated')
+               AND (priv.priv_name <> 'MAINTAIN' OR pg_catalog.current_setting('server_version_num')::integer >= 170000)
+               AND pg_catalog.has_table_privilege(pr.rolname, existing_tbl.oid, priv.priv_name);
+            IF exposed_detail IS NOT NULL THEN
+                RAISE EXCEPTION 'Security drift: existing table % exposes table privileges (%) to client roles',
+                    tbl_spec.qual_name, exposed_detail;
+            END IF;
+
+            IF (
+                existing_tbl.relacl IS NOT NULL
+                AND EXISTS (
+                    SELECT 1 FROM pg_catalog.aclexplode(existing_tbl.relacl) AS ax
+                    WHERE ax.grantee = 0
+                )
+            ) OR EXISTS (
+                SELECT 1
+                FROM information_schema.role_table_grants AS rtg
+                WHERE rtg.table_schema = 'app'
+                  AND rtg.table_name = tbl_spec.rel_name
+                  AND rtg.grantee = 'PUBLIC'
+            ) THEN
+                RAISE EXCEPTION 'Security drift: existing table % exposes explicit PUBLIC table grant', tbl_spec.qual_name;
+            END IF;
+
+            exposed_detail := NULL;
+            SELECT string_agg(pr.rolname || ':' || priv.priv_name, ', ' ORDER BY pr.rolname, priv.priv_name)
+              INTO exposed_detail
+              FROM pg_catalog.pg_roles AS pr
+              CROSS JOIN (
+                  VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')
+              ) AS priv(priv_name)
+             WHERE pr.rolname IN ('anon', 'authenticated')
+               AND pg_catalog.has_any_column_privilege(pr.rolname, existing_tbl.oid, priv.priv_name);
+            IF exposed_detail IS NOT NULL THEN
+                RAISE EXCEPTION 'Security drift: existing table % exposes column privileges (%) to client roles',
+                    tbl_spec.qual_name, exposed_detail;
+            END IF;
+
+            IF EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_attribute AS a
+                WHERE a.attrelid = existing_tbl.oid
+                  AND a.attnum > 0
+                  AND NOT a.attisdropped
+                  AND a.attacl IS NOT NULL
+                  AND EXISTS (
+                      SELECT 1 FROM pg_catalog.aclexplode(a.attacl) AS ax
+                      WHERE ax.grantee = 0
+                  )
+            ) OR EXISTS (
+                SELECT 1
+                FROM information_schema.role_column_grants AS rcg
+                WHERE rcg.table_schema = 'app'
+                  AND rcg.table_name = tbl_spec.rel_name
+                  AND rcg.grantee = 'PUBLIC'
+            ) THEN
+                RAISE EXCEPTION 'Security drift: existing table % exposes explicit PUBLIC column grant', tbl_spec.qual_name;
+            END IF;
+        END IF;
+    END LOOP;
+END;
+$preflight_security$;
+
+-- ============================================================
 -- SECTION 02 — AUDIT EVENT METADATA VALIDATOR FUNCTION
 -- ============================================================
 
@@ -713,7 +904,9 @@ BEGIN
                 req.rel_label, req.col_name, req.expected_type, req.expected_notnull, actual_col_type, actual_not_null, coalesce(actual_generated, '');
         END IF;
 
-        IF req.expected_default_kind = 'gen_random_uuid'
+        IF req.expected_default_kind IS NULL AND actual_expr IS NOT NULL THEN
+            RAISE EXCEPTION 'Schema drift: unexpected default expression on %.%', req.rel_label, req.col_name;
+        ELSIF req.expected_default_kind = 'gen_random_uuid'
            AND coalesce(actual_expr, '') NOT IN ('gen_random_uuid()', 'pg_catalog.gen_random_uuid()') THEN
             RAISE EXCEPTION 'Schema drift: invalid UUID default on %.%', req.rel_label, req.col_name;
         ELSIF req.expected_default_kind = 'now_default'
