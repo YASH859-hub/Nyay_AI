@@ -10,6 +10,10 @@ Authorization decisions are computed deterministically per request from PostgreS
 | `GET /api/v1/categories*`, `/departments*`, `/talukas*` | None | `200` | N/A | Public reference data |
 | `POST /api/v1/policy/preview` | None | `200` | N/A | Public stateless policy preview |
 | `GET /api/v1/auth/me` | `require_active_user` | `401` (`WWW-Authenticate: Bearer`) | `403` | Any active `CITIZEN`, `STAFF`, `ADMIN` |
+| `GET /api/v1/profiles/me`, `PATCH /api/v1/profiles/me` | `require_citizen` | `401` | `403` | Active `CITIZEN` only |
+| `POST /api/v1/grievances` | `require_citizen` + complete profile + `Idempotency-Key` | `401` | `403` (`409` if incomplete) | Active complete `CITIZEN` only |
+| `GET /api/v1/grievances/me`, `/{grievance_id}`, `/{grievance_id}/timeline`, `/track/{tracking_number}` | `require_citizen` + owner scope | `401` | `403` (`404` if not owner) | Active `CITIZEN` owner only |
+| `GET /api/v1/staff/grievances`, `/{grievance_id}` | `require_authorized_department_staff` | `401` | `403` (`404` out-of-scope detail) | Active `STAFF` with active `OFFICER` or `SUPERVISOR` membership |
 
 ## Composable FastAPI Dependencies (`backend/app/api/auth_dependencies.py`)
 

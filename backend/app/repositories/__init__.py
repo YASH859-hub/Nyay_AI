@@ -1,7 +1,14 @@
-from .category import CategoryRepository
-from .department import DepartmentRepository
+from .category import CategoryRepository, CategoryWithDepartment
+from .department import DepartmentRepository, DepartmentSummary, DepartmentWithCategories
 from .embedding import HistoricalEmbeddingRepository
 from .filters import CategoryFilters, HistoricalGrievanceFilters
+from .grievance import (
+    CitizenGrievanceFilters,
+    GrievanceProjectionRow,
+    GrievanceRepository,
+    StaffGrievanceFilters,
+)
+from .grievance_event import GrievanceEventProjectionRow, GrievanceEventRepository
 from .history import (
     HistoricalEvidenceCandidate,
     HistoricalEvidenceMetadata,
@@ -10,8 +17,6 @@ from .history import (
     ResolutionStatistics,
     SLAStatistics,
 )
-from .department import DepartmentSummary, DepartmentWithCategories
-from .category import CategoryWithDepartment
 from .pagination import (
     PaginatedResult,
     PaginationRequest,
@@ -23,7 +28,12 @@ from .taluka import TalukaRepository
 __all__ = [
     "CategoryFilters",
     "CategoryRepository",
+    "CitizenGrievanceFilters",
     "DepartmentRepository",
+    "GrievanceEventProjectionRow",
+    "GrievanceEventRepository",
+    "GrievanceProjectionRow",
+    "GrievanceRepository",
     "HistoricalEvidenceCandidate",
     "HistoricalEvidenceMetadata",
     "HistoricalGrievanceFilters",
@@ -39,5 +49,6 @@ __all__ = [
     "RepositoryValidationError",
     "ResolutionStatistics",
     "SLAStatistics",
+    "StaffGrievanceFilters",
     "TalukaRepository",
 ]
