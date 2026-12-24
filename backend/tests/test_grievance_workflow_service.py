@@ -1,0 +1,434 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+import uuid
+
+import pytest
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session
+
+from backend.app.database.base import Base
+from backend.app.models import (
+    Department,
+    DepartmentMembership,
+    Grievance,
+    GrievanceAssignment,
+    GrievanceCategory,
+    GrievanceEvent,
+    GrievanceResolution,
+    GrievanceWorkflowAudit,
+    GrievanceWorkflowRequest,
+    Profile,
+    Taluka,
+)
+from backend.app.repositories import (
+    CategoryRepository,
+    DepartmentRepository,
+    GrievanceEventRepository,
+    GrievanceRepository,
+    GrievanceWorkflowRepository,
+    TalukaRepository,
+)
+from backend.app.repositories.profile import ProfileRepository
+from backend.app.schemas.auth import AuthenticatedUserContext, DepartmentMembershipSummary
+from backend.app.schemas.grievance import GrievanceCreateRequest, GrievanceStatus
+from backend.app.schemas.grievance_workflow import (
+    GrievanceAssignRequest,
+    GrievanceReassignRequest,
+    GrievanceResolveRequest,
+    GrievanceStartWorkRequest,
+)
+from backend.app.schemas.identity import DepartmentRole, PlatformRole, PreferredLanguage
+from backend.app.services.exceptions import (
+    AssignmentConflictError,
+    AssignmentRequiredError,
+    GrievanceVersionConflictError,
+    IdempotencyConflictError,
+    InvalidStatusTransitionError,
+    OfficerNotEligibleError,
+    ResolutionAlreadyExistsError,
+    SensitiveWorkflowRestrictedError,
+)
+from backend.app.services.grievance import GrievanceService
+from backend.app.services.grievance_workflow import GrievanceWorkflowService
+
+
+def _build_sqlite_services():
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        execution_options={"schema_translate_map": {"app": None}},
+    )
+
+    @event.listens_for(engine, "connect")
+    def _shims(dbapi_conn, _rec):
+        dbapi_conn.create_function("btrim", 1, lambda v: v.strip() if v is not None else None)
+        dbapi_conn.create_function("gen_random_uuid", 0, lambda: uuid.uuid4().hex)
+
+    Base.metadata.create_all(
+        engine,
+        tables=[
+            Taluka.__table__,
+            Department.__table__,
+            GrievanceCategory.__table__,
+            Profile.__table__,
+            DepartmentMembership.__table__,
+            Grievance.__table__,
+            GrievanceEvent.__table__,
+            GrievanceAssignment.__table__,
+            GrievanceResolution.__table__,
+            GrievanceWorkflowAudit.__table__,
+            GrievanceWorkflowRequest.__table__,
+        ],
+    )
+    now = datetime(2026, 7, 1, 9, 0, 0, tzinfo=UTC)
+    ids = {
+        "citizen": uuid.uuid4(),
+        "sup_d1": uuid.uuid4(),
+        "off_d1_a": uuid.uuid4(),
+        "off_d1_b": uuid.uuid4(),
+        "off_d1_inactive": uuid.uuid4(),
+        "off_d2": uuid.uuid4(),
+    }
+    mem_ids = {
+        "sup_d1": uuid.uuid4(),
+        "off_d1_a": uuid.uuid4(),
+        "off_d1_b": uuid.uuid4(),
+        "off_d1_inactive": uuid.uuid4(),
+        "off_d2": uuid.uuid4(),
+    }
+    with Session(engine) as s:
+        s.add(Taluka(name="Nanded"))
+        s.add_all(
+            [
+                Department(
+                    department_id="D001",
+                    department_name="Public Works",
+                    service_scope="Roads",
+                    jurisdiction_type="District-wide",
+                    jurisdiction_mapping="All 1 talukas: Nanded",
+                    is_real_contact=False,
+                ),
+                Department(
+                    department_id="D002",
+                    department_name="Health",
+                    service_scope="Clinics",
+                    jurisdiction_type="District-wide",
+                    jurisdiction_mapping="All 1 talukas: Nanded",
+                    is_real_contact=False,
+                ),
+            ]
+        )
+        s.add_all(
+            [
+                GrievanceCategory(
+                    category_id="C001",
+                    category="Roads",
+                    subcategory="Surface",
+                    responsible_department_id="D001",
+                    responsible_department="Public Works",
+                    default_assignee="Officer",
+                    sla_days=5,
+                    sensitive=False,
+                    identity_hiding=False,
+                    default_priority="HIGH",
+                    auto_resolution_allowed=True,
+                    policy_note="Standard",
+                ),
+                GrievanceCategory(
+                    category_id="C099",
+                    category="Safety",
+                    subcategory="Harassment",
+                    responsible_department_id="D001",
+                    responsible_department="Public Works",
+                    default_assignee="Officer",
+                    sla_days=2,
+                    sensitive=True,
+                    identity_hiding=True,
+                    default_priority="CRITICAL",
+                    auto_resolution_allowed=False,
+                    policy_note="Restricted",
+                ),
+            ]
+        )
+        s.add_all(
+            [
+                Profile(id=ids["citizen"], display_name="Cit", platform_role="CITIZEN", preferred_language="en", taluka_name="Nanded", is_active=True, created_at=now, updated_at=now),
+                Profile(id=ids["sup_d1"], display_name="Sup One", platform_role="STAFF", preferred_language="en", taluka_name=None, is_active=True, created_at=now, updated_at=now),
+                Profile(id=ids["off_d1_a"], display_name="Off Alpha", platform_role="STAFF", preferred_language="en", taluka_name=None, is_active=True, created_at=now, updated_at=now),
+                Profile(id=ids["off_d1_b"], display_name="Off Beta", platform_role="STAFF", preferred_language="mr", taluka_name=None, is_active=True, created_at=now, updated_at=now),
+                Profile(id=ids["off_d1_inactive"], display_name="Off Disabled", platform_role="STAFF", preferred_language="en", taluka_name=None, is_active=True, created_at=now, updated_at=now),
+                Profile(id=ids["off_d2"], display_name="Off D2", platform_role="STAFF", preferred_language="en", taluka_name=None, is_active=True, created_at=now, updated_at=now),
+            ]
+        )
+        s.add_all(
+            [
+                DepartmentMembership(id=mem_ids["sup_d1"], user_id=ids["sup_d1"], department_id="D001", department_role="SUPERVISOR", is_active=True, created_at=now, updated_at=now),
+                DepartmentMembership(id=mem_ids["off_d1_a"], user_id=ids["off_d1_a"], department_id="D001", department_role="OFFICER", is_active=True, created_at=now, updated_at=now),
+                DepartmentMembership(id=mem_ids["off_d1_b"], user_id=ids["off_d1_b"], department_id="D001", department_role="OFFICER", is_active=True, created_at=now, updated_at=now),
+                DepartmentMembership(id=mem_ids["off_d1_inactive"], user_id=ids["off_d1_inactive"], department_id="D001", department_role="OFFICER", is_active=False, created_at=now, updated_at=now),
+                DepartmentMembership(id=mem_ids["off_d2"], user_id=ids["off_d2"], department_id="D002", department_role="OFFICER", is_active=True, created_at=now, updated_at=now),
+            ]
+        )
+        s.commit()
+
+    def _ctx(uid, role, depts=()):
+        return AuthenticatedUserContext(
+            user_id=uid,
+            display_name="Actor",
+            platform_role=role,
+            preferred_language=PreferredLanguage("en"),
+            taluka_name="Nanded" if role == PlatformRole.CITIZEN else None,
+            is_active=True,
+            department_memberships=tuple(
+                DepartmentMembershipSummary(department_id=d, department_role=r)
+                for d, r in depts
+            ),
+        )
+
+    clock_val = [now]
+
+    def _open_services():
+        session = Session(engine)
+        wf_repo = GrievanceWorkflowRepository(session)
+        g_service = GrievanceService(
+            GrievanceRepository(session),
+            GrievanceEventRepository(session),
+            ProfileRepository(session),
+            CategoryRepository(session),
+            DepartmentRepository(session),
+            TalukaRepository(session),
+            clock=lambda: clock_val[0],
+            workflow_repository=wf_repo,
+        )
+        wf_service = GrievanceWorkflowService(
+            wf_repo,
+            GrievanceRepository(session),
+            CategoryRepository(session),
+            DepartmentRepository(session),
+            clock=lambda: clock_val[0],
+        )
+        return session, g_service, wf_service
+
+    return engine, ids, mem_ids, _ctx, clock_val, _open_services
+
+
+def test_workflow_service_lifecycle_conflicts_and_idempotency():
+    engine, ids, mem_ids, _ctx, clock_val, _open = _build_sqlite_services()
+    try:
+        citizen = _ctx(ids["citizen"], PlatformRole.CITIZEN)
+        sup = _ctx(ids["sup_d1"], PlatformRole.STAFF, (("D001", DepartmentRole.SUPERVISOR),))
+        off_a = _ctx(ids["off_d1_a"], PlatformRole.STAFF, (("D001", DepartmentRole.OFFICER),))
+        off_b = _ctx(ids["off_d1_b"], PlatformRole.STAFF, (("D001", DepartmentRole.OFFICER),))
+
+        s1, gs1, wfs1 = _open()
+        receipt, _ = gs1.submit_grievance(
+            citizen,
+            GrievanceCreateRequest(
+                title="Culvert collapse near school",
+                description="Drainage culvert collapsed causing waterlogging on street.",
+                category_id="C001",
+                taluka_name="Nanded",
+                original_language=PreferredLanguage("en"),
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        s1.close()
+
+        gid = receipt.grievance_id
+        s2, _, wfs2 = _open()
+        # Reassign / Start before assignment raises AssignmentRequiredError
+        with pytest.raises(AssignmentRequiredError):
+            wfs2.reassign_grievance(
+                sup,
+                gid,
+                GrievanceReassignRequest(officer_membership_id=mem_ids["off_d1_a"], expected_version=1),
+                idempotency_key=uuid.uuid4(),
+            )
+        with pytest.raises(AssignmentRequiredError):
+            wfs2.start_work(
+                off_a,
+                gid,
+                GrievanceStartWorkRequest(expected_version=1),
+                idempotency_key=uuid.uuid4(),
+            )
+
+        # Ineligible target officers rejected
+        for bad_target in (mem_ids["off_d1_inactive"], mem_ids["off_d2"], mem_ids["sup_d1"], uuid.uuid4()):
+            with pytest.raises(OfficerNotEligibleError):
+                wfs2.assign_grievance(
+                    sup,
+                    gid,
+                    GrievanceAssignRequest(officer_membership_id=bad_target, expected_version=1),
+                    idempotency_key=uuid.uuid4(),
+                )
+
+        # Version conflict rejected
+        with pytest.raises(GrievanceVersionConflictError):
+            wfs2.assign_grievance(
+                sup,
+                gid,
+                GrievanceAssignRequest(officer_membership_id=mem_ids["off_d1_a"], expected_version=2),
+                idempotency_key=uuid.uuid4(),
+            )
+
+        # Assign succeeds
+        k1 = uuid.uuid4()
+        clock_val[0] += timedelta(minutes=10)
+        res1 = wfs2.assign_grievance(
+            sup,
+            gid,
+            GrievanceAssignRequest(
+                officer_membership_id=mem_ids["off_d1_a"],
+                expected_version=1,
+                assignment_reason="Initial assignment",
+            ),
+            idempotency_key=k1,
+        )
+        assert res1.status == GrievanceStatus.ASSIGNED
+        assert res1.version == 2
+
+        # Replay after version increment still replays cleanly!
+        replay1 = wfs2.assign_grievance(
+            sup,
+            gid,
+            GrievanceAssignRequest(
+                officer_membership_id=mem_ids["off_d1_a"],
+                expected_version=1,
+                assignment_reason="Initial assignment",
+            ),
+            idempotency_key=k1,
+        )
+        assert replay1.idempotent_replay is True
+        assert replay1.version == 2
+
+        # Idempotency conflict with same key + different payload
+        with pytest.raises(IdempotencyConflictError):
+            wfs2.assign_grievance(
+                sup,
+                gid,
+                GrievanceAssignRequest(
+                    officer_membership_id=mem_ids["off_d1_b"],
+                    expected_version=1,
+                ),
+                idempotency_key=k1,
+            )
+
+        # Reassign to same officer rejected
+        with pytest.raises(AssignmentConflictError):
+            wfs2.reassign_grievance(
+                sup,
+                gid,
+                GrievanceReassignRequest(
+                    officer_membership_id=mem_ids["off_d1_a"],
+                    expected_version=2,
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+
+        # Resolve before start_work rejected
+        with pytest.raises(InvalidStatusTransitionError):
+            wfs2.resolve_grievance(
+                off_a,
+                gid,
+                GrievanceResolveRequest(
+                    expected_version=2,
+                    public_resolution_summary="Attempted premature resolution before start.",
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+
+        # Reassign to Officer B resets status -> ASSIGNED cleanly
+        clock_val[0] += timedelta(minutes=10)
+        res2 = wfs2.reassign_grievance(
+            sup,
+            gid,
+            GrievanceReassignRequest(
+                officer_membership_id=mem_ids["off_d1_b"],
+                expected_version=2,
+                reason="Workload balance",
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        assert res2.version == 3
+        assert res2.active_assignment is not None
+        assert res2.active_assignment.officer_membership_id == mem_ids["off_d1_b"]
+
+        # Officer B starts & resolves
+        clock_val[0] += timedelta(minutes=20)
+        res3 = wfs2.start_work(off_b, gid, GrievanceStartWorkRequest(expected_version=3), idempotency_key=uuid.uuid4())
+        assert res3.status == GrievanceStatus.IN_PROGRESS
+        assert res3.version == 4
+
+        clock_val[0] += timedelta(hours=1)
+        res4 = wfs2.resolve_grievance(
+            off_b,
+            gid,
+            GrievanceResolveRequest(
+                expected_version=4,
+                public_resolution_summary="Replaced concrete culvert slab and cleared blocked drain.",
+                internal_resolution_notes="Private engineering QA pass.",
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        assert res4.status == GrievanceStatus.RESOLVED
+        assert res4.version == 5
+        assert res4.resolution is not None
+        assert res4.resolution.resolved_within_sla is True
+
+        # Second resolve fails
+        with pytest.raises(ResolutionAlreadyExistsError):
+            wfs2.resolve_grievance(
+                off_b,
+                gid,
+                GrievanceResolveRequest(
+                    expected_version=5,
+                    public_resolution_summary="Duplicate resolution summary attempt.",
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+        s2.close()
+    finally:
+        engine.dispose()
+
+
+def test_sensitive_workflow_fails_closed_at_service_layer():
+    engine, ids, mem_ids, _ctx, _, _open = _build_sqlite_services()
+    try:
+        citizen = _ctx(ids["citizen"], PlatformRole.CITIZEN)
+        sup = _ctx(ids["sup_d1"], PlatformRole.STAFF, (("D001", DepartmentRole.SUPERVISOR),))
+        off_a = _ctx(ids["off_d1_a"], PlatformRole.STAFF, (("D001", DepartmentRole.OFFICER),))
+
+        s, gs, wfs = _open()
+        receipt, _ = gs.submit_grievance(
+            citizen,
+            GrievanceCreateRequest(
+                title="Confidential harassment case",
+                description="Private protected complaint description.",
+                category_id="C099",
+                taluka_name="Nanded",
+                original_language=PreferredLanguage("en"),
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        wfs.assign_grievance(
+            sup,
+            receipt.grievance_id,
+            GrievanceAssignRequest(officer_membership_id=mem_ids["off_d1_a"], expected_version=1),
+            idempotency_key=uuid.uuid4(),
+        )
+        with pytest.raises(SensitiveWorkflowRestrictedError):
+            wfs.start_work(
+                off_a,
+                receipt.grievance_id,
+                GrievanceStartWorkRequest(expected_version=2),
+                idempotency_key=uuid.uuid4(),
+            )
+        detail = gs.get_staff_grievance(off_a, receipt.grievance_id)
+        assert detail.content_redacted is True
+        assert detail.title is None
+        assert detail.description is None
+        assert detail.workflow_restricted is True
+        assert detail.allowed_actions == []
+        s.close()
+    finally:
+        engine.dispose()

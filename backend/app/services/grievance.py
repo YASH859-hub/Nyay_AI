@@ -15,6 +15,11 @@ from ..repositories.grievance import (
     StaffGrievanceFilters,
 )
 from ..repositories.grievance_event import GrievanceEventRepository
+from ..repositories.grievance_workflow import (
+    AssignmentProjectionRow,
+    GrievanceWorkflowRepository,
+    ResolutionProjectionRow,
+)
 from ..repositories.pagination import (
     PaginationRequest,
     RepositoryDatabaseError,
@@ -29,13 +34,17 @@ from ..schemas.common import PaginatedResponse, PaginationParams
 from ..schemas.grievance import (
     CitizenGrievanceDetail,
     CitizenGrievanceSummary,
+    CitizenPublicResolution,
     GrievanceCreateRequest,
     GrievancePriority,
     GrievanceReceiptResponse,
     GrievanceStatus,
+    StaffAssignmentSummary,
     StaffGrievanceDetail,
     StaffGrievanceQueueItem,
+    StaffResolutionSummary,
     SubmissionChannel,
+    WorkflowAction,
     normalize_tracking_number,
 )
 from ..schemas.grievance_event import (
@@ -73,6 +82,11 @@ from .grievance_policy import (
     generate_tracking_number,
     utc_now,
 )
+from .grievance_workflow_policy import (
+    compute_allowed_workflow_actions,
+    compute_resolution_sla_metrics,
+    get_workflow_restriction,
+)
 from .profile import compute_missing_profile_fields
 from .taluka import TalukaService
 
@@ -92,6 +106,7 @@ class GrievanceService:
         taluka_repository: TalukaRepository,
         *,
         clock: Clock = utc_now,
+        workflow_repository: GrievanceWorkflowRepository | None = None,
     ) -> None:
         self._grievances = grievance_repository
         self._events = event_repository
@@ -100,6 +115,7 @@ class GrievanceService:
         self._departments = department_repository
         self._talukas = taluka_repository
         self._clock = clock
+        self._workflow = workflow_repository
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -215,12 +231,27 @@ class GrievanceService:
         row: GrievanceProjectionRow,
         *,
         now: datetime,
+        resolution_row: ResolutionProjectionRow | None = None,
     ) -> CitizenGrievanceDetail:
         is_sensitive, identity_hiding, auto_resolution_allowed = effective_privacy_flags(row)
         is_overdue, remaining_seconds = compute_sla_metrics(
             status=row.status,
             sla_due_at=row.sla_due_at,
             now=now,
+        )
+        public_resolution = (
+            CitizenPublicResolution(
+                resolution_id=resolution_row.id,
+                resolution_cycle=resolution_row.resolution_cycle,
+                public_resolution_summary=resolution_row.public_resolution_summary,
+                resolved_at=ensure_utc(resolution_row.resolved_at),
+                resolved_within_sla=compute_resolution_sla_metrics(
+                    sla_due_at=row.sla_due_at,
+                    resolved_at=resolution_row.resolved_at,
+                ),
+            )
+            if resolution_row is not None
+            else None
         )
         return CitizenGrievanceDetail(
             grievance_id=row.id,
@@ -248,6 +279,25 @@ class GrievanceService:
             auto_resolution_allowed=auto_resolution_allowed,
             submission_channel=SubmissionChannel(row.submission_channel),
             version=row.version,
+            resolution=public_resolution,
+        )
+
+    def _to_staff_assignment_summary(
+        self,
+        row: AssignmentProjectionRow | None,
+    ) -> StaffAssignmentSummary | None:
+        if row is None:
+            return None
+        return StaffAssignmentSummary(
+            assignment_id=row.id,
+            officer_membership_id=row.officer_membership_id,
+            officer_display_name=row.officer_display_name,
+            assigned_by_membership_id=row.assigned_by_membership_id,
+            assigned_by_display_name=row.assigned_by_display_name,
+            department_id=row.department_id,
+            assigned_at=ensure_utc(row.assigned_at),
+            is_active=row.is_active,
+            ended_at=ensure_utc(row.ended_at) if row.ended_at is not None else None,
         )
 
     def _build_staff_queue_item(
@@ -255,6 +305,7 @@ class GrievanceService:
         row: GrievanceProjectionRow,
         *,
         now: datetime,
+        active_assignment_row: AssignmentProjectionRow | None = None,
     ) -> StaffGrievanceQueueItem:
         is_sensitive, identity_hiding, _ = effective_privacy_flags(row)
         redacted = is_sensitive or identity_hiding
@@ -263,6 +314,7 @@ class GrievanceService:
             sla_due_at=row.sla_due_at,
             now=now,
         )
+        assignment_summary = self._to_staff_assignment_summary(active_assignment_row)
         return StaffGrievanceQueueItem(
             grievance_id=row.id,
             tracking_number=row.tracking_number,
@@ -284,6 +336,8 @@ class GrievanceService:
             remaining_seconds=remaining_seconds,
             is_sensitive=is_sensitive,
             identity_hiding=identity_hiding,
+            active_assignment=assignment_summary,
+            is_assigned=assignment_summary is not None,
         )
 
     def _build_staff_detail(
@@ -291,6 +345,9 @@ class GrievanceService:
         row: GrievanceProjectionRow,
         *,
         now: datetime,
+        active_assignment_row: AssignmentProjectionRow | None = None,
+        resolution_row: ResolutionProjectionRow | None = None,
+        current_user: AuthenticatedUserContext | None = None,
     ) -> StaffGrievanceDetail:
         is_sensitive, identity_hiding, auto_resolution_allowed = effective_privacy_flags(row)
         redacted = is_sensitive or identity_hiding
@@ -298,6 +355,54 @@ class GrievanceService:
             status=row.status,
             sla_due_at=row.sla_due_at,
             now=now,
+        )
+        assignment_summary = self._to_staff_assignment_summary(active_assignment_row)
+        resolution_summary = (
+            StaffResolutionSummary(
+                resolution_id=resolution_row.id,
+                assignment_id=resolution_row.assignment_id,
+                resolution_cycle=resolution_row.resolution_cycle,
+                resolved_by_membership_id=resolution_row.resolved_by_membership_id,
+                resolved_by_display_name=resolution_row.resolved_by_display_name,
+                public_resolution_summary=resolution_row.public_resolution_summary,
+                internal_resolution_notes=resolution_row.internal_resolution_notes,
+                resolved_at=ensure_utc(resolution_row.resolved_at),
+                resolved_within_sla=compute_resolution_sla_metrics(
+                    sla_due_at=row.sla_due_at,
+                    resolved_at=resolution_row.resolved_at,
+                ),
+            )
+            if resolution_row is not None
+            else None
+        )
+        workflow_restricted, workflow_restriction_reason = get_workflow_restriction(
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+        actor_mem_id: UUID | None = None
+        actor_role_val: str | None = None
+        if current_user is not None:
+            role_enum = current_user.role_for_department(row.department_id)
+            actor_role_val = role_enum.value if role_enum is not None else None
+            if self._workflow is not None:
+                db_actor = self._workflow.get_active_membership_for_user_in_department(
+                    current_user.user_id,
+                    row.department_id,
+                )
+                if db_actor is not None:
+                    actor_mem_id = db_actor.membership_id
+                    actor_role_val = db_actor.department_role
+        allowed_actions: list[WorkflowAction] = compute_allowed_workflow_actions(
+            status=GrievanceStatus(row.status),
+            actor_department_role=actor_role_val,
+            actor_membership_id=actor_mem_id,
+            active_officer_membership_id=(
+                active_assignment_row.officer_membership_id
+                if active_assignment_row is not None
+                else None
+            ),
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
         )
         return StaffGrievanceDetail(
             grievance_id=row.id,
@@ -326,6 +431,12 @@ class GrievanceService:
             auto_resolution_allowed=auto_resolution_allowed,
             submission_channel=SubmissionChannel(row.submission_channel),
             version=row.version,
+            active_assignment=assignment_summary,
+            is_assigned=assignment_summary is not None,
+            resolution=resolution_summary,
+            allowed_actions=allowed_actions,
+            workflow_restricted=workflow_restricted,
+            workflow_restriction_reason=workflow_restriction_reason,
         )
 
     def submit_grievance(
@@ -601,11 +712,18 @@ class GrievanceService:
         now = ensure_utc(self._clock())
         try:
             row = self._grievances.get_for_citizen_by_id(citizen.user_id, grievance_id)
+            if row is None:
+                raise GrievanceNotFoundError("Grievance was not found.")
+            resolution_row = (
+                self._workflow.get_latest_resolution_for_grievance(row.id)
+                if self._workflow is not None
+                else None
+            )
+        except GrievanceNotFoundError:
+            raise
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
-        if row is None:
-            raise GrievanceNotFoundError("Grievance was not found.")
-        return self._build_citizen_detail(row, now=now)
+        return self._build_citizen_detail(row, now=now, resolution_row=resolution_row)
 
     def track_my_grievance(
         self,
@@ -623,11 +741,18 @@ class GrievanceService:
                 citizen.user_id,
                 tracking_number,
             )
+            if row is None:
+                raise GrievanceNotFoundError("Grievance was not found.")
+            resolution_row = (
+                self._workflow.get_latest_resolution_for_grievance(row.id)
+                if self._workflow is not None
+                else None
+            )
+        except GrievanceNotFoundError:
+            raise
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
-        if row is None:
-            raise GrievanceNotFoundError("Grievance was not found.")
-        return self._build_citizen_detail(row, now=now)
+        return self._build_citizen_detail(row, now=now, resolution_row=resolution_row)
 
     def get_my_grievance_timeline(
         self,
@@ -731,10 +856,24 @@ class GrievanceService:
                 now=now,
                 pagination=repository_pagination(pagination),
             )
+            active_assignments = (
+                self._workflow.get_active_assignments_for_grievances(
+                    [r.id for r in page.items]
+                )
+                if self._workflow is not None
+                else {}
+            )
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
 
-        items = tuple(self._build_staff_queue_item(row, now=now) for row in page.items)
+        items = tuple(
+            self._build_staff_queue_item(
+                row,
+                now=now,
+                active_assignment_row=active_assignments.get(row.id),
+            )
+            for row in page.items
+        )
         return PaginatedResponse(
             page=page.page,
             page_size=page.page_size,
@@ -754,8 +893,26 @@ class GrievanceService:
         now = ensure_utc(self._clock())
         try:
             row = self._grievances.get_for_staff_departments(authorized, grievance_id)
+            if row is None:
+                raise GrievanceNotFoundError("Grievance was not found.")
+            active_assignments = (
+                self._workflow.get_active_assignments_for_grievances([row.id])
+                if self._workflow is not None
+                else {}
+            )
+            resolution_row = (
+                self._workflow.get_latest_resolution_for_grievance(row.id)
+                if self._workflow is not None
+                else None
+            )
+        except GrievanceNotFoundError:
+            raise
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
-        if row is None:
-            raise GrievanceNotFoundError("Grievance was not found.")
-        return self._build_staff_detail(row, now=now)
+        return self._build_staff_detail(
+            row,
+            now=now,
+            active_assignment_row=active_assignments.get(row.id),
+            resolution_row=resolution_row,
+            current_user=current_user,
+        )

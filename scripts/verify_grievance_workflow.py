@@ -1,0 +1,1354 @@
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+import json
+import os
+import sys
+from typing import TextIO
+import uuid
+
+from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi.testclient import TestClient
+import httpx
+import jwt
+from jwt.algorithms import ECAlgorithm
+from pydantic import ValidationError
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import backend.app.api.auth_dependencies as auth_dependencies
+import backend.app.api.dependencies as api_dependencies
+from backend.app.core.config import Settings
+from backend.app.core.security import SupabaseJwksClient, SupabaseJwtVerifier
+from backend.app.database.base import Base
+from backend.app.database.connection import dispose_engine
+from backend.app.database.session import get_session_factory
+from backend.app.main import app
+from backend.app.models import (
+    Department,
+    DepartmentMembership,
+    Grievance,
+    GrievanceAssignment,
+    GrievanceCategory,
+    GrievanceEvent,
+    GrievanceResolution,
+    GrievanceWorkflowAudit,
+    GrievanceWorkflowRequest,
+    Profile,
+    Taluka,
+)
+from backend.app.repositories.identity import IdentityRepository
+from backend.app.schemas.grievance import (
+    CitizenGrievanceDetail,
+    GrievanceStatus,
+    StaffGrievanceDetail,
+    WorkflowAction,
+)
+from backend.app.schemas.grievance_workflow import (
+    GrievanceAssignRequest,
+    GrievanceReassignRequest,
+    GrievanceResolveRequest,
+    GrievanceStartWorkRequest,
+)
+from scripts.verify_identity import sanitized_exception_diagnostic
+
+OFFLINE_MANDATORY_CHECKS = frozenset(
+    {
+        "application_import",
+        "model_registration",
+        "schema_validation",
+        "api_routes_registered",
+        "openapi_contract",
+        "authentication_enforced_401",
+        "supervisor_officer_roster_and_workload",
+        "assignment_and_reassignment_workflow",
+        "officer_start_and_resolve_workflow",
+        "optimistic_concurrency_version_guard",
+        "workflow_idempotency_and_conflict",
+        "sensitive_grievance_workflow_restriction",
+        "citizen_and_department_isolation",
+        "credential_and_internal_notes_redaction",
+    }
+)
+
+DOCKER_MANDATORY_CHECKS = OFFLINE_MANDATORY_CHECKS | frozenset(
+    {
+        "docker_disposable_db_validated",
+        "docker_migration_007_reapplication_and_verification",
+        "docker_end_to_end_workflow_and_resolution",
+        "docker_optimistic_concurrency_and_idempotency",
+        "docker_db_trigger_and_index_guards",
+        "docker_sensitive_workflow_and_redaction",
+        "docker_schema_constraints_and_fks",
+        "docker_indexes_and_triggers",
+        "docker_rls_and_privileges",
+        "docker_workflow_data_integrity",
+        "docker_parent_preserved_and_cleaned_up",
+    }
+)
+
+HOSTED_MANDATORY_CHECKS = frozenset(
+    {
+        "hosted_opt_in_verified",
+        "hosted_db_connection",
+        "hosted_read_only_transaction",
+        "hosted_schema_constraints_and_fks",
+        "hosted_indexes_and_triggers",
+        "hosted_rls_and_privileges",
+        "hosted_workflow_data_integrity",
+        "hosted_reference_data_preserved",
+    }
+)
+
+
+class VerificationResults:
+    def __init__(self, expected: frozenset[str]) -> None:
+        self.expected = expected
+        self.statuses: dict[str, str] = {name: "SKIPPED" for name in expected}
+        self.diagnostics: dict[str, str] = {}
+
+    def record(
+        self,
+        name: str,
+        passed: bool,
+        *,
+        diagnostic: str | None = None,
+    ) -> None:
+        self.statuses[name] = "PASS" if passed else "FAIL"
+        if not passed and diagnostic:
+            self.diagnostics[name] = diagnostic
+
+    def summary_counts(self) -> tuple[int, int, int]:
+        passed = sum(1 for name in self.expected if self.statuses.get(name) == "PASS")
+        failed = sum(1 for name in self.expected if self.statuses.get(name) == "FAIL")
+        skipped = sum(1 for name in self.expected if self.statuses.get(name) == "SKIPPED")
+        return passed, failed, skipped
+
+
+def _make_jwks_and_signer():
+    priv = ec.generate_private_key(ec.SECP256R1())
+    pub_jwk = json.loads(ECAlgorithm.to_jwk(priv.public_key()))
+    pub_jwk["kid"] = "phase-5b-kid"
+    pub_jwk["use"] = "sig"
+    pub_jwk["alg"] = "ES256"
+    jwks = {"keys": [pub_jwk]}
+    settings = Settings(
+        _env_file=None,
+        supabase_url="https://synthetic.supabase.co",
+        supabase_auth_verification_mode="jwks",
+        supabase_jwt_audience="authenticated",
+        supabase_jwt_allowed_algorithms=["ES256", "RS256"],
+    )
+    issuer = settings.resolved_supabase_jwt_issuer
+
+    def _sign(sub: uuid.UUID, *, expired: bool = False) -> str:
+        now = datetime.now(UTC)
+        exp = now - timedelta(minutes=5) if expired else now + timedelta(minutes=15)
+        return jwt.encode(
+            {
+                "sub": str(sub),
+                "aud": "authenticated",
+                "iss": issuer,
+                "role": "authenticated",
+                "aal": "aal1",
+                "session_id": str(uuid.uuid4()),
+                "iat": int(now.timestamp()),
+                "exp": int(exp.timestamp()),
+            },
+            priv,
+            algorithm="ES256",
+            headers={"kid": "phase-5b-kid"},
+        )
+
+    jwks_client = SupabaseJwksClient(
+        jwks_url=settings.resolved_supabase_jwks_url,
+        http_client_factory=lambda: httpx.Client(
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=jwks))
+        ),
+    )
+    verifier = SupabaseJwtVerifier(settings=settings, jwks_client=jwks_client)
+    return verifier, _sign
+
+
+def _seed_workflow_sqlite():
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        execution_options={"schema_translate_map": {"app": None}},
+    )
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_connection, _record):
+        cur = dbapi_connection.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+        dbapi_connection.create_function("btrim", 1, lambda v: v.strip() if v is not None else None)
+        dbapi_connection.create_function("gen_random_uuid", 0, lambda: uuid.uuid4().hex)
+
+    Base.metadata.create_all(
+        bind=engine,
+        tables=[
+            Department.__table__,
+            GrievanceCategory.__table__,
+            Taluka.__table__,
+            Profile.__table__,
+            DepartmentMembership.__table__,
+            Grievance.__table__,
+            GrievanceEvent.__table__,
+            GrievanceAssignment.__table__,
+            GrievanceResolution.__table__,
+            GrievanceWorkflowAudit.__table__,
+            GrievanceWorkflowRequest.__table__,
+        ],
+    )
+    ids = {
+        "citizen": uuid.UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"),
+        "citizen_other": uuid.UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2"),
+        "supervisor_d001": uuid.UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"),
+        "officer_d001_a": uuid.UUID("cccccccc-cccc-4ccc-8ccc-ccccccccccc1"),
+        "officer_d001_b": uuid.UUID("cccccccc-cccc-4ccc-8ccc-ccccccccccc2"),
+        "officer_inactive_d001": uuid.UUID("cccccccc-cccc-4ccc-8ccc-ccccccccccc3"),
+        "supervisor_d002": uuid.UUID("dddddddd-dddd-4ddd-8ddd-ddddddddddd1"),
+        "officer_d002": uuid.UUID("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1"),
+        "admin": uuid.UUID("ffffffff-ffff-4fff-8fff-fffffffffff1"),
+    }
+    mem_ids = {
+        "sup_d001": uuid.UUID("11111111-1111-4111-8111-111111111111"),
+        "off_d001_a": uuid.UUID("22222222-2222-4222-8222-222222222221"),
+        "off_d001_b": uuid.UUID("22222222-2222-4222-8222-222222222222"),
+        "off_d001_inactive": uuid.UUID("22222222-2222-4222-8222-222222222223"),
+        "sup_d002": uuid.UUID("33333333-3333-4333-8333-333333333331"),
+        "off_d002": uuid.UUID("44444444-4444-4444-8444-444444444441"),
+    }
+
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    with SessionLocal() as db:
+        db.add_all(
+            [
+                Department(
+                    department_id="D001",
+                    department_name="Public Works",
+                    service_scope="District",
+                    jurisdiction_type="District-wide",
+                    jurisdiction_mapping="All 1 talukas: Nanded",
+                    is_real_contact=False,
+                ),
+                Department(
+                    department_id="D002",
+                    department_name="Health Services",
+                    service_scope="District",
+                    jurisdiction_type="District-wide",
+                    jurisdiction_mapping="All 1 talukas: Nanded",
+                    is_real_contact=False,
+                ),
+                Taluka(name="Nanded"),
+                GrievanceCategory(
+                    category_id="C001",
+                    category="Infrastructure",
+                    subcategory="Road",
+                    responsible_department_id="D001",
+                    responsible_department="Public Works",
+                    default_assignee="Duty Officer",
+                    sla_days=5,
+                    sensitive=False,
+                    identity_hiding=False,
+                    default_priority="HIGH",
+                    auto_resolution_allowed=True,
+                    policy_note="Standard review",
+                ),
+                GrievanceCategory(
+                    category_id="C020",
+                    category="Protection",
+                    subcategory="Whistleblower",
+                    responsible_department_id="D001",
+                    responsible_department="Public Works",
+                    default_assignee="Duty Officer",
+                    sla_days=3,
+                    sensitive=True,
+                    identity_hiding=True,
+                    default_priority="CRITICAL",
+                    auto_resolution_allowed=False,
+                    policy_note="Mandatory restricted handling",
+                ),
+                GrievanceCategory(
+                    category_id="C002",
+                    category="Sanitation",
+                    subcategory="Clinic",
+                    responsible_department_id="D002",
+                    responsible_department="Health Services",
+                    default_assignee="Duty Officer",
+                    sla_days=5,
+                    sensitive=False,
+                    identity_hiding=False,
+                    default_priority="MEDIUM",
+                    auto_resolution_allowed=True,
+                    policy_note="Standard review",
+                ),
+                Profile(
+                    id=ids["citizen"],
+                    display_name="Citizen One",
+                    platform_role="CITIZEN",
+                    preferred_language="en",
+                    taluka_name="Nanded",
+                    is_active=True,
+                ),
+                Profile(
+                    id=ids["citizen_other"],
+                    display_name="Citizen Two",
+                    platform_role="CITIZEN",
+                    preferred_language="en",
+                    taluka_name="Nanded",
+                    is_active=True,
+                ),
+                Profile(
+                    id=ids["supervisor_d001"],
+                    display_name="Supervisor D001",
+                    platform_role="STAFF",
+                    preferred_language="en",
+                    taluka_name=None,
+                    is_active=True,
+                ),
+                Profile(
+                    id=ids["officer_d001_a"],
+                    display_name="Officer A",
+                    platform_role="STAFF",
+                    preferred_language="mr",
+                    taluka_name=None,
+                    is_active=True,
+                ),
+                Profile(
+                    id=ids["officer_d001_b"],
+                    display_name="Officer B",
+                    platform_role="STAFF",
+                    preferred_language="hi",
+                    taluka_name=None,
+                    is_active=True,
+                ),
+                Profile(
+                    id=ids["officer_inactive_d001"],
+                    display_name="Officer Inactive",
+                    platform_role="STAFF",
+                    preferred_language="en",
+                    taluka_name=None,
+                    is_active=True,
+                ),
+                Profile(
+                    id=ids["supervisor_d002"],
+                    display_name="Supervisor D002",
+                    platform_role="STAFF",
+                    preferred_language="en",
+                    taluka_name=None,
+                    is_active=True,
+                ),
+                Profile(
+                    id=ids["officer_d002"],
+                    display_name="Officer D002",
+                    platform_role="STAFF",
+                    preferred_language="en",
+                    taluka_name=None,
+                    is_active=True,
+                ),
+                Profile(
+                    id=ids["admin"],
+                    display_name="Admin User",
+                    platform_role="ADMIN",
+                    preferred_language="en",
+                    taluka_name=None,
+                    is_active=True,
+                ),
+                DepartmentMembership(
+                    id=mem_ids["sup_d001"],
+                    user_id=ids["supervisor_d001"],
+                    department_id="D001",
+                    department_role="SUPERVISOR",
+                    is_active=True,
+                ),
+                DepartmentMembership(
+                    id=mem_ids["off_d001_a"],
+                    user_id=ids["officer_d001_a"],
+                    department_id="D001",
+                    department_role="OFFICER",
+                    is_active=True,
+                ),
+                DepartmentMembership(
+                    id=mem_ids["off_d001_b"],
+                    user_id=ids["officer_d001_b"],
+                    department_id="D001",
+                    department_role="OFFICER",
+                    is_active=True,
+                ),
+                DepartmentMembership(
+                    id=mem_ids["off_d001_inactive"],
+                    user_id=ids["officer_inactive_d001"],
+                    department_id="D001",
+                    department_role="OFFICER",
+                    is_active=False,
+                ),
+                DepartmentMembership(
+                    id=mem_ids["sup_d002"],
+                    user_id=ids["supervisor_d002"],
+                    department_id="D002",
+                    department_role="SUPERVISOR",
+                    is_active=True,
+                ),
+                DepartmentMembership(
+                    id=mem_ids["off_d002"],
+                    user_id=ids["officer_d002"],
+                    department_id="D002",
+                    department_role="OFFICER",
+                    is_active=True,
+                ),
+            ]
+        )
+        db.commit()
+
+    def _repo_dep():
+        db = SessionLocal()
+        try:
+            yield IdentityRepository(db)
+        finally:
+            db.close()
+
+    def _db_dep():
+        db = SessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    @contextmanager
+    def _open_writable():
+        db: Session = SessionLocal()
+        try:
+            yield db
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    return engine, SessionLocal, ids, mem_ids, _repo_dep, _db_dep, _open_writable
+
+
+def _run_offline_checks(results: VerificationResults) -> None:
+    try:
+        assert app is not None
+        results.record("application_import", True)
+    except Exception as exc:
+        results.record(
+            "application_import",
+            False,
+            diagnostic=sanitized_exception_diagnostic("application_import", exc),
+        )
+        return
+
+    try:
+        engine = create_engine(
+            "sqlite+pysqlite:///:memory:",
+            execution_options={"schema_translate_map": {"app": None}},
+        )
+
+        @event.listens_for(engine, "connect")
+        def _reg_shims(dbapi_connection, _record):
+            dbapi_connection.create_function("btrim", 1, lambda v: v.strip() if v is not None else None)
+            dbapi_connection.create_function("gen_random_uuid", 0, lambda: uuid.uuid4().hex)
+
+        Base.metadata.create_all(
+            bind=engine,
+            tables=[
+                Department.__table__,
+                GrievanceCategory.__table__,
+                Taluka.__table__,
+                Profile.__table__,
+                DepartmentMembership.__table__,
+                Grievance.__table__,
+                GrievanceEvent.__table__,
+                GrievanceAssignment.__table__,
+                GrievanceResolution.__table__,
+                GrievanceWorkflowAudit.__table__,
+                GrievanceWorkflowRequest.__table__,
+            ],
+        )
+        tables = set(inspect(engine).get_table_names())
+        engine.dispose()
+        assert {
+            "grievance_assignments",
+            "grievance_resolutions",
+            "grievance_workflow_audit",
+            "grievance_workflow_requests",
+        }.issubset(tables)
+        results.record("model_registration", True)
+    except Exception as exc:
+        results.record(
+            "model_registration",
+            False,
+            diagnostic=sanitized_exception_diagnostic("model_registration", exc),
+        )
+
+    try:
+        assign_req = GrievanceAssignRequest(
+            officer_membership_id=uuid.uuid4(),
+            expected_version=1,
+            assignment_reason="  Assign to field unit  ",
+        )
+        assert assign_req.assignment_reason == "Assign to field unit"
+        reassign_req = GrievanceReassignRequest(
+            officer_membership_id=uuid.uuid4(),
+            expected_version=2,
+            reason="   ",
+        )
+        assert reassign_req.reason is None
+        start_req = GrievanceStartWorkRequest(expected_version=2)
+        assert start_req.expected_version == 2
+        res_req = GrievanceResolveRequest(
+            expected_version=3,
+            public_resolution_summary="  " + ("Inspection complete and repaired. " * 1),
+            internal_resolution_notes="  Team verified site.  ",
+        )
+        assert res_req.internal_resolution_notes == "Team verified site."
+
+        for bad_factory in (
+            lambda: GrievanceAssignRequest(
+                officer_membership_id=uuid.uuid4(),
+                expected_version=0,
+            ),
+            lambda: GrievanceAssignRequest(
+                officer_membership_id=uuid.uuid4(),
+                expected_version=True,  # type: ignore[arg-type]
+            ),
+            lambda: GrievanceResolveRequest(
+                expected_version=3,
+                public_resolution_summary="too short",
+            ),
+            lambda: GrievanceResolveRequest(
+                expected_version=3,
+                public_resolution_summary="Inspection complete and repaired.",
+                extra_field="forbidden",  # type: ignore[call-arg]
+            ),
+        ):
+            try:
+                bad_factory()
+            except (ValidationError, ValueError):
+                pass
+            else:
+                raise AssertionError("Expected ValidationError")
+        results.record("schema_validation", True)
+    except Exception as exc:
+        results.record(
+            "schema_validation",
+            False,
+            diagnostic=sanitized_exception_diagnostic("schema_validation", exc),
+        )
+
+    schema = app.openapi()
+    paths = schema.get("paths", {})
+    expected_routes = {
+        ("/api/v1/departments/{department_id}/officers", "GET"),
+        ("/api/v1/departments/{department_id}/workload", "GET"),
+        ("/api/v1/staff/grievances/assigned-to-me", "GET"),
+        ("/api/v1/staff/grievances/{grievance_id}/assign", "POST"),
+        ("/api/v1/staff/grievances/{grievance_id}/reassign", "POST"),
+        ("/api/v1/staff/grievances/{grievance_id}/start", "POST"),
+        ("/api/v1/staff/grievances/{grievance_id}/resolve", "POST"),
+        ("/api/v1/staff/grievances/{grievance_id}/workflow", "GET"),
+    }
+    routes_ok = all(
+        path in paths and method.lower() in paths[path]
+        for path, method in expected_routes
+    )
+    results.record(
+        "api_routes_registered",
+        routes_ok,
+        diagnostic=None if routes_ok else "missing_workflow_routes",
+    )
+
+    with open("artifacts/openapi.json", encoding="utf-8") as fh:
+        artifact_paths = json.load(fh).get("paths", {})
+    openapi_ok = all(
+        path in paths
+        and method.lower() in paths[path]
+        and path in artifact_paths
+        and method.lower() in artifact_paths[path]
+        for path, method in expected_routes
+    )
+    results.record(
+        "openapi_contract",
+        openapi_ok,
+        diagnostic=None if openapi_ok else "missing_openapi_workflow_paths",
+    )
+
+    engine, _sl, ids, mem_ids, repo_dep, db_dep, open_writable = _seed_workflow_sqlite()
+    verifier, sign = _make_jwks_and_signer()
+    prev = dict(app.dependency_overrides)
+    app.dependency_overrides[auth_dependencies.get_jwt_verifier] = lambda: verifier
+    app.dependency_overrides[auth_dependencies.get_identity_repository] = repo_dep
+    app.dependency_overrides[api_dependencies.get_reference_db] = db_dep
+    app.dependency_overrides[api_dependencies.get_writable_session_opener] = (
+        lambda: open_writable
+    )
+    try:
+        client = TestClient(app)
+        unauth_ok = all(
+            resp.status_code == 401
+            for resp in (
+                client.get("/api/v1/departments/D001/officers"),
+                client.get("/api/v1/departments/D001/workload"),
+                client.get("/api/v1/staff/grievances/assigned-to-me"),
+                client.post(
+                    f"/api/v1/staff/grievances/{uuid.uuid4()}/assign",
+                    headers={"Idempotency-Key": str(uuid.uuid4())},
+                    json={"officer_membership_id": str(uuid.uuid4()), "expected_version": 1},
+                ),
+            )
+        )
+        results.record("authentication_enforced_401", unauth_ok)
+
+        c_hdrs = {"Authorization": f"Bearer {sign(ids['citizen'])}"}
+        sup_hdrs = {"Authorization": f"Bearer {sign(ids['supervisor_d001'])}"}
+        off_a_hdrs = {"Authorization": f"Bearer {sign(ids['officer_d001_a'])}"}
+        off_b_hdrs = {"Authorization": f"Bearer {sign(ids['officer_d001_b'])}"}
+        sup2_hdrs = {"Authorization": f"Bearer {sign(ids['supervisor_d002'])}"}
+        admin_hdrs = {"Authorization": f"Bearer {sign(ids['admin'])}"}
+
+        created = client.post(
+            "/api/v1/grievances",
+            headers=c_hdrs | {"Idempotency-Key": str(uuid.uuid4())},
+            json={
+                "title": "Broken water main on Station Road",
+                "description": "Heavy leaking water main outside ward 4 dispensary.",
+                "category_id": "C001",
+                "taluka_name": "Nanded",
+                "original_language": "en",
+                "location_description": "Station Road Ward 4",
+            },
+        )
+        assert created.status_code == 201
+        grievance_id = created.json()["grievance_id"]
+
+        sens_created = client.post(
+            "/api/v1/grievances",
+            headers=c_hdrs | {"Idempotency-Key": str(uuid.uuid4())},
+            json={
+                "title": "Confidential safety allegation 001",
+                "description": "Sensitive allegation text that must stay redacted.",
+                "category_id": "C020",
+                "taluka_name": "Nanded",
+                "original_language": "en",
+                "location_description": "Secret private compound",
+            },
+        )
+        assert sens_created.status_code == 201
+        sens_id = sens_created.json()["grievance_id"]
+
+        roster_resp = client.get("/api/v1/departments/D001/officers", headers=sup_hdrs)
+        work_resp = client.get("/api/v1/departments/D001/workload", headers=sup_hdrs)
+        roster_ok = (
+            roster_resp.status_code == 200
+            and roster_resp.json()["total"] == 2
+            and {i["membership_id"] for i in roster_resp.json()["items"]}
+            == {str(mem_ids["off_d001_a"]), str(mem_ids["off_d001_b"])}
+            and work_resp.status_code == 200
+            and work_resp.json()["submitted_count"] == 2
+            and work_resp.json()["active_officer_count"] == 2
+            and work_resp.json()["sensitive_open_count"] == 1
+        )
+        results.record("supervisor_officer_roster_and_workload", roster_ok)
+
+        # Assign to Officer A -> verify assigned-to-me & Reassign to Officer B
+        k_assign = str(uuid.uuid4())
+        r_assign = client.post(
+            f"/api/v1/staff/grievances/{grievance_id}/assign",
+            headers=sup_hdrs | {"Idempotency-Key": k_assign},
+            json={
+                "officer_membership_id": str(mem_ids["off_d001_a"]),
+                "expected_version": 1,
+                "assignment_reason": "Closest field engineer",
+            },
+        )
+        k_reassign = str(uuid.uuid4())
+        r_reassign = client.post(
+            f"/api/v1/staff/grievances/{grievance_id}/reassign",
+            headers=sup_hdrs | {"Idempotency-Key": k_reassign},
+            json={
+                "officer_membership_id": str(mem_ids["off_d001_b"]),
+                "expected_version": 2,
+                "reason": "Shift handoff to Officer B",
+            },
+        )
+        assigned_a = client.get("/api/v1/staff/grievances/assigned-to-me", headers=off_a_hdrs)
+        assigned_b = client.get("/api/v1/staff/grievances/assigned-to-me", headers=off_b_hdrs)
+        assign_ok = (
+            r_assign.status_code == 200
+            and r_assign.json()["status"] == "ASSIGNED"
+            and r_assign.json()["version"] == 2
+            and r_reassign.status_code == 200
+            and r_reassign.json()["status"] == "ASSIGNED"
+            and r_reassign.json()["version"] == 3
+            and r_reassign.json()["active_assignment"]["officer_membership_id"]
+            == str(mem_ids["off_d001_b"])
+            and assigned_a.json()["total_items"] == 0
+            and assigned_b.json()["total_items"] == 1
+        )
+        results.record("assignment_and_reassignment_workflow", assign_ok)
+
+        # Officer B starts work & resolves
+        r_start = client.post(
+            f"/api/v1/staff/grievances/{grievance_id}/start",
+            headers=off_b_hdrs | {"Idempotency-Key": str(uuid.uuid4())},
+            json={"expected_version": 3},
+        )
+        r_resolve_key = str(uuid.uuid4())
+        r_resolve = client.post(
+            f"/api/v1/staff/grievances/{grievance_id}/resolve",
+            headers=off_b_hdrs | {"Idempotency-Key": r_resolve_key},
+            json={
+                "expected_version": 4,
+                "public_resolution_summary": "Main pipe valve replaced and pressure restored.",
+                "internal_resolution_notes": "Vendor invoice #9981; internal supervisor review only.",
+            },
+        )
+        cit_detail = client.get(f"/api/v1/grievances/{grievance_id}", headers=c_hdrs)
+        cit_timeline = client.get(f"/api/v1/grievances/{grievance_id}/timeline", headers=c_hdrs)
+        resolve_ok = (
+            r_start.status_code == 200
+            and r_start.json()["status"] == "IN_PROGRESS"
+            and r_start.json()["version"] == 4
+            and r_resolve.status_code == 200
+            and r_resolve.json()["status"] == "RESOLVED"
+            and r_resolve.json()["version"] == 5
+            and cit_detail.status_code == 200
+            and cit_detail.json()["status"] == "RESOLVED"
+            and cit_detail.json()["resolution"]["public_resolution_summary"]
+            == "Main pipe valve replaced and pressure restored."
+            and cit_timeline.status_code == 200
+            and len(cit_timeline.json()["items"]) == 5
+        )
+        results.record("officer_start_and_resolve_workflow", resolve_ok)
+
+        # Optimistic concurrency mismatch check (fresh grievance)
+        created_oc = client.post(
+            "/api/v1/grievances",
+            headers=c_hdrs | {"Idempotency-Key": str(uuid.uuid4())},
+            json={
+                "title": "Streetlights dark near market",
+                "description": "Six streetlights out in ward 2 market street.",
+                "category_id": "C001",
+                "taluka_name": "Nanded",
+                "original_language": "en",
+            },
+        )
+        oc_id = created_oc.json()["grievance_id"]
+        stale = client.post(
+            f"/api/v1/staff/grievances/{oc_id}/assign",
+            headers=sup_hdrs | {"Idempotency-Key": str(uuid.uuid4())},
+            json={
+                "officer_membership_id": str(mem_ids["off_d001_a"]),
+                "expected_version": 99,
+            },
+        )
+        results.record(
+            "optimistic_concurrency_version_guard",
+            stale.status_code == 409 and stale.json()["error"]["code"] == "GRIEVANCE_VERSION_CONFLICT",
+        )
+
+        # Idempotent replay & conflict
+        k_idem = str(uuid.uuid4())
+        first_idem = client.post(
+            f"/api/v1/staff/grievances/{oc_id}/assign",
+            headers=sup_hdrs | {"Idempotency-Key": k_idem},
+            json={
+                "officer_membership_id": str(mem_ids["off_d001_a"]),
+                "expected_version": 1,
+            },
+        )
+        replay_idem = client.post(
+            f"/api/v1/staff/grievances/{oc_id}/assign",
+            headers=sup_hdrs | {"Idempotency-Key": k_idem},
+            json={
+                "officer_membership_id": str(mem_ids["off_d001_a"]),
+                "expected_version": 1,
+            },
+        )
+        conflict_idem = client.post(
+            f"/api/v1/staff/grievances/{oc_id}/assign",
+            headers=sup_hdrs | {"Idempotency-Key": k_idem},
+            json={
+                "officer_membership_id": str(mem_ids["off_d001_b"]),
+                "expected_version": 1,
+            },
+        )
+        results.record(
+            "workflow_idempotency_and_conflict",
+            first_idem.status_code == 200
+            and first_idem.json()["idempotent_replay"] is False
+            and replay_idem.status_code == 200
+            and replay_idem.json()["idempotent_replay"] is True
+            and replay_idem.headers.get("Idempotency-Replayed") == "true"
+            and conflict_idem.status_code == 409
+            and conflict_idem.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT",
+        )
+
+        # Sensitive grievance fail-closed protection
+        sens_assign = client.post(
+            f"/api/v1/staff/grievances/{sens_id}/assign",
+            headers=sup_hdrs | {"Idempotency-Key": str(uuid.uuid4())},
+            json={
+                "officer_membership_id": str(mem_ids["off_d001_a"]),
+                "expected_version": 1,
+            },
+        )
+        sens_detail_off = client.get(f"/api/v1/staff/grievances/{sens_id}", headers=off_a_hdrs)
+        sens_start = client.post(
+            f"/api/v1/staff/grievances/{sens_id}/start",
+            headers=off_a_hdrs | {"Idempotency-Key": str(uuid.uuid4())},
+            json={"expected_version": 2},
+        )
+        results.record(
+            "sensitive_grievance_workflow_restriction",
+            sens_assign.status_code == 200
+            and sens_assign.json()["workflow_restricted"] is True
+            and sens_detail_off.status_code == 200
+            and sens_detail_off.json()["content_redacted"] is True
+            and sens_detail_off.json()["title"] is None
+            and sens_detail_off.json()["description"] is None
+            and sens_detail_off.json()["allowed_actions"] == []
+            and sens_start.status_code == 403
+            and sens_start.json()["error"]["code"] == "SENSITIVE_WORKFLOW_RESTRICTED",
+        )
+
+        # Cross-department & citizen & admin isolation
+        iso_checks = (
+            client.get("/api/v1/departments/D001/officers", headers=off_a_hdrs).status_code == 403,
+            client.get("/api/v1/departments/D001/officers", headers=sup2_hdrs).status_code == 403,
+            client.get("/api/v1/departments/D001/officers", headers=c_hdrs).status_code == 403,
+            client.get("/api/v1/departments/D001/officers", headers=admin_hdrs).status_code == 403,
+            client.get(f"/api/v1/staff/grievances/{grievance_id}/workflow", headers=sup2_hdrs).status_code == 404,
+            client.get(f"/api/v1/staff/grievances/{grievance_id}/workflow", headers=c_hdrs).status_code == 403,
+            client.post(
+                f"/api/v1/staff/grievances/{oc_id}/start",
+                headers=off_b_hdrs | {"Idempotency-Key": str(uuid.uuid4())},
+                json={"expected_version": 2},
+            ).status_code == 403,
+        )
+        results.record("citizen_and_department_isolation", all(iso_checks))
+
+        # Citizen privacy: no internal notes or staff display names/IDs exposed
+        cit_raw = json.dumps(cit_detail.json())
+        timeline_raw = json.dumps(cit_timeline.json())
+        redact_ok = (
+            "Vendor invoice #9981" not in cit_raw
+            and "Officer B" not in cit_raw
+            and str(mem_ids["off_d001_b"]) not in cit_raw
+            and "Shift handoff" not in timeline_raw
+            and "Officer B" not in timeline_raw
+            and str(mem_ids["off_d001_b"]) not in timeline_raw
+        )
+        results.record("credential_and_internal_notes_redaction", redact_ok)
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(prev)
+        engine.dispose()
+
+
+def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str | None]:
+    schema_checks = conn.execute(
+        text(
+            """
+            SELECT
+                (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'app' AND table_name IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')) AS tbl_count,
+                (SELECT count(*) FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_class c ON c.oid = con.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = 'app' AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
+                   AND con.contype = 'f' AND con.convalidated IS TRUE AND con.confdeltype = 'r') AS fk_count,
+                (SELECT count(*) FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_class c ON c.oid = con.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = 'app' AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
+                   AND con.contype = 'c' AND con.convalidated IS TRUE
+                   AND pg_catalog.pg_get_expr(con.conbin, con.conrelid) !~* '(^|\\W)or\\s+true\\M'
+                   AND pg_catalog.pg_get_expr(con.conbin, con.conrelid) NOT IN ('true', '(true)')) AS chk_count
+            """
+        )
+    ).mappings().one()
+    schema_ok = (
+        int(schema_checks["tbl_count"]) == 4
+        and int(schema_checks["fk_count"]) == 16
+        and int(schema_checks["chk_count"]) == 22
+    )
+
+    idx_trig = conn.execute(
+        text(
+            """
+            SELECT
+                (SELECT count(*) FROM pg_catalog.pg_index idx JOIN pg_catalog.pg_class ic ON ic.oid = idx.indexrelid JOIN pg_catalog.pg_namespace n ON n.oid = ic.relnamespace
+                 WHERE n.nspname = 'app' AND ic.relname IN (
+                     'grievance_assignments_one_active_per_grievance_idx',
+                     'grievance_assignments_officer_active_idx',
+                     'grievance_assignments_grievance_history_idx',
+                     'grievance_assignments_department_active_idx',
+                     'grievance_resolutions_assignment_key',
+                     'grievance_resolutions_grievance_cycle_key',
+                     'grievance_resolutions_grievance_resolved_idx',
+                     'grievance_resolutions_department_resolved_idx',
+                     'grievance_workflow_audit_grievance_idx',
+                     'grievance_workflow_requests_actor_action_key',
+                     'grievance_workflow_requests_lookup_idx'
+                 ) AND idx.indisvalid IS TRUE AND idx.indisready IS TRUE) AS idx_count,
+                (SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = 'app' AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
+                   AND NOT t.tgisinternal AND t.tgenabled IN ('O', 'A')) AS trig_count,
+                (SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                 WHERE n.nspname = 'app' AND p.proname IN (
+                     'set_grievance_workflow_updated_at',
+                     'enforce_grievance_assignment_integrity',
+                     'enforce_grievance_resolution_integrity',
+                     'prevent_grievance_workflow_history_mutation'
+                 ) AND p.prosecdef IS NOT TRUE
+                   AND ARRAY(SELECT replace(cfg, ' ', '') FROM unnest(coalesce(p.proconfig, ARRAY[]::text[])) AS cfg) = ARRAY['search_path=""']::text[]
+                   AND p.proacl IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles pr WHERE pr.rolname IN ('anon', 'authenticated') AND pg_catalog.has_function_privilege(pr.rolname, p.oid, 'EXECUTE'))) AS fn_count
+            """
+        )
+    ).mappings().one()
+    idx_ok = (
+        int(idx_trig["idx_count"]) == 11
+        and int(idx_trig["trig_count"]) == 11
+        and int(idx_trig["fn_count"]) == 4
+    )
+
+    priv = conn.execute(
+        text(
+            """
+            SELECT
+                (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = 'app' AND c.relname IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')
+                   AND c.relrowsecurity IS TRUE) AS rls_count,
+                (SELECT count(*) FROM pg_catalog.pg_policies WHERE schemaname = 'app' AND tablename IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests')) AS pol_count,
+                (SELECT count(*) FROM pg_catalog.pg_roles pr
+                 CROSS JOIN (VALUES ('app.grievance_assignments'), ('app.grievance_resolutions'), ('app.grievance_workflow_audit'), ('app.grievance_workflow_requests')) tt(tbl)
+                 CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')) p(priv)
+                 WHERE pr.rolname IN ('anon', 'authenticated') AND pg_catalog.to_regclass(tt.tbl) IS NOT NULL
+                   AND pg_catalog.has_table_privilege(pr.rolname, tt.tbl, p.priv)) AS table_privs,
+                (SELECT count(*) FROM pg_catalog.pg_roles pr
+                 CROSS JOIN (VALUES ('app.grievance_assignments'), ('app.grievance_resolutions'), ('app.grievance_workflow_audit'), ('app.grievance_workflow_requests')) tt(tbl)
+                 CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')) p(priv)
+                 WHERE pr.rolname IN ('anon', 'authenticated') AND pg_catalog.to_regclass(tt.tbl) IS NOT NULL
+                   AND pg_catalog.has_any_column_privilege(pr.rolname, tt.tbl, p.priv)) AS col_privs,
+                (SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'app' AND table_name IN ('grievance_assignments', 'grievance_resolutions', 'grievance_workflow_audit', 'grievance_workflow_requests') AND grantee = 'PUBLIC') AS pub_privs
+            """
+        )
+    ).mappings().one()
+    priv_ok = (
+        int(priv["rls_count"]) == 4
+        and int(priv["pol_count"]) == 0
+        and int(priv["table_privs"]) == 0
+        and int(priv["col_privs"]) == 0
+        and int(priv["pub_privs"]) == 0
+    )
+
+    integrity = conn.execute(
+        text(
+            """
+            SELECT
+                (SELECT count(*) FROM (SELECT grievance_id FROM app.grievance_assignments WHERE is_active IS TRUE GROUP BY grievance_id HAVING count(*) > 1) s) AS multi_active,
+                (SELECT count(*) FROM app.grievances g WHERE g.status IN ('ASSIGNED', 'IN_PROGRESS') AND NOT EXISTS (SELECT 1 FROM app.grievance_assignments a WHERE a.grievance_id = g.id AND a.is_active IS TRUE AND a.department_id = g.department_id)) AS missing_active,
+                (SELECT count(*) FROM app.grievances g WHERE g.status IN ('RESOLVED', 'CLOSED') AND EXISTS (SELECT 1 FROM app.grievance_assignments a WHERE a.grievance_id = g.id AND a.is_active IS TRUE)) AS terminal_active,
+                (SELECT count(*) FROM app.grievances g WHERE g.status = 'RESOLVED' AND NOT EXISTS (SELECT 1 FROM app.grievance_resolutions r WHERE r.grievance_id = g.id)) AS missing_res,
+                (SELECT count(*) FROM app.grievance_resolutions r JOIN app.grievances g ON g.id = r.grievance_id WHERE g.is_sensitive IS TRUE OR g.identity_hiding IS TRUE) AS sens_res
+            """
+        )
+    ).mappings().one()
+    data_ok = all(int(v) == 0 for v in integrity.values())
+
+    diag = None
+    if not (schema_ok and idx_ok and priv_ok and data_ok):
+        diag = f"schema={schema_ok},idx_trig={idx_ok},priv={priv_ok},data={data_ok}"
+    return schema_ok, idx_ok, priv_ok, data_ok, diag
+
+
+def _run_docker_checks(results: VerificationResults) -> None:
+    from backend.tests.grievance_workflow_db_support import (
+        apply_migration_007,
+        capture_workflow_db_fingerprint,
+        cleanup_isolated_grievance_database,
+        provision_isolated_workflow_database,
+        validate_disposable_grievance_bootstrap,
+    )
+
+    bootstrap = validate_disposable_grievance_bootstrap()
+    results.record("docker_disposable_db_validated", True)
+    before_parent = capture_workflow_db_fingerprint(bootstrap.engine)
+    isolated = None
+    cleaned = False
+
+    try:
+        isolated = provision_isolated_workflow_database(bootstrap, apply_migration_007_flag=True)
+        # Re-apply migration 007 twice to confirm idempotency
+        apply_migration_007(isolated.engine)
+        results.record("docker_migration_007_reapplication_and_verification", True)
+
+        cit_id = uuid.UUID("90000000-0000-4000-8000-000000000001")
+        sup_id = uuid.UUID("90000000-0000-4000-8000-000000000002")
+        off_a_id = uuid.UUID("90000000-0000-4000-8000-000000000003")
+        off_b_id = uuid.UUID("90000000-0000-4000-8000-000000000004")
+        sup_mem = uuid.UUID("91000000-0000-4000-8000-000000000002")
+        off_a_mem = uuid.UUID("91000000-0000-4000-8000-000000000003")
+        off_b_mem = uuid.UUID("91000000-0000-4000-8000-000000000004")
+
+        with isolated.engine.begin() as tx:
+            for uid in (cit_id, sup_id, off_a_id, off_b_id):
+                tx.execute(text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": uid})
+            tx.execute(
+                text(
+                    "INSERT INTO app.profiles(id, display_name, platform_role, preferred_language, taluka_name, is_active) "
+                    "VALUES (:cit, 'Docker Citizen', 'CITIZEN', 'en', 'Nanded', true), "
+                    "(:sup, 'Docker Supervisor', 'STAFF', 'en', NULL, true), "
+                    "(:oa, 'Docker Officer A', 'STAFF', 'en', NULL, true), "
+                    "(:ob, 'Docker Officer B', 'STAFF', 'hi', NULL, true)"
+                ),
+                {"cit": cit_id, "sup": sup_id, "oa": off_a_id, "ob": off_b_id},
+            )
+            tx.execute(
+                text(
+                    "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
+                    "VALUES (:sm, :sup, 'D001', 'SUPERVISOR', true), "
+                    "(:oam, :oa, 'D001', 'OFFICER', true), "
+                    "(:obm, :ob, 'D001', 'OFFICER', true)"
+                ),
+                {
+                    "sm": sup_mem,
+                    "sup": sup_id,
+                    "oam": off_a_mem,
+                    "oa": off_a_id,
+                    "obm": off_b_mem,
+                    "ob": off_b_id,
+                },
+            )
+
+        SessionPG = sessionmaker(bind=isolated.engine, autoflush=False, autocommit=False)
+        verifier, sign = _make_jwks_and_signer()
+
+        def _pg_repo_dep():
+            db = SessionPG()
+            try:
+                yield IdentityRepository(db)
+            finally:
+                db.close()
+
+        def _pg_db_dep():
+            db = SessionPG()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        @contextmanager
+        def _pg_writable():
+            db = SessionPG()
+            try:
+                yield db
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.close()
+
+        prev = dict(app.dependency_overrides)
+        app.dependency_overrides[auth_dependencies.get_jwt_verifier] = lambda: verifier
+        app.dependency_overrides[auth_dependencies.get_identity_repository] = _pg_repo_dep
+        app.dependency_overrides[api_dependencies.get_reference_db] = _pg_db_dep
+        app.dependency_overrides[api_dependencies.get_writable_session_opener] = (
+            lambda: _pg_writable
+        )
+        try:
+            client = TestClient(app)
+            c_hdr = {"Authorization": f"Bearer {sign(cit_id)}"}
+            s_hdr = {"Authorization": f"Bearer {sign(sup_id)}"}
+            oa_hdr = {"Authorization": f"Bearer {sign(off_a_id)}"}
+            ob_hdr = {"Authorization": f"Bearer {sign(off_b_id)}"}
+
+            with isolated.engine.connect() as tmp_conn:
+                cat_sens = tmp_conn.execute(
+                    text("SELECT category_id FROM app.grievance_category_master WHERE sensitive IS TRUE LIMIT 1")
+                ).scalar_one()
+
+            sub = client.post(
+                "/api/v1/grievances",
+                headers=c_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "title": "Docker workflow bridge repair",
+                    "description": "Bridge railing bent near sector 3 crossing.",
+                    "category_id": "C001",
+                    "taluka_name": "Nanded",
+                    "original_language": "en",
+                },
+            )
+            gid = sub.json()["grievance_id"]
+
+            r1 = client.post(
+                f"/api/v1/staff/grievances/{gid}/assign",
+                headers=s_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json={"officer_membership_id": str(off_a_mem), "expected_version": 1},
+            )
+            k_re = str(uuid.uuid4())
+            r2 = client.post(
+                f"/api/v1/staff/grievances/{gid}/reassign",
+                headers=s_hdr | {"Idempotency-Key": k_re},
+                json={"officer_membership_id": str(off_b_mem), "expected_version": 2, "reason": "Field coverage"},
+            )
+            r2_replay = client.post(
+                f"/api/v1/staff/grievances/{gid}/reassign",
+                headers=s_hdr | {"Idempotency-Key": k_re},
+                json={"officer_membership_id": str(off_b_mem), "expected_version": 2, "reason": "Field coverage"},
+            )
+            r3 = client.post(
+                f"/api/v1/staff/grievances/{gid}/start",
+                headers=ob_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json={"expected_version": 3},
+            )
+            r4 = client.post(
+                f"/api/v1/staff/grievances/{gid}/resolve",
+                headers=ob_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "expected_version": 4,
+                    "public_resolution_summary": "Replaced bridge railing bolts and repainted post.",
+                    "internal_resolution_notes": "Secret internal crew log.",
+                },
+            )
+            hist = client.get(f"/api/v1/staff/grievances/{gid}/workflow", headers=s_hdr)
+            cit_d = client.get(f"/api/v1/grievances/{gid}", headers=c_hdr)
+            results.record(
+                "docker_end_to_end_workflow_and_resolution",
+                r1.status_code == 200
+                and r2.status_code == 200
+                and r3.status_code == 200
+                and r4.status_code == 200
+                and r4.json()["status"] == "RESOLVED"
+                and hist.status_code == 200
+                and len(hist.json()["assignment_history"]) == 2
+                and len(hist.json()["audit_trail"]) == 4
+                and cit_d.json()["resolution"]["public_resolution_summary"]
+                == "Replaced bridge railing bolts and repainted post."
+                and "Secret internal crew log" not in json.dumps(cit_d.json()),
+            )
+            oc_sub = client.post(
+                "/api/v1/grievances",
+                headers=c_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "title": "Docker concurrency check grievance",
+                    "description": "Grievance for Docker optimistic concurrency check.",
+                    "category_id": "C001",
+                    "taluka_name": "Nanded",
+                    "original_language": "en",
+                },
+            )
+            oc_gid = oc_sub.json()["grievance_id"]
+            client.post(
+                f"/api/v1/staff/grievances/{oc_gid}/assign",
+                headers=s_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json={"officer_membership_id": str(off_b_mem), "expected_version": 1},
+            )
+            stale = client.post(
+                f"/api/v1/staff/grievances/{oc_gid}/start",
+                headers=ob_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json={"expected_version": 1},
+            )
+            results.record(
+                "docker_optimistic_concurrency_and_idempotency",
+                r2_replay.status_code == 200
+                and r2_replay.json()["idempotent_replay"] is True
+                and stale.status_code == 409
+                and stale.json()["error"]["code"] == "GRIEVANCE_VERSION_CONFLICT",
+            )
+
+            # Sensitive grievance check
+            sens = client.post(
+                "/api/v1/grievances",
+                headers=c_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "title": "Docker sensitive report 101",
+                    "description": "Confidential report content never leaked.",
+                    "category_id": cat_sens,
+                    "taluka_name": "Nanded",
+                    "original_language": "en",
+                },
+            )
+            sgid = sens.json()["grievance_id"]
+            sa = client.post(
+                f"/api/v1/staff/grievances/{sgid}/assign",
+                headers=s_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json={"officer_membership_id": str(off_a_mem), "expected_version": 1},
+            )
+            ss = client.post(
+                f"/api/v1/staff/grievances/{sgid}/start",
+                headers=oa_hdr | {"Idempotency-Key": str(uuid.uuid4())},
+                json={"expected_version": 2},
+            )
+            sd = client.get(f"/api/v1/staff/grievances/{sgid}", headers=oa_hdr)
+            results.record(
+                "docker_sensitive_workflow_and_redaction",
+                sa.status_code == 200
+                and ss.status_code == 403
+                and sd.json()["content_redacted"] is True
+                and sd.json()["title"] is None,
+            )
+
+            # DB trigger guard check (sensitive resolution blocked at DB trigger level)
+            trig_blocked = False
+            try:
+                with isolated.engine.begin() as tx:
+                    active_id = tx.execute(
+                        text("SELECT id FROM app.grievance_assignments WHERE grievance_id = :g AND is_active IS TRUE"),
+                        {"g": sgid},
+                    ).scalar_one()
+                    tx.execute(
+                        text("UPDATE app.grievances SET status = 'IN_PROGRESS', version = 3 WHERE id = :g"),
+                        {"g": sgid},
+                    )
+                    tx.execute(
+                        text(
+                            "INSERT INTO app.grievance_resolutions(grievance_id, assignment_id, resolved_by_membership_id, department_id, resolution_cycle, public_resolution_summary) "
+                            "VALUES (:g, :a, :m, 'D001', 1, 'Attempting unauthorized sensitive resolution bypass.')"
+                        ),
+                        {"g": sgid, "a": active_id, "m": off_a_mem},
+                    )
+            except Exception:
+                trig_blocked = True
+            results.record("docker_db_trigger_and_index_guards", trig_blocked)
+
+            with isolated.engine.connect() as conn:
+                conn.execute(text("SET TRANSACTION READ ONLY"))
+                s_ok, i_ok, p_ok, d_ok, diag = _run_sql_verification_assertions(conn)
+            results.record("docker_schema_constraints_and_fks", s_ok, diagnostic=diag)
+            results.record("docker_indexes_and_triggers", i_ok, diagnostic=diag)
+            results.record("docker_rls_and_privileges", p_ok, diagnostic=diag)
+            results.record("docker_workflow_data_integrity", d_ok, diagnostic=diag)
+        finally:
+            app.dependency_overrides.clear()
+            app.dependency_overrides.update(prev)
+            assert isolated.engine.pool.checkedout() == 0
+    finally:
+        try:
+            if isolated is not None:
+                cleanup_isolated_grievance_database(bootstrap, isolated)
+                cleaned = True
+        finally:
+            after_parent = capture_workflow_db_fingerprint(bootstrap.engine)
+            bootstrap.engine.dispose()
+    results.record(
+        "docker_parent_preserved_and_cleaned_up",
+        cleaned and before_parent == after_parent,
+    )
+
+
+def _run_hosted_checks(results: VerificationResults) -> None:
+    if os.getenv("RUN_HOSTED_WORKFLOW_VERIFICATION", "").lower() != "true":
+        raise RuntimeError(
+            "Set RUN_HOSTED_WORKFLOW_VERIFICATION=true to run read-only hosted verification."
+        )
+    results.record("hosted_opt_in_verified", True)
+    session = None
+    try:
+        try:
+            session = get_session_factory()()
+            conn = session.connection()
+            conn.execute(text("SELECT 1")).scalar_one()
+        except Exception as exc:
+            results.record(
+                "hosted_db_connection",
+                False,
+                diagnostic=sanitized_exception_diagnostic("hosted_db_connection", exc),
+            )
+            return
+        results.record("hosted_db_connection", True)
+        try:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            ro = conn.execute(text("SHOW transaction_read_only")).scalar_one() == "on"
+            results.record("hosted_read_only_transaction", ro)
+            s_ok, i_ok, p_ok, d_ok, diag = _run_sql_verification_assertions(conn)
+            results.record("hosted_schema_constraints_and_fks", s_ok, diagnostic=diag)
+            results.record("hosted_indexes_and_triggers", i_ok, diagnostic=diag)
+            results.record("hosted_rls_and_privileges", p_ok, diagnostic=diag)
+            results.record("hosted_workflow_data_integrity", d_ok, diagnostic=diag)
+            ref_counts = conn.execute(
+                text(
+                    "SELECT (SELECT count(*) FROM app.department_directory) AS d, "
+                    "(SELECT count(*) FROM app.grievance_category_master) AS c, "
+                    "(SELECT count(*) FROM app.mock_grievance_history) AS h, "
+                    "(SELECT count(*) FROM app.talukas) AS t"
+                )
+            ).mappings().one()
+            results.record(
+                "hosted_reference_data_preserved",
+                int(ref_counts["d"]) == 20
+                and int(ref_counts["c"]) == 30
+                and int(ref_counts["h"]) == 800
+                and int(ref_counts["t"]) == 16,
+            )
+        finally:
+            try:
+                session.rollback()
+            except Exception:
+                pass
+    finally:
+        if session is not None:
+            session.close()
+        dispose_engine()
+
+
+def run_verification(
+    *,
+    mode: str = "offline",
+    output: TextIO | None = None,
+) -> int:
+    stream = output or sys.stdout
+    expected = {
+        "offline": OFFLINE_MANDATORY_CHECKS,
+        "docker": DOCKER_MANDATORY_CHECKS,
+        "hosted": HOSTED_MANDATORY_CHECKS,
+    }[mode]
+    results = VerificationResults(expected)
+
+    try:
+        if mode in {"offline", "docker"}:
+            _run_offline_checks(results)
+        if mode == "docker":
+            _run_docker_checks(results)
+        elif mode == "hosted":
+            _run_hosted_checks(results)
+    except Exception as exc:
+        print(
+            sanitized_exception_diagnostic("verify_grievance_workflow", exc),
+            file=stream,
+        )
+        return 1
+
+    passed, failed, skipped = results.summary_counts()
+    for name in sorted(expected):
+        line = f"{name:<48} {results.statuses[name]}"
+        if name in results.diagnostics:
+            line += f" ({results.diagnostics[name]})"
+        print(line, file=stream)
+    print(f"Mandatory checks passed: {passed}/{len(expected)}", file=stream)
+    print(f"Mandatory checks failed: {failed}", file=stream)
+    print(f"Mandatory checks skipped: {skipped}", file=stream)
+    final_pass = passed == len(expected) and failed == 0 and skipped == 0
+    print(f"FINAL RESULT: {'PASS' if final_pass else 'FAIL'}", file=stream)
+    return 0 if final_pass else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Verify Nyay Saathi Phase 5B Grievance Assignment & Resolution Workflow."
+    )
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--docker", action="store_true", help="Run offline + isolated Docker PG checks.")
+    group.add_argument("--hosted", action="store_true", help="Run opt-in read-only hosted Supabase checks.")
+    args = parser.parse_args()
+    mode = "docker" if args.docker else ("hosted" if args.hosted else "offline")
+    return run_verification(mode=mode)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

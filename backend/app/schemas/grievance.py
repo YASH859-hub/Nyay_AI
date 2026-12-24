@@ -228,6 +228,83 @@ class CitizenGrievanceSummary(BaseModel):
     __str__ = __repr__
 
 
+class WorkflowAction(StrEnum):
+    ASSIGN = "ASSIGN"
+    REASSIGN = "REASSIGN"
+    START_WORK = "START_WORK"
+    RESOLVE = "RESOLVE"
+
+
+class CitizenPublicResolution(BaseModel):
+    """Sanitized public resolution summary visible to the owning citizen."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    resolution_id: UUID
+    resolution_cycle: int = Field(ge=1)
+    public_resolution_summary: str = Field(repr=False)
+    resolved_at: datetime
+    resolved_within_sla: bool
+
+    def __repr__(self) -> str:
+        return (
+            f"CitizenPublicResolution(resolution_id={self.resolution_id!r}, "
+            f"resolution_cycle={self.resolution_cycle!r}, "
+            f"resolved_within_sla={self.resolved_within_sla!r})"
+        )
+
+    __str__ = __repr__
+
+
+class StaffAssignmentSummary(BaseModel):
+    """Operational assignment metadata visible to authorized department staff."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    assignment_id: UUID
+    officer_membership_id: UUID
+    officer_display_name: str | None = None
+    assigned_by_membership_id: UUID
+    assigned_by_display_name: str | None = None
+    department_id: str
+    assigned_at: datetime
+    is_active: bool
+    ended_at: datetime | None = None
+
+    def __repr__(self) -> str:
+        return (
+            f"StaffAssignmentSummary(assignment_id={self.assignment_id!r}, "
+            f"department_id={self.department_id!r}, is_active={self.is_active!r})"
+        )
+
+    __str__ = __repr__
+
+
+class StaffResolutionSummary(BaseModel):
+    """Department-scoped resolution summary including internal notes for staff."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    resolution_id: UUID
+    assignment_id: UUID
+    resolution_cycle: int = Field(ge=1)
+    resolved_by_membership_id: UUID
+    resolved_by_display_name: str | None = None
+    public_resolution_summary: str = Field(repr=False)
+    internal_resolution_notes: str | None = Field(default=None, repr=False)
+    resolved_at: datetime
+    resolved_within_sla: bool
+
+    def __repr__(self) -> str:
+        return (
+            f"StaffResolutionSummary(resolution_id={self.resolution_id!r}, "
+            f"resolution_cycle={self.resolution_cycle!r}, "
+            f"resolved_within_sla={self.resolved_within_sla!r})"
+        )
+
+    __str__ = __repr__
+
+
 class CitizenGrievanceDetail(CitizenGrievanceSummary):
     """Citizen-owned full grievance detail projection."""
 
@@ -237,6 +314,7 @@ class CitizenGrievanceDetail(CitizenGrievanceSummary):
     submission_channel: SubmissionChannel
     updated_at: datetime
     version: int = Field(ge=1)
+    resolution: CitizenPublicResolution | None = None
 
     def __repr__(self) -> str:
         return (
@@ -272,6 +350,8 @@ class StaffGrievanceQueueItem(BaseModel):
     remaining_seconds: int = Field(ge=0)
     is_sensitive: bool
     identity_hiding: bool
+    active_assignment: StaffAssignmentSummary | None = None
+    is_assigned: bool = False
 
     def __repr__(self) -> str:
         return (
@@ -292,6 +372,10 @@ class StaffGrievanceDetail(StaffGrievanceQueueItem):
     submission_channel: SubmissionChannel
     updated_at: datetime
     version: int = Field(ge=1)
+    resolution: StaffResolutionSummary | None = None
+    allowed_actions: list[WorkflowAction] = Field(default_factory=list)
+    workflow_restricted: bool = False
+    workflow_restriction_reason: str | None = None
 
     def __repr__(self) -> str:
         return (

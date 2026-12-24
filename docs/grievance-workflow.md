@@ -1,0 +1,40 @@
+# Phase 5B — Grievance Assignment and Resolution Workflow
+
+This document describes the Phase 5B database schema, state machine, concurrency model, and transactional invariants implemented in Migration 007 (`scripts/sql/migrations/007_grievance_workflow.sql`).
+
+## Additive Tables
+
+Phase 5B leaves all Phase 5A tables (`app.grievances`, `app.grievance_events`) intact and adds four PostgreSQL tables under `app`:
+
+1. **`app.grievance_assignments`**
+   - Records every officer assignment for a grievance (`id`, `grievance_id`, `department_id`, `officer_membership_id`, `assigned_by_membership_id`, `officer_role_snapshot = 'OFFICER'`, `assigned_by_role_snapshot = 'SUPERVISOR'`, `assigned_at`, `assignment_reason`, `is_active`, `ended_at`, `ended_by_membership_id`, `end_reason`).
+   - Enforces at most one active assignment per grievance via the partial unique index `grievance_assignments_one_active_per_grievance_idx` (`ON app.grievance_assignments (grievance_id) WHERE is_active IS TRUE`).
+   - Preserves historical attribution fields (`grievance_id`, `department_id`, `officer_membership_id`, `assigned_by_membership_id`, `assigned_at`, `assignment_reason`) and prevents `DELETE` / `TRUNCATE` via triggers unless maintenance confirmation is explicitly enabled.
+
+2. **`app.grievance_resolutions`**
+   - Stores formal officer resolution cycles (`id`, `grievance_id`, `assignment_id`, `resolved_by_membership_id`, `department_id`, `resolution_cycle`, `public_resolution_summary`, `internal_resolution_notes`, `resolved_at`).
+   - Enforces uniqueness per `(assignment_id)` and `(grievance_id, resolution_cycle)`, minimum 20 trimmed characters on `public_resolution_summary`, and append-only immutability via triggers.
+   - Database trigger `enforce_grievance_resolution_integrity` rejects any resolution unless the grievance is `IN_PROGRESS` in the matching department, is neither `is_sensitive` nor `identity_hiding`, and is submitted by the active `OFFICER` holding the active assignment.
+
+3. **`app.grievance_workflow_audit`**
+   - Append-only internal transition audit trail storing `action_type` (`ASSIGN`, `REASSIGN`, `START_WORK`, `RESOLVE`), `previous_status`, `new_status`, `actor_membership_id`, `actor_role_snapshot`, `target_officer_membership_id`, `internal_reason`, and `grievance_version`.
+
+4. **`app.grievance_workflow_requests`**
+   - Append-only per-actor, per-grievance, per-action UUID idempotency log storing SHA-256 `request_fingerprint`, `resulting_version`, `result_status`, and `result_reference`.
+
+## State Machine Transitions
+
+| Action | Actor Role | Previous Status | Next Status | Citizen Timeline Event (`app.grievance_events`) |
+| --- | --- | --- | --- | --- |
+| `ASSIGN` | Department `SUPERVISOR` | `SUBMITTED` | `ASSIGNED` | `ASSIGNED` (`citizen_visible = true`, sanitized metadata) |
+| `REASSIGN` | Department `SUPERVISOR` | `ASSIGNED` or `IN_PROGRESS` | `ASSIGNED` | `ASSIGNED` (`citizen_visible = true`, sanitized metadata) |
+| `START_WORK` | Assigned `OFFICER` | `ASSIGNED` | `IN_PROGRESS` | `IN_PROGRESS` (`citizen_visible = true`, sanitized metadata) |
+| `RESOLVE` | Assigned `OFFICER` | `IN_PROGRESS` | `RESOLVED` | `RESOLVED` (`citizen_visible = true`, sanitized metadata) |
+
+## Transaction & Concurrency Guarantees
+
+- Every write endpoint acquires `SELECT ... FOR UPDATE` on the target `app.grievances` row before inspecting idempotency state, version, assignment state, or executing writes.
+- `Idempotency-Key` lookup executes inside the row lock prior to version validation, ensuring safe idempotent replays (`Idempotency-Replayed: true`) even after the grievance version has incremented.
+- Optimistic concurrency (`expected_version`) rejects stale requests with `409 GRIEVANCE_VERSION_CONFLICT`.
+- During reassignment, the previous active assignment is closed and flushed before inserting the new active assignment so the partial unique index stays consistent.
+- During resolution, `app.grievance_resolutions` is inserted and flushed while the grievance is `IN_PROGRESS` and the assignment is active (satisfying `enforce_grievance_resolution_integrity`), then the assignment is ended and the grievance transitions to `RESOLVED`.
