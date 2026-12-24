@@ -9,6 +9,15 @@ from .grievance import (
     StaffGrievanceFilters,
 )
 from .grievance_event import GrievanceEventProjectionRow, GrievanceEventRepository
+from .grievance_workflow import (
+    AssignmentProjectionRow,
+    DepartmentWorkloadRow,
+    EligibleOfficerRow,
+    GrievanceWorkflowRepository,
+    ResolutionProjectionRow,
+    StaffMembershipSnapshot,
+    WorkflowAuditProjectionRow,
+)
 from .history import (
     HistoricalEvidenceCandidate,
     HistoricalEvidenceMetadata,
@@ -26,14 +35,18 @@ from .pagination import (
 from .taluka import TalukaRepository
 
 __all__ = [
+    "AssignmentProjectionRow",
     "CategoryFilters",
     "CategoryRepository",
     "CitizenGrievanceFilters",
     "DepartmentRepository",
+    "DepartmentWorkloadRow",
+    "EligibleOfficerRow",
     "GrievanceEventProjectionRow",
     "GrievanceEventRepository",
     "GrievanceProjectionRow",
     "GrievanceRepository",
+    "GrievanceWorkflowRepository",
     "HistoricalEvidenceCandidate",
     "HistoricalEvidenceMetadata",
     "HistoricalGrievanceFilters",
@@ -47,8 +60,11 @@ __all__ = [
     "PaginationRequest",
     "RepositoryDatabaseError",
     "RepositoryValidationError",
+    "ResolutionProjectionRow",
     "ResolutionStatistics",
     "SLAStatistics",
     "StaffGrievanceFilters",
+    "StaffMembershipSnapshot",
     "TalukaRepository",
+    "WorkflowAuditProjectionRow",
 ]

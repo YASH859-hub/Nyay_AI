@@ -137,6 +137,16 @@
             "title": "Remaining Seconds",
             "type": "integer"
           },
+          "resolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitizenPublicResolution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sla_days": {
             "exclusiveMinimum": 0.0,
             "title": "Sla Days",
@@ -430,6 +440,44 @@
         "title": "CitizenProfileUpdateRequest",
         "type": "object"
       },
+      "CitizenPublicResolution": {
+        "additionalProperties": false,
+        "description": "Sanitized public resolution summary visible to the owning citizen.",
+        "properties": {
+          "public_resolution_summary": {
+            "title": "Public Resolution Summary",
+            "type": "string"
+          },
+          "resolution_cycle": {
+            "minimum": 1.0,
+            "title": "Resolution Cycle",
+            "type": "integer"
+          },
+          "resolution_id": {
+            "format": "uuid",
+            "title": "Resolution Id",
+            "type": "string"
+          },
+          "resolved_at": {
+            "format": "date-time",
+            "title": "Resolved At",
+            "type": "string"
+          },
+          "resolved_within_sla": {
+            "title": "Resolved Within Sla",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "resolution_id",
+          "resolution_cycle",
+          "public_resolution_summary",
+          "resolved_at",
+          "resolved_within_sla"
+        ],
+        "title": "CitizenPublicResolution",
+        "type": "object"
+      },
       "CitizenTimelineEvent": {
         "additionalProperties": false,
         "description": "Citizen-visible lifecycle timeline item without internal or staff PII.",
@@ -593,6 +641,176 @@
         "title": "DepartmentRole",
         "type": "string"
       },
+      "DepartmentWorkloadSummary": {
+        "additionalProperties": false,
+        "description": "Operational SLA and queue workload breakdown for a department.",
+        "properties": {
+          "active_officer_count": {
+            "minimum": 0.0,
+            "title": "Active Officer Count",
+            "type": "integer"
+          },
+          "assigned_count": {
+            "minimum": 0.0,
+            "title": "Assigned Count",
+            "type": "integer"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "department_name": {
+            "title": "Department Name",
+            "type": "string"
+          },
+          "due_within_24_hours_count": {
+            "minimum": 0.0,
+            "title": "Due Within 24 Hours Count",
+            "type": "integer"
+          },
+          "in_progress_count": {
+            "minimum": 0.0,
+            "title": "In Progress Count",
+            "type": "integer"
+          },
+          "open_total": {
+            "minimum": 0.0,
+            "title": "Open Total",
+            "type": "integer"
+          },
+          "overdue_open_count": {
+            "minimum": 0.0,
+            "title": "Overdue Open Count",
+            "type": "integer"
+          },
+          "resolved_count": {
+            "minimum": 0.0,
+            "title": "Resolved Count",
+            "type": "integer"
+          },
+          "sensitive_open_count": {
+            "minimum": 0.0,
+            "title": "Sensitive Open Count",
+            "type": "integer"
+          },
+          "submitted_count": {
+            "minimum": 0.0,
+            "title": "Submitted Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "department_id",
+          "department_name",
+          "submitted_count",
+          "assigned_count",
+          "in_progress_count",
+          "resolved_count",
+          "overdue_open_count",
+          "due_within_24_hours_count",
+          "sensitive_open_count",
+          "active_officer_count",
+          "open_total"
+        ],
+        "title": "DepartmentWorkloadSummary",
+        "type": "object"
+      },
+      "EligibleOfficerListResponse": {
+        "additionalProperties": false,
+        "description": "Supervisor roster of active officers in a department.",
+        "properties": {
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EligibleOfficerSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "department_id",
+          "items",
+          "total"
+        ],
+        "title": "EligibleOfficerListResponse",
+        "type": "object"
+      },
+      "EligibleOfficerSummary": {
+        "additionalProperties": false,
+        "description": "Department officer summary with live workload counts for assignment selection.",
+        "properties": {
+          "active_assigned_count": {
+            "minimum": 0.0,
+            "title": "Active Assigned Count",
+            "type": "integer"
+          },
+          "active_in_progress_count": {
+            "minimum": 0.0,
+            "title": "Active In Progress Count",
+            "type": "integer"
+          },
+          "active_overdue_count": {
+            "minimum": 0.0,
+            "title": "Active Overdue Count",
+            "type": "integer"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "department_role": {
+            "const": "OFFICER",
+            "default": "OFFICER",
+            "title": "Department Role",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "membership_id": {
+            "format": "uuid",
+            "title": "Membership Id",
+            "type": "string"
+          },
+          "total_active_count": {
+            "minimum": 0.0,
+            "title": "Total Active Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "membership_id",
+          "department_id",
+          "active_assigned_count",
+          "active_in_progress_count",
+          "active_overdue_count",
+          "total_active_count"
+        ],
+        "title": "EligibleOfficerSummary",
+        "type": "object"
+      },
       "GrievanceActorType": {
         "enum": [
           "CITIZEN",
@@ -602,6 +820,40 @@
         ],
         "title": "GrievanceActorType",
         "type": "string"
+      },
+      "GrievanceAssignRequest": {
+        "additionalProperties": false,
+        "description": "Strict request payload for POST /api/v1/staff/grievances/{id}/assign.",
+        "properties": {
+          "assignment_reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignment Reason"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "officer_membership_id": {
+            "format": "uuid",
+            "title": "Officer Membership Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "officer_membership_id",
+          "expected_version"
+        ],
+        "title": "GrievanceAssignRequest",
+        "type": "object"
       },
       "GrievanceCreateRequest": {
         "additionalProperties": false,
@@ -679,6 +931,35 @@
         ],
         "title": "GrievancePriority",
         "type": "string"
+      },
+      "GrievanceReassignRequest": {
+        "additionalProperties": false,
+        "description": "Strict request payload for POST /api/v1/staff/grievances/{id}/reassign.",
+        "properties": {
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "officer_membership_id": {
+            "format": "uuid",
+            "title": "Officer Membership Id",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "officer_membership_id",
+          "expected_version",
+          "reason"
+        ],
+        "title": "GrievanceReassignRequest",
+        "type": "object"
       },
       "GrievanceReceiptResponse": {
         "additionalProperties": false,
@@ -789,6 +1070,57 @@
           "submission_channel"
         ],
         "title": "GrievanceReceiptResponse",
+        "type": "object"
+      },
+      "GrievanceResolveRequest": {
+        "additionalProperties": false,
+        "description": "Strict request payload for POST /api/v1/staff/grievances/{id}/resolve.",
+        "properties": {
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "internal_resolution_notes": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Resolution Notes"
+          },
+          "public_resolution_summary": {
+            "maxLength": 2000,
+            "minLength": 20,
+            "title": "Public Resolution Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version",
+          "public_resolution_summary"
+        ],
+        "title": "GrievanceResolveRequest",
+        "type": "object"
+      },
+      "GrievanceStartWorkRequest": {
+        "additionalProperties": false,
+        "description": "Strict request payload for POST /api/v1/staff/grievances/{id}/start.",
+        "properties": {
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "title": "GrievanceStartWorkRequest",
         "type": "object"
       },
       "GrievanceStatus": {
@@ -1346,10 +1678,105 @@
         "title": "PublicTalukaSummary",
         "type": "object"
       },
+      "StaffAssignmentSummary": {
+        "additionalProperties": false,
+        "description": "Operational assignment metadata visible to authorized department staff.",
+        "properties": {
+          "assigned_at": {
+            "format": "date-time",
+            "title": "Assigned At",
+            "type": "string"
+          },
+          "assigned_by_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By Display Name"
+          },
+          "assigned_by_membership_id": {
+            "format": "uuid",
+            "title": "Assigned By Membership Id",
+            "type": "string"
+          },
+          "assignment_id": {
+            "format": "uuid",
+            "title": "Assignment Id",
+            "type": "string"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "officer_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Officer Display Name"
+          },
+          "officer_membership_id": {
+            "format": "uuid",
+            "title": "Officer Membership Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignment_id",
+          "officer_membership_id",
+          "assigned_by_membership_id",
+          "department_id",
+          "assigned_at",
+          "is_active"
+        ],
+        "title": "StaffAssignmentSummary",
+        "type": "object"
+      },
       "StaffGrievanceDetail": {
         "additionalProperties": false,
         "description": "Department-scoped staff detail projection with sensitive content masking.",
         "properties": {
+          "active_assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffAssignmentSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allowed_actions": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowAction"
+            },
+            "title": "Allowed Actions",
+            "type": "array"
+          },
           "auto_resolution_allowed": {
             "title": "Auto Resolution Allowed",
             "type": "boolean"
@@ -1394,6 +1821,11 @@
             "title": "Identity Hiding",
             "type": "boolean"
           },
+          "is_assigned": {
+            "default": false,
+            "title": "Is Assigned",
+            "type": "boolean"
+          },
           "is_overdue": {
             "title": "Is Overdue",
             "type": "boolean"
@@ -1423,6 +1855,16 @@
             "minimum": 0.0,
             "title": "Remaining Seconds",
             "type": "integer"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffResolutionSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sla_days": {
             "exclusiveMinimum": 0.0,
@@ -1477,6 +1919,22 @@
             "minimum": 1.0,
             "title": "Version",
             "type": "integer"
+          },
+          "workflow_restricted": {
+            "default": false,
+            "title": "Workflow Restricted",
+            "type": "boolean"
+          },
+          "workflow_restriction_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Restriction Reason"
           }
         },
         "required": [
@@ -1511,6 +1969,16 @@
         "additionalProperties": false,
         "description": "Department-scoped staff queue projection with sensitive content masking.",
         "properties": {
+          "active_assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffAssignmentSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "category": {
             "title": "Category",
             "type": "string"
@@ -1538,6 +2006,11 @@
           },
           "identity_hiding": {
             "title": "Identity Hiding",
+            "type": "boolean"
+          },
+          "is_assigned": {
+            "default": false,
+            "title": "Is Assigned",
             "type": "boolean"
           },
           "is_overdue": {
@@ -1625,6 +2098,490 @@
         "title": "StaffGrievanceQueueItem",
         "type": "object"
       },
+      "StaffGrievanceWorkflowHistoryResponse": {
+        "additionalProperties": false,
+        "description": "Complete internal assignment, resolution, and audit history for staff.",
+        "properties": {
+          "active_assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffAssignmentSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allowed_actions": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowAction"
+            },
+            "title": "Allowed Actions",
+            "type": "array"
+          },
+          "assignment_history": {
+            "items": {
+              "$ref": "#/components/schemas/StaffWorkflowAssignmentHistoryItem"
+            },
+            "title": "Assignment History",
+            "type": "array"
+          },
+          "audit_trail": {
+            "items": {
+              "$ref": "#/components/schemas/StaffWorkflowAuditItem"
+            },
+            "title": "Audit Trail",
+            "type": "array"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffResolutionSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "tracking_number": {
+            "title": "Tracking Number",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          },
+          "workflow_restricted": {
+            "default": false,
+            "title": "Workflow Restricted",
+            "type": "boolean"
+          },
+          "workflow_restriction_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Restriction Reason"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "tracking_number",
+          "department_id",
+          "status",
+          "version",
+          "assignment_history",
+          "audit_trail",
+          "allowed_actions"
+        ],
+        "title": "StaffGrievanceWorkflowHistoryResponse",
+        "type": "object"
+      },
+      "StaffResolutionSummary": {
+        "additionalProperties": false,
+        "description": "Department-scoped resolution summary including internal notes for staff.",
+        "properties": {
+          "assignment_id": {
+            "format": "uuid",
+            "title": "Assignment Id",
+            "type": "string"
+          },
+          "internal_resolution_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Resolution Notes"
+          },
+          "public_resolution_summary": {
+            "title": "Public Resolution Summary",
+            "type": "string"
+          },
+          "resolution_cycle": {
+            "minimum": 1.0,
+            "title": "Resolution Cycle",
+            "type": "integer"
+          },
+          "resolution_id": {
+            "format": "uuid",
+            "title": "Resolution Id",
+            "type": "string"
+          },
+          "resolved_at": {
+            "format": "date-time",
+            "title": "Resolved At",
+            "type": "string"
+          },
+          "resolved_by_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By Display Name"
+          },
+          "resolved_by_membership_id": {
+            "format": "uuid",
+            "title": "Resolved By Membership Id",
+            "type": "string"
+          },
+          "resolved_within_sla": {
+            "title": "Resolved Within Sla",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "resolution_id",
+          "assignment_id",
+          "resolution_cycle",
+          "resolved_by_membership_id",
+          "public_resolution_summary",
+          "resolved_at",
+          "resolved_within_sla"
+        ],
+        "title": "StaffResolutionSummary",
+        "type": "object"
+      },
+      "StaffWorkflowActionResponse": {
+        "additionalProperties": false,
+        "description": "Structured workflow state transition response for assign/reassign/start/resolve.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/WorkflowAction"
+          },
+          "active_assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffAssignmentSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allowed_actions": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowAction"
+            },
+            "title": "Allowed Actions",
+            "type": "array"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "idempotent_replay": {
+            "default": false,
+            "title": "Idempotent Replay",
+            "type": "boolean"
+          },
+          "previous_status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffResolutionSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "tracking_number": {
+            "title": "Tracking Number",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 2.0,
+            "title": "Version",
+            "type": "integer"
+          },
+          "workflow_restricted": {
+            "default": false,
+            "title": "Workflow Restricted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "tracking_number",
+          "action",
+          "previous_status",
+          "status",
+          "version",
+          "department_id",
+          "allowed_actions",
+          "updated_at"
+        ],
+        "title": "StaffWorkflowActionResponse",
+        "type": "object"
+      },
+      "StaffWorkflowAssignmentHistoryItem": {
+        "additionalProperties": false,
+        "description": "Internal department assignment history record.",
+        "properties": {
+          "assigned_at": {
+            "format": "date-time",
+            "title": "Assigned At",
+            "type": "string"
+          },
+          "assigned_by_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By Display Name"
+          },
+          "assigned_by_membership_id": {
+            "format": "uuid",
+            "title": "Assigned By Membership Id",
+            "type": "string"
+          },
+          "assignment_id": {
+            "format": "uuid",
+            "title": "Assignment Id",
+            "type": "string"
+          },
+          "assignment_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignment Reason"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "ended_by_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended By Display Name"
+          },
+          "ended_by_membership_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended By Membership Id"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "officer_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Officer Display Name"
+          },
+          "officer_membership_id": {
+            "format": "uuid",
+            "title": "Officer Membership Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignment_id",
+          "officer_membership_id",
+          "assigned_by_membership_id",
+          "department_id",
+          "assigned_at",
+          "is_active"
+        ],
+        "title": "StaffWorkflowAssignmentHistoryItem",
+        "type": "object"
+      },
+      "StaffWorkflowAuditItem": {
+        "additionalProperties": false,
+        "description": "Internal department workflow transition audit record.",
+        "properties": {
+          "action_type": {
+            "$ref": "#/components/schemas/WorkflowAction"
+          },
+          "actor_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Display Name"
+          },
+          "actor_membership_id": {
+            "format": "uuid",
+            "title": "Actor Membership Id",
+            "type": "string"
+          },
+          "actor_role_snapshot": {
+            "enum": [
+              "OFFICER",
+              "SUPERVISOR"
+            ],
+            "title": "Actor Role Snapshot",
+            "type": "string"
+          },
+          "audit_id": {
+            "format": "uuid",
+            "title": "Audit Id",
+            "type": "string"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "grievance_version": {
+            "minimum": 2.0,
+            "title": "Grievance Version",
+            "type": "integer"
+          },
+          "internal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Reason"
+          },
+          "new_status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "previous_status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "target_officer_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Officer Display Name"
+          },
+          "target_officer_membership_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Officer Membership Id"
+          }
+        },
+        "required": [
+          "audit_id",
+          "action_type",
+          "previous_status",
+          "new_status",
+          "actor_membership_id",
+          "actor_role_snapshot",
+          "department_id",
+          "grievance_version",
+          "occurred_at"
+        ],
+        "title": "StaffWorkflowAuditItem",
+        "type": "object"
+      },
       "SubmissionChannel": {
         "enum": [
           "WEB"
@@ -1704,6 +2661,16 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WorkflowAction": {
+        "enum": [
+          "ASSIGN",
+          "REASSIGN",
+          "START_WORK",
+          "RESOLVE"
+        ],
+        "title": "WorkflowAction",
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -2168,6 +3135,186 @@
         "summary": "List Department Categories",
         "tags": [
           "Departments"
+        ]
+      }
+    },
+    "/api/v1/departments/{department_id}/officers": {
+      "get": {
+        "description": "Returns active OFFICER members in the specified department with live active grievance workload counts. Accessible only to active department SUPERVISORs.",
+        "operationId": "listDepartmentOfficers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "department_id",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Department Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EligibleOfficerListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List eligible officers and active workload for a department",
+        "tags": [
+          "Department Workflow"
+        ]
+      }
+    },
+    "/api/v1/departments/{department_id}/workload": {
+      "get": {
+        "description": "Returns department queue counts, SLA risk counts, and active officer counts for an active department SUPERVISOR.",
+        "operationId": "getDepartmentWorkload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "department_id",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Department Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentWorkloadSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get department SLA and queue workload summary",
+        "tags": [
+          "Department Workflow"
         ]
       }
     },
@@ -3115,6 +4262,182 @@
         ]
       }
     },
+    "/api/v1/staff/grievances/assigned-to-me": {
+      "get": {
+        "description": "Returns a paginated queue of grievances actively assigned to the authenticated department OFFICER, ordered by SLA due time and preserving sensitive content masking.",
+        "operationId": "listMyAssignedGrievances",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "department_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/GrievanceStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "priority",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/GrievancePriority"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Priority"
+            }
+          },
+          {
+            "in": "query",
+            "name": "overdue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Overdue"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedApiResponse_StaffGrievanceQueueItem_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List grievances actively assigned to the authenticated officer",
+        "tags": [
+          "Staff Grievances"
+        ]
+      }
+    },
     "/api/v1/staff/grievances/{grievance_id}": {
       "get": {
         "description": "Retrieves a grievance within the active staff member's authorized department memberships, applying conservative masking for sensitive cases.",
@@ -3201,6 +4524,643 @@
         "summary": "Get department-scoped grievance detail",
         "tags": [
           "Staff Grievances"
+        ]
+      }
+    },
+    "/api/v1/staff/grievances/{grievance_id}/assign": {
+      "post": {
+        "description": "Assigns a SUBMITTED grievance in the supervisor's department to an active OFFICER membership, incrementing version, recording audit history, and requiring Idempotency-Key.",
+        "operationId": "assignStaffGrievance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Client-generated UUID v4 key ensuring safe workflow retry idempotency.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Client-generated UUID v4 key ensuring safe workflow retry idempotency.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrievanceAssignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffWorkflowActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Assign a submitted grievance to a department officer",
+        "tags": [
+          "Staff Grievance Workflow"
+        ]
+      }
+    },
+    "/api/v1/staff/grievances/{grievance_id}/reassign": {
+      "post": {
+        "description": "Closes the current active assignment cleanly with a mandatory internal handoff reason (10-500 characters) and creates a new active assignment for a different active department OFFICER while preserving the grievance's current status (ASSIGNED or IN_PROGRESS).",
+        "operationId": "reassignStaffGrievance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Client-generated UUID v4 key ensuring safe workflow retry idempotency.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Client-generated UUID v4 key ensuring safe workflow retry idempotency.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrievanceReassignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffWorkflowActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reassign an active grievance to a different department officer",
+        "tags": [
+          "Staff Grievance Workflow"
+        ]
+      }
+    },
+    "/api/v1/staff/grievances/{grievance_id}/resolve": {
+      "post": {
+        "description": "Records a formal resolution summary, ends the active assignment, transitions the grievance to RESOLVED, and appends a sanitized citizen-visible event.",
+        "operationId": "resolveStaffGrievance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Client-generated UUID v4 key ensuring safe workflow retry idempotency.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Client-generated UUID v4 key ensuring safe workflow retry idempotency.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrievanceResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffWorkflowActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Resolve an in-progress grievance",
+        "tags": [
+          "Staff Grievance Workflow"
+        ]
+      }
+    },
+    "/api/v1/staff/grievances/{grievance_id}/start": {
+      "post": {
+        "description": "Transitions an ASSIGNED grievance to IN_PROGRESS for the currently assigned OFFICER. Fails closed for sensitive/identity-protected grievances.",
+        "operationId": "startStaffGrievanceWork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Client-generated UUID v4 key ensuring safe workflow retry idempotency.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Client-generated UUID v4 key ensuring safe workflow retry idempotency.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrievanceStartWorkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffWorkflowActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start work on an assigned grievance",
+        "tags": [
+          "Staff Grievance Workflow"
+        ]
+      }
+    },
+    "/api/v1/staff/grievances/{grievance_id}/workflow": {
+      "get": {
+        "description": "Returns department-scoped assignment history, resolution summary, internal workflow audit trail, and allowed actions.",
+        "operationId": "getStaffGrievanceWorkflowHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffGrievanceWorkflowHistoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get internal workflow history for a department grievance",
+        "tags": [
+          "Staff Grievance Workflow"
         ]
       }
     },

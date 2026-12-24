@@ -25,7 +25,12 @@ In Phase 5A:
 - Resolved/closed grievances (`RESOLVED`, `CLOSED`) report `is_overdue = false`, `remaining_seconds = 0`.
 - Active grievances report `is_overdue = (now > sla_due_at)` (`now == sla_due_at` has `is_overdue = false`, `remaining_seconds = 0`).
 
-## Migration 006 Contract & Schema Drift Detection
+In Phase 5B:
+- Department `SUPERVISOR` members assign `SUBMITTED` grievances (`ASSIGN` → `ASSIGNED`) and reassign `ASSIGNED` / `IN_PROGRESS` grievances (`REASSIGN` → `ASSIGNED`) to an active `OFFICER` in the exact same department, tracked atomically in `app.grievance_assignments` and `app.grievance_workflow_audit`.
+- Assigned `OFFICER` members start work (`START_WORK`: `ASSIGNED` → `IN_PROGRESS`) and formally resolve (`RESOLVE`: `IN_PROGRESS` → `RESOLVED`) via `app.grievance_resolutions`.
+- Sensitive and identity-hiding grievances remain content-redacted across all staff projections (`content_redacted = true`) and fail closed (`403 SENSITIVE_WORKFLOW_RESTRICTED` + database resolution trigger) on `START_WORK` and `RESOLVE`.
+
+## Migration 006 & Migration 007 Contract & Schema Drift Detection
 
 - `scripts/sql/migrations/006_grievance_foundation.sql` executes transactionally (`lock_timeout = '10s'`, `statement_timeout = '120s'`) and supports idempotent reapplication on a valid schema while failing closed on any schema drift:
   - Exact column types, lengths (`varchar(200)`, `varchar(500)`), nullability, and defaults.

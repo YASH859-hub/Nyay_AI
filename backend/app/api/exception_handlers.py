@@ -163,6 +163,13 @@ async def request_validation_handler(
             "tracking_number",
             "grievance_id",
             "idempotency_key",
+            "officer_membership_id",
+            "expected_version",
+            "assignment_reason",
+            "reason",
+            "public_resolution_summary",
+            "internal_resolution_notes",
+            "due_within_24_hours",
         }
         if field not in allowed_fields:
             field = "request"
