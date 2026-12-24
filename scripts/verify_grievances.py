@@ -129,6 +129,26 @@ def _status(output: TextIO, label: str, passed: bool | None) -> None:
     print(f"{label:<44} {state}", file=output)
 
 
+def _strip_outer_parens(expr: str) -> str:
+    text_s = re.sub(r"\s+", " ", expr).strip()
+    while text_s.startswith("(") and text_s.endswith(")"):
+        depth = 0
+        balanced = True
+        for i, ch in enumerate(text_s):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and i < len(text_s) - 1:
+                    balanced = False
+                    break
+        if balanced and depth == 0:
+            text_s = text_s[1:-1].strip()
+        else:
+            break
+    return text_s
+
+
 def _make_signed_context(sub_map: dict[str, uuid.UUID]):
     priv = ec.generate_private_key(ec.SECP256R1())
     pub_jwk = json.loads(ECAlgorithm.to_jwk(priv.public_key()))
@@ -882,25 +902,7 @@ def _verify_schema_constraints_and_fks(conn) -> tuple[bool, str | None]:
         )
     ).fetchall()
     by_chk = {(r.table_name, r.conname): r for r in chk_rows}
-
-    def _strip_outer(s: str) -> str:
-        text_s = re.sub(r"\s+", " ", s).strip()
-        while text_s.startswith("(") and text_s.endswith(")"):
-            depth = 0
-            balanced = True
-            for i, ch in enumerate(text_s):
-                if ch == "(":
-                    depth += 1
-                elif ch == ")":
-                    depth -= 1
-                    if depth == 0 and i < len(text_s) - 1:
-                        balanced = False
-                        break
-            if balanced and depth == 0:
-                text_s = text_s[1:-1].strip()
-            else:
-                break
-        return text_s
+    _strip_outer = _strip_outer_parens
 
     def _has_bypass(expr: str) -> bool:
         return bool(re.search(r"(?:^|\W)or\s+true\b", expr, re.IGNORECASE)) or expr.strip().lower() in {"true", "(true)"}
@@ -922,27 +924,31 @@ def _verify_schema_constraints_and_fks(conn) -> tuple[bool, str | None]:
             continue
         expr = _strip_outer(row.expr)
         if allow_null:
-            prefix = f"{col} IS NULL OR "
-            if not expr.startswith(prefix):
+            m = re.match(
+                rf"^(?:\(\s*{re.escape(col)} IS NULL\s*\)|{re.escape(col)} IS NULL)\s+OR\s+(?P<rest>.+)$",
+                expr,
+            )
+            if m is None:
                 bad_checks.append(key[1])
                 continue
-            expr = expr[len(prefix):].strip()
+            expr = m.group("rest").strip()
+            expr = _strip_outer(expr)
         if not _matches_allowed_values(expr, col, allowed):
             bad_checks.append(key[1])
 
     regex_checks: dict[tuple[str, str], str] = {
-        ("grievances", "grievances_tracking_number_format_check"): r"^tracking_number ~ '\^NYAY-\[0-9\]\{4\}-\[A-Z0-9\]\{12\}\$'$",
-        ("grievances", "grievances_title_check"): r"char_length\(btrim\(\(title\)::text\)\) >= 5.*<= 200.*\(title\)::text = btrim\(\(title\)::text\)",
-        ("grievances", "grievances_description_check"): r"char_length\(btrim\(description\)\) >= 10.*<= 5000.*description = btrim\(description\)",
-        ("grievances", "grievances_location_description_check"): r"location_description IS NULL OR .*char_length\(btrim\(\(location_description\)::text\)\) >= 1.*<= 500.*\(location_description\)::text = btrim\(\(location_description\)::text\)",
+        ("grievances", "grievances_tracking_number_format_check"): r"^tracking_number ~ '\^NYAY-\[0-9\]\{4\}-\[A-Z0-9\]\{12\}\$'::text$",
+        ("grievances", "grievances_title_check"): r"^\(?char_length\(btrim\(\(title\)::text\)\) >= 5\)? AND \(?char_length\(btrim\(\(title\)::text\)\) <= 200\)? AND \(?\(title\)::text = btrim\(\(title\)::text\)\)?$",
+        ("grievances", "grievances_description_check"): r"^\(?char_length\(btrim\(description\)\) >= 10\)? AND \(?char_length\(btrim\(description\)\) <= 5000\)? AND \(?description = btrim\(description\)\)?$",
+        ("grievances", "grievances_location_description_check"): r"^\(?location_description IS NULL\)? OR \(?\(?char_length\(btrim\(\(location_description\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(location_description\)::text\)\) <= 500\)? AND \(?\(location_description\)::text = btrim\(\(location_description\)::text\)\)?\)?$",
         ("grievances", "grievances_sla_days_check"): r"^sla_days > 0$",
-        ("grievances", "grievances_sla_due_exact_check"): r"isfinite\(submitted_at\).*isfinite\(sla_due_at\).*sla_days > 0.*sla_due_at = \(submitted_at \+ \(\(sla_days\)::double precision \* '24:00:00'::interval\)\)",
+        ("grievances", "grievances_sla_due_exact_check"): r"^(?:pg_catalog\.)?isfinite\(submitted_at\) AND (?:pg_catalog\.)?isfinite\(sla_due_at\) AND \(?sla_days > 0\)? AND \(?sla_due_at = \(submitted_at \+ \(\(sla_days\)::double precision \* '24:00:00'::interval\)\)\)?$",
         ("grievances", "grievances_sensitive_auto_resolution_check"): r"^NOT \(\(is_sensitive OR identity_hiding\) AND auto_resolution_allowed\)$",
         ("grievances", "grievances_submission_channel_check"): r"^(submission_channel = 'WEB'::text|submission_channel = ANY \(ARRAY\['WEB'::text\]\))$",
-        ("grievances", "grievances_idempotency_pair_check"): r"\(idempotency_key IS NULL\) = \(request_fingerprint IS NULL\).*request_fingerprint IS NULL OR \(request_fingerprint ~ '\^\[0-9a-f\]\{64\}\$'\)",
+        ("grievances", "grievances_idempotency_pair_check"): r"^\(?\(?idempotency_key IS NULL\)? = \(?request_fingerprint IS NULL\)?\)? AND \(?\(?request_fingerprint IS NULL\)? OR \(?request_fingerprint ~ '\^\[0-9a-f\]\{64\}\$'::text\)?\)?$",
         ("grievances", "grievances_version_check"): r"^version >= 1$",
         ("grievance_events", "grievance_events_sequence_check"): r"^event_sequence >= 1$",
-        ("grievance_events", "grievance_events_metadata_object_check"): r"^jsonb_typeof\(metadata\) = 'object'::text$",
+        ("grievance_events", "grievance_events_metadata_object_check"): r"^(?:pg_catalog\.)?jsonb_typeof\(metadata\) = 'object'::text$",
         ("grievance_events", "grievance_events_metadata_contract_check"): r"^app\.is_valid_grievance_event_metadata\(event_type, metadata\)$",
     }
     for key, pattern in regex_checks.items():
@@ -979,6 +985,7 @@ def _verify_indexes_and_triggers(conn) -> tuple[bool, str | None]:
                    am.amname AS am_name,
                    idx.indisunique,
                    idx.indisprimary,
+                   idx.indnkeyatts,
                    idx.indisvalid,
                    idx.indisready,
                    ARRAY(
@@ -1021,15 +1028,13 @@ def _verify_indexes_and_triggers(conn) -> tuple[bool, str | None]:
         if r is None:
             bad_indexes.append(name)
             continue
-        norm_pred = (r.pred_expr or "").strip()
-        if norm_pred.startswith("(") and norm_pred.endswith(")"):
-            norm_pred = norm_pred[1:-1].strip()
-        pred_ok = (r.pred_expr is None) if pred is None else (re.sub(r"\s+", " ", norm_pred) == pred)
+        pred_ok = (r.pred_expr is None) if pred is None else (_strip_outer_parens(r.pred_expr) == pred)
         if (
             r.table_name != tbl
             or r.am_name != "btree"
             or not bool(r.indisvalid)
             or not bool(r.indisready)
+            or int(r.indnkeyatts) != len(cols)
             or bool(r.indisunique) != is_uq
             or bool(r.indisprimary) != is_pk
             or list(r.key_cols or ()) != cols
@@ -1042,7 +1047,9 @@ def _verify_indexes_and_triggers(conn) -> tuple[bool, str | None]:
         text(
             """
             SELECT cls.relname AS table_name, t.tgname AS trigger_name,
-                   t.tgenabled AS enabled, t.tgtype AS tgtype, t.tgqual, t.tgargs,
+                   t.tgenabled AS enabled, t.tgtype AS tgtype,
+                   pg_catalog.cardinality(t.tgattr) AS tgattr_count,
+                   t.tgqual, t.tgargs,
                    p.proname AS fn_name, pn.nspname AS fn_schema
             FROM pg_catalog.pg_trigger AS t
             JOIN pg_catalog.pg_class AS cls ON cls.oid = t.tgrelid
@@ -1069,6 +1076,7 @@ def _verify_indexes_and_triggers(conn) -> tuple[bool, str | None]:
             row is None
             or row.enabled not in {"O", "A"}
             or int(row.tgtype) != exp_tgtype
+            or int(row.tgattr_count or 0) != 0
             or row.tgqual is not None
             or bool(row.tgargs)
             or row.fn_schema != "app"

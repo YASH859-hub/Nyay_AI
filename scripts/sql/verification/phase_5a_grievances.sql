@@ -119,7 +119,7 @@ SELECT
         ac.column_name IS NOT NULL
         AND ac.formatted_type = ec.expected_type
         AND ac.not_null = ec.expected_notnull
-        AND coalesce(ac.generated_kind, '') = ''
+        AND coalesce(ac.generated_kind::text, '') = ''
         AND (
             ec.expected_default_kind IS NULL
             OR (ec.expected_default_kind = 'gen_random_uuid' AND coalesce(ac.default_expr, '') IN ('gen_random_uuid()', 'pg_catalog.gen_random_uuid()'))
@@ -258,17 +258,17 @@ WHERE n.nspname = 'app'
 ORDER BY cls.relname, con.conname;
 
 -- 08. Index contract verification (key columns, direction, partial predicate, validity)
-WITH expected_indexes(table_name, index_name, exp_cols, exp_dirs, exp_pred, exp_unique) AS (
+WITH expected_indexes(table_name, index_name, exp_cols, exp_dirs, exp_pred_pattern, exp_unique) AS (
     VALUES
         ('grievances', 'grievances_pkey', ARRAY['id'], ARRAY['ASC'], NULL, true),
         ('grievances', 'grievances_tracking_number_key', ARRAY['tracking_number'], ARRAY['ASC'], NULL, true),
         ('grievances', 'grievances_citizen_idempotency_key', ARRAY['citizen_id', 'idempotency_key'], ARRAY['ASC', 'ASC'], NULL, true),
         ('grievances', 'grievances_citizen_submitted_idx', ARRAY['citizen_id', 'submitted_at', 'id'], ARRAY['ASC', 'DESC', 'DESC'], NULL, false),
         ('grievances', 'grievances_department_status_submitted_idx', ARRAY['department_id', 'status', 'submitted_at', 'id'], ARRAY['ASC', 'ASC', 'DESC', 'DESC'], NULL, false),
-        ('grievances', 'grievances_department_sla_due_idx', ARRAY['department_id', 'sla_due_at', 'id'], ARRAY['ASC', 'ASC', 'ASC'], 'status <> ALL (ARRAY[''RESOLVED''::text, ''CLOSED''::text])', false),
+        ('grievances', 'grievances_department_sla_due_idx', ARRAY['department_id', 'sla_due_at', 'id'], ARRAY['ASC', 'ASC', 'ASC'], '^\(?status <> ALL \(ARRAY\[''RESOLVED''::text, ''CLOSED''::text\]\)\)?$', false),
         ('grievance_events', 'grievance_events_pkey', ARRAY['id'], ARRAY['ASC'], NULL, true),
         ('grievance_events', 'grievance_events_grievance_sequence_key', ARRAY['grievance_id', 'event_sequence'], ARRAY['ASC', 'ASC'], NULL, true),
-        ('grievance_events', 'grievance_events_citizen_timeline_idx', ARRAY['grievance_id', 'event_sequence'], ARRAY['ASC', 'ASC'], 'citizen_visible IS TRUE', false)
+        ('grievance_events', 'grievance_events_citizen_timeline_idx', ARRAY['grievance_id', 'event_sequence'], ARRAY['ASC', 'ASC'], '^\(?citizen_visible IS TRUE\)?$', false)
 ),
 actual_indexes AS (
     SELECT
@@ -276,6 +276,7 @@ actual_indexes AS (
         idx_cls.relname AS index_name,
         am.amname AS access_method,
         idx.indisunique,
+        idx.indnkeyatts,
         idx.indisvalid,
         idx.indisready,
         ARRAY(
@@ -314,13 +315,14 @@ SELECT
         AND ai.indisvalid IS TRUE
         AND ai.indisready IS TRUE
         AND ai.indisunique = ei.exp_unique
+        AND ai.indnkeyatts = cardinality(ei.exp_cols)
         AND ai.key_cols = ei.exp_cols
         AND ai.key_dirs = ei.exp_dirs
         AND (
-            (ei.exp_pred IS NULL AND ai.pred_expr IS NULL)
+            (ei.exp_pred_pattern IS NULL AND ai.pred_expr IS NULL)
             OR (
-                ei.exp_pred IS NOT NULL
-                AND trim(both '()' from regexp_replace(coalesce(ai.pred_expr, ''), '\s+', ' ', 'g')) = ei.exp_pred
+                ei.exp_pred_pattern IS NOT NULL
+                AND regexp_replace(coalesce(ai.pred_expr, ''), '\s+', ' ', 'g') ~ ei.exp_pred_pattern
             )
         )
     ) AS index_contract_valid
@@ -517,6 +519,8 @@ FROM (VALUES ('app.grievances'), ('app.grievance_events')) AS tt(table_name)
 ORDER BY tt.table_name;
 
 -- 14. Existing reference & identity preservation summary
+-- Optional Migration 005 embeddings relation is checked via query_to_xml only
+-- when to_regclass() confirms existence, preventing parse errors when 005 is absent.
 SELECT
     (SELECT COUNT(*) FROM app.department_directory) AS departments_count,
     (SELECT COUNT(*) FROM app.grievance_category_master) AS categories_count,
@@ -527,9 +531,19 @@ SELECT
     (SELECT COUNT(*) FROM app.department_memberships) AS memberships_count,
     (pg_catalog.to_regclass('app.grievance_history_embeddings') IS NOT NULL) AS embeddings_table_present,
     CASE
-        WHEN pg_catalog.to_regclass('app.grievance_history_embeddings') IS NOT NULL
-        THEN (SELECT COUNT(*) FROM app.grievance_history_embeddings)
-        ELSE 0
+        WHEN pg_catalog.to_regclass('app.grievance_history_embeddings') IS NOT NULL THEN
+            (
+                pg_catalog.xpath(
+                    '/row/cnt/text()',
+                    pg_catalog.query_to_xml(
+                        'SELECT COUNT(*) AS cnt FROM app.grievance_history_embeddings',
+                        false,
+                        true,
+                        ''
+                    )
+                )
+            )[1]::text::bigint
+        ELSE NULL::bigint
     END AS embeddings_count;
 
 -- 15. Consolidated Phase 5A mandatory verification summary (safe even if operational tables are missing)
@@ -590,7 +604,7 @@ col_check AS (
     WHERE a.attname IS NULL
        OR pg_catalog.format_type(a.atttypid, a.atttypmod) <> ec.typ
        OR a.attnotnull <> ec.nn
-       OR coalesce(a.attgenerated, '') <> ''
+       OR coalesce(a.attgenerated::text, '') <> ''
 ),
 fk_check AS (
     SELECT COUNT(*) AS valid_fks
@@ -637,30 +651,30 @@ check_eval AS (
                OR con.convalidated IS NOT TRUE
                OR pg_catalog.pg_get_expr(con.conbin, con.conrelid) ~* '(^|\W)or\s+true\M'
                OR pg_catalog.pg_get_expr(con.conbin, con.conrelid) IN ('true', '(true)')
-               OR (ec.req_pattern IS NOT NULL AND pg_catalog.pg_get_expr(con.conbin, con.conrelid) !~ ec.req_pattern)
+               OR (ec.req_pattern IS NOT NULL AND regexp_replace(pg_catalog.pg_get_expr(con.conbin, con.conrelid), '\s+', ' ', 'g') !~ ec.req_pattern)
         ) AS invalid_checks
     FROM (
         VALUES
-            ('grievances', 'grievances_tracking_number_format_check', 'tracking_number ~ ''\^NYAY-\[0-9\]\{4\}-\[A-Z0-9\]\{12\}\$'''),
-            ('grievances', 'grievances_title_check', 'char_length\(btrim\(\(title\)::text\)\) >= 5.*<= 200'),
-            ('grievances', 'grievances_description_check', 'char_length\(btrim\(description\)\) >= 10.*<= 5000'),
-            ('grievances', 'grievances_original_language_check', '^original_language = ANY \(ARRAY\[''mr''::text, ''hi''::text, ''en''::text\]\)$'),
-            ('grievances', 'grievances_location_description_check', 'location_description IS NULL OR'),
-            ('grievances', 'grievances_status_check', '^status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)$'),
-            ('grievances', 'grievances_priority_check', '^priority = ANY \(ARRAY\[''LOW''::text, ''MEDIUM''::text, ''HIGH''::text, ''CRITICAL''::text\]\)$'),
-            ('grievances', 'grievances_sla_days_check', '^sla_days > 0$'),
-            ('grievances', 'grievances_sla_due_exact_check', 'isfinite\(submitted_at\).*isfinite\(sla_due_at\).*sla_due_at = \(submitted_at \+ \(\(sla_days\)::double precision \* ''24:00:00''::interval\)\)'),
-            ('grievances', 'grievances_sensitive_auto_resolution_check', 'NOT \(\(is_sensitive OR identity_hiding\) AND auto_resolution_allowed\)'),
-            ('grievances', 'grievances_submission_channel_check', 'submission_channel = ''WEB''::text'),
-            ('grievances', 'grievances_idempotency_pair_check', '\(idempotency_key IS NULL\) = \(request_fingerprint IS NULL\)'),
-            ('grievances', 'grievances_version_check', '^version >= 1$'),
-            ('grievance_events', 'grievance_events_event_type_check', '^event_type = ANY \(ARRAY\[''SUBMITTED''::text, ''ROUTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)$'),
-            ('grievance_events', 'grievance_events_previous_status_check', 'previous_status IS NULL\s+OR\s+\(?previous_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?'),
-            ('grievance_events', 'grievance_events_new_status_check', '^new_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)$'),
-            ('grievance_events', 'grievance_events_actor_type_check', '^actor_type = ANY \(ARRAY\[''CITIZEN''::text, ''STAFF''::text, ''ADMIN''::text, ''SYSTEM''::text\]\)$'),
-            ('grievance_events', 'grievance_events_sequence_check', '^event_sequence >= 1$'),
-            ('grievance_events', 'grievance_events_metadata_object_check', '^jsonb_typeof\(metadata\) = ''object''::text$'),
-            ('grievance_events', 'grievance_events_metadata_contract_check', '^app\.is_valid_grievance_event_metadata\(event_type, metadata\)$')
+            ('grievances', 'grievances_tracking_number_format_check', '^\(?tracking_number ~ ''\^NYAY-\[0-9\]\{4\}-\[A-Z0-9\]\{12\}\$''::text\)?$'),
+            ('grievances', 'grievances_title_check', '^\(?\(?char_length\(btrim\(\(title\)::text\)\) >= 5\)? AND \(?char_length\(btrim\(\(title\)::text\)\) <= 200\)? AND \(?\(title\)::text = btrim\(\(title\)::text\)\)?\)?$'),
+            ('grievances', 'grievances_description_check', '^\(?\(?char_length\(btrim\(description\)\) >= 10\)? AND \(?char_length\(btrim\(description\)\) <= 5000\)? AND \(?description = btrim\(description\)\)?\)?$'),
+            ('grievances', 'grievances_original_language_check', '^\(?original_language = ANY \(ARRAY\[''mr''::text, ''hi''::text, ''en''::text\]\)\)?$'),
+            ('grievances', 'grievances_location_description_check', '^\(?\(?location_description IS NULL\)? OR \(?\(?char_length\(btrim\(\(location_description\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(location_description\)::text\)\) <= 500\)? AND \(?\(location_description\)::text = btrim\(\(location_description\)::text\)\)?\)?\)?$'),
+            ('grievances', 'grievances_status_check', '^\(?status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+            ('grievances', 'grievances_priority_check', '^\(?priority = ANY \(ARRAY\[''LOW''::text, ''MEDIUM''::text, ''HIGH''::text, ''CRITICAL''::text\]\)\)?$'),
+            ('grievances', 'grievances_sla_days_check', '^\(?sla_days > 0\)?$'),
+            ('grievances', 'grievances_sla_due_exact_check', '^\(?(?:pg_catalog\.)?isfinite\(submitted_at\) AND (?:pg_catalog\.)?isfinite\(sla_due_at\) AND \(?sla_days > 0\)? AND \(?sla_due_at = \(submitted_at \+ \(\(sla_days\)::double precision \* ''24:00:00''::interval\)\)\)?\)?$'),
+            ('grievances', 'grievances_sensitive_auto_resolution_check', '^\(?NOT \(\(is_sensitive OR identity_hiding\) AND auto_resolution_allowed\)\)?$'),
+            ('grievances', 'grievances_submission_channel_check', '^\(?(?:submission_channel = ''WEB''::text|submission_channel = ANY \(ARRAY\[''WEB''::text\]\))\)?$'),
+            ('grievances', 'grievances_idempotency_pair_check', '^\(?\(?\(?idempotency_key IS NULL\)? = \(?request_fingerprint IS NULL\)?\)? AND \(?\(?request_fingerprint IS NULL\)? OR \(?request_fingerprint ~ ''\^\[0-9a-f\]\{64\}\$''::text\)?\)?\)?$'),
+            ('grievances', 'grievances_version_check', '^\(?version >= 1\)?$'),
+            ('grievance_events', 'grievance_events_event_type_check', '^\(?event_type = ANY \(ARRAY\[''SUBMITTED''::text, ''ROUTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+            ('grievance_events', 'grievance_events_previous_status_check', '^\(?\(?previous_status IS NULL\)? OR \(?previous_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?\)?$'),
+            ('grievance_events', 'grievance_events_new_status_check', '^\(?new_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+            ('grievance_events', 'grievance_events_actor_type_check', '^\(?actor_type = ANY \(ARRAY\[''CITIZEN''::text, ''STAFF''::text, ''ADMIN''::text, ''SYSTEM''::text\]\)\)?$'),
+            ('grievance_events', 'grievance_events_sequence_check', '^\(?event_sequence >= 1\)?$'),
+            ('grievance_events', 'grievance_events_metadata_object_check', '^\(?(?:pg_catalog\.)?jsonb_typeof\(metadata\) = ''object''::text\)?$'),
+            ('grievance_events', 'grievance_events_metadata_contract_check', '^\(?app\.is_valid_grievance_event_metadata\(event_type, metadata\)\)?$')
     ) AS ec(tbl, cname, req_pattern)
     LEFT JOIN pg_catalog.pg_constraint con
       ON con.conrelid = pg_catalog.to_regclass('app.' || ec.tbl)
@@ -672,25 +686,27 @@ index_check AS (
         COUNT(*) FILTER (
             WHERE idx.indexrelid IS NULL
                OR am.amname <> 'btree'
+               OR idx.indisunique IS DISTINCT FROM ei.exp_unique
+               OR idx.indnkeyatts <> cardinality(ei.exp_cols)
                OR idx.indisvalid IS NOT TRUE
                OR idx.indisready IS NOT TRUE
                OR ARRAY(SELECT a.attname::text FROM unnest(idx.indkey::smallint[]) WITH ORDINALITY k(attnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = idx.indrelid AND a.attnum = k.attnum ORDER BY k.ord) <> ei.exp_cols
                OR ARRAY(SELECT CASE WHEN (opt & 1) <> 0 THEN 'DESC' ELSE 'ASC' END FROM unnest(idx.indoption::smallint[]) WITH ORDINALITY o(opt, ord) ORDER BY o.ord) <> ei.exp_dirs
-               OR (ei.exp_pred IS NULL AND idx.indpred IS NOT NULL)
-               OR (ei.exp_pred IS NOT NULL AND trim(both '()' from regexp_replace(coalesce(pg_catalog.pg_get_expr(idx.indpred, idx.indrelid), ''), '\s+', ' ', 'g')) IS DISTINCT FROM ei.exp_pred)
+               OR (ei.exp_pred_pattern IS NULL AND idx.indpred IS NOT NULL)
+               OR (ei.exp_pred_pattern IS NOT NULL AND regexp_replace(coalesce(pg_catalog.pg_get_expr(idx.indpred, idx.indrelid), ''), '\s+', ' ', 'g') !~ ei.exp_pred_pattern)
         ) AS invalid_indexes
     FROM (
         VALUES
-            ('grievances', 'grievances_pkey', ARRAY['id'], ARRAY['ASC'], NULL),
-            ('grievances', 'grievances_tracking_number_key', ARRAY['tracking_number'], ARRAY['ASC'], NULL),
-            ('grievances', 'grievances_citizen_idempotency_key', ARRAY['citizen_id', 'idempotency_key'], ARRAY['ASC', 'ASC'], NULL),
-            ('grievances', 'grievances_citizen_submitted_idx', ARRAY['citizen_id', 'submitted_at', 'id'], ARRAY['ASC', 'DESC', 'DESC'], NULL),
-            ('grievances', 'grievances_department_status_submitted_idx', ARRAY['department_id', 'status', 'submitted_at', 'id'], ARRAY['ASC', 'ASC', 'DESC', 'DESC'], NULL),
-            ('grievances', 'grievances_department_sla_due_idx', ARRAY['department_id', 'sla_due_at', 'id'], ARRAY['ASC', 'ASC', 'ASC'], 'status <> ALL (ARRAY[''RESOLVED''::text, ''CLOSED''::text])'),
-            ('grievance_events', 'grievance_events_pkey', ARRAY['id'], ARRAY['ASC'], NULL),
-            ('grievance_events', 'grievance_events_grievance_sequence_key', ARRAY['grievance_id', 'event_sequence'], ARRAY['ASC', 'ASC'], NULL),
-            ('grievance_events', 'grievance_events_citizen_timeline_idx', ARRAY['grievance_id', 'event_sequence'], ARRAY['ASC', 'ASC'], 'citizen_visible IS TRUE')
-    ) AS ei(tbl, idx_name, exp_cols, exp_dirs, exp_pred)
+            ('grievances', 'grievances_pkey', ARRAY['id'], ARRAY['ASC'], NULL, true),
+            ('grievances', 'grievances_tracking_number_key', ARRAY['tracking_number'], ARRAY['ASC'], NULL, true),
+            ('grievances', 'grievances_citizen_idempotency_key', ARRAY['citizen_id', 'idempotency_key'], ARRAY['ASC', 'ASC'], NULL, true),
+            ('grievances', 'grievances_citizen_submitted_idx', ARRAY['citizen_id', 'submitted_at', 'id'], ARRAY['ASC', 'DESC', 'DESC'], NULL, false),
+            ('grievances', 'grievances_department_status_submitted_idx', ARRAY['department_id', 'status', 'submitted_at', 'id'], ARRAY['ASC', 'ASC', 'DESC', 'DESC'], NULL, false),
+            ('grievances', 'grievances_department_sla_due_idx', ARRAY['department_id', 'sla_due_at', 'id'], ARRAY['ASC', 'ASC', 'ASC'], '^\(?status <> ALL \(ARRAY\[''RESOLVED''::text, ''CLOSED''::text\]\)\)?$', false),
+            ('grievance_events', 'grievance_events_pkey', ARRAY['id'], ARRAY['ASC'], NULL, true),
+            ('grievance_events', 'grievance_events_grievance_sequence_key', ARRAY['grievance_id', 'event_sequence'], ARRAY['ASC', 'ASC'], NULL, true),
+            ('grievance_events', 'grievance_events_citizen_timeline_idx', ARRAY['grievance_id', 'event_sequence'], ARRAY['ASC', 'ASC'], '^\(?citizen_visible IS TRUE\)?$', false)
+    ) AS ei(tbl, idx_name, exp_cols, exp_dirs, exp_pred_pattern, exp_unique)
     LEFT JOIN pg_catalog.pg_class ic
       ON ic.relname = ei.idx_name
      AND ic.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = 'app')
@@ -701,6 +717,7 @@ index_check AS (
 trigger_check AS (
     SELECT COUNT(*) FILTER (
         WHERE t.oid IS NULL OR t.tgenabled NOT IN ('O', 'A') OR t.tgtype <> req.exp_tgtype
+           OR cardinality(t.tgattr) <> 0
            OR t.tgqual IS NOT NULL OR coalesce(octet_length(t.tgargs), 0) > 0
            OR p.proname IS DISTINCT FROM req.exp_fn OR pn.nspname IS DISTINCT FROM 'app'
     ) AS invalid_triggers

@@ -21,3 +21,6 @@
    - `app.grievance_events.citizen_visible` defaults to `false` (fail-closed so future internal event types cannot appear accidentally in citizen timelines).
    - `app.grievance_events` triggers block all `UPDATE`, `DELETE`, and `TRUNCATE` operations unless a maintenance session explicitly sets `app.allow_event_maintenance = 'true'`.
    - Database constraint `grievance_events_metadata_contract_check` (`app.is_valid_grievance_event_metadata(event_type, metadata)`, `IMMUTABLE SECURITY INVOKER`, `search_path = ''`, execute revoked from `PUBLIC`/`anon`/`authenticated`) and Pydantic `sanitize_event_metadata()` reject nested JSON objects, arrays, JSON nulls, arbitrary free text, and disallowed keys.
+
+5. **PostgreSQL 17 Canonical Verification Parity**:
+   - `006_grievance_foundation.sql` (`DO $verify$`), `scripts/sql/verification/phase_5a_grievances.sql`, and `scripts/verify_grievances.py` verify PostgreSQL 17 deparsed check constraints (including `::text` literal casts and fixed 24-hour `sla_days` interval arithmetic), index key ordering and partial predicates, trigger bitmasks (`cardinality(tgattr) = 0`), and optional Migration 005 (`app.grievance_history_embeddings`) presence without bypassing strict AST/privilege enforcement.

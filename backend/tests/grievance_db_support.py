@@ -99,14 +99,27 @@ def validate_disposable_grievance_bootstrap() -> BootstrapGrievanceDatabase:
                 raise RuntimeError("Connected database name did not match nyay_grievance_test.")
             if current_user != EXPECTED_GRIEVANCE_DB_USER:
                 raise RuntimeError("Connected role did not match nyay_grievance_test.")
-            marker = conn.execute(
-                text(
-                    "SELECT marker FROM app.test_environment_marker "
-                    "WHERE marker = :expected"
-                ),
-                {"expected": EXPECTED_GRIEVANCE_MARKER},
+            marker_rel = conn.execute(
+                text("SELECT pg_catalog.to_regclass('app.test_environment_marker')")
             ).scalar_one_or_none()
-            if marker != EXPECTED_GRIEVANCE_MARKER:
+            if marker_rel is None:
+                raise RuntimeError("Server-side grievance test marker table is missing.")
+            has_marker_col = conn.execute(
+                text(
+                    "SELECT EXISTS ("
+                    "SELECT 1 FROM pg_catalog.pg_attribute "
+                    "WHERE attrelid = pg_catalog.to_regclass('app.test_environment_marker') "
+                    "AND attname = 'marker' AND attnum > 0 AND NOT attisdropped)"
+                )
+            ).scalar_one()
+            if not has_marker_col:
+                raise RuntimeError("Expected column 'marker' missing on app.test_environment_marker.")
+            markers = list(
+                conn.execute(
+                    text("SELECT marker FROM app.test_environment_marker ORDER BY marker")
+                ).scalars().all()
+            )
+            if markers != [EXPECTED_GRIEVANCE_MARKER]:
                 raise RuntimeError("Server-side grievance test marker verification failed.")
     except BaseException:
         engine.dispose()

@@ -627,6 +627,9 @@ DECLARE
     actual_cols text[];
     actual_dirs text[];
     actual_pred text;
+    actual_col_type text;
+    actual_not_null boolean;
+    actual_generated text;
     fn_row record;
 BEGIN
     SELECT oid INTO app_nsp FROM pg_catalog.pg_namespace WHERE nspname = 'app';
@@ -686,11 +689,16 @@ BEGIN
                 (events_oid, 'app.grievance_events', 'metadata', 'jsonb', true, 'empty_jsonb_default')
         ) AS t(rel_oid, rel_label, col_name, expected_type, expected_notnull, expected_default_kind)
     LOOP
+        actual_col_type := NULL;
+        actual_not_null := NULL;
+        actual_generated := NULL;
+        actual_expr := NULL;
+
         SELECT pg_catalog.format_type(a.atttypid, a.atttypmod),
                a.attnotnull,
-               a.attgenerated,
+               a.attgenerated::text,
                pg_catalog.pg_get_expr(ad.adbin, ad.adrelid)
-          INTO col_type, col_nullable, actual_pred, actual_expr
+          INTO actual_col_type, actual_not_null, actual_generated, actual_expr
           FROM pg_catalog.pg_attribute AS a
           LEFT JOIN pg_catalog.pg_attrdef AS ad
             ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
@@ -698,11 +706,11 @@ BEGIN
            AND a.attname = req.col_name
            AND NOT a.attisdropped;
 
-        IF col_type IS DISTINCT FROM req.expected_type
-           OR (col_nullable::boolean) IS DISTINCT FROM req.expected_notnull
-           OR actual_pred IS DISTINCT FROM '' THEN
-            RAISE EXCEPTION 'Schema drift on %.%: expected type=% notnull=%, got type=% notnull=%',
-                req.rel_label, req.col_name, req.expected_type, req.expected_notnull, col_type, col_nullable;
+        IF actual_col_type IS DISTINCT FROM req.expected_type
+           OR actual_not_null IS DISTINCT FROM req.expected_notnull
+           OR coalesce(actual_generated, '') <> '' THEN
+            RAISE EXCEPTION 'Schema drift on %.%: expected type=% notnull=%, got type=% notnull=% generated=%',
+                req.rel_label, req.col_name, req.expected_type, req.expected_notnull, actual_col_type, actual_not_null, coalesce(actual_generated, '');
         END IF;
 
         IF req.expected_default_kind = 'gen_random_uuid'
@@ -814,24 +822,29 @@ BEGIN
     FOR req IN
         SELECT * FROM (
             VALUES
-                (grievances_oid, 'grievances_tracking_number_format_check', 'tracking_number ~ ''^NYAY-[0-9]{4}-[A-Z0-9]{12}$'''),
-                (grievances_oid, 'grievances_original_language_check', 'original_language = ANY (ARRAY[''mr''::text, ''hi''::text, ''en''::text])'),
-                (grievances_oid, 'grievances_status_check', 'status = ANY (ARRAY[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text])'),
-                (grievances_oid, 'grievances_priority_check', 'priority = ANY (ARRAY[''LOW''::text, ''MEDIUM''::text, ''HIGH''::text, ''CRITICAL''::text])'),
-                (grievances_oid, 'grievances_sla_days_check', 'sla_days > 0'),
-                (grievances_oid, 'grievances_sla_due_exact_check', 'isfinite(submitted_at) AND isfinite(sla_due_at) AND sla_days > 0 AND sla_due_at = (submitted_at + ((sla_days)::double precision * ''24:00:00''::interval))'),
-                (grievances_oid, 'grievances_sensitive_auto_resolution_check', 'NOT ((is_sensitive OR identity_hiding) AND auto_resolution_allowed)'),
-                (grievances_oid, 'grievances_submission_channel_check', 'submission_channel = ''WEB''::text'),
-                (grievances_oid, 'grievances_version_check', 'version >= 1'),
-                (events_oid, 'grievance_events_event_type_check', 'event_type = ANY (ARRAY[''SUBMITTED''::text, ''ROUTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text])'),
-                (events_oid, 'grievance_events_previous_status_check', 'previous_status IS NULL OR (previous_status = ANY (ARRAY[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text]))'),
-                (events_oid, 'grievance_events_new_status_check', 'new_status = ANY (ARRAY[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text])'),
-                (events_oid, 'grievance_events_actor_type_check', 'actor_type = ANY (ARRAY[''CITIZEN''::text, ''STAFF''::text, ''ADMIN''::text, ''SYSTEM''::text])'),
-                (events_oid, 'grievance_events_sequence_check', 'event_sequence >= 1'),
-                (events_oid, 'grievance_events_metadata_object_check', 'jsonb_typeof(metadata) = ''object''::text'),
-                (events_oid, 'grievance_events_metadata_contract_check', 'app.is_valid_grievance_event_metadata(event_type, metadata)')
-        ) AS t(rel_oid, chk_name, canonical_expr)
+                (grievances_oid, 'grievances_tracking_number_format_check', '^\(?tracking_number ~ ''\^NYAY-\[0-9\]\{4\}-\[A-Z0-9\]\{12\}\$''::text\)?$'),
+                (grievances_oid, 'grievances_title_check', '^\(?\(?char_length\(btrim\(\(title\)::text\)\) >= 5\)? AND \(?char_length\(btrim\(\(title\)::text\)\) <= 200\)? AND \(?\(title\)::text = btrim\(\(title\)::text\)\)?\)?$'),
+                (grievances_oid, 'grievances_description_check', '^\(?\(?char_length\(btrim\(description\)\) >= 10\)? AND \(?char_length\(btrim\(description\)\) <= 5000\)? AND \(?description = btrim\(description\)\)?\)?$'),
+                (grievances_oid, 'grievances_original_language_check', '^\(?original_language = ANY \(ARRAY\[''mr''::text, ''hi''::text, ''en''::text\]\)\)?$'),
+                (grievances_oid, 'grievances_location_description_check', '^\(?\(?location_description IS NULL\)? OR \(?\(?char_length\(btrim\(\(location_description\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(location_description\)::text\)\) <= 500\)? AND \(?\(location_description\)::text = btrim\(\(location_description\)::text\)\)?\)?\)?$'),
+                (grievances_oid, 'grievances_status_check', '^\(?status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+                (grievances_oid, 'grievances_priority_check', '^\(?priority = ANY \(ARRAY\[''LOW''::text, ''MEDIUM''::text, ''HIGH''::text, ''CRITICAL''::text\]\)\)?$'),
+                (grievances_oid, 'grievances_sla_days_check', '^\(?sla_days > 0\)?$'),
+                (grievances_oid, 'grievances_sla_due_exact_check', '^\(?(?:pg_catalog\.)?isfinite\(submitted_at\) AND (?:pg_catalog\.)?isfinite\(sla_due_at\) AND \(?sla_days > 0\)? AND \(?sla_due_at = \(submitted_at \+ \(\(sla_days\)::double precision \* ''24:00:00''::interval\)\)\)?\)?$'),
+                (grievances_oid, 'grievances_sensitive_auto_resolution_check', '^\(?NOT \(\(is_sensitive OR identity_hiding\) AND auto_resolution_allowed\)\)?$'),
+                (grievances_oid, 'grievances_submission_channel_check', '^\(?(?:submission_channel = ''WEB''::text|submission_channel = ANY \(ARRAY\[''WEB''::text\]\))\)?$'),
+                (grievances_oid, 'grievances_idempotency_pair_check', '^\(?\(?\(?idempotency_key IS NULL\)? = \(?request_fingerprint IS NULL\)?\)? AND \(?\(?request_fingerprint IS NULL\)? OR \(?request_fingerprint ~ ''\^\[0-9a-f\]\{64\}\$''::text\)?\)?\)?$'),
+                (grievances_oid, 'grievances_version_check', '^\(?version >= 1\)?$'),
+                (events_oid, 'grievance_events_event_type_check', '^\(?event_type = ANY \(ARRAY\[''SUBMITTED''::text, ''ROUTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+                (events_oid, 'grievance_events_previous_status_check', '^\(?\(?previous_status IS NULL\)? OR \(?previous_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?\)?$'),
+                (events_oid, 'grievance_events_new_status_check', '^\(?new_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
+                (events_oid, 'grievance_events_actor_type_check', '^\(?actor_type = ANY \(ARRAY\[''CITIZEN''::text, ''STAFF''::text, ''ADMIN''::text, ''SYSTEM''::text\]\)\)?$'),
+                (events_oid, 'grievance_events_sequence_check', '^\(?event_sequence >= 1\)?$'),
+                (events_oid, 'grievance_events_metadata_object_check', '^\(?(?:pg_catalog\.)?jsonb_typeof\(metadata\) = ''object''::text\)?$'),
+                (events_oid, 'grievance_events_metadata_contract_check', '^\(?app\.is_valid_grievance_event_metadata\(event_type, metadata\)\)?$')
+        ) AS t(rel_oid, chk_name, pattern)
     LOOP
+        actual_expr := NULL;
         SELECT pg_catalog.pg_get_expr(con.conbin, con.conrelid)
           INTO actual_expr
           FROM pg_catalog.pg_constraint AS con
@@ -844,50 +857,11 @@ BEGIN
             RAISE EXCEPTION 'Schema drift: check constraint % missing or unvalidated', req.chk_name;
         END IF;
 
-        -- Strip outer parens for exact AST comparison against pg_get_expr
-        IF trim(both '()' from regexp_replace(actual_expr, '\s+', ' ', 'g'))
-           IS DISTINCT FROM trim(both '()' from regexp_replace(req.canonical_expr, '\s+', ' ', 'g')) THEN
-            -- Allow exact regex/PG expression match on parentheses variations for complex checks
-            IF req.chk_name = 'grievances_sla_due_exact_check'
-               AND actual_expr ~ 'isfinite\(submitted_at\).*isfinite\(sla_due_at\).*sla_days > 0.*sla_due_at = \(submitted_at \+ \(\(sla_days\)::double precision \* ''24:00:00''::interval\)\)'
-               AND actual_expr !~* '\mOR\s+true\M' THEN
-                NULL;
-            ELSIF req.chk_name IN ('grievances_submission_channel_check')
-               AND actual_expr ~ 'submission_channel = (''WEB''::text|ANY \(ARRAY\[''WEB''::text\]\))'
-               AND actual_expr !~* '\mOR\s+true\M' THEN
-                NULL;
-            ELSIF req.chk_name = 'grievance_events_previous_status_check'
-               AND actual_expr ~ 'previous_status IS NULL\s+OR\s+\(?previous_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?'
-               AND actual_expr !~* '\mOR\s+true\M' THEN
-                NULL;
-            ELSE
-                RAISE EXCEPTION 'Schema drift: check constraint % expression mismatch: %', req.chk_name, actual_expr;
-            END IF;
-        END IF;
-    END LOOP;
-
-    -- Also verify remaining multi-expression text/pair checks are present, validated, and contain no OR TRUE bypass
-    FOR req IN
-        SELECT * FROM (
-            VALUES
-                (grievances_oid, 'grievances_title_check', 'char_length\(btrim\(\(title\)::text\)\) >= 5.*<= 200.*\(title\)::text = btrim\(\(title\)::text\)'),
-                (grievances_oid, 'grievances_description_check', 'char_length\(btrim\(description\)\) >= 10.*<= 5000.*description = btrim\(description\)'),
-                (grievances_oid, 'grievances_location_description_check', 'location_description IS NULL OR .*char_length\(btrim\(\(location_description\)::text\)\) >= 1.*<= 500.*\(location_description\)::text = btrim\(\(location_description\)::text\)'),
-                (grievances_oid, 'grievances_idempotency_pair_check', '\(idempotency_key IS NULL\) = \(request_fingerprint IS NULL\).*request_fingerprint IS NULL OR \(request_fingerprint ~ ''\^\[0-9a-f\]\{64\}\$''\)')
-        ) AS t(rel_oid, chk_name, pattern)
-    LOOP
-        SELECT pg_catalog.pg_get_expr(con.conbin, con.conrelid)
-          INTO actual_expr
-          FROM pg_catalog.pg_constraint AS con
-         WHERE con.conrelid = req.rel_oid
-           AND con.conname = req.chk_name
-           AND con.contype = 'c'
-           AND con.convalidated IS TRUE;
-
-        IF actual_expr IS NULL
-           OR actual_expr ~* '\mOR\s+true\M'
+        actual_expr := regexp_replace(actual_expr, '\s+', ' ', 'g');
+        IF actual_expr ~* '(^|\W)or\s+true\M'
+           OR actual_expr IN ('true', '(true)')
            OR actual_expr !~ req.pattern THEN
-            RAISE EXCEPTION 'Schema drift: check constraint % failed semantic validation', req.chk_name;
+            RAISE EXCEPTION 'Schema drift: check constraint % failed semantic validation: %', req.chk_name, actual_expr;
         END IF;
     END LOOP;
 
@@ -897,10 +871,14 @@ BEGIN
             VALUES
                 (grievances_oid, 'grievances_citizen_submitted_idx', ARRAY['citizen_id', 'submitted_at', 'id'], ARRAY['ASC', 'DESC', 'DESC'], NULL),
                 (grievances_oid, 'grievances_department_status_submitted_idx', ARRAY['department_id', 'status', 'submitted_at', 'id'], ARRAY['ASC', 'ASC', 'DESC', 'DESC'], NULL),
-                (grievances_oid, 'grievances_department_sla_due_idx', ARRAY['department_id', 'sla_due_at', 'id'], ARRAY['ASC', 'ASC', 'ASC'], 'status <> ALL (ARRAY[''RESOLVED''::text, ''CLOSED''::text])'),
-                (events_oid, 'grievance_events_citizen_timeline_idx', ARRAY['grievance_id', 'event_sequence'], ARRAY['ASC', 'ASC'], 'citizen_visible IS TRUE')
-        ) AS t(rel_oid, idx_name, exp_cols, exp_dirs, exp_pred)
+                (grievances_oid, 'grievances_department_sla_due_idx', ARRAY['department_id', 'sla_due_at', 'id'], ARRAY['ASC', 'ASC', 'ASC'], '^\(?status <> ALL \(ARRAY\[''RESOLVED''::text, ''CLOSED''::text\]\)\)?$'),
+                (events_oid, 'grievance_events_citizen_timeline_idx', ARRAY['grievance_id', 'event_sequence'], ARRAY['ASC', 'ASC'], '^\(?citizen_visible IS TRUE\)?$')
+        ) AS t(rel_oid, idx_name, exp_cols, exp_dirs, exp_pred_pattern)
     LOOP
+        actual_cols := NULL;
+        actual_dirs := NULL;
+        actual_pred := NULL;
+
         SELECT
             ARRAY(
                 SELECT a.attname::text
@@ -922,18 +900,17 @@ BEGIN
            AND ic.relnamespace = app_nsp
            AND ic.relname = req.idx_name
            AND am.amname = 'btree'
+           AND idx.indnkeyatts = pg_catalog.cardinality(req.exp_cols)
            AND idx.indisvalid IS TRUE
            AND idx.indisready IS TRUE;
 
-        IF actual_cols IS DISTINCT FROM req.exp_cols
+        IF NOT FOUND
+           OR actual_cols IS DISTINCT FROM req.exp_cols
            OR actual_dirs IS DISTINCT FROM req.exp_dirs
+           OR (req.exp_pred_pattern IS NULL AND actual_pred IS NOT NULL)
            OR (
-               req.exp_pred IS NULL AND actual_pred IS NOT NULL
-           )
-           OR (
-               req.exp_pred IS NOT NULL
-               AND trim(both '()' from regexp_replace(coalesce(actual_pred, ''), '\s+', ' ', 'g'))
-                   IS DISTINCT FROM req.exp_pred
+               req.exp_pred_pattern IS NOT NULL
+               AND regexp_replace(coalesce(actual_pred, ''), '\s+', ' ', 'g') !~ req.exp_pred_pattern
            ) THEN
             RAISE EXCEPTION 'Schema drift: index % does not match expected columns/order/predicate', req.idx_name;
         END IF;
@@ -958,6 +935,7 @@ BEGIN
      WHERE t.oid IS NULL
         OR t.tgenabled NOT IN ('O', 'A')
         OR t.tgtype <> req.exp_tgtype
+        OR pg_catalog.cardinality(t.tgattr) <> 0
         OR t.tgqual IS NOT NULL
         OR coalesce(octet_length(t.tgargs), 0) > 0
         OR p.proname IS DISTINCT FROM req.exp_fn;
@@ -980,7 +958,7 @@ BEGIN
     END IF;
 
     FOR fn_row IN
-        SELECT p.oid, p.proname, p.prosecdef, p.proconfig, p.proacl,
+        SELECT p.oid, p.proname, p.prosecdef, p.pronargs, p.provolatile, p.proconfig, p.proacl,
                rt.typname AS ret_type, l.lanname
           FROM pg_catalog.pg_proc p
           JOIN pg_catalog.pg_type rt ON rt.oid = p.prorettype
@@ -993,7 +971,9 @@ BEGIN
                'is_valid_grievance_event_metadata'
            )
     LOOP
-        IF bool(fn_row.prosecdef)
+        IF (fn_row.prosecdef IS TRUE)
+           OR (fn_row.proname = 'is_valid_grievance_event_metadata' AND (fn_row.pronargs <> 2 OR fn_row.ret_type <> 'bool' OR fn_row.provolatile <> 'i'))
+           OR (fn_row.proname <> 'is_valid_grievance_event_metadata' AND (fn_row.pronargs <> 0 OR fn_row.ret_type <> 'trigger'))
            OR ARRAY(SELECT replace(cfg, ' ', '') FROM unnest(coalesce(fn_row.proconfig, ARRAY[]::text[])) AS cfg)
               <> ARRAY['search_path=""']::text[]
            OR fn_row.lanname <> 'plpgsql'

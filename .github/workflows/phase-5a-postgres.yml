@@ -90,6 +90,7 @@ jobs:
           psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_grievance_test.sql
           python -m scripts.ci.verify_phase_5a_postgres preflight --stage post-marker
           psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/004_identity_schema.sql
+          python -m scripts.ci.verify_phase_5a_postgres preflight --stage identity-ready
 
       - name: Capture BASELINE A pre-migration fingerprint
         id: baseline_a

@@ -90,11 +90,145 @@ def _sha256_digest(rows: list[tuple[Any, ...]]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def validate_stage_on_connection(
+    conn: Any,
+    *,
+    stage: str = "post-marker",
+) -> dict[str, Any]:
+    """Validate pre-marker, post-marker, or identity-ready database state on an active connection."""
+    if stage not in {"pre-marker", "post-marker", "identity-ready"}:
+        raise ValueError(f"Unsupported preflight stage: {stage}")
+
+    row = conn.execute(
+        text(
+            "SELECT current_database(), current_user, "
+            "current_setting('server_version_num')::integer, "
+            "EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')"
+        )
+    ).one()
+    current_db, current_user, version_num, has_pgvector = row
+    if current_db != EXPECTED_GRIEVANCE_DB_NAME or current_user != EXPECTED_GRIEVANCE_DB_USER:
+        raise RuntimeError("Connected PostgreSQL session identity mismatch.")
+    if not (170000 <= int(version_num) < 180000):
+        raise RuntimeError(f"Expected PostgreSQL 17, found server_version_num={version_num}.")
+    if not has_pgvector:
+        raise RuntimeError("pgvector ('vector' extension) is not available on the PostgreSQL 17 service.")
+
+    info: dict[str, Any] = {
+        "database": current_db,
+        "user": current_user,
+        "server_version_num": int(version_num),
+        "pgvector_available": bool(has_pgvector),
+        "stage": stage,
+    }
+    if stage == "pre-marker":
+        return info
+
+    marker_rel = conn.execute(
+        text("SELECT pg_catalog.to_regclass('app.test_environment_marker')")
+    ).scalar_one_or_none()
+    if marker_rel is None:
+        raise RuntimeError("Required marker relation app.test_environment_marker is missing.")
+
+    has_marker_col = bool(
+        conn.execute(
+            text(
+                "SELECT EXISTS ("
+                "SELECT 1 FROM pg_catalog.pg_attribute "
+                "WHERE attrelid = pg_catalog.to_regclass('app.test_environment_marker') "
+                "AND attname = 'marker' AND attnum > 0 AND NOT attisdropped)"
+            )
+        ).scalar_one()
+    )
+    if not has_marker_col:
+        raise RuntimeError("Required column 'marker' missing on app.test_environment_marker.")
+
+    markers = list(
+        conn.execute(text("SELECT marker FROM app.test_environment_marker ORDER BY marker"))
+        .scalars()
+        .all()
+    )
+    if markers != [EXPECTED_GRIEVANCE_MARKER]:
+        raise RuntimeError(
+            "Expected exactly one verified disposable environment marker matching "
+            f"'{EXPECTED_GRIEVANCE_MARKER}', got {len(markers)} row(s)."
+        )
+
+    prereqs = conn.execute(
+        text(
+            "SELECT "
+            "to_regclass('auth.users') IS NOT NULL, "
+            "to_regclass('app.talukas') IS NOT NULL, "
+            "to_regclass('app.department_directory') IS NOT NULL, "
+            "to_regclass('app.grievance_category_master') IS NOT NULL, "
+            "to_regclass('app.mock_grievance_history') IS NOT NULL, "
+            "EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'anon'), "
+            "EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'authenticated'), "
+            "to_regclass('app.profiles') IS NOT NULL, "
+            "to_regclass('app.department_memberships') IS NOT NULL"
+        )
+    ).one()
+    if not all(prereqs[:7]):
+        raise RuntimeError("Required bootstrap tables or client roles are missing after init_grievance_test.sql.")
+
+    counts = conn.execute(
+        text(
+            "SELECT "
+            "(SELECT COUNT(*) FROM app.talukas), "
+            "(SELECT COUNT(*) FROM app.department_directory), "
+            "(SELECT COUNT(*) FROM app.grievance_category_master), "
+            "(SELECT COUNT(*) FROM app.mock_grievance_history)"
+        )
+    ).one()
+    info["reference_counts"] = {
+        "talukas": int(counts[0]),
+        "departments": int(counts[1]),
+        "categories": int(counts[2]),
+        "mock_history": int(counts[3]),
+    }
+    if info["reference_counts"] != {
+        "talukas": 16,
+        "departments": 20,
+        "categories": 30,
+        "mock_history": 800,
+    }:
+        raise RuntimeError("Unexpected bootstrap reference table counts after init_grievance_test.sql.")
+
+    identity_present = bool(prereqs[7] and prereqs[8])
+    info["identity_tables_present"] = identity_present
+
+    if stage == "identity-ready":
+        if not identity_present:
+            raise RuntimeError("Identity tables app.profiles / app.department_memberships missing after migration 004.")
+        trig_ok = bool(
+            conn.execute(
+                text(
+                    "SELECT EXISTS ("
+                    "SELECT 1 FROM pg_catalog.pg_trigger t "
+                    "JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid "
+                    "JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace "
+                    "WHERE t.tgrelid = pg_catalog.to_regclass('auth.users') "
+                    "AND NOT t.tgisinternal "
+                    "AND t.tgenabled IN ('O', 'A') "
+                    "AND pn.nspname = 'app' "
+                    "AND p.proname = 'provision_auth_profile')"
+                )
+            ).scalar_one()
+        )
+        if not trig_ok:
+            raise RuntimeError("Auth signup provisioning trigger on auth.users is missing or disabled.")
+        info["identity_trigger_present"] = True
+
+    return info
+
+
 def validate_ci_environment(
     *,
     require_post_marker: bool = True,
+    stage: str | None = None,
 ) -> tuple[Engine, dict[str, Any]]:
     """Validate that TEST_DATABASE_URL points solely to a disposable PG 17 test service."""
+    resolved_stage = stage or ("post-marker" if require_post_marker else "pre-marker")
     if os.getenv("TEST_DISPOSABLE_MUTATION", "").strip().lower() != "true":
         raise RuntimeError("TEST_DISPOSABLE_MUTATION must equal 'true' for Phase 5A PostgreSQL CI.")
 
@@ -147,54 +281,10 @@ def validate_ci_environment(
     )
     try:
         with engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    "SELECT current_database(), current_user, "
-                    "current_setting('server_version_num')::integer, "
-                    "EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')"
-                )
-            ).one()
-        current_db, current_user, version_num, has_pgvector = row
-        if current_db != EXPECTED_GRIEVANCE_DB_NAME or current_user != EXPECTED_GRIEVANCE_DB_USER:
-            raise RuntimeError("Connected PostgreSQL session identity mismatch.")
-        if not (170000 <= int(version_num) < 180000):
-            raise RuntimeError(f"Expected PostgreSQL 17, found server_version_num={version_num}.")
-        if not has_pgvector:
-            raise RuntimeError("pgvector ('vector' extension) is not available on the PostgreSQL 17 service.")
-
-        info: dict[str, Any] = {
-            "database": current_db,
-            "user": current_user,
-            "server_version_num": int(version_num),
-            "pgvector_available": bool(has_pgvector),
-            "stage": "post-marker" if require_post_marker else "pre-marker",
-        }
-        if require_post_marker:
+            info = validate_stage_on_connection(conn, stage=resolved_stage)
+        if resolved_stage in {"post-marker", "identity-ready"}:
             bootstrap = validate_disposable_grievance_bootstrap()
             bootstrap.engine.dispose()
-            with engine.connect() as conn:
-                counts = conn.execute(
-                    text(
-                        "SELECT "
-                        "(SELECT COUNT(*) FROM app.test_environment_marker WHERE marker_value = :m), "
-                        "(SELECT COUNT(*) FROM app.talukas), "
-                        "(SELECT COUNT(*) FROM app.department_directory), "
-                        "(SELECT COUNT(*) FROM app.grievance_category_master), "
-                        "(SELECT COUNT(*) FROM app.mock_grievance_history), "
-                        "to_regclass('app.profiles') IS NOT NULL, "
-                        "to_regclass('app.department_memberships') IS NOT NULL"
-                    ),
-                    {"m": EXPECTED_GRIEVANCE_MARKER},
-                ).one()
-            if counts[0] != 1:
-                raise RuntimeError("Expected exactly one verified disposable environment marker row.")
-            info["reference_counts"] = {
-                "talukas": int(counts[1]),
-                "departments": int(counts[2]),
-                "categories": int(counts[3]),
-                "mock_history": int(counts[4]),
-            }
-            info["identity_tables_present"] = bool(counts[5] and counts[6])
         return engine, info
     except Exception:
         engine.dispose()
@@ -263,12 +353,21 @@ def capture_fingerprint(engine: Engine) -> dict[str, Any]:
                 ).fetchall()
             )
 
+        has_embeddings = bool(
+            conn.execute(text("SELECT to_regclass('app.grievance_history_embeddings') IS NOT NULL")).scalar_one()
+        )
+        if has_embeddings:
+            counts["grievance_history_embeddings"] = int(
+                conn.execute(text("SELECT COUNT(*) FROM app.grievance_history_embeddings")).scalar_one()
+            )
+
         has_grievances = bool(conn.execute(text("SELECT to_regclass('app.grievances') IS NOT NULL")).scalar_one())
         has_events = bool(
             conn.execute(text("SELECT to_regclass('app.grievance_events') IS NOT NULL")).scalar_one()
         )
         phase5a_posture: dict[str, Any] = {
             "tables_present": bool(has_grievances and has_events),
+            "embeddings_table_present": has_embeddings,
         }
         if has_grievances and has_events:
             counts["grievances"] = int(conn.execute(text("SELECT COUNT(*) FROM app.grievances")).scalar_one())
@@ -281,7 +380,8 @@ def capture_fingerprint(engine: Engine) -> dict[str, Any]:
                         "SELECT id::text, tracking_number, citizen_id::text, category_id, "
                         "department_id, coalesce(taluka_name, ''), status, priority, sla_days, "
                         "submitted_at::text, sla_due_at::text, is_sensitive, identity_hiding, "
-                        "auto_resolution_allowed, version, md5(title || '|' || description) "
+                        "auto_resolution_allowed, version, coalesce(idempotency_key::text, ''), "
+                        "md5(title || '|' || description || '|' || coalesce(location_description, '')) "
                         "FROM app.grievances ORDER BY id"
                     )
                 ).fetchall()
@@ -289,7 +389,7 @@ def capture_fingerprint(engine: Engine) -> dict[str, Any]:
             digests["grievance_events"] = _sha256_digest(
                 conn.execute(
                     text(
-                        "SELECT id::text, grievance_id::text, event_type, coalesce(old_status, ''), "
+                        "SELECT id::text, grievance_id::text, event_type, coalesce(previous_status, ''), "
                         "new_status, actor_type, coalesce(actor_user_id::text, ''), event_sequence, "
                         "citizen_visible, md5(metadata::text) "
                         "FROM app.grievance_events ORDER BY grievance_id, event_sequence"
@@ -357,7 +457,7 @@ def capture_fingerprint(engine: Engine) -> dict[str, Any]:
             for row in conn.execute(
                 text(
                     "SELECT rolname FROM pg_roles "
-                    "WHERE rolname LIKE 'syn\\_%' OR rolname LIKE 'nyay\\_griev\\_%' "
+                    "WHERE rolname LIKE 'syn!_%' ESCAPE '!' OR rolname LIKE 'nyay!_griev!_%' ESCAPE '!' "
                     "ORDER BY rolname"
                 )
             ).fetchall()
@@ -367,7 +467,7 @@ def capture_fingerprint(engine: Engine) -> dict[str, Any]:
             for row in conn.execute(
                 text(
                     "SELECT datname FROM pg_database "
-                    "WHERE datname LIKE 'nyay\\_grievance\\_session\\_%' "
+                    "WHERE datname LIKE 'nyay!_grievance!_session!_%' ESCAPE '!' "
                     "ORDER BY datname"
                 )
             ).fetchall()
@@ -423,6 +523,7 @@ def compare_fingerprints(
         "mock_grievance_history",
         "profiles",
         "department_memberships",
+        "grievance_history_embeddings",
     )
     keys_to_check = shared_keys if scope == "shared" else (*shared_keys, "grievances", "grievance_events")
 
@@ -541,9 +642,9 @@ def seed_preservation_fixture(engine: Engine) -> dict[str, Any]:
                     "sla_due_at, is_sensitive, identity_hiding, auto_resolution_allowed, submitted_at"
                     ") VALUES ("
                     ":gid, :tracking, :cid, :title, :desc, 'en', "
-                    ":cat_id, :dept_id, :taluka, 'SUBMITTED', :priority, :sla_days, "
-                    ":submitted_at + (:sla_days * interval '24 hours'), "
-                    ":is_sensitive, :identity_hiding, :auto_res, :submitted_at"
+                    ":cat_id, :dept_id, :taluka, 'SUBMITTED', :priority, CAST(:sla_days AS integer), "
+                    "CAST(:submitted_at AS timestamptz) + (CAST(:sla_days AS integer) * interval '24 hours'), "
+                    ":is_sensitive, :identity_hiding, :auto_res, CAST(:submitted_at AS timestamptz)"
                     ") ON CONFLICT (id) DO NOTHING"
                 ),
                 {
@@ -627,16 +728,27 @@ def evaluate_sql_verification(
     schema_summary = dict(zip(schema_cols, schema_rows[0]))
     data_summary = dict(zip(data_cols, data_rows[0]))
 
+    if "phase_5a_schema_and_security_ready" not in schema_summary or "data_integrity_ready" not in data_summary:
+        return False, {}, ["SQL verification result sets did not contain expected summary columns."]
+
+    ref_summary: dict[str, Any] = {}
+    if len(result_sets) >= 3:
+        ref_cols, ref_rows = result_sets[-3]
+        if len(ref_rows) == 1:
+            candidate_ref = dict(zip(ref_cols, ref_rows[0]))
+            if "embeddings_table_present" in candidate_ref:
+                ref_summary = candidate_ref
+
     if schema_summary.get("phase_5a_schema_and_security_ready") is not True:
         errors.append("phase_5a_schema_and_security_ready is not true")
     if schema_summary.get("reference_data_valid") is not True:
         errors.append("reference_data_valid is not true")
-    if int(schema_summary.get("valid_fks") or 0) != 6:
+    if int(schema_summary.get("valid_fks") if schema_summary.get("valid_fks") is not None else -1) != 6:
         errors.append(f"valid_fks expected 6, got {schema_summary.get('valid_fks')}")
-    if int(schema_summary.get("valid_uniques") or 0) != 3:
+    if int(schema_summary.get("valid_uniques") if schema_summary.get("valid_uniques") is not None else -1) != 3:
         errors.append(f"valid_uniques expected 3, got {schema_summary.get('valid_uniques')}")
     for field in REQUIRED_SQL_SCHEMA_ZERO_FIELDS:
-        if int(schema_summary.get(field) if schema_summary.get(field) is not None else -1) != 0:
+        if field not in schema_summary or schema_summary.get(field) is None or int(schema_summary[field]) != 0:
             errors.append(f"schema field '{field}' expected 0, got {schema_summary.get(field)}")
 
     if data_summary.get("operational_tables_present") is not True:
@@ -644,7 +756,7 @@ def evaluate_sql_verification(
     if data_summary.get("data_integrity_ready") is not True:
         errors.append("data_integrity_ready is not true")
     for field in REQUIRED_SQL_DATA_ZERO_FIELDS:
-        if int(data_summary.get(field) if data_summary.get(field) is not None else -1) != 0:
+        if field not in data_summary or data_summary.get(field) is None or int(data_summary[field]) != 0:
             errors.append(f"data field '{field}' expected 0, got {data_summary.get(field)}")
 
     sanitized_summary = {
@@ -656,6 +768,8 @@ def evaluate_sql_verification(
         "data_integrity_ready": bool(data_summary.get("data_integrity_ready") is True),
         "total_grievances": int(data_summary.get("total_grievances") or 0),
         "total_events": int(data_summary.get("total_events") or 0),
+        "embeddings_table_present": ref_summary.get("embeddings_table_present"),
+        "embeddings_count": ref_summary.get("embeddings_count"),
         "errors": errors,
     }
     return len(errors) == 0, sanitized_summary, errors
@@ -792,7 +906,7 @@ def render_step_summary(
 
 
 def _cmd_preflight(args: argparse.Namespace) -> int:
-    engine, info = validate_ci_environment(require_post_marker=(args.stage == "post-marker"))
+    engine, info = validate_ci_environment(stage=args.stage)
     engine.dispose()
     print(json.dumps(info, sort_keys=True))
     return 0
@@ -975,7 +1089,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_pre = sub.add_parser("preflight")
-    p_pre.add_argument("--stage", choices=("pre-marker", "post-marker"), default="post-marker")
+    p_pre.add_argument("--stage", choices=("pre-marker", "post-marker", "identity-ready"), default="post-marker")
     p_pre.set_defaults(func=_cmd_preflight)
 
     p_cap = sub.add_parser("capture-fingerprint")

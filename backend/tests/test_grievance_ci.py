@@ -15,7 +15,10 @@ from scripts.ci.verify_phase_5a_postgres import (
     main as ci_main,
     render_step_summary,
     validate_ci_environment,
+    validate_stage_on_connection,
 )
+from scripts.verify_grievances import _strip_outer_parens
+from scripts.verify_identity import _matches_allowed_values
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -113,10 +116,140 @@ def test_phase5a_workflow_security_triggers_and_steps():
     # Verify migration 006 and verify_grievances --docker are both invoked at least twice
     assert content.count("006_grievance_foundation.sql") >= 2
     assert content.count("python -m scripts.verify_grievances --docker") >= 2
+    # Verify bootstrap and CI stage ordering
+    expected_sequence = [
+        "preflight --stage pre-marker",
+        "init_grievance_test.sql",
+        "preflight --stage post-marker",
+        "004_identity_schema.sql",
+        "preflight --stage identity-ready",
+        "capture-fingerprint --output",
+        "006_grievance_foundation.sql",
+        "verify-sql --sql-file scripts/sql/verification/phase_5a_grievances.sql",
+        "seed-preservation",
+        "test_grievance_integration.py",
+        "test_grievance_fault_injection.py",
+        "test_grievance_verifier_fault_injection.py",
+        "python -m scripts.verify_grievances --docker",
+        "check-junit",
+        "compare-fingerprint",
+        "write-summary",
+    ]
+    cursor = 0
+    for token in expected_sequence:
+        idx = content.find(token, cursor)
+        assert idx != -1, f"Workflow step sequence out of order or missing token: {token}"
+        cursor = idx + len(token)
+
     # Confirm no tab characters in YAML
     assert "\t" not in content
     # Ensure no untrusted github.event.* interpolations in shell run blocks
     assert not re.search(r"\$\{\{\s*github\.event\.", content)
+
+
+def test_validate_stage_on_connection_marker_bootstrap_and_identity_contracts():
+    class _ScalarResult:
+        def __init__(self, value):
+            self._value = value
+
+        def one(self):
+            return self._value
+
+        def scalar_one(self):
+            return self._value
+
+        def scalar_one_or_none(self):
+            return self._value
+
+        def scalars(self):
+            return self
+
+        def all(self):
+            return list(self._value)
+
+    class _FakeConn:
+        def __init__(
+            self,
+            *,
+            marker_rel=12345,
+            has_marker_col=True,
+            markers=("nyay_grievance_test_v1",),
+            prereqs=(True, True, True, True, True, True, True, False, False),
+            counts=(16, 20, 30, 800),
+            trigger_ok=False,
+        ):
+            self.marker_rel = marker_rel
+            self.has_marker_col = has_marker_col
+            self.markers = list(markers)
+            self.prereqs = prereqs
+            self.counts = counts
+            self.trigger_ok = trigger_ok
+            self.executed_sql: list[str] = []
+
+        def execute(self, stmt, _params=None):
+            sql = str(stmt)
+            self.executed_sql.append(sql)
+            assert "marker_value" not in sql
+            if "current_database()" in sql:
+                return _ScalarResult(("nyay_grievance_test", "nyay_grievance_test", 170005, True))
+            if "to_regclass('app.test_environment_marker')" in sql and "pg_attribute" not in sql:
+                return _ScalarResult(self.marker_rel)
+            if "pg_attribute" in sql and "attname = 'marker'" in sql:
+                return _ScalarResult(self.has_marker_col)
+            if "FROM app.test_environment_marker" in sql:
+                return _ScalarResult(self.markers)
+            if "to_regclass('app.profiles')" in sql:
+                return _ScalarResult(self.prereqs)
+            if "FROM app.mock_grievance_history" in sql:
+                return _ScalarResult(self.counts)
+            if "provision_auth_profile" in sql:
+                return _ScalarResult(self.trigger_ok)
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    # 1. Pre-marker succeeds cleanly before init_grievance_test.sql
+    pre = validate_stage_on_connection(_FakeConn(marker_rel=None), stage="pre-marker")
+    assert pre["stage"] == "pre-marker"
+
+    # 2. Post-marker passes before 004_identity_schema.sql (app.profiles absent)
+    post_conn = _FakeConn(prereqs=(True, True, True, True, True, True, True, False, False))
+    post = validate_stage_on_connection(post_conn, stage="post-marker")
+    assert post["identity_tables_present"] is False
+    assert post["reference_counts"]["mock_history"] == 800
+
+    # 3. Identity-ready fails before 004 or when trigger missing, passes after 004
+    with pytest.raises(RuntimeError, match="Identity tables"):
+        validate_stage_on_connection(_FakeConn(), stage="identity-ready")
+    with pytest.raises(RuntimeError, match="provisioning trigger"):
+        validate_stage_on_connection(
+            _FakeConn(prereqs=(True, True, True, True, True, True, True, True, True), trigger_ok=False),
+            stage="identity-ready",
+        )
+    id_info = validate_stage_on_connection(
+        _FakeConn(prereqs=(True, True, True, True, True, True, True, True, True), trigger_ok=True),
+        stage="identity-ready",
+    )
+    assert id_info["identity_tables_present"] is True
+    assert id_info["identity_trigger_present"] is True
+
+    # 4. Marker & mandatory bootstrap failure modes fail closed
+    with pytest.raises(RuntimeError, match="relation"):
+        validate_stage_on_connection(_FakeConn(marker_rel=None), stage="post-marker")
+    with pytest.raises(RuntimeError, match="column 'marker'"):
+        validate_stage_on_connection(_FakeConn(has_marker_col=False), stage="post-marker")
+    with pytest.raises(RuntimeError, match="0 row"):
+        validate_stage_on_connection(_FakeConn(markers=()), stage="post-marker")
+    with pytest.raises(RuntimeError, match="expected", flags=0) if False else pytest.raises(RuntimeError, match="marker"):
+        validate_stage_on_connection(_FakeConn(markers=("wrong_marker",)), stage="post-marker")
+    with pytest.raises(RuntimeError, match="2 row"):
+        validate_stage_on_connection(
+            _FakeConn(markers=("nyay_grievance_test_v1", "extra_marker")),
+            stage="post-marker",
+        )
+    with pytest.raises(RuntimeError, match="bootstrap tables"):
+        validate_stage_on_connection(
+            _FakeConn(prereqs=(True, True, True, True, False, True, True, False, False)),
+            stage="post-marker",
+        )
 
 
 def test_validate_ci_environment_rejects_unsafe_targets(monkeypatch: pytest.MonkeyPatch):
@@ -184,12 +317,18 @@ def test_junit_gate_rejects_missing_zero_skipped_and_failed(tmp_path: Path):
         '<testsuites><testsuite name="pytest" tests="2" failures="1" errors="0" skipped="0"/></testsuites>',
         encoding="utf-8",
     )
+    setup_error = tmp_path / "setup_error.xml"
+    setup_error.write_text(
+        '<testsuites><testsuite name="pytest" tests="1" failures="0" errors="1" skipped="0"/></testsuites>',
+        encoding="utf-8",
+    )
 
     for label, path, expected_msg in (
         ("missing", tmp_path / "nope.xml", "unreadable"),
         ("zero", zero, "zero tests"),
         ("skipped", skipped, "skipped tests=5"),
         ("failed", failed, "failures=1"),
+        ("setup_error", setup_error, "errors=1"),
     ):
         ok_bad, _, probs = evaluate_junit_reports([(label, path)])
         assert ok_bad is False
@@ -269,6 +408,7 @@ def test_evaluate_sql_verification_fails_on_unready_summary(tmp_path: Path):
         def raw_connection(self):
             return _FakeRawConn(self._sets)
 
+    ref_cols = ["departments_count", "categories_count", "historical_grievances_count", "talukas_count", "auth_users_count", "profiles_count", "memberships_count", "embeddings_table_present", "embeddings_count"]
     schema_cols = [
         "bad_columns",
         "valid_fks",
@@ -298,14 +438,34 @@ def test_evaluate_sql_verification_fails_on_unready_summary(tmp_path: Path):
         "data_integrity_ready",
     ]
 
-    ok_sets = [
+    # Scenario A: 005 absent -> embeddings_table_present=False, embeddings_count=None
+    ok_sets_no_005 = [
+        (ref_cols, [(20, 30, 800, 16, 2, 2, 1, False, None)]),
         (schema_cols, [(0, 6, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, True, True)]),
         (data_cols, [(True, 2, 2, 0, 0, 0, 0, 0, 0, True)]),
     ]
-    passed, summary, errs = evaluate_sql_verification(_FakeEngine(ok_sets), sql_file)
+    passed, summary, errs = evaluate_sql_verification(_FakeEngine(ok_sets_no_005), sql_file)
     assert passed is True
     assert errs == []
     assert summary["total_grievances"] == 2
+    assert summary["embeddings_table_present"] is False
+    assert summary["embeddings_count"] is None
+
+    # Scenario B: 005 present -> preserves embedding count accurately
+    ok_sets_with_005 = [
+        (ref_cols, [(20, 30, 800, 16, 2, 2, 1, True, 541)]),
+        (schema_cols, [(0, 6, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, True, True)]),
+        (data_cols, [(True, 2, 2, 0, 0, 0, 0, 0, 0, True)]),
+    ]
+    passed_b, summary_b, _ = evaluate_sql_verification(_FakeEngine(ok_sets_with_005), sql_file)
+    assert passed_b is True
+    assert summary_b["embeddings_table_present"] is True
+    assert summary_b["embeddings_count"] == 541
+
+    # Missing summary result set fails closed
+    passed_empty, _, errs_empty = evaluate_sql_verification(_FakeEngine([ok_sets_no_005[1]]), sql_file)
+    assert passed_empty is False
+    assert errs_empty
 
     # Failing trigger/boolean case
     bad_sets = [
@@ -316,6 +476,37 @@ def test_evaluate_sql_verification_fails_on_unready_summary(tmp_path: Path):
     assert passed_bad is False
     assert any("invalid_triggers" in e for e in errs_bad)
     assert any("missing_initial_events" in e for e in errs_bad)
+
+
+def test_canonical_pg17_deparser_expressions_and_optional_embedding_sql():
+    # PostgreSQL 17 deparsed expressions accept valid canonical shapes and reject bypasses
+    assert _strip_outer_parens(
+        "(tracking_number ~ '^NYAY-[0-9]{4}-[A-Z0-9]{12}$'::text)"
+    ) == "tracking_number ~ '^NYAY-[0-9]{4}-[A-Z0-9]{12}$'::text"
+    assert _strip_outer_parens(
+        "(status <> ALL (ARRAY['RESOLVED'::text, 'CLOSED'::text]))"
+    ) == "status <> ALL (ARRAY['RESOLVED'::text, 'CLOSED'::text])"
+    assert _matches_allowed_values(
+        _strip_outer_parens("(priority = ANY (ARRAY['LOW'::text, 'MEDIUM'::text, 'HIGH'::text, 'CRITICAL'::text]))"),
+        "priority",
+        {"LOW", "MEDIUM", "HIGH", "CRITICAL"},
+    )
+    assert not _matches_allowed_values(
+        "priority = ANY (ARRAY['LOW'::text, 'MEDIUM'::text, 'HIGH'::text, 'CRITICAL'::text, 'BACKDOOR'::text])",
+        "priority",
+        {"LOW", "MEDIUM", "HIGH", "CRITICAL"},
+    )
+
+    # Confirm phase_5a_grievances.sql has no static reference to app.grievance_history_embeddings outside to_regclass/query_to_xml
+    sql_verif = (REPO_ROOT / "scripts" / "sql" / "verification" / "phase_5a_grievances.sql").read_text(encoding="utf-8")
+    non_comment_sql = "\n".join(
+        line for line in sql_verif.splitlines() if not line.strip().startswith("--")
+    )
+    for match in re.finditer(r"app\.grievance_history_embeddings", non_comment_sql):
+        window = non_comment_sql[max(0, match.start() - 120):match.end() + 40]
+        assert "to_regclass" in window or "query_to_xml" in window, (
+            f"Unconditional optional relation reference in SQL verification: {window}"
+        )
 
 
 def test_step_summary_renders_statuses_without_secrets(tmp_path: Path):
