@@ -86,18 +86,33 @@ def test_database_trigger_and_constraint_guards_block_bypass_mutations():
         aid = uuid.uuid4()
 
         with isolated.engine.begin() as tx:
+            sens_cat, sens_dept = tx.execute(
+                text(
+                    "SELECT category_id, responsible_department_id "
+                    "FROM app.grievance_category_master "
+                    "WHERE sensitive IS TRUE ORDER BY category_id LIMIT 1"
+                )
+            ).one()
+
             for uid in (cit_id, sup_id, off_id, other_dept_off_id):
                 tx.execute(text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": uid})
-            tx.execute(
-                text(
-                    "INSERT INTO app.profiles(id, display_name, platform_role, preferred_language, taluka_name, is_active) "
-                    "VALUES (:cit, 'FI Cit', 'CITIZEN', 'en', 'Nanded', true), "
-                    "(:sup, 'FI Sup', 'STAFF', 'en', NULL, true), "
-                    "(:off, 'FI Off', 'STAFF', 'en', NULL, true), "
-                    "(:ood, 'FI Other Off', 'STAFF', 'en', NULL, true)"
-                ),
-                {"cit": cit_id, "sup": sup_id, "off": off_id, "ood": other_dept_off_id},
-            )
+
+            for uid, name, role, taluka in (
+                (cit_id, "FI Cit", "CITIZEN", "Nanded"),
+                (sup_id, "FI Sup", "STAFF", None),
+                (off_id, "FI Off", "STAFF", None),
+                (other_dept_off_id, "FI Other Off", "STAFF", None),
+            ):
+                tx.execute(
+                    text(
+                        "UPDATE app.profiles "
+                        "SET display_name = :name, platform_role = :role, "
+                        "preferred_language = 'en', taluka_name = :taluka, is_active = true "
+                        "WHERE id = :uid"
+                    ),
+                    {"uid": uid, "name": name, "role": role, "taluka": taluka},
+                )
+
             tx.execute(
                 text(
                     "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
@@ -107,9 +122,27 @@ def test_database_trigger_and_constraint_guards_block_bypass_mutations():
                 ),
                 {"sm": sup_mem, "sup": sup_id, "om": off_mem, "off": off_id, "oom": other_dept_mem, "ood": other_dept_off_id},
             )
-            sens_cat = tx.execute(
-                text("SELECT category_id FROM app.grievance_category_master WHERE sensitive IS TRUE LIMIT 1")
+            sens_sup_mem = tx.execute(
+                text(
+                    "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
+                    "VALUES (:mid, :uid, :dept, 'SUPERVISOR', true) "
+                    "ON CONFLICT (user_id, department_id) DO UPDATE "
+                    "SET department_role = 'SUPERVISOR', is_active = true "
+                    "RETURNING id"
+                ),
+                {"mid": uuid.uuid4(), "uid": sup_id, "dept": sens_dept},
             ).scalar_one()
+            sens_off_mem = tx.execute(
+                text(
+                    "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
+                    "VALUES (:mid, :uid, :dept, 'OFFICER', true) "
+                    "ON CONFLICT (user_id, department_id) DO UPDATE "
+                    "SET department_role = 'OFFICER', is_active = true "
+                    "RETURNING id"
+                ),
+                {"mid": uuid.uuid4(), "uid": off_id, "dept": sens_dept},
+            ).scalar_one()
+
             tx.execute(
                 text(
                     "WITH ts AS (SELECT now() AS t) "
@@ -122,9 +155,9 @@ def test_database_trigger_and_constraint_guards_block_bypass_mutations():
                 text(
                     "WITH ts AS (SELECT now() AS t) "
                     "INSERT INTO app.grievances(id, tracking_number, citizen_id, title, description, original_language, category_id, department_id, taluka_name, status, priority, sla_days, sla_due_at, is_sensitive, identity_hiding, auto_resolution_allowed, submitted_at) "
-                    "SELECT :sgid, 'NYAY-2026-FI5BTEST0002', :cit, 'FI Sens Title', 'FI Sens Description', 'en', :cat, 'D001', 'Nanded', 'IN_PROGRESS', 'CRITICAL', 5, ts.t + interval '5 days', true, true, false, ts.t FROM ts"
+                    "SELECT :sgid, 'NYAY-2026-FI5BTEST0002', :cit, 'FI Sens Title', 'FI Sens Description', 'en', :cat, :dept, 'Nanded', 'IN_PROGRESS', 'CRITICAL', 1, ts.t + interval '1 day', true, true, false, ts.t FROM ts"
                 ),
-                {"sgid": sgid, "cit": cit_id, "cat": sens_cat},
+                {"sgid": sgid, "cit": cit_id, "cat": sens_cat, "dept": sens_dept},
             )
             tx.execute(
                 text(
@@ -165,22 +198,23 @@ def test_database_trigger_and_constraint_guards_block_bypass_mutations():
                 )
 
         # Sensitive resolution blocked by resolution trigger
-        with pytest.raises(Exception):
+        s_aid = uuid.uuid4()
+        with isolated.engine.begin() as tx:
+            tx.execute(
+                text(
+                    "INSERT INTO app.grievance_assignments(id, grievance_id, department_id, officer_membership_id, assigned_by_membership_id) "
+                    "VALUES (:aid, :gid, :dept, :om, :sm)"
+                ),
+                {"aid": s_aid, "gid": sgid, "dept": sens_dept, "om": sens_off_mem, "sm": sens_sup_mem},
+            )
+        with pytest.raises(Exception, match="Sensitive grievances cannot be resolved"):
             with isolated.engine.begin() as tx:
-                s_aid = uuid.uuid4()
-                tx.execute(
-                    text(
-                        "INSERT INTO app.grievance_assignments(id, grievance_id, department_id, officer_membership_id, assigned_by_membership_id) "
-                        "VALUES (:aid, :gid, 'D001', :om, :sm)"
-                    ),
-                    {"aid": s_aid, "gid": sgid, "om": off_mem, "sm": sup_mem},
-                )
                 tx.execute(
                     text(
                         "INSERT INTO app.grievance_resolutions(grievance_id, assignment_id, resolved_by_membership_id, department_id, public_resolution_summary) "
-                        "VALUES (:gid, :aid, :om, 'D001', 'Attempted bypass resolution on sensitive grievance.')"
+                        "VALUES (:gid, :aid, :om, :dept, 'Attempted bypass resolution on sensitive grievance.')"
                     ),
-                    {"gid": sgid, "aid": s_aid, "om": off_mem},
+                    {"gid": sgid, "aid": s_aid, "om": sens_off_mem, "dept": sens_dept},
                 )
     finally:
         cleanup_isolated_grievance_database(bootstrap, isolated)

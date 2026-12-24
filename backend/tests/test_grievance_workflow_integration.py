@@ -58,18 +58,33 @@ def test_postgres_workflow_e2e_concurrency_and_privacy(isolated_workflow_db):
     off_b_mem = uuid.uuid4()
 
     with isolated_workflow_db.engine.begin() as tx:
+        sens_cat, sens_dept = tx.execute(
+            text(
+                "SELECT category_id, responsible_department_id "
+                "FROM app.grievance_category_master "
+                "WHERE sensitive IS TRUE ORDER BY category_id LIMIT 1"
+            )
+        ).one()
+
         for uid in (cit_id, sup_id, off_a_id, off_b_id):
             tx.execute(text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": uid})
-        tx.execute(
-            text(
-                "INSERT INTO app.profiles(id, display_name, platform_role, preferred_language, taluka_name, is_active) "
-                "VALUES (:cit, 'PG Cit', 'CITIZEN', 'en', 'Nanded', true), "
-                "(:sup, 'PG Sup', 'STAFF', 'en', NULL, true), "
-                "(:oa, 'PG Off A', 'STAFF', 'en', NULL, true), "
-                "(:ob, 'PG Off B', 'STAFF', 'mr', NULL, true)"
-            ),
-            {"cit": cit_id, "sup": sup_id, "oa": off_a_id, "ob": off_b_id},
-        )
+
+        for uid, name, role, lang, taluka in (
+            (cit_id, "PG Cit", "CITIZEN", "en", "Nanded"),
+            (sup_id, "PG Sup", "STAFF", "en", None),
+            (off_a_id, "PG Off A", "STAFF", "en", None),
+            (off_b_id, "PG Off B", "STAFF", "mr", None),
+        ):
+            tx.execute(
+                text(
+                    "UPDATE app.profiles "
+                    "SET display_name = :name, platform_role = :role, "
+                    "preferred_language = :lang, taluka_name = :taluka, is_active = true "
+                    "WHERE id = :uid"
+                ),
+                {"uid": uid, "name": name, "role": role, "lang": lang, "taluka": taluka},
+            )
+
         tx.execute(
             text(
                 "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
@@ -86,8 +101,24 @@ def test_postgres_workflow_e2e_concurrency_and_privacy(isolated_workflow_db):
                 "ob": off_b_id,
             },
         )
-        sens_cat = tx.execute(
-            text("SELECT category_id FROM app.grievance_category_master WHERE sensitive IS TRUE LIMIT 1")
+        tx.execute(
+            text(
+                "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
+                "VALUES (:mid, :uid, :dept, 'SUPERVISOR', true) "
+                "ON CONFLICT (user_id, department_id) DO UPDATE "
+                "SET department_role = 'SUPERVISOR', is_active = true"
+            ),
+            {"mid": uuid.uuid4(), "uid": sup_id, "dept": sens_dept},
+        )
+        sens_off_mem = tx.execute(
+            text(
+                "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
+                "VALUES (:mid, :uid, :dept, 'OFFICER', true) "
+                "ON CONFLICT (user_id, department_id) DO UPDATE "
+                "SET department_role = 'OFFICER', is_active = true "
+                "RETURNING id"
+            ),
+            {"mid": uuid.uuid4(), "uid": off_a_id, "dept": sens_dept},
         ).scalar_one()
 
     SessionPG = sessionmaker(bind=isolated_workflow_db.engine, autoflush=False, autocommit=False)
@@ -208,16 +239,19 @@ def test_postgres_workflow_e2e_concurrency_and_privacy(isolated_workflow_db):
             },
         )
         sgid = sens.json()["grievance_id"]
-        assert client.post(
+        sens_assign = client.post(
             f"/api/v1/staff/grievances/{sgid}/assign",
             headers=s_hdr | {"Idempotency-Key": str(uuid.uuid4())},
-            json={"officer_membership_id": str(off_a_mem), "expected_version": 1},
-        ).status_code == 200
-        assert client.post(
+            json={"officer_membership_id": str(sens_off_mem), "expected_version": 1},
+        )
+        assert sens_assign.status_code == 200
+        sens_start = client.post(
             f"/api/v1/staff/grievances/{sgid}/start",
             headers=oa_hdr | {"Idempotency-Key": str(uuid.uuid4())},
             json={"expected_version": 2},
-        ).status_code == 403
+        )
+        assert sens_start.status_code == 403
+        assert sens_start.json()["error"]["code"] == "SENSITIVE_WORKFLOW_RESTRICTED"
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(prev)

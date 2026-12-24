@@ -997,18 +997,39 @@ def _run_docker_checks(results: VerificationResults) -> None:
         off_b_mem = uuid.UUID("91000000-0000-4000-8000-000000000004")
 
         with isolated.engine.begin() as tx:
+            cat_sens, sens_dept = tx.execute(
+                text(
+                    "SELECT category_id, responsible_department_id "
+                    "FROM app.grievance_category_master "
+                    "WHERE sensitive IS TRUE ORDER BY category_id LIMIT 1"
+                )
+            ).one()
+
             for uid in (cit_id, sup_id, off_a_id, off_b_id):
                 tx.execute(text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": uid})
-            tx.execute(
-                text(
-                    "INSERT INTO app.profiles(id, display_name, platform_role, preferred_language, taluka_name, is_active) "
-                    "VALUES (:cit, 'Docker Citizen', 'CITIZEN', 'en', 'Nanded', true), "
-                    "(:sup, 'Docker Supervisor', 'STAFF', 'en', NULL, true), "
-                    "(:oa, 'Docker Officer A', 'STAFF', 'en', NULL, true), "
-                    "(:ob, 'Docker Officer B', 'STAFF', 'hi', NULL, true)"
-                ),
-                {"cit": cit_id, "sup": sup_id, "oa": off_a_id, "ob": off_b_id},
-            )
+
+            for uid, name, role, lang, taluka in (
+                (cit_id, "Docker Citizen", "CITIZEN", "en", "Nanded"),
+                (sup_id, "Docker Supervisor", "STAFF", "en", None),
+                (off_a_id, "Docker Officer A", "STAFF", "en", None),
+                (off_b_id, "Docker Officer B", "STAFF", "hi", None),
+            ):
+                tx.execute(
+                    text(
+                        "UPDATE app.profiles "
+                        "SET display_name = :name, platform_role = :role, "
+                        "preferred_language = :lang, taluka_name = :taluka, is_active = true "
+                        "WHERE id = :uid"
+                    ),
+                    {
+                        "uid": uid,
+                        "name": name,
+                        "role": role,
+                        "lang": lang,
+                        "taluka": taluka,
+                    },
+                )
+
             tx.execute(
                 text(
                     "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
@@ -1025,6 +1046,26 @@ def _run_docker_checks(results: VerificationResults) -> None:
                     "ob": off_b_id,
                 },
             )
+            sens_sup_mem = tx.execute(
+                text(
+                    "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
+                    "VALUES (:mid, :uid, :dept, 'SUPERVISOR', true) "
+                    "ON CONFLICT (user_id, department_id) DO UPDATE "
+                    "SET department_role = 'SUPERVISOR', is_active = true "
+                    "RETURNING id"
+                ),
+                {"mid": uuid.uuid4(), "uid": sup_id, "dept": sens_dept},
+            ).scalar_one()
+            sens_off_mem = tx.execute(
+                text(
+                    "INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) "
+                    "VALUES (:mid, :uid, :dept, 'OFFICER', true) "
+                    "ON CONFLICT (user_id, department_id) DO UPDATE "
+                    "SET department_role = 'OFFICER', is_active = true "
+                    "RETURNING id"
+                ),
+                {"mid": uuid.uuid4(), "uid": off_a_id, "dept": sens_dept},
+            ).scalar_one()
 
         SessionPG = sessionmaker(bind=isolated.engine, autoflush=False, autocommit=False)
         verifier, sign = _make_jwks_and_signer()
@@ -1067,11 +1108,6 @@ def _run_docker_checks(results: VerificationResults) -> None:
             s_hdr = {"Authorization": f"Bearer {sign(sup_id)}"}
             oa_hdr = {"Authorization": f"Bearer {sign(off_a_id)}"}
             ob_hdr = {"Authorization": f"Bearer {sign(off_b_id)}"}
-
-            with isolated.engine.connect() as tmp_conn:
-                cat_sens = tmp_conn.execute(
-                    text("SELECT category_id FROM app.grievance_category_master WHERE sensitive IS TRUE LIMIT 1")
-                ).scalar_one()
 
             sub = client.post(
                 "/api/v1/grievances",
@@ -1178,7 +1214,7 @@ def _run_docker_checks(results: VerificationResults) -> None:
             sa = client.post(
                 f"/api/v1/staff/grievances/{sgid}/assign",
                 headers=s_hdr | {"Idempotency-Key": str(uuid.uuid4())},
-                json={"officer_membership_id": str(off_a_mem), "expected_version": 1},
+                json={"officer_membership_id": str(sens_off_mem), "expected_version": 1},
             )
             ss = client.post(
                 f"/api/v1/staff/grievances/{sgid}/start",
@@ -1190,31 +1226,34 @@ def _run_docker_checks(results: VerificationResults) -> None:
                 "docker_sensitive_workflow_and_redaction",
                 sa.status_code == 200
                 and ss.status_code == 403
+                and ss.json()["error"]["code"] == "SENSITIVE_WORKFLOW_RESTRICTED"
+                and sd.status_code == 200
                 and sd.json()["content_redacted"] is True
                 and sd.json()["title"] is None,
             )
 
             # DB trigger guard check (sensitive resolution blocked at DB trigger level)
             trig_blocked = False
+            with isolated.engine.begin() as tx:
+                active_id = tx.execute(
+                    text("SELECT id FROM app.grievance_assignments WHERE grievance_id = :g AND is_active IS TRUE"),
+                    {"g": sgid},
+                ).scalar_one()
+                tx.execute(
+                    text("UPDATE app.grievances SET status = 'IN_PROGRESS', version = 3 WHERE id = :g"),
+                    {"g": sgid},
+                )
             try:
                 with isolated.engine.begin() as tx:
-                    active_id = tx.execute(
-                        text("SELECT id FROM app.grievance_assignments WHERE grievance_id = :g AND is_active IS TRUE"),
-                        {"g": sgid},
-                    ).scalar_one()
-                    tx.execute(
-                        text("UPDATE app.grievances SET status = 'IN_PROGRESS', version = 3 WHERE id = :g"),
-                        {"g": sgid},
-                    )
                     tx.execute(
                         text(
                             "INSERT INTO app.grievance_resolutions(grievance_id, assignment_id, resolved_by_membership_id, department_id, resolution_cycle, public_resolution_summary) "
-                            "VALUES (:g, :a, :m, 'D001', 1, 'Attempting unauthorized sensitive resolution bypass.')"
+                            "VALUES (:g, :a, :m, :d, 1, 'Attempting unauthorized sensitive resolution bypass.')"
                         ),
-                        {"g": sgid, "a": active_id, "m": off_a_mem},
+                        {"g": sgid, "a": active_id, "m": sens_off_mem, "d": sens_dept},
                     )
-            except Exception:
-                trig_blocked = True
+            except Exception as exc:
+                trig_blocked = "Sensitive grievances cannot be resolved" in str(exc)
             results.record("docker_db_trigger_and_index_guards", trig_blocked)
 
             with isolated.engine.connect() as conn:
