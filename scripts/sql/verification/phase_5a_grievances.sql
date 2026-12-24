@@ -652,30 +652,57 @@ check_eval AS (
                OR pg_catalog.pg_get_expr(con.conbin, con.conrelid) ~* '(^|\W)or\s+true\M'
                OR pg_catalog.pg_get_expr(con.conbin, con.conrelid) IN ('true', '(true)')
                OR (ec.req_pattern IS NOT NULL AND regexp_replace(pg_catalog.pg_get_expr(con.conbin, con.conrelid), '\s+', ' ', 'g') !~ ec.req_pattern)
+               OR (ec.allowed_exprs IS NOT NULL AND NOT (regexp_replace(pg_catalog.pg_get_expr(con.conbin, con.conrelid), '\s+', ' ', 'g') = ANY (ec.allowed_exprs)))
         ) AS invalid_checks
     FROM (
         VALUES
-            ('grievances', 'grievances_tracking_number_format_check', '^\(?tracking_number ~ ''\^NYAY-\[0-9\]\{4\}-\[A-Z0-9\]\{12\}\$''::text\)?$'),
-            ('grievances', 'grievances_title_check', '^\(?\(?char_length\(btrim\(\(title\)::text\)\) >= 5\)? AND \(?char_length\(btrim\(\(title\)::text\)\) <= 200\)? AND \(?\(title\)::text = btrim\(\(title\)::text\)\)?\)?$'),
-            ('grievances', 'grievances_description_check', '^\(?\(?char_length\(btrim\(description\)\) >= 10\)? AND \(?char_length\(btrim\(description\)\) <= 5000\)? AND \(?description = btrim\(description\)\)?\)?$'),
-            ('grievances', 'grievances_original_language_check', '^\(?original_language = ANY \(ARRAY\[''mr''::text, ''hi''::text, ''en''::text\]\)\)?$'),
-            ('grievances', 'grievances_location_description_check', '^\(?\(?location_description IS NULL\)? OR \(?\(?char_length\(btrim\(\(location_description\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(location_description\)::text\)\) <= 500\)? AND \(?\(location_description\)::text = btrim\(\(location_description\)::text\)\)?\)?\)?$'),
-            ('grievances', 'grievances_status_check', '^\(?status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
-            ('grievances', 'grievances_priority_check', '^\(?priority = ANY \(ARRAY\[''LOW''::text, ''MEDIUM''::text, ''HIGH''::text, ''CRITICAL''::text\]\)\)?$'),
-            ('grievances', 'grievances_sla_days_check', '^\(?sla_days > 0\)?$'),
-            ('grievances', 'grievances_sla_due_exact_check', '^\(?(?:pg_catalog\.)?isfinite\(submitted_at\) AND (?:pg_catalog\.)?isfinite\(sla_due_at\) AND \(?sla_days > 0\)? AND \(?sla_due_at = \(submitted_at \+ \(\(sla_days\)::double precision \* ''24:00:00''::interval\)\)\)?\)?$'),
-            ('grievances', 'grievances_sensitive_auto_resolution_check', '^\(?NOT \(\(is_sensitive OR identity_hiding\) AND auto_resolution_allowed\)\)?$'),
-            ('grievances', 'grievances_submission_channel_check', '^\(?(?:submission_channel = ''WEB''::text|submission_channel = ANY \(ARRAY\[''WEB''::text\]\))\)?$'),
-            ('grievances', 'grievances_idempotency_pair_check', '^\(?\(?\(?idempotency_key IS NULL\)? = \(?request_fingerprint IS NULL\)?\)? AND \(?\(?request_fingerprint IS NULL\)? OR \(?request_fingerprint ~ ''\^\[0-9a-f\]\{64\}\$''::text\)?\)?\)?$'),
-            ('grievances', 'grievances_version_check', '^\(?version >= 1\)?$'),
-            ('grievance_events', 'grievance_events_event_type_check', '^\(?event_type = ANY \(ARRAY\[''SUBMITTED''::text, ''ROUTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
-            ('grievance_events', 'grievance_events_previous_status_check', '^\(?\(?previous_status IS NULL\)? OR \(?previous_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?\)?$'),
-            ('grievance_events', 'grievance_events_new_status_check', '^\(?new_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
-            ('grievance_events', 'grievance_events_actor_type_check', '^\(?actor_type = ANY \(ARRAY\[''CITIZEN''::text, ''STAFF''::text, ''ADMIN''::text, ''SYSTEM''::text\]\)\)?$'),
-            ('grievance_events', 'grievance_events_sequence_check', '^\(?event_sequence >= 1\)?$'),
-            ('grievance_events', 'grievance_events_metadata_object_check', '^\(?(?:pg_catalog\.)?jsonb_typeof\(metadata\) = ''object''::text\)?$'),
-            ('grievance_events', 'grievance_events_metadata_contract_check', '^\(?app\.is_valid_grievance_event_metadata\(event_type, metadata\)\)?$')
-    ) AS ec(tbl, cname, req_pattern)
+            ('grievances', 'grievances_tracking_number_format_check', '^\(?tracking_number ~ ''\^NYAY-\[0-9\]\{4\}-\[A-Z0-9\]\{12\}\$''::text\)?$', NULL::text[]),
+            (
+                'grievances',
+                'grievances_title_check',
+                NULL::text,
+                ARRAY[
+                    '(((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text)))',
+                    '((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200) AND ((title)::text = btrim((title)::text)))'
+                ]
+            ),
+            (
+                'grievances',
+                'grievances_description_check',
+                NULL::text,
+                ARRAY[
+                    '(((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000)) AND (description = btrim(description)))',
+                    '((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000) AND (description = btrim(description)))'
+                ]
+            ),
+            ('grievances', 'grievances_original_language_check', '^\(?original_language = ANY \(ARRAY\[''mr''::text, ''hi''::text, ''en''::text\]\)\)?$', NULL::text[]),
+            (
+                'grievances',
+                'grievances_location_description_check',
+                NULL::text,
+                ARRAY[
+                    '((location_description IS NULL) OR (((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500)) AND ((location_description)::text = btrim((location_description)::text))))',
+                    '(location_description IS NULL OR (((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500)) AND ((location_description)::text = btrim((location_description)::text))))',
+                    '((location_description IS NULL) OR ((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500) AND ((location_description)::text = btrim((location_description)::text))))',
+                    '(location_description IS NULL OR ((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500) AND ((location_description)::text = btrim((location_description)::text))))'
+                ]
+            ),
+            ('grievances', 'grievances_status_check', '^\(?status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$', NULL::text[]),
+            ('grievances', 'grievances_priority_check', '^\(?priority = ANY \(ARRAY\[''LOW''::text, ''MEDIUM''::text, ''HIGH''::text, ''CRITICAL''::text\]\)\)?$', NULL::text[]),
+            ('grievances', 'grievances_sla_days_check', '^\(?sla_days > 0\)?$', NULL::text[]),
+            ('grievances', 'grievances_sla_due_exact_check', '^\(?(?:pg_catalog\.)?isfinite\(submitted_at\) AND (?:pg_catalog\.)?isfinite\(sla_due_at\) AND \(?sla_days > 0\)? AND \(?sla_due_at = \(submitted_at \+ \(\(sla_days\)::double precision \* ''24:00:00''::interval\)\)\)?\)?$', NULL::text[]),
+            ('grievances', 'grievances_sensitive_auto_resolution_check', '^\(?NOT \(\(is_sensitive OR identity_hiding\) AND auto_resolution_allowed\)\)?$', NULL::text[]),
+            ('grievances', 'grievances_submission_channel_check', '^\(?(?:submission_channel = ''WEB''::text|submission_channel = ANY \(ARRAY\[''WEB''::text\]\))\)?$', NULL::text[]),
+            ('grievances', 'grievances_idempotency_pair_check', '^\(?\(?\(?idempotency_key IS NULL\)? = \(?request_fingerprint IS NULL\)?\)? AND \(?\(?request_fingerprint IS NULL\)? OR \(?request_fingerprint ~ ''\^\[0-9a-f\]\{64\}\$''::text\)?\)?\)?$', NULL::text[]),
+            ('grievances', 'grievances_version_check', '^\(?version >= 1\)?$', NULL::text[]),
+            ('grievance_events', 'grievance_events_event_type_check', '^\(?event_type = ANY \(ARRAY\[''SUBMITTED''::text, ''ROUTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$', NULL::text[]),
+            ('grievance_events', 'grievance_events_previous_status_check', '^\(?\(?previous_status IS NULL\)? OR \(?previous_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?\)?$', NULL::text[]),
+            ('grievance_events', 'grievance_events_new_status_check', '^\(?new_status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$', NULL::text[]),
+            ('grievance_events', 'grievance_events_actor_type_check', '^\(?actor_type = ANY \(ARRAY\[''CITIZEN''::text, ''STAFF''::text, ''ADMIN''::text, ''SYSTEM''::text\]\)\)?$', NULL::text[]),
+            ('grievance_events', 'grievance_events_sequence_check', '^\(?event_sequence >= 1\)?$', NULL::text[]),
+            ('grievance_events', 'grievance_events_metadata_object_check', '^\(?(?:pg_catalog\.)?jsonb_typeof\(metadata\) = ''object''::text\)?$', NULL::text[]),
+            ('grievance_events', 'grievance_events_metadata_contract_check', '^\(?app\.is_valid_grievance_event_metadata\(event_type, metadata\)\)?$', NULL::text[])
+    ) AS ec(tbl, cname, req_pattern, allowed_exprs)
     LEFT JOIN pg_catalog.pg_constraint con
       ON con.conrelid = pg_catalog.to_regclass('app.' || ec.tbl)
      AND con.conname = ec.cname

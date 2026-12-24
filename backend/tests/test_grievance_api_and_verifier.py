@@ -395,3 +395,159 @@ def test_exported_openapi_artifact_matches_runtime():
     assert artifact.is_file()
     exported = json.loads(artifact.read_text(encoding="utf-8"))
     assert exported == app.openapi()
+
+
+def _healthy_pg17_catalog_fixture():
+    class _Row:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    class _ExecResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def fetchall(self):
+            return self._rows
+
+    cols = [
+        ("grievances", "id", "uuid", True, "", "gen_random_uuid()"),
+        ("grievances", "tracking_number", "text", True, "", None),
+        ("grievances", "citizen_id", "uuid", True, "", None),
+        ("grievances", "title", "character varying(200)", True, "", None),
+        ("grievances", "description", "text", True, "", None),
+        ("grievances", "original_language", "text", True, "", None),
+        ("grievances", "category_id", "text", True, "", None),
+        ("grievances", "department_id", "text", True, "", None),
+        ("grievances", "taluka_name", "text", True, "", None),
+        ("grievances", "location_description", "character varying(500)", False, "", None),
+        ("grievances", "status", "text", True, "", "'SUBMITTED'::text"),
+        ("grievances", "priority", "text", True, "", None),
+        ("grievances", "sla_days", "integer", True, "", None),
+        ("grievances", "sla_due_at", "timestamp with time zone", True, "", None),
+        ("grievances", "is_sensitive", "boolean", True, "", None),
+        ("grievances", "identity_hiding", "boolean", True, "", None),
+        ("grievances", "auto_resolution_allowed", "boolean", True, "", None),
+        ("grievances", "submission_channel", "text", True, "", "'WEB'::text"),
+        ("grievances", "idempotency_key", "uuid", False, "", None),
+        ("grievances", "request_fingerprint", "text", False, "", None),
+        ("grievances", "submitted_at", "timestamp with time zone", True, "", "now()"),
+        ("grievances", "created_at", "timestamp with time zone", True, "", "now()"),
+        ("grievances", "updated_at", "timestamp with time zone", True, "", "now()"),
+        ("grievances", "version", "integer", True, "", "1"),
+        ("grievance_events", "id", "uuid", True, "", "gen_random_uuid()"),
+        ("grievance_events", "grievance_id", "uuid", True, "", None),
+        ("grievance_events", "event_type", "text", True, "", None),
+        ("grievance_events", "previous_status", "text", False, "", None),
+        ("grievance_events", "new_status", "text", True, "", None),
+        ("grievance_events", "actor_type", "text", True, "", None),
+        ("grievance_events", "actor_user_id", "uuid", False, "", None),
+        ("grievance_events", "occurred_at", "timestamp with time zone", True, "", "now()"),
+        ("grievance_events", "event_sequence", "integer", True, "", None),
+        ("grievance_events", "citizen_visible", "boolean", True, "", "false"),
+        ("grievance_events", "metadata", "jsonb", True, "", "'{}'::jsonb"),
+    ]
+    checks = {
+        ("grievances", "grievances_tracking_number_format_check"): (True, "(tracking_number ~ '^NYAY-[0-9]{4}-[A-Z0-9]{12}$'::text)"),
+        ("grievances", "grievances_title_check"): (True, "(((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text)))"),
+        ("grievances", "grievances_description_check"): (True, "(((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000)) AND (description = btrim(description)))"),
+        ("grievances", "grievances_original_language_check"): (True, "(original_language = ANY (ARRAY['mr'::text, 'hi'::text, 'en'::text]))"),
+        ("grievances", "grievances_location_description_check"): (True, "((location_description IS NULL) OR (((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500)) AND ((location_description)::text = btrim((location_description)::text))))"),
+        ("grievances", "grievances_status_check"): (True, "(status = ANY (ARRAY['SUBMITTED'::text, 'ASSIGNED'::text, 'IN_PROGRESS'::text, 'RESOLVED'::text, 'CLOSED'::text, 'REOPENED'::text]))"),
+        ("grievances", "grievances_priority_check"): (True, "(priority = ANY (ARRAY['LOW'::text, 'MEDIUM'::text, 'HIGH'::text, 'CRITICAL'::text]))"),
+        ("grievances", "grievances_sla_days_check"): (True, "(sla_days > 0)"),
+        ("grievances", "grievances_sla_due_exact_check"): (True, "(isfinite(submitted_at) AND isfinite(sla_due_at) AND (sla_days > 0) AND (sla_due_at = (submitted_at + ((sla_days)::double precision * '24:00:00'::interval))))"),
+        ("grievances", "grievances_sensitive_auto_resolution_check"): (True, "NOT ((is_sensitive OR identity_hiding) AND auto_resolution_allowed)"),
+        ("grievances", "grievances_submission_channel_check"): (True, "(submission_channel = 'WEB'::text)"),
+        ("grievances", "grievances_idempotency_pair_check"): (True, "(((idempotency_key IS NULL) = (request_fingerprint IS NULL)) AND ((request_fingerprint IS NULL) OR (request_fingerprint ~ '^[0-9a-f]{64}$'::text)))"),
+        ("grievances", "grievances_version_check"): (True, "(version >= 1)"),
+        ("grievance_events", "grievance_events_event_type_check"): (True, "(event_type = ANY (ARRAY['SUBMITTED'::text, 'ROUTED'::text, 'ASSIGNED'::text, 'IN_PROGRESS'::text, 'RESOLVED'::text, 'CLOSED'::text, 'REOPENED'::text]))"),
+        ("grievance_events", "grievance_events_previous_status_check"): (True, "((previous_status IS NULL) OR (previous_status = ANY (ARRAY['SUBMITTED'::text, 'ASSIGNED'::text, 'IN_PROGRESS'::text, 'RESOLVED'::text, 'CLOSED'::text, 'REOPENED'::text])))"),
+        ("grievance_events", "grievance_events_new_status_check"): (True, "(new_status = ANY (ARRAY['SUBMITTED'::text, 'ASSIGNED'::text, 'IN_PROGRESS'::text, 'RESOLVED'::text, 'CLOSED'::text, 'REOPENED'::text]))"),
+        ("grievance_events", "grievance_events_actor_type_check"): (True, "(actor_type = ANY (ARRAY['CITIZEN'::text, 'STAFF'::text, 'ADMIN'::text, 'SYSTEM'::text]))"),
+        ("grievance_events", "grievance_events_sequence_check"): (True, "(event_sequence >= 1)"),
+        ("grievance_events", "grievance_events_metadata_object_check"): (True, "(jsonb_typeof(metadata) = 'object'::text)"),
+        ("grievance_events", "grievance_events_metadata_contract_check"): (True, "app.is_valid_grievance_event_metadata(event_type, metadata)"),
+    }
+
+    class _FakeConn:
+        def __init__(self, check_map):
+            self.check_map = check_map
+
+        def execute(self, stmt):
+            sql = str(stmt)
+            if "c.relkind" in sql:
+                return _ExecResult([_Row(relname="grievances", oid=1, relkind="r"), _Row(relname="grievance_events", oid=2, relkind="r")])
+            if "a.attname AS col_name" in sql:
+                return _ExecResult([_Row(table_name=t, col_name=c, formatted_type=ft, not_null=nn, generated_kind=gk, default_expr=de) for t, c, ft, nn, gk, de in cols])
+            if "con.contype = 'p'" in sql:
+                return _ExecResult([_Row(table_name="grievances", convalidated=True, cols=["id"]), _Row(table_name="grievance_events", convalidated=True, cols=["id"])])
+            if "con.contype = 'f'" in sql:
+                return _ExecResult([
+                    _Row(table_name="grievances", conname="grievances_citizen_id_fkey", convalidated=True, condeferrable=False, confdeltype="r", confupdtype="a", target_table="app.profiles", src_cols=["citizen_id"], dst_cols=["id"]),
+                    _Row(table_name="grievances", conname="grievances_category_id_fkey", convalidated=True, condeferrable=False, confdeltype="r", confupdtype="a", target_table="app.grievance_category_master", src_cols=["category_id"], dst_cols=["category_id"]),
+                    _Row(table_name="grievances", conname="grievances_department_id_fkey", convalidated=True, condeferrable=False, confdeltype="r", confupdtype="a", target_table="app.department_directory", src_cols=["department_id"], dst_cols=["department_id"]),
+                    _Row(table_name="grievances", conname="grievances_taluka_name_fkey", convalidated=True, condeferrable=False, confdeltype="r", confupdtype="a", target_table="app.talukas", src_cols=["taluka_name"], dst_cols=["name"]),
+                    _Row(table_name="grievance_events", conname="grievance_events_grievance_id_fkey", convalidated=True, condeferrable=False, confdeltype="r", confupdtype="a", target_table="app.grievances", src_cols=["grievance_id"], dst_cols=["id"]),
+                    _Row(table_name="grievance_events", conname="grievance_events_actor_user_id_fkey", convalidated=True, condeferrable=False, confdeltype="r", confupdtype="a", target_table="app.profiles", src_cols=["actor_user_id"], dst_cols=["id"]),
+                ])
+            if "con.contype = 'u'" in sql:
+                return _ExecResult([
+                    _Row(table_name="grievances", conname="grievances_tracking_number_key", convalidated=True, cols=["tracking_number"]),
+                    _Row(table_name="grievances", conname="grievances_citizen_idempotency_key", convalidated=True, cols=["citizen_id", "idempotency_key"]),
+                    _Row(table_name="grievance_events", conname="grievance_events_grievance_sequence_key", convalidated=True, cols=["grievance_id", "event_sequence"]),
+                ])
+            if "con.contype = 'c'" in sql:
+                return _ExecResult([_Row(table_name=t, conname=n, convalidated=v, expr=e) for (t, n), (v, e) in self.check_map.items()])
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    return _FakeConn, checks
+
+
+def test_pg17_canonical_text_check_constraints_positive_and_negative():
+    _FakeConn, base_checks = _healthy_pg17_catalog_fixture()
+
+    # P01-P09: exact PostgreSQL 17.5 deparsed catalog passes _verify_schema_constraints_and_fks
+    ok, diag = verify_grievances_module._verify_schema_constraints_and_fks(_FakeConn(dict(base_checks)))
+    assert ok is True, diag
+    assert diag is None
+
+    # P04: approved 3-way AND / NullTest spacing variants pass after _strip_outer_parens
+    alt = dict(base_checks)
+    alt[("grievances", "grievances_title_check")] = (True, "((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200) AND ((title)::text = btrim((title)::text)))")
+    alt[("grievances", "grievances_description_check")] = (True, "((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000) AND (description = btrim(description)))")
+    alt[("grievances", "grievances_location_description_check")] = (True, "(location_description IS NULL OR ((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500) AND ((location_description)::text = btrim((location_description)::text))))")
+    ok_alt, diag_alt = verify_grievances_module._verify_schema_constraints_and_fks(_FakeConn(alt))
+    assert ok_alt is True, diag_alt
+
+    # N01-N20 negative regression matrix
+    negatives = [
+        ("N01_check_true", ("grievances", "grievances_title_check"), (True, "true")),
+        ("N02_title_or_true", ("grievances", "grievances_title_check"), (True, "((((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text))) OR true)")),
+        ("N03_desc_or_clause", ("grievances", "grievances_description_check"), (True, "((((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000)) AND (description = btrim(description))) OR (status = 'OPEN'::text))")),
+        ("N04_title_min_1", ("grievances", "grievances_title_check"), (True, "(((char_length(btrim((title)::text)) >= 1) AND (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text)))")),
+        ("N05_title_max_1000", ("grievances", "grievances_title_check"), (True, "(((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 1000)) AND ((title)::text = btrim((title)::text)))")),
+        ("N06_desc_min_1", ("grievances", "grievances_description_check"), (True, "(((char_length(btrim(description)) >= 1) AND (char_length(btrim(description)) <= 5000)) AND (description = btrim(description)))")),
+        ("N07_desc_max_50000", ("grievances", "grievances_description_check"), (True, "(((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 50000)) AND (description = btrim(description)))")),
+        ("N08_loc_max_5000", ("grievances", "grievances_location_description_check"), (True, "((location_description IS NULL) OR (((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 5000)) AND ((location_description)::text = btrim((location_description)::text))))")),
+        ("N09_title_no_trim", ("grievances", "grievances_title_check"), (True, "((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200))")),
+        ("N10_desc_no_trim", ("grievances", "grievances_description_check"), (True, "((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000))")),
+        ("N11_loc_no_trim", ("grievances", "grievances_location_description_check"), (True, "((location_description IS NULL) OR ((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500)))")),
+        ("N12_title_and_to_or", ("grievances", "grievances_title_check"), (True, "(((char_length(btrim((title)::text)) >= 5) OR (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text)))")),
+        ("N13_loc_invalid_null", ("grievances", "grievances_location_description_check"), (True, "(((location_description IS NOT NULL) AND ((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500))) AND ((location_description)::text = btrim((location_description)::text)))")),
+        ("N14_wrong_col", ("grievances", "grievances_title_check"), (True, "(((char_length(btrim(description)) >= 5) AND (char_length(btrim(description)) <= 200)) AND (description = btrim(description)))")),
+        ("N15_unrelated_expr", ("grievances", "grievances_title_check"), (True, "(version >= 1)")),
+        ("N16_missing_upper", ("grievances", "grievances_title_check"), (True, "((char_length(btrim((title)::text)) >= 5) AND ((title)::text = btrim((title)::text)))")),
+        ("N17_missing_lower", ("grievances", "grievances_title_check"), (True, "((char_length(btrim((title)::text)) <= 200) AND ((title)::text = btrim((title)::text)))")),
+        ("N18_extra_and_branch", ("grievances", "grievances_title_check"), (True, "((((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text))) AND (version >= 1))")),
+        ("N19_unvalidated", ("grievances", "grievances_title_check"), (False, base_checks[("grievances", "grievances_title_check")][1])),
+        ("N20_missing", ("grievances", "grievances_title_check"), None),
+    ]
+    for case_id, target_key, replacement in negatives:
+        mutated = dict(base_checks)
+        if replacement is None:
+            mutated.pop(target_key)
+        else:
+            mutated[target_key] = replacement
+        ok_neg, diag_neg = verify_grievances_module._verify_schema_constraints_and_fks(_FakeConn(mutated))
+        assert ok_neg is False, f"{case_id} was unexpectedly accepted"
+        assert target_key[1] in (diag_neg or ""), f"{case_id} missing constraint in diagnostic: {diag_neg}"

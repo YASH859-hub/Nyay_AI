@@ -508,6 +508,20 @@ def test_canonical_pg17_deparser_expressions_and_optional_embedding_sql():
             f"Unconditional optional relation reference in SQL verification: {window}"
         )
 
+    # Confirm migration 006 and verification SQL both include exact PG17.5 text CHECKs and unambiguous trigger_contract alias
+    mig_006 = (REPO_ROOT / "scripts" / "sql" / "migrations" / "006_grievance_foundation.sql").read_text(encoding="utf-8")
+    assert "AS trigger_contract(" in mig_006
+    verify_block = mig_006.split("DO $verify$", 1)[1]
+    assert "AS req(" not in verify_block
+    assert "#variable_conflict" not in mig_006
+    for exact_expr in (
+        "(((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text)))",
+        "(((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000)) AND (description = btrim(description)))",
+        "((location_description IS NULL) OR (((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500)) AND ((location_description)::text = btrim((location_description)::text))))",
+    ):
+        assert exact_expr in mig_006
+        assert exact_expr in sql_verif
+
 
 def test_step_summary_renders_statuses_without_secrets(tmp_path: Path):
     junit_xml = tmp_path / "junit_integration.xml"

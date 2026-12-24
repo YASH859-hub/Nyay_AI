@@ -823,10 +823,7 @@ BEGIN
         SELECT * FROM (
             VALUES
                 (grievances_oid, 'grievances_tracking_number_format_check', '^\(?tracking_number ~ ''\^NYAY-\[0-9\]\{4\}-\[A-Z0-9\]\{12\}\$''::text\)?$'),
-                (grievances_oid, 'grievances_title_check', '^\(?\(?char_length\(btrim\(\(title\)::text\)\) >= 5\)? AND \(?char_length\(btrim\(\(title\)::text\)\) <= 200\)? AND \(?\(title\)::text = btrim\(\(title\)::text\)\)?\)?$'),
-                (grievances_oid, 'grievances_description_check', '^\(?\(?char_length\(btrim\(description\)\) >= 10\)? AND \(?char_length\(btrim\(description\)\) <= 5000\)? AND \(?description = btrim\(description\)\)?\)?$'),
                 (grievances_oid, 'grievances_original_language_check', '^\(?original_language = ANY \(ARRAY\[''mr''::text, ''hi''::text, ''en''::text\]\)\)?$'),
-                (grievances_oid, 'grievances_location_description_check', '^\(?\(?location_description IS NULL\)? OR \(?\(?char_length\(btrim\(\(location_description\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(location_description\)::text\)\) <= 500\)? AND \(?\(location_description\)::text = btrim\(\(location_description\)::text\)\)?\)?\)?$'),
                 (grievances_oid, 'grievances_status_check', '^\(?status = ANY \(ARRAY\[''SUBMITTED''::text, ''ASSIGNED''::text, ''IN_PROGRESS''::text, ''RESOLVED''::text, ''CLOSED''::text, ''REOPENED''::text\]\)\)?$'),
                 (grievances_oid, 'grievances_priority_check', '^\(?priority = ANY \(ARRAY\[''LOW''::text, ''MEDIUM''::text, ''HIGH''::text, ''CRITICAL''::text\]\)\)?$'),
                 (grievances_oid, 'grievances_sla_days_check', '^\(?sla_days > 0\)?$'),
@@ -861,6 +858,59 @@ BEGIN
         IF actual_expr ~* '(^|\W)or\s+true\M'
            OR actual_expr IN ('true', '(true)')
            OR actual_expr !~ req.pattern THEN
+            RAISE EXCEPTION 'Schema drift: check constraint % failed semantic validation: %', req.chk_name, actual_expr;
+        END IF;
+    END LOOP;
+
+    -- Exact canonical PostgreSQL 17 allowlist verification for BETWEEN-grouped text CHECK constraints
+    FOR req IN
+        SELECT * FROM (
+            VALUES
+                (
+                    grievances_oid,
+                    'grievances_title_check',
+                    ARRAY[
+                        '(((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text)))',
+                        '((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200) AND ((title)::text = btrim((title)::text)))'
+                    ]
+                ),
+                (
+                    grievances_oid,
+                    'grievances_description_check',
+                    ARRAY[
+                        '(((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000)) AND (description = btrim(description)))',
+                        '((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000) AND (description = btrim(description)))'
+                    ]
+                ),
+                (
+                    grievances_oid,
+                    'grievances_location_description_check',
+                    ARRAY[
+                        '((location_description IS NULL) OR (((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500)) AND ((location_description)::text = btrim((location_description)::text))))',
+                        '(location_description IS NULL OR (((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500)) AND ((location_description)::text = btrim((location_description)::text))))',
+                        '((location_description IS NULL) OR ((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500) AND ((location_description)::text = btrim((location_description)::text))))',
+                        '(location_description IS NULL OR ((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500) AND ((location_description)::text = btrim((location_description)::text))))'
+                    ]
+                )
+        ) AS t(rel_oid, chk_name, allowed_exprs)
+    LOOP
+        actual_expr := NULL;
+        SELECT pg_catalog.pg_get_expr(con.conbin, con.conrelid)
+          INTO actual_expr
+          FROM pg_catalog.pg_constraint AS con
+         WHERE con.conrelid = req.rel_oid
+           AND con.conname = req.chk_name
+           AND con.contype = 'c'
+           AND con.convalidated IS TRUE;
+
+        IF actual_expr IS NULL THEN
+            RAISE EXCEPTION 'Schema drift: check constraint % missing or unvalidated', req.chk_name;
+        END IF;
+
+        actual_expr := regexp_replace(actual_expr, '\s+', ' ', 'g');
+        IF actual_expr ~* '(^|\W)or\s+true\M'
+           OR actual_expr IN ('true', '(true)')
+           OR NOT (actual_expr = ANY (req.allowed_exprs)) THEN
             RAISE EXCEPTION 'Schema drift: check constraint % failed semantic validation: %', req.chk_name, actual_expr;
         END IF;
     END LOOP;
@@ -925,20 +975,20 @@ BEGIN
               (grievances_oid, 'grievances_protect_immutable_fields', 2 + 16 + 1, 'protect_grievance_immutability'),
               (events_oid, 'grievance_events_append_only_row_guard', 2 + 8 + 16 + 1, 'prevent_grievance_event_mutation'),
               (events_oid, 'grievance_events_append_only_truncate_guard', 2 + 32, 'prevent_grievance_event_mutation')
-      ) AS req(rel_oid, trig_name, exp_tgtype, exp_fn)
+      ) AS trigger_contract(rel_oid, trig_name, exp_tgtype, exp_fn)
       LEFT JOIN pg_catalog.pg_trigger AS t
-        ON t.tgrelid = req.rel_oid
-       AND t.tgname = req.trig_name
+        ON t.tgrelid = trigger_contract.rel_oid
+       AND t.tgname = trigger_contract.trig_name
        AND NOT t.tgisinternal
       LEFT JOIN pg_catalog.pg_proc AS p
         ON p.oid = t.tgfoid AND p.pronamespace = app_nsp
      WHERE t.oid IS NULL
         OR t.tgenabled NOT IN ('O', 'A')
-        OR t.tgtype <> req.exp_tgtype
+        OR t.tgtype <> trigger_contract.exp_tgtype
         OR pg_catalog.cardinality(t.tgattr) <> 0
         OR t.tgqual IS NOT NULL
         OR coalesce(octet_length(t.tgargs), 0) > 0
-        OR p.proname IS DISTINCT FROM req.exp_fn;
+        OR p.proname IS DISTINCT FROM trigger_contract.exp_fn;
     IF bad_count > 0 THEN
         RAISE EXCEPTION 'Schema drift: required grievance triggers failed contract validation';
     END IF;

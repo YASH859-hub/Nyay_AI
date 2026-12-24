@@ -936,20 +936,54 @@ def _verify_schema_constraints_and_fks(conn) -> tuple[bool, str | None]:
         if not _matches_allowed_values(expr, col, allowed):
             bad_checks.append(key[1])
 
+    canonical_text_checks: dict[tuple[str, str], frozenset[str]] = {
+        ("grievances", "grievances_title_check"): frozenset(
+            {
+                "((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text))",
+                "(((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200)) AND ((title)::text = btrim((title)::text)))",
+                "(char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200) AND ((title)::text = btrim((title)::text))",
+                "((char_length(btrim((title)::text)) >= 5) AND (char_length(btrim((title)::text)) <= 200) AND ((title)::text = btrim((title)::text)))",
+            }
+        ),
+        ("grievances", "grievances_description_check"): frozenset(
+            {
+                "((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000)) AND (description = btrim(description))",
+                "(((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000)) AND (description = btrim(description)))",
+                "(char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000) AND (description = btrim(description))",
+                "((char_length(btrim(description)) >= 10) AND (char_length(btrim(description)) <= 5000) AND (description = btrim(description)))",
+            }
+        ),
+        ("grievances", "grievances_location_description_check"): frozenset(
+            {
+                "(location_description IS NULL) OR (((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500)) AND ((location_description)::text = btrim((location_description)::text)))",
+                "((location_description IS NULL) OR (((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500)) AND ((location_description)::text = btrim((location_description)::text))))",
+                "location_description IS NULL OR (((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500)) AND ((location_description)::text = btrim((location_description)::text)))",
+                "(location_description IS NULL) OR ((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500) AND ((location_description)::text = btrim((location_description)::text)))",
+                "((location_description IS NULL) OR ((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500) AND ((location_description)::text = btrim((location_description)::text))))",
+                "location_description IS NULL OR ((char_length(btrim((location_description)::text)) >= 1) AND (char_length(btrim((location_description)::text)) <= 500) AND ((location_description)::text = btrim((location_description)::text)))",
+            }
+        ),
+    }
+    for key, allowed_exprs in canonical_text_checks.items():
+        row = by_chk.get(key)
+        if row is None or not row.convalidated or not row.expr or _has_bypass(row.expr):
+            bad_checks.append(key[1])
+            continue
+        expr = _strip_outer(row.expr)
+        if expr not in allowed_exprs:
+            bad_checks.append(key[1])
+
     regex_checks: dict[tuple[str, str], str] = {
-        ("grievances", "grievances_tracking_number_format_check"): r"^tracking_number ~ '\^NYAY-\[0-9\]\{4\}-\[A-Z0-9\]\{12\}\$'::text$",
-        ("grievances", "grievances_title_check"): r"^\(?char_length\(btrim\(\(title\)::text\)\) >= 5\)? AND \(?char_length\(btrim\(\(title\)::text\)\) <= 200\)? AND \(?\(title\)::text = btrim\(\(title\)::text\)\)?$",
-        ("grievances", "grievances_description_check"): r"^\(?char_length\(btrim\(description\)\) >= 10\)? AND \(?char_length\(btrim\(description\)\) <= 5000\)? AND \(?description = btrim\(description\)\)?$",
-        ("grievances", "grievances_location_description_check"): r"^\(?location_description IS NULL\)? OR \(?\(?char_length\(btrim\(\(location_description\)::text\)\) >= 1\)? AND \(?char_length\(btrim\(\(location_description\)::text\)\) <= 500\)? AND \(?\(location_description\)::text = btrim\(\(location_description\)::text\)\)?\)?$",
-        ("grievances", "grievances_sla_days_check"): r"^sla_days > 0$",
-        ("grievances", "grievances_sla_due_exact_check"): r"^(?:pg_catalog\.)?isfinite\(submitted_at\) AND (?:pg_catalog\.)?isfinite\(sla_due_at\) AND \(?sla_days > 0\)? AND \(?sla_due_at = \(submitted_at \+ \(\(sla_days\)::double precision \* '24:00:00'::interval\)\)\)?$",
-        ("grievances", "grievances_sensitive_auto_resolution_check"): r"^NOT \(\(is_sensitive OR identity_hiding\) AND auto_resolution_allowed\)$",
-        ("grievances", "grievances_submission_channel_check"): r"^(submission_channel = 'WEB'::text|submission_channel = ANY \(ARRAY\['WEB'::text\]\))$",
-        ("grievances", "grievances_idempotency_pair_check"): r"^\(?\(?idempotency_key IS NULL\)? = \(?request_fingerprint IS NULL\)?\)? AND \(?\(?request_fingerprint IS NULL\)? OR \(?request_fingerprint ~ '\^\[0-9a-f\]\{64\}\$'::text\)?\)?$",
-        ("grievances", "grievances_version_check"): r"^version >= 1$",
-        ("grievance_events", "grievance_events_sequence_check"): r"^event_sequence >= 1$",
-        ("grievance_events", "grievance_events_metadata_object_check"): r"^(?:pg_catalog\.)?jsonb_typeof\(metadata\) = 'object'::text$",
-        ("grievance_events", "grievance_events_metadata_contract_check"): r"^app\.is_valid_grievance_event_metadata\(event_type, metadata\)$",
+        ("grievances", "grievances_tracking_number_format_check"): r"tracking_number ~ '\^NYAY-\[0-9\]\{4\}-\[A-Z0-9\]\{12\}\$'::text",
+        ("grievances", "grievances_sla_days_check"): r"sla_days > 0",
+        ("grievances", "grievances_sla_due_exact_check"): r"(?:pg_catalog\.)?isfinite\(submitted_at\) AND (?:pg_catalog\.)?isfinite\(sla_due_at\) AND \(?sla_days > 0\)? AND \(?sla_due_at = \(submitted_at \+ \(\(sla_days\)::double precision \* '24:00:00'::interval\)\)\)?",
+        ("grievances", "grievances_sensitive_auto_resolution_check"): r"NOT \(\(is_sensitive OR identity_hiding\) AND auto_resolution_allowed\)",
+        ("grievances", "grievances_submission_channel_check"): r"(submission_channel = 'WEB'::text|submission_channel = ANY \(ARRAY\['WEB'::text\]\))",
+        ("grievances", "grievances_idempotency_pair_check"): r"\(?\(?idempotency_key IS NULL\)? = \(?request_fingerprint IS NULL\)?\)? AND \(?\(?request_fingerprint IS NULL\)? OR \(?request_fingerprint ~ '\^\[0-9a-f\]\{64\}\$'::text\)?\)?",
+        ("grievances", "grievances_version_check"): r"version >= 1",
+        ("grievance_events", "grievance_events_sequence_check"): r"event_sequence >= 1",
+        ("grievance_events", "grievance_events_metadata_object_check"): r"(?:pg_catalog\.)?jsonb_typeof\(metadata\) = 'object'::text",
+        ("grievance_events", "grievance_events_metadata_contract_check"): r"app\.is_valid_grievance_event_metadata\(event_type, metadata\)",
     }
     for key, pattern in regex_checks.items():
         row = by_chk.get(key)
@@ -957,7 +991,7 @@ def _verify_schema_constraints_and_fks(conn) -> tuple[bool, str | None]:
             bad_checks.append(key[1])
             continue
         expr = _strip_outer(row.expr)
-        if re.search(pattern, expr) is None:
+        if re.fullmatch(pattern, expr) is None:
             bad_checks.append(key[1])
 
     issues = []
