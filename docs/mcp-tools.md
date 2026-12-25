@@ -100,7 +100,7 @@ All tools return structured errors (never stack traces, SQL, or secrets):
   "abstained": false,
   "reason": null,
   "fallback_used": false,
-  "model_version": "<pinned-e5-base-commit-sha>",
+  "model_version": "d128750597153bb5987e10b1c3493a34e5a4502a",
   "embedding_model": "intfloat/multilingual-e5-base",
   "embedding_dimension": 768,
   "results": [
