@@ -19,7 +19,10 @@ import uuid
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from backend.tests.grievance_feedback_db_support import VERIFICATION_5C_SQL_PATH
+from backend.tests.grievance_feedback_db_support import (
+    VERIFICATION_5C_SQL_PATH,
+    collect_phase5c_table_fingerprints,
+)
 from scripts.ci.verify_phase_5a_postgres import (
     CI_CITIZEN_ID,
     CI_STAFF_ID,
@@ -46,31 +49,7 @@ def capture_feedback_ci_fingerprint(engine: Engine) -> dict[str, Any]:
     fp = capture_workflow_ci_fingerprint(engine)
     with engine.connect() as conn:
         conn.execute(text("SET TRANSACTION READ ONLY"))
-        extra_counts = {}
-        extra_digests = {}
-        for table_name, order_col in (
-            ("grievance_feedback", "id"),
-            ("grievance_reopenings", "id"),
-            ("grievance_feedback_requests", "id"),
-        ):
-            present = bool(
-                conn.execute(
-                    text("SELECT pg_catalog.to_regclass(:t) IS NOT NULL"),
-                    {"t": f"app.{table_name}"},
-                ).scalar_one()
-            )
-            if present:
-                rows = conn.execute(
-                    text(
-                        f"SELECT id, grievance_id, resolution_id FROM app.{table_name} ORDER BY {order_col}"
-                    )
-                ).all()
-                extra_counts[table_name] = len(rows)
-                extra_digests[table_name] = _sha256_digest(rows)
-            else:
-                extra_counts[table_name] = -1
-                extra_digests[table_name] = ""
-
+        extra_counts, extra_digests = collect_phase5c_table_fingerprints(conn)
         posture_rows = conn.execute(
             text(
                 """
@@ -89,6 +68,7 @@ def capture_feedback_ci_fingerprint(engine: Engine) -> dict[str, Any]:
                 """
             )
         ).all()
+        conn.rollback()
         fp["phase5c_posture"] = _sha256_digest(posture_rows)
         fp["counts"].update(extra_counts)
         fp["digests"].update(extra_digests)
@@ -443,16 +423,72 @@ def seed_feedback_preservation_fixture(engine: Engine) -> dict[str, Any]:
     }
 
 
+_REQUIRED_SCHEMA_ZERO_FIELDS_5C = (
+    "bad_columns",
+    "invalid_triggers",
+    "invalid_functions",
+    "missing_roles",
+    "rls_disabled_tables",
+    "unexpected_policies",
+    "exposed_table_privileges",
+    "exposed_column_privileges",
+)
+
+_REQUIRED_INTEGRITY_ZERO_FIELDS_5C = (
+    "orphan_feedback",
+    "invalid_reopenings",
+    "cross_citizen_feedback",
+    "duplicate_feedback",
+    "duplicate_reopenings",
+    "missing_feedback_request_outcomes",
+    "missing_reopening_request_outcomes",
+    "cross_scope_request_outcomes",
+    "mismatched_request_outcomes",
+    "dispute_requests_missing_reopening",
+    "reopen_requests_invalid_feedback",
+    "terminal_with_active_assignment",
+    "reopened_with_active_assignment",
+    "sla_violations",
+)
+
+
+def _is_strict_bool(value: Any) -> bool:
+    return type(value) is bool
+
+
+def _is_nonneg_int(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int) and value >= 0
+
+
 def evaluate_phase_5c_sql_file(engine: Engine, sql_path: Path) -> tuple[bool, dict[str, Any], list[str]]:
+    """Execute read-only SQL verification and evaluate execution, structure, schema, and data independently."""
     if not sql_path.exists():
-        return False, {"sql_file": str(sql_path), "errors": ["SQL file does not exist"]}, ["SQL file does not exist"]
+        err = ["SQL file does not exist"]
+        return False, {
+            "sql_file": str(sql_path),
+            "sql_execution_ok": False,
+            "sql_structure_ok": False,
+            "phase_5c_schema_and_security_ready": False,
+            "phase_5c_feedback_integrity_ready": False,
+            "schema_and_security_ready": False,
+            "feedback_integrity_ready": False,
+            "overall_ready": False,
+            "valid_fks": 0,
+            "valid_indexes": 0,
+            "valid_checks": 0,
+            "errors": err,
+        }, err
 
     raw_sql = sql_path.read_text(encoding="utf-8")
-    errors: list[str] = []
-    schema_summary: dict[str, Any] = {}
-    integrity_summary: dict[str, Any] = {}
-    schema_sets = 0
-    integrity_sets = 0
+    exec_errors: list[str] = []
+    schema_struct_errors: list[str] = []
+    integrity_struct_errors: list[str] = []
+    schema_errors: list[str] = []
+    integrity_errors: list[str] = []
+
+    schema_summaries: list[dict[str, Any]] = []
+    integrity_summaries: list[dict[str, Any]] = []
+    execution_ok = True
 
     raw_conn = engine.raw_connection()
     try:
@@ -464,21 +500,24 @@ def evaluate_phase_5c_sql_file(engine: Engine, sql_path: Path) -> tuple[bool, di
                     cols = [col.name for col in cur.description]
                     rows = cur.fetchall()
                     if "phase_5c_schema_and_security_ready" in cols:
-                        schema_sets += 1
-                        if len(rows) == 1:
-                            schema_summary = dict(zip(cols, rows[0], strict=True))
+                        if len(rows) != 1:
+                            schema_struct_errors.append(
+                                f"Expected 1 row in Phase 5C schema summary result set, got {len(rows)}"
+                            )
                         else:
-                            errors.append("Expected 1 row in Phase 5C schema summary result set")
+                            schema_summaries.append(dict(zip(cols, rows[0], strict=True)))
                     if "phase_5c_feedback_integrity_ready" in cols:
-                        integrity_sets += 1
-                        if len(rows) == 1:
-                            integrity_summary = dict(zip(cols, rows[0], strict=True))
+                        if len(rows) != 1:
+                            integrity_struct_errors.append(
+                                f"Expected 1 row in Phase 5C integrity summary result set, got {len(rows)}"
+                            )
                         else:
-                            errors.append("Expected 1 row in Phase 5C integrity summary result set")
+                            integrity_summaries.append(dict(zip(cols, rows[0], strict=True)))
                 if not cur.nextset():
                     break
     except Exception as exc:
-        errors.append(f"SQL verification execution failed: {exc.__class__.__name__}")
+        execution_ok = False
+        exec_errors.append(f"SQL verification execution failed: {exc.__class__.__name__}")
     finally:
         try:
             raw_conn.rollback()
@@ -486,87 +525,133 @@ def evaluate_phase_5c_sql_file(engine: Engine, sql_path: Path) -> tuple[bool, di
             pass
         raw_conn.close()
 
-    if schema_sets != 1:
-        errors.append(f"Expected 1 Phase 5C schema summary set, observed {schema_sets}")
-    if integrity_sets != 1:
-        errors.append(f"Expected 1 Phase 5C integrity summary set, observed {integrity_sets}")
+    if execution_ok:
+        if len(schema_summaries) != 1 and not schema_struct_errors:
+            schema_struct_errors.append(
+                f"Expected 1 Phase 5C schema summary set, observed {len(schema_summaries)}"
+            )
+        if len(integrity_summaries) != 1 and not integrity_struct_errors:
+            integrity_struct_errors.append(
+                f"Expected 1 Phase 5C integrity summary set, observed {len(integrity_summaries)}"
+            )
 
-    if schema_summary.get("phase_5c_schema_and_security_ready") is not True:
-        errors.append("phase_5c_schema_and_security_ready is not True")
-    if integrity_summary.get("phase_5c_feedback_integrity_ready") is not True:
-        errors.append("phase_5c_feedback_integrity_ready is not True")
+    schema_summary: dict[str, Any] = schema_summaries[0] if len(schema_summaries) == 1 and not schema_struct_errors else {}
+    integrity_summary: dict[str, Any] = integrity_summaries[0] if len(integrity_summaries) == 1 and not integrity_struct_errors else {}
 
-    for zero_field in (
-        "bad_columns",
-        "invalid_triggers",
-        "invalid_functions",
-        "missing_roles",
-        "rls_disabled_tables",
-        "unexpected_policies",
-        "exposed_table_privileges",
-        "exposed_column_privileges",
-    ):
-        val = schema_summary.get(zero_field)
-        if val is None or int(val) != 0:
-            errors.append(f"schema.{zero_field}={val!r}")
+    if schema_summary:
+        for bfield in ("phase_5c_schema_and_security_ready", "prerequisites_intact"):
+            if bfield not in schema_summary or not _is_strict_bool(schema_summary.get(bfield)):
+                schema_struct_errors.append(f"schema.{bfield} invalid boolean: {schema_summary.get(bfield)!r}")
+        for cfield, expected_cnt in (("valid_fks", 11), ("valid_indexes", 15), ("valid_checks", 25)):
+            val = schema_summary.get(cfield)
+            if cfield not in schema_summary or not _is_nonneg_int(val):
+                schema_struct_errors.append(f"schema.{cfield} invalid count: {val!r}")
+            elif val != expected_cnt:
+                schema_errors.append(f"schema.{cfield}={val!r} expected {expected_cnt}")
+        for zero_field in _REQUIRED_SCHEMA_ZERO_FIELDS_5C:
+            val = schema_summary.get(zero_field)
+            if zero_field not in schema_summary or not _is_nonneg_int(val):
+                schema_struct_errors.append(f"schema.{zero_field}={val!r}")
+            elif val != 0:
+                schema_errors.append(f"schema.{zero_field}={val!r}")
+        if _is_strict_bool(schema_summary.get("prerequisites_intact")) and schema_summary.get("prerequisites_intact") is not True:
+            schema_errors.append("prerequisites_intact is not True")
+        if _is_strict_bool(schema_summary.get("phase_5c_schema_and_security_ready")) and schema_summary.get("phase_5c_schema_and_security_ready") is not True:
+            schema_errors.append("phase_5c_schema_and_security_ready is not True")
 
-    for zero_field in (
-        "orphan_feedback",
-        "invalid_reopenings",
-        "cross_citizen_feedback",
-        "duplicate_feedback",
-        "duplicate_reopenings",
-        "missing_feedback_request_outcomes",
-        "missing_reopening_request_outcomes",
-        "cross_scope_request_outcomes",
-        "mismatched_request_outcomes",
-        "dispute_requests_missing_reopening",
-        "reopen_requests_invalid_feedback",
-        "terminal_with_active_assignment",
-        "reopened_with_active_assignment",
-        "sla_violations",
-    ):
-        val = integrity_summary.get(zero_field)
-        if val is None or int(val) != 0:
-            errors.append(f"integrity.{zero_field}={val!r}")
+    if integrity_summary:
+        for bfield in ("feedback_tables_present", "phase_5c_feedback_integrity_ready"):
+            if bfield not in integrity_summary or not _is_strict_bool(integrity_summary.get(bfield)):
+                integrity_struct_errors.append(f"integrity.{bfield} invalid boolean: {integrity_summary.get(bfield)!r}")
+        for zero_field in _REQUIRED_INTEGRITY_ZERO_FIELDS_5C:
+            val = integrity_summary.get(zero_field)
+            if zero_field not in integrity_summary or not _is_nonneg_int(val):
+                integrity_struct_errors.append(f"integrity.{zero_field}={val!r}")
+            elif val != 0:
+                integrity_errors.append(f"integrity.{zero_field}={val!r}")
+        if _is_strict_bool(integrity_summary.get("feedback_tables_present")) and integrity_summary.get("feedback_tables_present") is not True:
+            integrity_errors.append("feedback_tables_present is not True")
+        if _is_strict_bool(integrity_summary.get("phase_5c_feedback_integrity_ready")) and integrity_summary.get("phase_5c_feedback_integrity_ready") is not True:
+            integrity_errors.append("phase_5c_feedback_integrity_ready is not True")
 
+    schema_struct_ok = execution_ok and not schema_struct_errors
+    integrity_struct_ok = execution_ok and not integrity_struct_errors
+    structure_ok = schema_struct_ok and integrity_struct_ok
+
+    sql_schema_ready = execution_ok and schema_struct_ok and not schema_errors
+    sql_integrity_ready = execution_ok and integrity_struct_ok and not integrity_errors
+    overall_ok = execution_ok and structure_ok and sql_schema_ready and sql_integrity_ready
+
+    all_errors = exec_errors + schema_struct_errors + integrity_struct_errors + schema_errors + integrity_errors
     summary = {
         "sql_file": sql_path.name,
-        "phase_5c_schema_and_security_ready": schema_summary.get("phase_5c_schema_and_security_ready") is True,
-        "phase_5c_feedback_integrity_ready": integrity_summary.get("phase_5c_feedback_integrity_ready") is True,
-        "valid_fks": int(schema_summary.get("valid_fks") or 0),
-        "valid_indexes": int(schema_summary.get("valid_indexes") or 0),
-        "valid_checks": int(schema_summary.get("valid_checks") or 0),
-        "errors": errors,
+        "sql_execution_ok": execution_ok,
+        "sql_structure_ok": structure_ok,
+        "phase_5c_schema_and_security_ready": sql_schema_ready,
+        "phase_5c_feedback_integrity_ready": sql_integrity_ready,
+        "schema_and_security_ready": sql_schema_ready,
+        "feedback_integrity_ready": sql_integrity_ready,
+        "overall_ready": overall_ok,
+        "valid_fks": schema_summary.get("valid_fks") if _is_nonneg_int(schema_summary.get("valid_fks")) else 0,
+        "valid_indexes": schema_summary.get("valid_indexes") if _is_nonneg_int(schema_summary.get("valid_indexes")) else 0,
+        "valid_checks": schema_summary.get("valid_checks") if _is_nonneg_int(schema_summary.get("valid_checks")) else 0,
+        "errors": all_errors,
     }
-    return len(errors) == 0, summary, errors
+    return overall_ok, summary, all_errors
 
 
 def verify_phase_5c_sql(engine: Engine, sql_path: Path) -> dict[str, Any]:
     from scripts.verify_grievance_feedback import _run_sql_verification_assertions
 
-    sql_ok, sql_summary, sql_errors = evaluate_phase_5c_sql_file(engine, sql_path)
-    with engine.connect() as conn:
-        conn.execute(text("SET TRANSACTION READ ONLY"))
-        s_ok, i_ok, p_ok, d_ok, py_diag = _run_sql_verification_assertions(conn)
-        conn.rollback()
+    overall_sql_ok, sql_summary, sql_errors = evaluate_phase_5c_sql_file(engine, sql_path)
 
-    py_schema_ok = bool(s_ok and i_ok and p_ok)
-    py_integrity_ok = bool(d_ok)
+    py_exec_ok = True
+    py_diag: str | None = None
+    s_ok = i_ok = p_ok = d_ok = False
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            s_ok, i_ok, p_ok, d_ok, py_diag = _run_sql_verification_assertions(conn)
+            conn.rollback()
+    except Exception as exc:
+        py_exec_ok = False
+        py_diag = f"python_verifier_error:{exc.__class__.__name__}"
+
+    sql_execution_ok = bool(sql_summary.get("sql_execution_ok"))
+    sql_structure_ok = bool(sql_summary.get("sql_structure_ok"))
+    sql_schema_ready = bool(sql_summary.get("schema_and_security_ready"))
+    sql_integrity_ready = bool(sql_summary.get("feedback_integrity_ready"))
+
+    py_schema_ready = bool(py_exec_ok and s_ok and i_ok and p_ok)
+    py_integrity_ready = bool(py_exec_ok and d_ok)
+
+    schema_and_security_ready = bool(sql_execution_ok and sql_structure_ok and sql_schema_ready and py_schema_ready)
+    feedback_integrity_ready = bool(sql_execution_ok and sql_structure_ok and sql_integrity_ready and py_integrity_ready)
+    overall_ready = bool(
+        sql_execution_ok
+        and sql_structure_ok
+        and overall_sql_ok
+        and py_exec_ok
+        and schema_and_security_ready
+        and feedback_integrity_ready
+    )
+
     combined_errors = list(sql_errors)
-    if not (py_schema_ok and py_integrity_ok) and py_diag:
+    if (not py_exec_ok or not (py_schema_ready and py_integrity_ready)) and py_diag:
         combined_errors.append(f"python_verifier:{py_diag}")
 
     return {
         "sql_file": str(sql_path.name),
-        "sql_execution_ok": sql_ok,
-        "schema_and_security_ready": bool(
-            sql_ok and sql_summary.get("phase_5c_schema_and_security_ready") is True and py_schema_ok
-        ),
-        "feedback_integrity_ready": bool(
-            sql_ok and sql_summary.get("phase_5c_feedback_integrity_ready") is True and py_integrity_ok
-        ),
-        "python_verification_ok": bool(py_schema_ok and py_integrity_ok),
+        "sql_execution_ok": sql_execution_ok,
+        "sql_structure_ok": sql_structure_ok,
+        "sql_schema_and_security_ready": sql_schema_ready,
+        "sql_feedback_integrity_ready": sql_integrity_ready,
+        "python_schema_and_security_ready": py_schema_ready,
+        "python_feedback_integrity_ready": py_integrity_ready,
+        "schema_and_security_ready": schema_and_security_ready,
+        "feedback_integrity_ready": feedback_integrity_ready,
+        "python_verification_ok": bool(py_schema_ready and py_integrity_ready),
+        "overall_ready": overall_ready,
         "errors": combined_errors,
         "diagnostic": "; ".join(combined_errors) if combined_errors else None,
     }
@@ -623,7 +708,11 @@ def _cmd_verify_sql(args: argparse.Namespace) -> int:
     if args.output:
         Path(args.output).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(result, sort_keys=True))
-    ok = result["schema_and_security_ready"] and result["feedback_integrity_ready"]
+    ok = bool(
+        result["overall_ready"]
+        and result["schema_and_security_ready"]
+        and result["feedback_integrity_ready"]
+    )
     return 0 if ok else 1
 
 

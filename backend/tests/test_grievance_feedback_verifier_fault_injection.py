@@ -13,10 +13,14 @@ from backend.tests.grievance_feedback_db_support import (
     capture_feedback_db_fingerprint,
     cleanup_isolated_grievance_database,
     execute_migration_008_in_transaction,
+    make_synthetic_tracking_number,
     provision_isolated_feedback_database,
     validate_disposable_grievance_bootstrap,
 )
-from scripts.ci.verify_phase_5c_postgres import verify_phase_5c_sql
+from scripts.ci.verify_phase_5c_postgres import (
+    evaluate_phase_5c_sql_file,
+    verify_phase_5c_sql,
+)
 from scripts.verify_grievance_feedback import (
     _probe_feedback_immutability_trigger,
     _run_sql_verification_assertions,
@@ -44,6 +48,15 @@ def _assert_fault_rejected(
         with isolated.engine.begin() as tx:
             for stmt in setup_sql:
                 tx.execute(text(stmt))
+
+        # 1. Standalone SQL verification detects schema fault independently of Python verifier
+        sql_overall, sql_sum, _ = evaluate_phase_5c_sql_file(isolated.engine, VERIFICATION_5C_SQL_PATH)
+        assert sql_overall is False, f"Standalone SQL verifier failed to reject {label}"
+        assert sql_sum["sql_execution_ok"] is True and sql_sum["sql_structure_ok"] is True
+        assert sql_sum["schema_and_security_ready"] is False, f"Standalone SQL schema check passed unexpectedly for {label}"
+        assert sql_sum["feedback_integrity_ready"] is True, f"Standalone SQL integrity check unexpectedly failed for {label}"
+
+        # 2. Standalone Python verification detects fault in exact category with sanitized diagnostic
         with isolated.engine.connect() as conn:
             conn.execute(text("SET TRANSACTION READ ONLY"))
             s_ok, i_ok, p_ok, d_ok, diag = _run_sql_verification_assertions(conn)
@@ -54,19 +67,27 @@ def _assert_fault_rejected(
         assert diag is not None and expected_diag_token in diag, (
             f"Expected diagnostic '{expected_diag_token}' for {label}, got {diag!r}"
         )
+
+        # 3. Combined verifier marks schema invalid, data intact, and overall False
         ci_res = verify_phase_5c_sql(isolated.engine, VERIFICATION_5C_SQL_PATH)
-        assert not (ci_res["schema_and_security_ready"] and ci_res["feedback_integrity_ready"]), (
-            f"SQL verifier failed to detect tamper: {label}"
-        )
+        assert ci_res["sql_execution_ok"] is True and ci_res["sql_structure_ok"] is True
+        assert ci_res["schema_and_security_ready"] is False
+        assert ci_res["feedback_integrity_ready"] is True
+        assert ci_res["overall_ready"] is False
+
         if also_check_migration:
-            with pytest.raises(DBAPIError):
+            with pytest.raises(DBAPIError) as exc_mig:
                 with isolated.engine.begin() as tx:
                     execute_migration_008_in_transaction(tx)
+            orig = getattr(exc_mig.value, "orig", exc_mig.value)
+            assert getattr(orig, "sqlstate", None) == "P0001"
     finally:
         if cleanup_sql:
             with isolated.engine.begin() as tx:
                 for stmt in cleanup_sql:
                     tx.execute(text(stmt))
+            sql_restored, sql_sum_restored, _ = evaluate_phase_5c_sql_file(isolated.engine, VERIFICATION_5C_SQL_PATH)
+            assert sql_restored is True and sql_sum_restored["overall_ready"] is True
             with isolated.engine.connect() as conn:
                 conn.execute(text("SET TRANSACTION READ ONLY"))
                 assert _run_sql_verification_assertions(conn)[:4] == (True, True, True, True)
@@ -340,9 +361,11 @@ def test_feedback_verifier_rejects_every_semantic_constraint_and_security_tamper
             expected_diag_token="bad_fns=['enforce_grievance_feedback_integrity']",
         )
 
-        # 8. Missing table detected cleanly (destructive -> verified last)
+        # 8. Missing table detected cleanly by both SQL and Python verifiers (destructive -> verified last)
         with isolated.engine.begin() as tx:
             tx.execute(text("DROP TABLE app.grievance_feedback_requests"))
+        sql_drop_ok, sql_drop_sum, _ = evaluate_phase_5c_sql_file(isolated.engine, VERIFICATION_5C_SQL_PATH)
+        assert sql_drop_ok is False and sql_drop_sum["schema_and_security_ready"] is False and sql_drop_sum["feedback_integrity_ready"] is False
         with isolated.engine.connect() as conn:
             conn.execute(text("SET TRANSACTION READ ONLY"))
             res_drop = _run_sql_verification_assertions(conn)
@@ -375,7 +398,7 @@ def test_feedback_verifier_detects_disabled_trigger_and_corrupted_outcomes():
                 tx.execute(text("UPDATE app.profiles SET display_name = :n, platform_role = :r, taluka_name = :t, is_active = true WHERE id = :id"), {"id": uid, "n": name, "r": role, "t": tal})
             sm = tx.execute(text("INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) VALUES (:m, :u, 'D001', 'SUPERVISOR', true) RETURNING id"), {"m": uuid.uuid4(), "u": sup}).scalar_one()
             om = tx.execute(text("INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) VALUES (:m, :u, 'D001', 'OFFICER', true) RETURNING id"), {"m": uuid.uuid4(), "u": off}).scalar_one()
-            tx.execute(text("WITH ts AS (SELECT now() AS t) INSERT INTO app.grievances(id, tracking_number, citizen_id, title, description, original_language, category_id, department_id, taluka_name, status, priority, sla_days, sla_due_at, is_sensitive, identity_hiding, auto_resolution_allowed, submitted_at) SELECT :g, 'NYAY-2026-VFIPROBE0001', :c, 'Probe Title', 'Probe grievance body.', 'en', 'C001', 'D001', 'Nanded', 'IN_PROGRESS', 'HIGH', 5, ts.t + interval '120 hours', false, false, true, ts.t FROM ts"), {"g": gid, "c": cit})
+            tx.execute(text("WITH ts AS (SELECT now() AS t) INSERT INTO app.grievances(id, tracking_number, citizen_id, title, description, original_language, category_id, department_id, taluka_name, status, priority, sla_days, sla_due_at, is_sensitive, identity_hiding, auto_resolution_allowed, submitted_at) SELECT :g, :trk, :c, 'Probe Title', 'Probe grievance body.', 'en', 'C001', 'D001', 'Nanded', 'IN_PROGRESS', 'HIGH', 5, ts.t + interval '120 hours', false, false, true, ts.t FROM ts"), {"g": gid, "trk": make_synthetic_tracking_number("VFIPROBE", 1), "c": cit})
             tx.execute(text("INSERT INTO app.grievance_assignments(id, grievance_id, department_id, officer_membership_id, assigned_by_membership_id) VALUES (:a, :g, 'D001', :o, :s)"), {"a": aid, "g": gid, "o": om, "s": sm})
             tx.execute(text("INSERT INTO app.grievance_resolutions(id, grievance_id, assignment_id, resolved_by_membership_id, department_id, resolution_cycle, public_resolution_summary) VALUES (:r, :g, :a, :o, 'D001', 1, 'Probe resolution summary.')"), {"r": rid, "g": gid, "a": aid, "o": om})
             tx.execute(text("UPDATE app.grievance_assignments SET is_active = false, ended_at = now(), ended_by_membership_id = :o, end_reason = 'Resolved' WHERE id = :a"), {"a": aid, "o": om})
@@ -394,18 +417,35 @@ def test_feedback_verifier_detects_disabled_trigger_and_corrupted_outcomes():
             tx.execute(text("ALTER TABLE app.grievance_feedback ENABLE TRIGGER grievance_feedback_append_only_row"))
         assert _probe_feedback_immutability_trigger(isolated.engine, fb_id) == (True, None)
 
-        # Persisted outcome corruption (D2.4 #20): inject broken request outcome via trigger bypass inside isolated DB
+        # Persisted outcome corruption (E3.6): inject broken request outcome inside isolated disposable DB
         with isolated.engine.begin() as tx:
             tx.execute(text("SET LOCAL app.allow_feedback_maintenance = 'true'"))
             tx.execute(text("UPDATE app.grievance_feedback_requests SET result_reference = :bad_ref WHERE id = :rq"), {"bad_ref": uuid.uuid4(), "rq": req_id})
+
+        sql_ok_corrupt, sql_sum_corrupt, sql_errs_corrupt = evaluate_phase_5c_sql_file(isolated.engine, VERIFICATION_5C_SQL_PATH)
+        assert sql_ok_corrupt is False
+        assert sql_sum_corrupt["sql_execution_ok"] is True and sql_sum_corrupt["sql_structure_ok"] is True
+        assert sql_sum_corrupt["schema_and_security_ready"] is True
+        assert sql_sum_corrupt["feedback_integrity_ready"] is False
+        assert any("missing_feedback_request_outcomes" in e for e in sql_errs_corrupt)
+
         with isolated.engine.connect() as conn:
             conn.execute(text("SET TRANSACTION READ ONLY"))
             s_ok, i_ok, p_ok, d_ok, diag_d = _run_sql_verification_assertions(conn)
             conn.rollback()
         assert (s_ok, i_ok, p_ok, d_ok) == (True, True, True, False)
         assert diag_d is not None and "missing_feedback_request_outcomes" in diag_d
+
         ci_corrupt = verify_phase_5c_sql(isolated.engine, VERIFICATION_5C_SQL_PATH)
-        assert ci_corrupt["schema_and_security_ready"] is True and ci_corrupt["feedback_integrity_ready"] is False
+        assert ci_corrupt["sql_execution_ok"] is True
+        assert ci_corrupt["sql_schema_and_security_ready"] is True
+        assert ci_corrupt["python_schema_and_security_ready"] is True
+        assert ci_corrupt["schema_and_security_ready"] is True
+        assert ci_corrupt["sql_feedback_integrity_ready"] is False
+        assert ci_corrupt["python_feedback_integrity_ready"] is False
+        assert ci_corrupt["feedback_integrity_ready"] is False
+        assert ci_corrupt["overall_ready"] is False
+        assert ci_corrupt["diagnostic"] is not None and "missing_feedback_request_outcomes" in ci_corrupt["diagnostic"]
     finally:
         cleanup_isolated_grievance_database(bootstrap, isolated)
         after_parent = capture_feedback_db_fingerprint(bootstrap.engine)

@@ -13,8 +13,13 @@ from backend.tests.grievance_feedback_db_support import (
     capture_feedback_db_fingerprint,
     cleanup_isolated_grievance_database,
     execute_migration_008_in_transaction,
+    make_synthetic_tracking_number,
     provision_isolated_feedback_database,
     validate_disposable_grievance_bootstrap,
+)
+from scripts.ci.verify_phase_5c_postgres import (
+    capture_feedback_ci_fingerprint,
+    compare_feedback_ci_fingerprints,
 )
 
 pytestmark = pytest.mark.integration
@@ -290,8 +295,14 @@ def test_feedback_request_outcome_integrity_guards():
     isolated = provision_isolated_feedback_database(bootstrap, apply_migration_008_flag=True)
     try:
         cit1, cit2, sup, off = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-        g1, g2, a1, a1_b, a2, r1_c1, r1_c2, r2_c1 = [uuid.uuid4() for _ in range(8)]
-        fb_conf1, ro_conf1, fb_disp2, ro_disp2, fb_g2 = [uuid.uuid4() for _ in range(5)]
+        g1, g1_alt, g2 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        a1, a1_b, a1_alt, a2 = [uuid.uuid4() for _ in range(4)]
+        r1_c1, r1_c2, r1_alt, r2_c1 = [uuid.uuid4() for _ in range(4)]
+        fb_conf1, ro_conf1, fb_disp2, ro_disp2, fb_g1_alt, fb_g2 = [uuid.uuid4() for _ in range(6)]
+
+        trk_g1 = make_synthetic_tracking_number("RQINT5C", 1)
+        trk_g1_alt = make_synthetic_tracking_number("RQINT5C", 3)
+        trk_g2 = make_synthetic_tracking_number("RQINT5C", 2)
 
         with isolated.engine.begin() as tx:
             for uid in (cit1, cit2, sup, off):
@@ -309,62 +320,77 @@ def test_feedback_request_outcome_integrity_guards():
             sm = tx.execute(text("INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) VALUES (:m, :u, 'D001', 'SUPERVISOR', true) RETURNING id"), {"m": uuid.uuid4(), "u": sup}).scalar_one()
             om = tx.execute(text("INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) VALUES (:m, :u, 'D001', 'OFFICER', true) RETURNING id"), {"m": uuid.uuid4(), "u": off}).scalar_one()
 
-            for g, trk, cid in ((g1, "NYAY-2026-RQINT5C0001", cit1), (g2, "NYAY-2026-RQINT5C0002", cit2)):
+            # Step 1: Valid synthetic grievances (12-char tracking suffixes)
+            for g, trk, cid in ((g1, trk_g1, cit1), (g1_alt, trk_g1_alt, cit1), (g2, trk_g2, cit2)):
                 tx.execute(text("WITH ts AS (SELECT now() AS t) INSERT INTO app.grievances(id, tracking_number, citizen_id, title, description, original_language, category_id, department_id, taluka_name, status, priority, sla_days, sla_due_at, is_sensitive, identity_hiding, auto_resolution_allowed, submitted_at) SELECT :g, :trk, :c, 'ReqInt Title', 'Request integrity body.', 'en', 'C001', 'D001', 'Nanded', 'IN_PROGRESS', 'HIGH', 5, ts.t + interval '120 hours', false, false, true, ts.t FROM ts"), {"g": g, "trk": trk, "c": cid})
 
-            # g1 Cycle 1 RESOLVED -> CONFIRM (v5) -> CLOSED -> REOPEN (v6) -> Cycle 2 RESOLVED (v9) -> DISPUTE (v10) -> REOPENED
-            tx.execute(text("INSERT INTO app.grievance_assignments(id, grievance_id, department_id, officer_membership_id, assigned_by_membership_id) VALUES (:a1, :g1, 'D001', :o, :s), (:a2, :g2, 'D001', :o, :s)"), {"a1": a1, "a2": a2, "g1": g1, "g2": g2, "o": om, "s": sm})
-            tx.execute(text("INSERT INTO app.grievance_resolutions(id, grievance_id, assignment_id, resolved_by_membership_id, department_id, resolution_cycle, public_resolution_summary) VALUES (:r1, :g1, :a1, :o, 'D001', 1, 'Cycle 1 summary for req checks.'), (:r2, :g2, :a2, :o, 'D001', 1, 'G2 cycle 1 summary for req checks.')"), {"r1": r1_c1, "g1": g1, "a1": a1, "r2": r2_c1, "g2": g2, "a2": a2, "o": om})
-            tx.execute(text("UPDATE app.grievance_assignments SET is_active = false, ended_at = now(), ended_by_membership_id = :o, end_reason = 'Resolved' WHERE id IN (:a1, :a2)"), {"a1": a1, "a2": a2, "o": om})
-            tx.execute(text("UPDATE app.grievances SET status = 'RESOLVED', version = 4 WHERE id IN (:g1, :g2)"), {"g1": g1, "g2": g2})
+            # Step 2-3: Cycle 1 assignment + resolution -> RESOLVED v4
+            tx.execute(text("INSERT INTO app.grievance_assignments(id, grievance_id, department_id, officer_membership_id, assigned_by_membership_id) VALUES (:a1, :g1, 'D001', :o, :s), (:aa, :ga, 'D001', :o, :s), (:a2, :g2, 'D001', :o, :s)"), {"a1": a1, "g1": g1, "aa": a1_alt, "ga": g1_alt, "a2": a2, "g2": g2, "o": om, "s": sm})
+            tx.execute(text("INSERT INTO app.grievance_resolutions(id, grievance_id, assignment_id, resolved_by_membership_id, department_id, resolution_cycle, public_resolution_summary) VALUES (:r1, :g1, :a1, :o, 'D001', 1, 'Cycle 1 summary for req checks.'), (:ra, :ga, :aa, :o, 'D001', 1, 'Alt cycle 1 summary for req checks.'), (:r2, :g2, :a2, :o, 'D001', 1, 'G2 cycle 1 summary for req checks.')"), {"r1": r1_c1, "g1": g1, "a1": a1, "ra": r1_alt, "ga": g1_alt, "aa": a1_alt, "r2": r2_c1, "g2": g2, "a2": a2, "o": om})
+            tx.execute(text("UPDATE app.grievance_assignments SET is_active = false, ended_at = now(), ended_by_membership_id = :o, end_reason = 'Resolved' WHERE id IN (:a1, :aa, :a2)"), {"a1": a1, "aa": a1_alt, "a2": a2, "o": om})
+            tx.execute(text("UPDATE app.grievances SET status = 'RESOLVED', version = 4 WHERE id IN (:g1, :ga, :g2)"), {"g1": g1, "ga": g1_alt, "g2": g2})
+
+            # Step 4-5: Confirm Cycle 1 -> CLOSED v5
             tx.execute(text("INSERT INTO app.grievance_feedback(id, grievance_id, resolution_id, resolution_cycle, citizen_id, decision, previous_status, resulting_status, resulting_version) VALUES (:fb, :g1, :r1, 1, :c1, 'CONFIRM', 'RESOLVED', 'CLOSED', 5)"), {"fb": fb_conf1, "g1": g1, "r1": r1_c1, "c1": cit1})
+            tx.execute(text("INSERT INTO app.grievance_feedback(id, grievance_id, resolution_id, resolution_cycle, citizen_id, decision, previous_status, resulting_status, resulting_version) VALUES (:fb, :ga, :ra, 1, :c1, 'CONFIRM', 'RESOLVED', 'CLOSED', 5)"), {"fb": fb_g1_alt, "ga": g1_alt, "ra": r1_alt, "c1": cit1})
             tx.execute(text("INSERT INTO app.grievance_feedback(id, grievance_id, resolution_id, resolution_cycle, citizen_id, decision, previous_status, resulting_status, resulting_version) VALUES (:fb, :g2, :r2, 1, :c2, 'CONFIRM', 'RESOLVED', 'CLOSED', 5)"), {"fb": fb_g2, "g2": g2, "r2": r2_c1, "c2": cit2})
-            tx.execute(text("UPDATE app.grievances SET status = 'CLOSED', version = 5 WHERE id IN (:g1, :g2)"), {"g1": g1, "g2": g2})
+            tx.execute(text("UPDATE app.grievances SET status = 'CLOSED', version = 5 WHERE id IN (:g1, :ga, :g2)"), {"g1": g1, "ga": g1_alt, "g2": g2})
+
+            # Step 6-7: Closed Reopen Cycle 1 -> REOPENED v6
             tx.execute(text("INSERT INTO app.grievance_reopenings(id, grievance_id, resolution_id, resolution_cycle, citizen_id, related_feedback_id, reopening_source, reopen_reason, previous_status, resulting_status, resulting_version) VALUES (:ro, :g1, :r1, 1, :c1, :fb, 'CLOSED_GRIEVANCE_REOPEN', 'Recurring drainage leak in ward.', 'CLOSED', 'REOPENED', 6)"), {"ro": ro_conf1, "g1": g1, "r1": r1_c1, "c1": cit1, "fb": fb_conf1})
             tx.execute(text("UPDATE app.grievances SET status = 'REOPENED', version = 6 WHERE id = :g1"), {"g1": g1})
+
+            # Step 8-10: Cycle 2 assignment (ASSIGNED v7 -> IN_PROGRESS v8) & resolution -> RESOLVED v9
             tx.execute(text("INSERT INTO app.grievance_assignments(id, grievance_id, department_id, officer_membership_id, assigned_by_membership_id) VALUES (:ab, :g1, 'D001', :o, :s)"), {"ab": a1_b, "g1": g1, "o": om, "s": sm})
+            tx.execute(text("UPDATE app.grievances SET status = 'ASSIGNED', version = 7 WHERE id = :g1"), {"g1": g1})
             tx.execute(text("UPDATE app.grievances SET status = 'IN_PROGRESS', version = 8 WHERE id = :g1"), {"g1": g1})
             tx.execute(text("INSERT INTO app.grievance_resolutions(id, grievance_id, assignment_id, resolved_by_membership_id, department_id, resolution_cycle, public_resolution_summary) VALUES (:rc2, :g1, :ab, :o, 'D001', 2, 'Cycle 2 summary for req checks.')"), {"rc2": r1_c2, "g1": g1, "ab": a1_b, "o": om})
             tx.execute(text("UPDATE app.grievance_assignments SET is_active = false, ended_at = now(), ended_by_membership_id = :o, end_reason = 'Resolved' WHERE id = :ab"), {"ab": a1_b, "o": om})
             tx.execute(text("UPDATE app.grievances SET status = 'RESOLVED', version = 9 WHERE id = :g1"), {"g1": g1})
-            # Insert DISPUTE feedback (no reopening yet for fault #11, then add reopening)
-            tx.execute(text("INSERT INTO app.grievance_feedback(id, grievance_id, resolution_id, resolution_cycle, citizen_id, decision, dispute_reason, previous_status, resulting_status, resulting_version) VALUES (:fb, :g1, :rc2, 2, :c1, 'DISPUTE', 'Disputing cycle 2 unresolved pipe.', 'RESOLVED', 'REOPENED', 10)"), {"fb": fb_disp2, "g1": g1, "rc2": r1_c2, "c1": cit1})
-            tx.execute(text("UPDATE app.grievances SET status = 'REOPENED', version = 10 WHERE id = :g1"), {"g1": g1})
 
-        # Fault 11: Dispute request WITHOUT corresponding reopening must fail with P0001
+            # Step 11: Insert DISPUTE feedback (keeping g1 in RESOLVED v9 until Step 13 reopening succeeds!)
+            tx.execute(text("INSERT INTO app.grievance_feedback(id, grievance_id, resolution_id, resolution_cycle, citizen_id, decision, dispute_reason, previous_status, resulting_status, resulting_version) VALUES (:fb, :g1, :rc2, 2, :c1, 'DISPUTE', 'Disputing cycle 2 unresolved pipe.', 'RESOLVED', 'REOPENED', 10)"), {"fb": fb_disp2, "g1": g1, "rc2": r1_c2, "c1": cit1})
+
+        # Step 12: Dispute request WITHOUT linked reopening MUST fail with P0001 + missing reopening message
         exc_no_ro = _execute_failing_mutation(
             isolated.engine,
             "INSERT INTO app.grievance_feedback_requests(actor_user_id, grievance_id, resolution_id, action_type, idempotency_key, request_fingerprint, previous_status, resulting_status, resulting_version, result_reference) "
             "VALUES (:c, :g, :r, 'DISPUTE_RESOLUTION', :k, :fp, 'RESOLVED', 'REOPENED', 10, :ref)",
             {"c": cit1, "g": g1, "r": r1_c2, "k": uuid.uuid4(), "fp": "c" * 64, "ref": fb_disp2},
         )
-        assert _sqlstate(exc_no_ro) == "P0001" and "reopening" in _pg_error_message(exc_no_ro).lower()
+        assert _sqlstate(exc_no_ro) == "P0001"
+        assert "dispute_resolution request requires valid linked resolution_dispute reopening" in _pg_error_message(exc_no_ro).lower()
 
-        # Now add valid DISPUTE reopening and verify all valid historical requests succeed even though g1 is currently REOPENED!
+        # Step 13-15: Insert RESOLUTION_DISPUTE reopening while g1 is RESOLVED, transition g1 -> REOPENED v10, then insert ALL 3 valid historical requests!
         with isolated.engine.begin() as tx:
             tx.execute(text("INSERT INTO app.grievance_reopenings(id, grievance_id, resolution_id, resolution_cycle, citizen_id, related_feedback_id, reopening_source, previous_status, resulting_status, resulting_version) VALUES (:ro, :g1, :rc2, 2, :c1, :fb, 'RESOLUTION_DISPUTE', 'RESOLVED', 'REOPENED', 10)"), {"ro": ro_disp2, "g1": g1, "rc2": r1_c2, "c1": cit1, "fb": fb_disp2})
+            tx.execute(text("UPDATE app.grievances SET status = 'REOPENED', version = 10 WHERE id = :g1"), {"g1": g1})
             tx.execute(text("INSERT INTO app.grievance_feedback_requests(actor_user_id, grievance_id, resolution_id, action_type, idempotency_key, request_fingerprint, previous_status, resulting_status, resulting_version, result_reference) VALUES (:c, :g, :r1, 'CONFIRM_RESOLUTION', :k1, :fp1, 'RESOLVED', 'CLOSED', 5, :fb1), (:c, :g, :r1, 'REOPEN_CLOSED_GRIEVANCE', :k2, :fp2, 'CLOSED', 'REOPENED', 6, :ro1), (:c, :g, :r2, 'DISPUTE_RESOLUTION', :k3, :fp3, 'RESOLVED', 'REOPENED', 10, :fb2)"), {"c": cit1, "g": g1, "r1": r1_c1, "k1": uuid.uuid4(), "fp1": "1" * 64, "fb1": fb_conf1, "k2": uuid.uuid4(), "fp2": "2" * 64, "ro1": ro_conf1, "r2": r1_c2, "k3": uuid.uuid4(), "fp3": "3" * 64, "fb2": fb_disp2})
 
-        # Negative matrix: every malformed result_reference / transition / version / cross-scope fails with P0001
+        # Step 16: Full negative outcome matrix asserting SQLSTATE P0001 AND exact expected trigger diagnostic
         bad_request_cases = (
-            # Nonexistent feedback result_reference
-            {"c": cit1, "g": g1, "r": r1_c1, "act": "CONFIRM_RESOLUTION", "ps": "RESOLVED", "rs": "CLOSED", "v": 5, "ref": uuid.uuid4()},
-            # Nonexistent reopening result_reference
-            {"c": cit1, "g": g1, "r": r1_c1, "act": "REOPEN_CLOSED_GRIEVANCE", "ps": "CLOSED", "rs": "REOPENED", "v": 6, "ref": uuid.uuid4()},
-            # Feedback belonging to another grievance / citizen (g2 / cit2)
-            {"c": cit1, "g": g1, "r": r1_c1, "act": "CONFIRM_RESOLUTION", "ps": "RESOLVED", "rs": "CLOSED", "v": 5, "ref": fb_g2},
-            # Feedback belonging to another resolution (cycle 2 dispute referenced against cycle 1 resolution)
-            {"c": cit1, "g": g1, "r": r1_c1, "act": "DISPUTE_RESOLUTION", "ps": "RESOLVED", "rs": "REOPENED", "v": 10, "ref": fb_disp2},
-            # CONFIRM_RESOLUTION referencing DISPUTE feedback
-            {"c": cit1, "g": g1, "r": r1_c2, "act": "CONFIRM_RESOLUTION", "ps": "RESOLVED", "rs": "CLOSED", "v": 10, "ref": fb_disp2},
-            # DISPUTE_RESOLUTION referencing CONFIRM feedback
-            {"c": cit1, "g": g1, "r": r1_c1, "act": "DISPUTE_RESOLUTION", "ps": "RESOLVED", "rs": "REOPENED", "v": 5, "ref": fb_conf1},
-            # REOPEN_CLOSED_GRIEVANCE referencing RESOLUTION_DISPUTE reopening
-            {"c": cit1, "g": g1, "r": r1_c2, "act": "REOPEN_CLOSED_GRIEVANCE", "ps": "CLOSED", "rs": "REOPENED", "v": 10, "ref": ro_disp2},
-            # Incorrect resulting_version
-            {"c": cit1, "g": g1, "r": r1_c1, "act": "CONFIRM_RESOLUTION", "ps": "RESOLVED", "rs": "CLOSED", "v": 99, "ref": fb_conf1},
+            # 1. Missing feedback result_reference
+            ({"c": cit1, "g": g1, "r": r1_c1, "act": "CONFIRM_RESOLUTION", "ps": "RESOLVED", "rs": "CLOSED", "v": 5, "ref": uuid.uuid4()}, "confirm_resolution request result_reference failed feedback integrity check"),
+            # 2. Missing reopening result_reference
+            ({"c": cit1, "g": g1, "r": r1_c1, "act": "REOPEN_CLOSED_GRIEVANCE", "ps": "CLOSED", "rs": "REOPENED", "v": 6, "ref": uuid.uuid4()}, "reopen_closed_grievance request result_reference failed reopening integrity check"),
+            # 3. Same-citizen feedback belonging to another grievance
+            ({"c": cit1, "g": g1, "r": r1_c1, "act": "CONFIRM_RESOLUTION", "ps": "RESOLVED", "rs": "CLOSED", "v": 5, "ref": fb_g1_alt}, "confirm_resolution request result_reference failed feedback integrity check"),
+            # 4. Feedback belonging to another citizen
+            ({"c": cit1, "g": g1, "r": r1_c1, "act": "CONFIRM_RESOLUTION", "ps": "RESOLVED", "rs": "CLOSED", "v": 5, "ref": fb_g2}, "confirm_resolution request result_reference failed feedback integrity check"),
+            # 5. Resolution cycle mismatch (cycle 2 dispute feedback paired with cycle 1 resolution_id)
+            ({"c": cit1, "g": g1, "r": r1_c1, "act": "DISPUTE_RESOLUTION", "ps": "RESOLVED", "rs": "REOPENED", "v": 10, "ref": fb_disp2}, "dispute_resolution request result_reference failed feedback integrity check"),
+            # 6. CONFIRM_RESOLUTION referencing DISPUTE feedback
+            ({"c": cit1, "g": g1, "r": r1_c2, "act": "CONFIRM_RESOLUTION", "ps": "RESOLVED", "rs": "CLOSED", "v": 10, "ref": fb_disp2}, "confirm_resolution request result_reference failed feedback integrity check"),
+            # 7. DISPUTE_RESOLUTION referencing CONFIRM feedback
+            ({"c": cit1, "g": g1, "r": r1_c1, "act": "DISPUTE_RESOLUTION", "ps": "RESOLVED", "rs": "REOPENED", "v": 5, "ref": fb_conf1}, "dispute_resolution request result_reference failed feedback integrity check"),
+            # 8 & 12. REOPEN_CLOSED_GRIEVANCE referencing RESOLUTION_DISPUTE reopening / wrong reopening source
+            ({"c": cit1, "g": g1, "r": r1_c2, "act": "REOPEN_CLOSED_GRIEVANCE", "ps": "CLOSED", "rs": "REOPENED", "v": 10, "ref": ro_disp2}, "reopen_closed_grievance request result_reference failed reopening integrity check"),
+            # 9. Incorrect resulting_version
+            ({"c": cit1, "g": g1, "r": r1_c1, "act": "CONFIRM_RESOLUTION", "ps": "RESOLVED", "rs": "CLOSED", "v": 99, "ref": fb_conf1}, "confirm_resolution request result_reference failed feedback integrity check"),
+            # 10. Incorrect status transition
+            ({"c": cit1, "g": g1, "r": r1_c1, "act": "CONFIRM_RESOLUTION", "ps": "CLOSED", "rs": "CLOSED", "v": 5, "ref": fb_conf1}, "confirm_resolution request transition does not match contract"),
         )
-        for case in bad_request_cases:
+        for case, expected_diag in bad_request_cases:
             exc_bad = _execute_failing_mutation(
                 isolated.engine,
                 "INSERT INTO app.grievance_feedback_requests(actor_user_id, grievance_id, resolution_id, action_type, idempotency_key, request_fingerprint, previous_status, resulting_status, resulting_version, result_reference) "
@@ -372,8 +398,92 @@ def test_feedback_request_outcome_integrity_guards():
                 case | {"k": uuid.uuid4(), "fp": "f" * 64},
             )
             assert _sqlstate(exc_bad) == "P0001"
+            assert expected_diag in _pg_error_message(exc_bad).lower()
+
+        # 13. Invalid related feedback version (>= reopening resulting_version) tested cleanly inside rolled-back TX
+        with isolated.engine.connect() as conn:
+            trans = conn.begin()
+            try:
+                conn.execute(text("SET LOCAL app.allow_feedback_maintenance = 'true'"))
+                conn.execute(text("UPDATE app.grievance_feedback SET resulting_version = 6 WHERE id = :fb"), {"fb": fb_conf1})
+                conn.execute(text("SET LOCAL app.allow_feedback_maintenance = 'false'"))
+                with pytest.raises(DBAPIError) as exc_rel:
+                    conn.execute(
+                        text(
+                            "INSERT INTO app.grievance_feedback_requests(actor_user_id, grievance_id, resolution_id, action_type, idempotency_key, request_fingerprint, previous_status, resulting_status, resulting_version, result_reference) "
+                            "VALUES (:c, :g, :r, 'REOPEN_CLOSED_GRIEVANCE', :k, :fp, 'CLOSED', 'REOPENED', 6, :ref)"
+                        ),
+                        {"c": cit1, "g": g1, "r": r1_c1, "k": uuid.uuid4(), "fp": "9" * 64, "ref": ro_conf1},
+                    )
+                assert _sqlstate(exc_rel.value) == "P0001"
+                assert "reopen_closed_grievance request requires valid earlier confirm feedback" in _pg_error_message(exc_rel.value).lower()
+            finally:
+                trans.rollback()
     finally:
         cleanup_isolated_grievance_database(bootstrap, isolated)
         after_parent = capture_feedback_db_fingerprint(bootstrap.engine)
         bootstrap.engine.dispose()
         assert before_parent == after_parent
+
+
+def test_phase5c_full_row_fingerprint_detects_content_mutation():
+    _require_integration()
+    bootstrap = validate_disposable_grievance_bootstrap()
+    before_parent_db = capture_feedback_db_fingerprint(bootstrap.engine)
+    before_parent_ci = capture_feedback_ci_fingerprint(bootstrap.engine)
+    isolated = provision_isolated_feedback_database(bootstrap, apply_migration_008_flag=True)
+    try:
+        cit, sup, off = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        gid, aid, rid = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        fb_id, ro_id, req_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        with isolated.engine.begin() as tx:
+            for uid in (cit, sup, off):
+                tx.execute(text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": uid})
+            for uid, name, role, tal in (
+                (cit, "FP Cit", "CITIZEN", "Nanded"),
+                (sup, "FP Sup", "STAFF", None),
+                (off, "FP Off", "STAFF", None),
+            ):
+                tx.execute(text("UPDATE app.profiles SET display_name = :n, platform_role = :r, taluka_name = :t, is_active = true WHERE id = :id"), {"id": uid, "n": name, "r": role, "t": tal})
+            sm = tx.execute(text("INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) VALUES (:m, :u, 'D001', 'SUPERVISOR', true) RETURNING id"), {"m": uuid.uuid4(), "u": sup}).scalar_one()
+            om = tx.execute(text("INSERT INTO app.department_memberships(id, user_id, department_id, department_role, is_active) VALUES (:m, :u, 'D001', 'OFFICER', true) RETURNING id"), {"m": uuid.uuid4(), "u": off}).scalar_one()
+            tx.execute(text("WITH ts AS (SELECT now() AS t) INSERT INTO app.grievances(id, tracking_number, citizen_id, title, description, original_language, category_id, department_id, taluka_name, status, priority, sla_days, sla_due_at, is_sensitive, identity_hiding, auto_resolution_allowed, submitted_at) SELECT :g, :trk, :c, 'Fingerprint Title', 'Fingerprint full-row body text.', 'en', 'C001', 'D001', 'Nanded', 'IN_PROGRESS', 'HIGH', 5, ts.t + interval '120 hours', false, false, true, ts.t FROM ts"), {"g": gid, "trk": make_synthetic_tracking_number("FP5CTST", 1), "c": cit})
+            tx.execute(text("INSERT INTO app.grievance_assignments(id, grievance_id, department_id, officer_membership_id, assigned_by_membership_id) VALUES (:a, :g, 'D001', :o, :s)"), {"a": aid, "g": gid, "o": om, "s": sm})
+            tx.execute(text("INSERT INTO app.grievance_resolutions(id, grievance_id, assignment_id, resolved_by_membership_id, department_id, resolution_cycle, public_resolution_summary) VALUES (:r, :g, :a, :o, 'D001', 1, 'Fingerprint resolution summary.')"), {"r": rid, "g": gid, "a": aid, "o": om})
+            tx.execute(text("UPDATE app.grievance_assignments SET is_active = false, ended_at = now(), ended_by_membership_id = :o, end_reason = 'Resolved' WHERE id = :a"), {"a": aid, "o": om})
+            tx.execute(text("UPDATE app.grievances SET status = 'RESOLVED', version = 4 WHERE id = :g"), {"g": gid})
+            tx.execute(text("INSERT INTO app.grievance_feedback(id, grievance_id, resolution_id, resolution_cycle, citizen_id, decision, satisfaction_rating, confirmation_comment, previous_status, resulting_status, resulting_version) VALUES (:f, :g, :r, 1, :c, 'CONFIRM', 5, 'Clean repair.', 'RESOLVED', 'CLOSED', 5)"), {"f": fb_id, "g": gid, "r": rid, "c": cit})
+            tx.execute(text("UPDATE app.grievances SET status = 'CLOSED', version = 5 WHERE id = :g"), {"g": gid})
+            tx.execute(text("INSERT INTO app.grievance_reopenings(id, grievance_id, resolution_id, resolution_cycle, citizen_id, related_feedback_id, reopening_source, reopen_reason, previous_status, resulting_status, resulting_version) VALUES (:ro, :g, :r, 1, :c, :f, 'CLOSED_GRIEVANCE_REOPEN', 'Issue recurred after rain.', 'CLOSED', 'REOPENED', 6)"), {"ro": ro_id, "g": gid, "r": rid, "c": cit, "f": fb_id})
+            tx.execute(text("INSERT INTO app.grievance_feedback_requests(id, actor_user_id, grievance_id, resolution_id, action_type, idempotency_key, request_fingerprint, previous_status, resulting_status, resulting_version, result_reference) VALUES (:rq, :c, :g, :r, 'REOPEN_CLOSED_GRIEVANCE', :k, :fp, 'CLOSED', 'REOPENED', 6, :ro)"), {"rq": req_id, "c": cit, "g": gid, "r": rid, "k": uuid.uuid4(), "fp": "e" * 64, "ro": ro_id})
+
+        fp_1 = capture_feedback_db_fingerprint(isolated.engine)
+        fp_2 = capture_feedback_db_fingerprint(isolated.engine)
+        assert fp_1 == fp_2
+        ci_1 = capture_feedback_ci_fingerprint(isolated.engine)
+        ci_2 = capture_feedback_ci_fingerprint(isolated.engine)
+        assert compare_feedback_ci_fingerprints(ci_1, ci_2, scope="full") == []
+
+        # Content-only mutation keeping identical row counts, id, grievance_id, and resolution_id
+        with isolated.engine.begin() as tx:
+            tx.execute(text("SET LOCAL app.allow_feedback_maintenance = 'true'"))
+            tx.execute(text("UPDATE app.grievance_feedback SET satisfaction_rating = 1, confirmation_comment = 'SECRET_TAMPERED_VALUE' WHERE id = :f"), {"f": fb_id})
+        fp_mut = capture_feedback_db_fingerprint(isolated.engine)
+        ci_mut = capture_feedback_ci_fingerprint(isolated.engine)
+        assert fp_mut["counts"] == fp_1["counts"]
+        assert fp_mut["phase5c_digests"] != fp_1["phase5c_digests"]
+        diffs = compare_feedback_ci_fingerprints(ci_1, ci_mut, scope="full")
+        assert diffs == ["content digest mismatch for 'grievance_feedback'"]
+        assert "SECRET_TAMPERED_VALUE" not in " ".join(diffs)
+
+        # Restore original values and verify identical fingerprint returns
+        with isolated.engine.begin() as tx:
+            tx.execute(text("SET LOCAL app.allow_feedback_maintenance = 'true'"))
+            tx.execute(text("UPDATE app.grievance_feedback SET satisfaction_rating = 5, confirmation_comment = 'Clean repair.' WHERE id = :f"), {"f": fb_id})
+        assert capture_feedback_db_fingerprint(isolated.engine) == fp_1
+        assert compare_feedback_ci_fingerprints(ci_1, capture_feedback_ci_fingerprint(isolated.engine), scope="full") == []
+    finally:
+        cleanup_isolated_grievance_database(bootstrap, isolated)
+        assert capture_feedback_db_fingerprint(bootstrap.engine) == before_parent_db
+        assert compare_feedback_ci_fingerprints(before_parent_ci, capture_feedback_ci_fingerprint(bootstrap.engine), scope="full") == []
+        bootstrap.engine.dispose()
