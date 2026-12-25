@@ -91,6 +91,7 @@ def fuse_and_rerank(
     rrf_k: int = DEFAULT_RRF_K,
     rerank_top_n: int = DEFAULT_RERANK_TOP_N,
     top_k: int = DEFAULT_FINAL_TOP_K,
+    min_lexical_score: float | None = None,
 ) -> HybridSearchResponse:
     """Fuse dense and lexical candidates with RRF, optionally rerank, and return top-k."""
     t0 = time.perf_counter()
@@ -99,9 +100,18 @@ def fuse_and_rerank(
     if isinstance(rerank_top_n, bool) or rerank_top_n < 1:
         raise ValueError(f"rerank_top_n must be a positive integer, got {rerank_top_n!r}.")
 
+    filtered_lexical = lexical_candidates
+    if min_lexical_score is not None:
+        dense_ids = {c.grievance_id for c in dense_candidates}
+        filtered_lexical = [
+            c
+            for c in lexical_candidates
+            if c.grievance_id in dense_ids or c.lexical_score >= min_lexical_score
+        ]
+
     fused = reciprocal_rank_fusion(
         dense_candidates,
-        lexical_candidates,
+        filtered_lexical,
         rrf_k=rrf_k,
     )
     if not fused:
@@ -223,6 +233,7 @@ def search_hybrid_local(
     top_k: int = DEFAULT_FINAL_TOP_K,
     rrf_k: int = DEFAULT_RRF_K,
     min_dense_similarity: float | None = None,
+    min_lexical_score: float | None = None,
 ) -> HybridSearchResponse:
     """Run scoped dense + sparse local searches, fuse with RRF, and optionally rerank."""
     from backend.app.intelligence.retrieval.dense_search import search_dense_local
@@ -259,4 +270,5 @@ def search_hybrid_local(
         rrf_k=rrf_k,
         rerank_top_n=rerank_top_n,
         top_k=top_k,
+        min_lexical_score=min_lexical_score,
     )

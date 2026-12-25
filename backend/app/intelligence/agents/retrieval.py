@@ -69,6 +69,7 @@ def retrieve_similar_grievances(
     allowed_talukas: frozenset[str] | None = None,
     include_sensitive: bool = False,
     min_dense_similarity: float | None = DEFAULT_ABSTENTION_SIMILARITY,
+    min_lexical_score: float | None = 0.5,
     embedder: E5Embedder | None = None,
     embedding_service: Any | None = None,
     records: Sequence[Mapping[str, Any]] | None = None,
@@ -172,6 +173,7 @@ def retrieve_similar_grievances(
                 candidate_k=candidate_k,
                 top_k=validated_k,
                 min_dense_similarity=min_dense_similarity,
+                min_lexical_score=min_lexical_score,
             )
     except TimeoutError:
         return _unavailable_response(

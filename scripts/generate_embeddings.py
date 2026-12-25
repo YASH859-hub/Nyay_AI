@@ -430,17 +430,20 @@ def run_db_import_from_cache(
     model_version: str,
     preprocessing_version: str = DEFAULT_PREPROCESSING_VERSION,
     batch_size: int = 50,
+    limit: int | None = None,
     dry_run: bool = False,
 ) -> IngestionSummary:
     """Validate a precomputed JSONL embedding file (e.g. from Colab) and store in DB.
 
     Fail-closed: skips/rejects any row that is not currently eligible under master+history
     privacy flags, has a mismatched model/revision/preprocessing contract, or has a stale
-    ``content_hash``.
+    ``content_hash`` compared against either local CSVs or authoritative DB candidates.
     """
     t0 = time.perf_counter()
     pinned_version = validate_model_version(model_version)
     validated_batch = _validate_batch_size(batch_size)
+    if limit is not None and (isinstance(limit, bool) or limit < 1):
+        raise ValueError(f"limit must be a positive integer, got {limit!r}.")
 
     if not cache_path.exists():
         raise FileNotFoundError(f"Cache file not found: {cache_path}")
@@ -454,6 +457,21 @@ def run_db_import_from_cache(
             preprocessing_version=preprocessing_version,
         )
         expected_hashes[row["grievance_id"]] = compute_content_hash(passage)
+
+    # Cross-check authoritative DB candidate content hashes when available.
+    db_hashes: dict[str, str] | None = None
+    if hasattr(service, "get_missing_candidates") and hasattr(service, "check_embedding_freshness"):
+        db_candidates = _collect_db_candidates(
+            service,
+            embedding_model=embedding_model,
+            model_version=pinned_version,
+            preprocessing_version=preprocessing_version,
+            page_size=validated_batch,
+            include_stale=True,
+            limit=None,
+        )
+        if db_candidates:
+            db_hashes = {c.grievance_id: c.content_hash for c in db_candidates}
 
     cached_rows = _load_offline_cache(cache_path)
     payloads: list[EmbeddingCreate] = []
@@ -470,6 +488,9 @@ def run_db_import_from_cache(
         ):
             pruned_count += 1
             continue
+        if db_hashes is not None and gid in db_hashes and row.get("content_hash") != db_hashes[gid]:
+            pruned_count += 1
+            continue
         payloads.append(
             EmbeddingCreate(
                 grievance_id=gid,
@@ -484,6 +505,8 @@ def run_db_import_from_cache(
         )
 
     payloads.sort(key=lambda p: p.grievance_id)
+    if limit is not None:
+        payloads = payloads[:limit]
     if dry_run or not payloads:
         return IngestionSummary(
             mode="db-from-cache",
@@ -572,6 +595,7 @@ def main() -> None:
                     model_version=args.model_version,
                     preprocessing_version=args.preprocessing_version,
                     batch_size=args.batch_size,
+                    limit=args.limit,
                     dry_run=args.dry_run,
                 )
             else:

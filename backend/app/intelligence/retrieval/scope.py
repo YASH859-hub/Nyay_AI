@@ -10,7 +10,41 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-COMPLETED_STATUSES = frozenset({"Resolved", "Closed"})
+COMPLETED_STATUSES = frozenset({"RESOLVED", "CLOSED"})
+
+
+def _normalize_status(value: Any) -> str:
+    """Normalize legacy CSV ('In Progress') and Phase 5C ('IN_PROGRESS') statuses."""
+    if not isinstance(value, str):
+        return ""
+    return value.strip().upper().replace(" ", "_")
+
+
+def is_privacy_safe_record(record: Mapping[str, Any], *, include_sensitive: bool = False) -> bool:
+    """Fail-closed privacy check supporting both CSV ('sensitive') and Phase 5C ('is_sensitive').
+
+    When ``include_sensitive`` is False:
+    - ``identity_hiding`` must be strict boolean ``False``.
+    - At least one of ``sensitive`` / ``is_sensitive`` must be present, and every
+      present sensitivity flag must be strict boolean ``False``.
+    - ``content_redacted`` must not be ``True``.
+    """
+    if include_sensitive is True:
+        return True
+    if record.get("content_redacted") is True:
+        return False
+    if record.get("identity_hiding") is not False:
+        return False
+
+    has_sens = "sensitive" in record
+    has_is_sens = "is_sensitive" in record
+    if not has_sens and not has_is_sens:
+        return False
+    if has_sens and record.get("sensitive") is not False:
+        return False
+    if has_is_sens and record.get("is_sensitive") is not False:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -21,7 +55,7 @@ class RetrievalScope:
     - ``allowed_departments=frozenset()`` denies all departments (fail closed).
     - Same semantics apply to ``allowed_talukas``.
     - ``include_sensitive=False`` requires strict boolean ``False`` on both
-      ``sensitive`` and ``identity_hiding`` flags (missing/None/non-bool fails closed).
+      ``sensitive``/``is_sensitive`` and ``identity_hiding`` flags (missing/None/non-bool fails closed).
     """
 
     category_id: str | None = None
@@ -34,21 +68,19 @@ class RetrievalScope:
 
 
 def record_taluka(record: Mapping[str, Any]) -> str | None:
-    """Extract normalized taluka name from either DB or offline record shape."""
-    value = record.get("taluka", record.get("broad_location_taluka"))
+    """Extract normalized taluka name from Phase 5C, DB, or offline record shape."""
+    value = record.get("taluka_name") or record.get("taluka") or record.get("broad_location_taluka")
     return str(value) if value is not None else None
 
 
 def is_record_in_scope(record: Mapping[str, Any], scope: RetrievalScope) -> bool:
     """Return True iff ``record`` satisfies every privacy, status, and scope rule."""
-    # Fail-closed privacy check.
-    if scope.include_sensitive is not True:
-        if record.get("sensitive") is not False or record.get("identity_hiding") is not False:
-            return False
+    if not is_privacy_safe_record(record, include_sensitive=scope.include_sensitive):
+        return False
 
     # Optional completion filter (applies when record carries a status field).
     if scope.completed_only and "status" in record:
-        if record.get("status") not in COMPLETED_STATUSES:
+        if _normalize_status(record.get("status")) not in COMPLETED_STATUSES:
             return False
 
     rec_cat = record.get("category_id")

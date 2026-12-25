@@ -442,6 +442,8 @@ def test_db_import_from_cache_filters_ineligible_and_stale_hashes(tmp_path: Path
     )
 
     service = _FakeEmbeddingService(missing=[_cand(rows[0]["grievance_id"], "placeholder")])
+    # Ensure DB candidate hash matches rows[0] so authoritative DB check accepts it.
+    service.missing = [_FakeCandidate(rows[0]["grievance_id"], "", "", rows[0]["content_hash"])]
     summary = run_db_import_from_cache(
         service=service,
         cache_path=cache_file,
@@ -454,3 +456,36 @@ def test_db_import_from_cache_filters_ineligible_and_stale_hashes(tmp_path: Path
     assert summary.inserted_count == 1
     assert len(service.batches) == 1
     assert service.batches[0][0].grievance_id == rows[0]["grievance_id"]
+
+
+def test_db_import_from_cache_rejects_db_hash_mismatch_and_honors_limit(tmp_path: Path):
+    cache_file = tmp_path / "colab_embeddings.jsonl"
+    embedder = E5Embedder(
+        revision=PINNED_SHA,
+        encoder_fn=lambda texts, _: [_unit_vec(i) for i in range(len(texts))],
+    )
+    run_offline_ingestion(
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=3,
+    )
+    rows = sorted(_read_jsonl(cache_file), key=lambda r: r["grievance_id"])
+    # DB reports row 0 as hash-mismatched; rows 1 & 2 match. With limit=1 only row 1 should import.
+    db_cands = [
+        _FakeCandidate(rows[0]["grievance_id"], "", "", "f" * 64),
+        _FakeCandidate(rows[1]["grievance_id"], "", "", rows[1]["content_hash"]),
+        _FakeCandidate(rows[2]["grievance_id"], "", "", rows[2]["content_hash"]),
+    ]
+    service = _FakeEmbeddingService(missing=db_cands)
+    summary = run_db_import_from_cache(
+        service=service,
+        cache_path=cache_file,
+        model_version=PINNED_SHA,
+        batch_size=50,
+        limit=1,
+    )
+    assert summary.pruned_count == 1
+    assert summary.candidate_count == 1
+    assert summary.inserted_count == 1
+    assert service.batches[0][0].grievance_id == rows[1]["grievance_id"]

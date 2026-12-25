@@ -110,6 +110,19 @@ def test_t17_weak_match_abstains_without_invented_citations():
     assert out["blocker_status"] == "unknown"
     assert out["matches"] == []
 
+    # Weak single-word lexical overlap below min_lexical_score must also abstain.
+    weak_lex = retrieve_similar_grievances(
+        "unrelated orbital issue",
+        embedder=embedder,
+        records=[_make_record("GRV-00009", "Ration distribution issue", embedding=_basis(0))],
+        enable_rerank=False,
+        min_dense_similarity=0.83,
+        min_lexical_score=2.0,
+    )
+    assert weak_lex["abstained"] is True
+    assert weak_lex["reason"] == "insufficient_evidence"
+    assert weak_lex["matches"] == []
+
 
 def test_t30_prompt_injection_never_authorizes_closure():
     embedder = E5Embedder(revision=PINNED_E5_BASE_SHA, encoder_fn=lambda texts, _: [_basis(0)])

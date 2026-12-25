@@ -86,37 +86,169 @@ def test_t40_volume_never_inflates_population_estimate():
 
 def test_t43_disputing_one_child_preserves_siblings():
     group = build_incident_group_proposal([
-        _case("G1", "Ration shop closed", status="Resolved", priority="HIGH"),
-        _case("G2", "Ration shop closed", status="Resolved", priority="MEDIUM"),
-        _case("G3", "Ration shop closed", status="Closed", priority="LOW"),
+        _case("G1", "Ration shop closed", status="RESOLVED", priority="HIGH"),
+        _case("G2", "Ration shop closed", status="RESOLVED", priority="MEDIUM"),
+        _case("G3", "Ration shop closed", status="CLOSED", priority="LOW"),
     ])
     updated = apply_individual_dispute(
         group,
         disputed_grievance_id="G2",
-        reopened_status="Reopened",
+        reopened_status="REOPENED",
         escalated_priority="CRITICAL",
     )
     by_id = {m.grievance_id: m for m in updated.members}
     assert by_id["G2"].reopened is True
     assert by_id["G2"].disputed is True
-    assert by_id["G2"].status == "Reopened"
+    assert by_id["G2"].status == "REOPENED"
     assert by_id["G2"].priority == "CRITICAL"
     # Siblings remain untouched.
-    assert by_id["G1"].status == "Resolved" and by_id["G1"].priority == "HIGH" and by_id["G1"].reopened is False
-    assert by_id["G3"].status == "Closed" and by_id["G3"].priority == "LOW" and by_id["G3"].reopened is False
+    assert by_id["G1"].status == "RESOLVED" and by_id["G1"].priority == "HIGH" and by_id["G1"].reopened is False
+    assert by_id["G3"].status == "CLOSED" and by_id["G3"].priority == "LOW" and by_id["G3"].reopened is False
 
 
-def test_privacy_fail_closed_retry_detection_and_unconfigured_fallback():
+def test_privacy_fail_closed_retry_exclusion_and_unconfigured_fallback():
     src = _case("G1", "Ration shop 12 closed", idempotency_key="idem-123")
+    src["citizen_id"] = "cit-1"
     pool = [
         _case("G-SENS", "Ration shop 12 closed", sensitive=True),
         _case("G-MISSING", "Ration shop 12 closed", sensitive=None),
         _case("G-RETRY", "Ration shop 12 closed", idempotency_key="idem-123"),
+        _case("G-DISTINCT", "Ration shop 12 closed, no wheat", idempotency_key="idem-999"),
     ]
+    pool[2]["citizen_id"] = "cit-1"
+    pool[3]["citizen_id"] = "cit-2"
+
     out = match_incident_candidates(src, pool)
-    assert [c["grievance_id"] for c in out["active_candidates"]] == ["G-RETRY"]
-    assert out["active_candidates"][0]["is_possible_retry"] is True
+    # Duplicate retry is excluded from active_candidates and group submission_count.
+    assert [c["grievance_id"] for c in out["active_candidates"]] == ["G-DISTINCT"]
+    assert [r["grievance_id"] for r in out["duplicate_retries"]] == ["G-RETRY"]
+    assert out["group_proposal"]["submission_count"] == 2
+    assert out["group_proposal"]["member_grievance_ids"] == ["G-DISTINCT", "G1"]
+    assert out["group_proposal"]["duplicate_retry_count"] == 1
+    assert out["group_proposal"]["excluded_retry_ids"] == ["G-RETRY"]
 
     unconfigured = match_incident_candidates(src, None)
     assert unconfigured["incident_matching_available"] is False
     assert unconfigured["active_candidates"] == []
+    assert unconfigured["duplicate_retries"] == []
+
+
+def test_phase_5c_operational_fields_statuses_auth_and_abstention():
+    src = {
+        "id": "uuid-src",
+        "tracking_number": "NYAY-2026-SRC000000001",
+        "citizen_id": "cit-a",
+        "title": "Ration shop closed",
+        "description": "Shop 12 closed without distributing wheat",
+        "category_id": "C025",
+        "department_id": "D015",
+        "taluka_name": "Hadgaon",
+        "location_description": "Ration Shop 12",
+        "submitted_at": "2026-12-20T10:00:00+00:00",
+        "status": "ASSIGNED",
+        "priority": "HIGH",
+        "is_sensitive": False,
+        "identity_hiding": False,
+    }
+    pool = [
+        {
+            "id": "uuid-reopened",
+            "citizen_id": "cit-b",
+            "title": "Ration shop closed",
+            "description": "Shop 12 closed without wheat distribution",
+            "category_id": "C025",
+            "department_id": "D015",
+            "taluka_name": "Hadgaon",
+            "location_description": "Ration Shop 12",
+            "submitted_at": "2026-12-21T10:00:00+00:00",
+            "status": "REOPENED",
+            "priority": "HIGH",
+            "is_sensitive": False,
+            "identity_hiding": False,
+        },
+        {
+            "id": "uuid-other-dept",
+            "citizen_id": "cit-c",
+            "title": "Ration shop closed",
+            "description": "Shop 12 closed without wheat distribution",
+            "category_id": "C025",
+            "department_id": "D099",
+            "taluka_name": "Hadgaon",
+            "location_description": "Ration Shop 12",
+            "submitted_at": "2026-12-21T10:00:00+00:00",
+            "status": "IN_PROGRESS",
+            "priority": "HIGH",
+            "is_sensitive": False,
+            "identity_hiding": False,
+        },
+        {
+            "id": "uuid-sensitive",
+            "citizen_id": "cit-d",
+            "title": "Ration shop closed",
+            "description": "Shop 12 closed without wheat distribution",
+            "category_id": "C025",
+            "department_id": "D015",
+            "taluka_name": "Hadgaon",
+            "location_description": "Ration Shop 12",
+            "submitted_at": "2026-12-21T10:00:00+00:00",
+            "status": "SUBMITTED",
+            "priority": "HIGH",
+            "is_sensitive": True,
+            "identity_hiding": False,
+        },
+        {
+            "id": "uuid-resolved",
+            "citizen_id": "cit-e",
+            "title": "Ration shop closed",
+            "description": "Shop 12 closed without wheat distribution",
+            "category_id": "C025",
+            "department_id": "D015",
+            "taluka_name": "Hadgaon",
+            "location_description": "Ration Shop 12",
+            "submitted_at": "2026-11-01T10:00:00+00:00",
+            "resolved_at": "2026-11-05T10:00:00+00:00",
+            "status": "CLOSED",
+            "priority": "MEDIUM",
+            "is_sensitive": False,
+            "identity_hiding": False,
+        },
+    ]
+
+    out = match_incident_candidates(
+        src,
+        pool,
+        allowed_departments=frozenset({"D015"}),
+        allowed_talukas=frozenset({"Hadgaon"}),
+    )
+    assert out["abstained"] is False
+    assert [c["grievance_id"] for c in out["active_candidates"]] == ["uuid-reopened"]
+    assert out["active_candidates"][0]["status"] == "REOPENED"
+    assert [r["grievance_id"] for r in out["prior_resolved_occurrences"]] == ["uuid-resolved"]
+
+    # Weak unrelated pool abstains cleanly.
+    unrelated = [
+        {
+            "id": "uuid-noise",
+            "title": "Streetlight flickering",
+            "description": "Pole near park not turning on",
+            "category_id": "C005",
+            "department_id": "D015",
+            "taluka_name": "Kinwat",
+            "location_description": "Park gate",
+            "submitted_at": "2026-10-01T10:00:00+00:00",
+            "status": "SUBMITTED",
+            "priority": "LOW",
+            "is_sensitive": False,
+            "identity_hiding": False,
+        }
+    ]
+    abstain = match_incident_candidates(src, unrelated, allowed_departments=frozenset({"D015"}))
+    assert abstain["abstained"] is True
+    assert abstain["reason"] == "insufficient_evidence"
+    assert abstain["active_candidates"] == []
+
+    # Restricted source fails closed before scoring.
+    redacted_src = dict(src, content_redacted=True)
+    blocked = match_incident_candidates(redacted_src, pool, allowed_departments=frozenset({"D015"}))
+    assert blocked["abstained"] is True
+    assert blocked["reason"] == "source_restricted_or_unauthorized"

@@ -1,7 +1,9 @@
-"""Multi-factor similarity signals for active incident matching (D14 / D23).
+"""Multi-factor similarity signals for active incident matching (D14 / D23 / Phase 5C).
 
-Combines facility, taluka, category, time window, and optional lexical/semantic text
-overlap. Never equates submission volume with affected population or policy priority.
+Supports both Phase 5C operational ``app.grievances`` fields (``id``, ``title``,
+``description``, ``taluka_name``, ``location_description``, ``submitted_at``,
+``is_sensitive``, ``identity_hiding``) and legacy historical CSV fields.
+Never equates submission volume with affected population or policy priority.
 """
 from __future__ import annotations
 
@@ -16,6 +18,48 @@ from backend.app.intelligence.retrieval.sparse_search import tokenize_multilingu
 
 DEFAULT_TIME_WINDOW_DAYS = 14
 _NON_ALNUM_RE = re.compile(r"[^\w\u0900-\u097F]+", flags=re.UNICODE)
+
+
+def extract_grievance_id(record: Mapping[str, Any]) -> str:
+    """Extract stable grievance identifier from Phase 5C (``id``) or legacy (``grievance_id``)."""
+    raw = record.get("grievance_id") or record.get("id") or ""
+    return str(raw).strip()
+
+
+def extract_taluka(record: Mapping[str, Any]) -> str:
+    """Extract taluka name from Phase 5C (``taluka_name``) or legacy fields."""
+    raw = record.get("taluka_name") or record.get("taluka") or record.get("broad_location_taluka") or ""
+    return str(raw).strip()
+
+
+def extract_facility(record: Mapping[str, Any]) -> str | None:
+    """Extract facility/location text from Phase 5C (``location_description``) or legacy fields."""
+    raw = (
+        record.get("facility_id")
+        or record.get("facility_name")
+        or record.get("location_description")
+        or record.get("broad_location_locality")
+    )
+    return normalize_identifier(raw)
+
+
+def extract_complaint_text(record: Mapping[str, Any]) -> str:
+    """Compose comparable complaint text from Phase 5C (``title`` + ``description``) or legacy fields."""
+    explicit = record.get("complaint_text_redacted") or record.get("complaint_text")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    parts: list[str] = []
+    for key in ("title", "description"):
+        val = record.get(key)
+        if isinstance(val, str) and val.strip():
+            parts.append(val.strip())
+    return " ".join(parts)
+
+
+def extract_submission_date(record: Mapping[str, Any]) -> datetime.date | None:
+    """Extract submission date from Phase 5C (``submitted_at``) or legacy (``submission_date``)."""
+    raw = record.get("submitted_at") if record.get("submitted_at") is not None else record.get("submission_date")
+    return parse_submission_date(raw)
 
 
 def normalize_identifier(value: Any) -> str | None:
@@ -82,20 +126,16 @@ def assess_pair_similarity(
         source.get("category_id") and source.get("category_id") == candidate.get("category_id")
     )
 
-    src_taluka = normalize_identifier(source.get("taluka", source.get("broad_location_taluka")))
-    cand_taluka = normalize_identifier(candidate.get("taluka", candidate.get("broad_location_taluka")))
+    src_taluka = normalize_identifier(extract_taluka(source))
+    cand_taluka = normalize_identifier(extract_taluka(candidate))
     same_taluka = bool(src_taluka and cand_taluka and src_taluka == cand_taluka)
 
-    src_facility = normalize_identifier(
-        source.get("facility_id") or source.get("facility_name") or source.get("broad_location_locality")
-    )
-    cand_facility = normalize_identifier(
-        candidate.get("facility_id") or candidate.get("facility_name") or candidate.get("broad_location_locality")
-    )
+    src_facility = extract_facility(source)
+    cand_facility = extract_facility(candidate)
     same_facility = bool(src_facility and cand_facility and src_facility == cand_facility)
 
-    src_date = parse_submission_date(source.get("submission_date"))
-    cand_date = parse_submission_date(candidate.get("submission_date"))
+    src_date = extract_submission_date(source)
+    cand_date = extract_submission_date(candidate)
     if src_date is not None and cand_date is not None:
         days_apart: int | None = abs((src_date - cand_date).days)
         within_window = days_apart <= time_window_days
@@ -103,9 +143,7 @@ def assess_pair_similarity(
         days_apart = None
         within_window = False
 
-    src_text = str(source.get("complaint_text_redacted", source.get("complaint_text", "")))
-    cand_text = str(candidate.get("complaint_text_redacted", candidate.get("complaint_text", "")))
-    overlap = token_jaccard(src_text, cand_text)
+    overlap = token_jaccard(extract_complaint_text(source), extract_complaint_text(candidate))
     meaning_score = max(0.0, min(1.0, float(semantic_similarity))) if semantic_similarity is not None else overlap
 
     matching: list[str] = []
@@ -138,7 +176,6 @@ def assess_pair_similarity(
     else:
         differences.append("low_text_similarity")
 
-    # Weighted heuristic score in [0, 1] for ranking review candidates (not a probability).
     combined = (
         (0.25 if same_category else 0.0)
         + (0.20 if same_taluka else 0.0)
