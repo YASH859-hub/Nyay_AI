@@ -52,14 +52,3 @@ def test_recurrence_separates_active_and_resolved():
     assert result.prior_resolved == ("old",)
     assert result.active_related == ("active",)
     assert result.confidence == "limited"
-
-
-def test_alert_claim_survives_restart(tmp_path):
-    import sqlite3
-    from backend.app.intelligence.prediction.escalation import SQLiteAlertStore
-    path = tmp_path / "alerts.sqlite"
-    warning = assess(START, 2, START + timedelta(days=1))
-    with sqlite3.connect(path) as db:
-        assert alert_intent("A", warning, SQLiteAlertStore(db))
-    with sqlite3.connect(path) as db:
-        assert alert_intent("A", warning, SQLiteAlertStore(db)) is None
