@@ -10,6 +10,7 @@ from .grievance import (
     CitizenPublicResolution,
     GrievanceStatus,
     StaffAssignmentSummary,
+    StaffReopeningSummary,
     StaffResolutionSummary,
     WorkflowAction,
     _has_disallowed_control_chars,
@@ -233,6 +234,8 @@ class DepartmentWorkloadSummary(BaseModel):
     sensitive_open_count: int = Field(ge=0)
     active_officer_count: int = Field(ge=0)
     open_total: int = Field(ge=0)
+    reopened_count: int = Field(default=0, ge=0)
+    closed_count: int = Field(default=0, ge=0)
 
 
 class StaffWorkflowActionResponse(BaseModel):
@@ -321,6 +324,8 @@ class StaffGrievanceWorkflowHistoryResponse(BaseModel):
     resolution: StaffResolutionSummary | None = None
     audit_trail: list[StaffWorkflowAuditItem]
     allowed_actions: list[WorkflowAction]
+    reopening_count: int = Field(default=0, ge=0)
+    latest_reopening: StaffReopeningSummary | None = None
 
 
 __all__ = [

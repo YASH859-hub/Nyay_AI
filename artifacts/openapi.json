@@ -70,6 +70,178 @@
         "title": "ApiFieldError",
         "type": "object"
       },
+      "CitizenFeedbackAction": {
+        "enum": [
+          "CONFIRM_RESOLUTION",
+          "DISPUTE_RESOLUTION",
+          "REOPEN_CLOSED_GRIEVANCE"
+        ],
+        "title": "CitizenFeedbackAction",
+        "type": "string"
+      },
+      "CitizenFeedbackActionResponse": {
+        "additionalProperties": false,
+        "description": "Citizen accountability decision/reopening response.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/CitizenFeedbackAction"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "feedback_id": {
+            "format": "uuid",
+            "title": "Feedback Id",
+            "type": "string"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "idempotent_replay": {
+            "default": false,
+            "title": "Idempotent Replay",
+            "type": "boolean"
+          },
+          "previous_status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "reopening_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopening Id"
+          },
+          "resolution_cycle": {
+            "minimum": 1.0,
+            "title": "Resolution Cycle",
+            "type": "integer"
+          },
+          "resolution_id": {
+            "format": "uuid",
+            "title": "Resolution Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "tracking_number": {
+            "title": "Tracking Number",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 2.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "tracking_number",
+          "resolution_id",
+          "resolution_cycle",
+          "action",
+          "previous_status",
+          "status",
+          "version",
+          "feedback_id",
+          "decided_at"
+        ],
+        "title": "CitizenFeedbackActionResponse",
+        "type": "object"
+      },
+      "CitizenFeedbackDecision": {
+        "enum": [
+          "CONFIRM",
+          "DISPUTE"
+        ],
+        "title": "CitizenFeedbackDecision",
+        "type": "string"
+      },
+      "CitizenFeedbackItem": {
+        "additionalProperties": false,
+        "description": "Citizen-safe feedback decision view for a resolution cycle.",
+        "properties": {
+          "confirmation_comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Comment"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/CitizenFeedbackDecision"
+          },
+          "dispute_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispute Reason"
+          },
+          "feedback_id": {
+            "format": "uuid",
+            "title": "Feedback Id",
+            "type": "string"
+          },
+          "previous_status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "resulting_status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "resulting_version": {
+            "minimum": 2.0,
+            "title": "Resulting Version",
+            "type": "integer"
+          },
+          "satisfaction_rating": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Satisfaction Rating"
+          }
+        },
+        "required": [
+          "feedback_id",
+          "decision",
+          "previous_status",
+          "resulting_status",
+          "resulting_version",
+          "created_at"
+        ],
+        "title": "CitizenFeedbackItem",
+        "type": "object"
+      },
       "CitizenGrievanceDetail": {
         "additionalProperties": false,
         "description": "Citizen-owned full grievance detail projection.",
@@ -77,6 +249,13 @@
           "auto_resolution_allowed": {
             "title": "Auto Resolution Allowed",
             "type": "boolean"
+          },
+          "available_actions": {
+            "items": {
+              "$ref": "#/components/schemas/CitizenFeedbackAction"
+            },
+            "title": "Available Actions",
+            "type": "array"
           },
           "category": {
             "title": "Category",
@@ -103,6 +282,11 @@
             "title": "Grievance Id",
             "type": "string"
           },
+          "has_pending_resolution_review": {
+            "default": false,
+            "title": "Has Pending Resolution Review",
+            "type": "boolean"
+          },
           "identity_hiding": {
             "title": "Identity Hiding",
             "type": "boolean"
@@ -114,6 +298,28 @@
           "is_sensitive": {
             "title": "Is Sensitive",
             "type": "boolean"
+          },
+          "latest_feedback_decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitizenFeedbackDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_resolution_cycle": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Resolution Cycle"
           },
           "location_description": {
             "anyOf": [
@@ -135,6 +341,12 @@
           "remaining_seconds": {
             "minimum": 0.0,
             "title": "Remaining Seconds",
+            "type": "integer"
+          },
+          "reopening_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Reopening Count",
             "type": "integer"
           },
           "resolution": {
@@ -222,6 +434,120 @@
           "version"
         ],
         "title": "CitizenGrievanceDetail",
+        "type": "object"
+      },
+      "CitizenGrievanceFeedbackHistoryResponse": {
+        "additionalProperties": false,
+        "description": "Paginated citizen accountability history across resolution cycles.",
+        "properties": {
+          "available_actions": {
+            "items": {
+              "$ref": "#/components/schemas/CitizenFeedbackAction"
+            },
+            "title": "Available Actions",
+            "type": "array"
+          },
+          "cycles": {
+            "items": {
+              "$ref": "#/components/schemas/CitizenResolutionCycleItem"
+            },
+            "title": "Cycles",
+            "type": "array"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "has_next": {
+            "title": "Has Next",
+            "type": "boolean"
+          },
+          "has_pending_resolution_review": {
+            "default": false,
+            "title": "Has Pending Resolution Review",
+            "type": "boolean"
+          },
+          "has_previous": {
+            "title": "Has Previous",
+            "type": "boolean"
+          },
+          "latest_feedback_decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitizenFeedbackDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_resolution_cycle": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Resolution Cycle"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "minimum": 1.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "reopening_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Reopening Count",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "total_items": {
+            "minimum": 0.0,
+            "title": "Total Items",
+            "type": "integer"
+          },
+          "total_pages": {
+            "minimum": 0.0,
+            "title": "Total Pages",
+            "type": "integer"
+          },
+          "tracking_number": {
+            "title": "Tracking Number",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "tracking_number",
+          "status",
+          "version",
+          "available_actions",
+          "page",
+          "page_size",
+          "total_items",
+          "total_pages",
+          "has_next",
+          "has_previous",
+          "cycles"
+        ],
+        "title": "CitizenGrievanceFeedbackHistoryResponse",
         "type": "object"
       },
       "CitizenGrievanceSummary": {
@@ -478,6 +804,111 @@
         "title": "CitizenPublicResolution",
         "type": "object"
       },
+      "CitizenReopeningItem": {
+        "additionalProperties": false,
+        "description": "Citizen-safe reopening view for a resolution cycle.",
+        "properties": {
+          "previous_status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reopened_at": {
+            "format": "date-time",
+            "title": "Reopened At",
+            "type": "string"
+          },
+          "reopening_id": {
+            "format": "uuid",
+            "title": "Reopening Id",
+            "type": "string"
+          },
+          "reopening_source": {
+            "$ref": "#/components/schemas/ReopeningSource"
+          },
+          "resulting_version": {
+            "minimum": 2.0,
+            "title": "Resulting Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reopening_id",
+          "reopening_source",
+          "previous_status",
+          "resulting_version",
+          "reopened_at"
+        ],
+        "title": "CitizenReopeningItem",
+        "type": "object"
+      },
+      "CitizenResolutionCycleItem": {
+        "additionalProperties": false,
+        "description": "Citizen-safe view of a single resolution cycle and its accountability decision/reopening.",
+        "properties": {
+          "feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitizenFeedbackItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "public_resolution_summary": {
+            "title": "Public Resolution Summary",
+            "type": "string"
+          },
+          "reopening": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitizenReopeningItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution_cycle": {
+            "minimum": 1.0,
+            "title": "Resolution Cycle",
+            "type": "integer"
+          },
+          "resolution_id": {
+            "format": "uuid",
+            "title": "Resolution Id",
+            "type": "string"
+          },
+          "resolved_at": {
+            "format": "date-time",
+            "title": "Resolved At",
+            "type": "string"
+          },
+          "resolved_within_sla": {
+            "title": "Resolved Within Sla",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "resolution_id",
+          "resolution_cycle",
+          "public_resolution_summary",
+          "resolved_at",
+          "resolved_within_sla"
+        ],
+        "title": "CitizenResolutionCycleItem",
+        "type": "object"
+      },
       "CitizenTimelineEvent": {
         "additionalProperties": false,
         "description": "Citizen-visible lifecycle timeline item without internal or staff PII.",
@@ -655,6 +1086,12 @@
             "title": "Assigned Count",
             "type": "integer"
           },
+          "closed_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Closed Count",
+            "type": "integer"
+          },
           "department_id": {
             "title": "Department Id",
             "type": "string"
@@ -681,6 +1118,12 @@
           "overdue_open_count": {
             "minimum": 0.0,
             "title": "Overdue Open Count",
+            "type": "integer"
+          },
+          "reopened_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Reopened Count",
             "type": "integer"
           },
           "resolved_count": {
@@ -855,6 +1298,53 @@
         "title": "GrievanceAssignRequest",
         "type": "object"
       },
+      "GrievanceConfirmResolutionRequest": {
+        "additionalProperties": false,
+        "description": "Strict payload for POST /api/v1/grievances/{id}/confirm-resolution.",
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "resolution_id": {
+            "format": "uuid",
+            "title": "Resolution Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution_id",
+          "expected_version"
+        ],
+        "title": "GrievanceConfirmResolutionRequest",
+        "type": "object"
+      },
       "GrievanceCreateRequest": {
         "additionalProperties": false,
         "description": "Strict allowlisted submission payload for POST /api/v1/grievances.",
@@ -907,6 +1397,35 @@
           "original_language"
         ],
         "title": "GrievanceCreateRequest",
+        "type": "object"
+      },
+      "GrievanceDisputeResolutionRequest": {
+        "additionalProperties": false,
+        "description": "Strict payload for POST /api/v1/grievances/{id}/dispute.",
+        "properties": {
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          },
+          "resolution_id": {
+            "format": "uuid",
+            "title": "Resolution Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution_id",
+          "expected_version",
+          "reason"
+        ],
+        "title": "GrievanceDisputeResolutionRequest",
         "type": "object"
       },
       "GrievanceEventType": {
@@ -1070,6 +1589,35 @@
           "submission_channel"
         ],
         "title": "GrievanceReceiptResponse",
+        "type": "object"
+      },
+      "GrievanceReopenRequest": {
+        "additionalProperties": false,
+        "description": "Strict payload for POST /api/v1/grievances/{id}/reopen.",
+        "properties": {
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          },
+          "resolution_id": {
+            "format": "uuid",
+            "title": "Resolution Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution_id",
+          "expected_version",
+          "reason"
+        ],
+        "title": "GrievanceReopenRequest",
         "type": "object"
       },
       "GrievanceResolveRequest": {
@@ -1678,6 +2226,14 @@
         "title": "PublicTalukaSummary",
         "type": "object"
       },
+      "ReopeningSource": {
+        "enum": [
+          "RESOLUTION_DISPUTE",
+          "CLOSED_GRIEVANCE_REOPEN"
+        ],
+        "title": "ReopeningSource",
+        "type": "string"
+      },
       "StaffAssignmentSummary": {
         "additionalProperties": false,
         "description": "Operational assignment metadata visible to authorized department staff.",
@@ -1834,6 +2390,16 @@
             "title": "Is Sensitive",
             "type": "boolean"
           },
+          "latest_reopening": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffReopeningSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "location_description": {
             "anyOf": [
               {
@@ -1854,6 +2420,12 @@
           "remaining_seconds": {
             "minimum": 0.0,
             "title": "Remaining Seconds",
+            "type": "integer"
+          },
+          "reopening_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Reopening Count",
             "type": "integer"
           },
           "resolution": {
@@ -2142,6 +2714,22 @@
             "title": "Grievance Id",
             "type": "string"
           },
+          "latest_reopening": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffReopeningSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reopening_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Reopening Count",
+            "type": "integer"
+          },
           "resolution": {
             "anyOf": [
               {
@@ -2192,6 +2780,65 @@
           "allowed_actions"
         ],
         "title": "StaffGrievanceWorkflowHistoryResponse",
+        "type": "object"
+      },
+      "StaffReopeningSummary": {
+        "additionalProperties": false,
+        "description": "Staff-visible reopening summary (reason strictly redacted on sensitive/peer views).",
+        "properties": {
+          "previous_status": {
+            "$ref": "#/components/schemas/GrievanceStatus"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reopened_at": {
+            "format": "date-time",
+            "title": "Reopened At",
+            "type": "string"
+          },
+          "reopening_id": {
+            "format": "uuid",
+            "title": "Reopening Id",
+            "type": "string"
+          },
+          "reopening_source": {
+            "$ref": "#/components/schemas/ReopeningSource"
+          },
+          "resolution_cycle": {
+            "minimum": 1.0,
+            "title": "Resolution Cycle",
+            "type": "integer"
+          },
+          "resolution_id": {
+            "format": "uuid",
+            "title": "Resolution Id",
+            "type": "string"
+          },
+          "resulting_version": {
+            "minimum": 2.0,
+            "title": "Resulting Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reopening_id",
+          "resolution_id",
+          "resolution_cycle",
+          "reopening_source",
+          "previous_status",
+          "resulting_version",
+          "reopened_at"
+        ],
+        "title": "StaffReopeningSummary",
         "type": "object"
       },
       "StaffResolutionSummary": {
@@ -3781,6 +4428,529 @@
         ]
       }
     },
+    "/api/v1/grievances/{grievance_id}/confirm-resolution": {
+      "post": {
+        "description": "Explicitly confirms the latest RESOLVED cycle by the owning active CITIZEN, transitioning status from RESOLVED to CLOSED with optional 1..5 satisfaction rating and comment while preserving SLA and prior resolution evidence.",
+        "operationId": "confirmGrievanceResolution",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Client-generated UUID v4 key ensuring safe retry idempotency.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Client-generated UUID v4 key ensuring safe retry idempotency.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrievanceConfirmResolutionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitizenFeedbackActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm grievance resolution and close the grievance",
+        "tags": [
+          "Grievance Feedback"
+        ]
+      }
+    },
+    "/api/v1/grievances/{grievance_id}/dispute": {
+      "post": {
+        "description": "Atomically disputes the latest RESOLVED cycle by the owning active CITIZEN with a mandatory reason (10-2000 characters), reopening the grievance to REOPENED while preserving original SLA and prior resolution records.",
+        "operationId": "disputeGrievanceResolution",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Client-generated UUID v4 key ensuring safe retry idempotency.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Client-generated UUID v4 key ensuring safe retry idempotency.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrievanceDisputeResolutionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitizenFeedbackActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Dispute a grievance resolution and reopen for supervisor review",
+        "tags": [
+          "Grievance Feedback"
+        ]
+      }
+    },
+    "/api/v1/grievances/{grievance_id}/feedback": {
+      "get": {
+        "description": "Returns ordered, paginated citizen-safe resolution cycles, confirmation/dispute decisions, and reopening history without internal staff notes or identifiers.",
+        "operationId": "getMyGrievanceFeedbackHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitizenGrievanceFeedbackHistoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List citizen resolution cycles, feedback decisions, and reopenings",
+        "tags": [
+          "Grievance Feedback"
+        ]
+      }
+    },
+    "/api/v1/grievances/{grievance_id}/reopen": {
+      "post": {
+        "description": "Reopens a CLOSED grievance back to REOPENED by the owning active CITIZEN with a mandatory reason (10-2000 characters) when the issue recurs, permanently preserving the previous CONFIRM feedback decision.",
+        "operationId": "reopenClosedGrievance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Client-generated UUID v4 key ensuring safe retry idempotency.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Client-generated UUID v4 key ensuring safe retry idempotency.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrievanceReopenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitizenFeedbackActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reopen a previously closed grievance",
+        "tags": [
+          "Grievance Feedback"
+        ]
+      }
+    },
     "/api/v1/grievances/{grievance_id}/timeline": {
       "get": {
         "operationId": "getMyGrievanceTimeline",
@@ -4529,7 +5699,7 @@
     },
     "/api/v1/staff/grievances/{grievance_id}/assign": {
       "post": {
-        "description": "Assigns a SUBMITTED grievance in the supervisor's department to an active OFFICER membership, incrementing version, recording audit history, and requiring Idempotency-Key.",
+        "description": "Assigns a SUBMITTED or REOPENED grievance in the supervisor's department to an active OFFICER membership, incrementing version, recording audit history, and requiring Idempotency-Key.",
         "operationId": "assignStaffGrievance",
         "parameters": [
           {
@@ -4658,7 +5828,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Assign a submitted grievance to a department officer",
+        "summary": "Assign a submitted or reopened grievance to a department officer",
         "tags": [
           "Staff Grievance Workflow"
         ]

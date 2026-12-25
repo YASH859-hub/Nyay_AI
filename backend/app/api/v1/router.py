@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from .auth import router as auth_router
 from .categories import router as categories_router
 from .departments import router as departments_router
+from .grievance_feedback import router as grievance_feedback_router
 from .grievance_workflow import department_workflow_router, staff_workflow_router
 from .grievances import router as grievances_router
 from .profiles import router as profiles_router
@@ -14,6 +15,7 @@ router.include_router(auth_router)
 router.include_router(categories_router)
 router.include_router(departments_router)
 router.include_router(department_workflow_router)
+router.include_router(grievance_feedback_router)
 router.include_router(grievances_router)
 router.include_router(profiles_router)
 router.include_router(staff_grievances_router)

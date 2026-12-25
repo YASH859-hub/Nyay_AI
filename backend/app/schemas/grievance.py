@@ -235,6 +235,37 @@ class WorkflowAction(StrEnum):
     RESOLVE = "RESOLVE"
 
 
+class CitizenFeedbackDecision(StrEnum):
+    CONFIRM = "CONFIRM"
+    DISPUTE = "DISPUTE"
+
+
+class ReopeningSource(StrEnum):
+    RESOLUTION_DISPUTE = "RESOLUTION_DISPUTE"
+    CLOSED_GRIEVANCE_REOPEN = "CLOSED_GRIEVANCE_REOPEN"
+
+
+class CitizenFeedbackAction(StrEnum):
+    CONFIRM_RESOLUTION = "CONFIRM_RESOLUTION"
+    DISPUTE_RESOLUTION = "DISPUTE_RESOLUTION"
+    REOPEN_CLOSED_GRIEVANCE = "REOPEN_CLOSED_GRIEVANCE"
+
+
+class StaffReopeningSummary(BaseModel):
+    """Staff-visible reopening summary (reason strictly redacted on sensitive/peer views)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reopening_id: UUID
+    resolution_id: UUID
+    resolution_cycle: int = Field(ge=1)
+    reopening_source: ReopeningSource
+    reason: str | None = Field(default=None, repr=False)
+    previous_status: GrievanceStatus
+    resulting_version: int = Field(ge=2)
+    reopened_at: datetime
+
+
 class CitizenPublicResolution(BaseModel):
     """Sanitized public resolution summary visible to the owning citizen."""
 
@@ -315,6 +346,11 @@ class CitizenGrievanceDetail(CitizenGrievanceSummary):
     updated_at: datetime
     version: int = Field(ge=1)
     resolution: CitizenPublicResolution | None = None
+    available_actions: list[CitizenFeedbackAction] = Field(default_factory=list)
+    latest_resolution_cycle: int | None = Field(default=None, ge=1)
+    reopening_count: int = Field(default=0, ge=0)
+    has_pending_resolution_review: bool = False
+    latest_feedback_decision: CitizenFeedbackDecision | None = None
 
     def __repr__(self) -> str:
         return (
@@ -376,6 +412,8 @@ class StaffGrievanceDetail(StaffGrievanceQueueItem):
     allowed_actions: list[WorkflowAction] = Field(default_factory=list)
     workflow_restricted: bool = False
     workflow_restriction_reason: str | None = None
+    reopening_count: int = Field(default=0, ge=0)
+    latest_reopening: StaffReopeningSummary | None = None
 
     def __repr__(self) -> str:
         return (

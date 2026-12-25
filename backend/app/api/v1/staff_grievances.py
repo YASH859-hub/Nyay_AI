@@ -10,6 +10,7 @@ from ...repositories import (
     CategoryRepository,
     DepartmentRepository,
     GrievanceEventRepository,
+    GrievanceFeedbackRepository,
     GrievanceRepository,
     GrievanceWorkflowRepository,
     TalukaRepository,
@@ -61,6 +62,7 @@ def get_staff_grievance_service(
         DepartmentRepository(session),
         TalukaRepository(session),
         workflow_repository=GrievanceWorkflowRepository(session),
+        feedback_repository=GrievanceFeedbackRepository(session),
     )
 
 
@@ -72,6 +74,7 @@ def get_staff_assigned_workflow_service(
         GrievanceRepository(session),
         CategoryRepository(session),
         DepartmentRepository(session),
+        feedback_repository=GrievanceFeedbackRepository(session),
     )
 
 

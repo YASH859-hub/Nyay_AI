@@ -84,6 +84,8 @@ class DepartmentWorkloadRow:
     sensitive_open_count: int
     active_officer_count: int
     open_total: int
+    reopened_count: int = 0
+    closed_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -488,6 +490,14 @@ class GrievanceWorkflowRepository:
                             ),
                             0,
                         ),
+                        func.coalesce(
+                            func.sum(case((Grievance.status == "REOPENED", 1), else_=0)),
+                            0,
+                        ),
+                        func.coalesce(
+                            func.sum(case((Grievance.status == "CLOSED", 1), else_=0)),
+                            0,
+                        ),
                     ).where(Grievance.department_id == department_id)
                 ).one()
 
@@ -515,6 +525,8 @@ class GrievanceWorkflowRepository:
                     due_within_24_hours_count=int(agg_row[5] or 0),
                     sensitive_open_count=int(agg_row[6] or 0),
                     open_total=int(agg_row[7] or 0),
+                    reopened_count=int(agg_row[8] or 0),
+                    closed_count=int(agg_row[9] or 0),
                     active_officer_count=int(active_officer_count or 0),
                 )
         except SQLAlchemyError as exc:
@@ -1099,6 +1111,24 @@ class GrievanceWorkflowRepository:
             )
             .limit(1)
         )
+        return one_or_none(self._session, stmt)
+
+    def get_workflow_audit_for_request(
+        self,
+        *,
+        grievance_id: UUID,
+        action_type: str,
+        grievance_version: int,
+        assignment_id: UUID | None = None,
+    ) -> GrievanceWorkflowAudit | None:
+        stmt = select(GrievanceWorkflowAudit).where(
+            GrievanceWorkflowAudit.grievance_id == grievance_id,
+            GrievanceWorkflowAudit.action_type == action_type,
+            GrievanceWorkflowAudit.grievance_version == grievance_version,
+        )
+        if assignment_id is not None:
+            stmt = stmt.where(GrievanceWorkflowAudit.assignment_id == assignment_id)
+        stmt = stmt.order_by(GrievanceWorkflowAudit.occurred_at.asc(), GrievanceWorkflowAudit.id.asc()).limit(1)
         return one_or_none(self._session, stmt)
 
     def get_next_event_sequence(self, grievance_id: UUID) -> int:
