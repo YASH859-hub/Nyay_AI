@@ -421,6 +421,113 @@ def run_offline_ingestion(
     )
 
 
+def run_db_import_from_cache(
+    *,
+    service: Any,
+    cache_path: Path,
+    raw_dir: Path = RAW_DIR,
+    embedding_model: str = DEFAULT_EMBEDDING_MODEL,
+    model_version: str,
+    preprocessing_version: str = DEFAULT_PREPROCESSING_VERSION,
+    batch_size: int = 50,
+    dry_run: bool = False,
+) -> IngestionSummary:
+    """Validate a precomputed JSONL embedding file (e.g. from Colab) and store in DB.
+
+    Fail-closed: skips/rejects any row that is not currently eligible under master+history
+    privacy flags, has a mismatched model/revision/preprocessing contract, or has a stale
+    ``content_hash``.
+    """
+    t0 = time.perf_counter()
+    pinned_version = validate_model_version(model_version)
+    validated_batch = _validate_batch_size(batch_size)
+
+    if not cache_path.exists():
+        raise FileNotFoundError(f"Cache file not found: {cache_path}")
+
+    split = profile_and_split(raw_dir)
+    expected_hashes: dict[str, str] = {}
+    for row in split.eligible_evidence:
+        passage = build_canonical_passage(
+            row["complaint_text_redacted"],
+            sanitize=True,
+            preprocessing_version=preprocessing_version,
+        )
+        expected_hashes[row["grievance_id"]] = compute_content_hash(passage)
+
+    cached_rows = _load_offline_cache(cache_path)
+    payloads: list[EmbeddingCreate] = []
+    pruned_count = 0
+
+    for row in cached_rows.values():
+        gid = row.get("grievance_id")
+        if (
+            gid not in expected_hashes
+            or row.get("embedding_model") != embedding_model
+            or row.get("model_version") != pinned_version
+            or row.get("preprocessing_version") != preprocessing_version
+            or row.get("content_hash") != expected_hashes[gid]
+        ):
+            pruned_count += 1
+            continue
+        payloads.append(
+            EmbeddingCreate(
+                grievance_id=gid,
+                embedding=list(row["embedding"]),
+                embedding_model=embedding_model,
+                model_version=pinned_version,
+                preprocessing_version=preprocessing_version,
+                embedding_dimension=DEFAULT_EMBEDDING_DIMENSION,
+                content_hash=row["content_hash"],
+                require_normalized=True,
+            )
+        )
+
+    payloads.sort(key=lambda p: p.grievance_id)
+    if dry_run or not payloads:
+        return IngestionSummary(
+            mode="db-from-cache",
+            dry_run=dry_run,
+            embedding_model=embedding_model,
+            model_version=pinned_version,
+            preprocessing_version=preprocessing_version,
+            candidate_count=len(payloads),
+            encoded_count=0,
+            inserted_count=0,
+            updated_count=0,
+            unchanged_count=0,
+            pruned_count=pruned_count,
+            metadata_refreshed_count=0,
+            elapsed_seconds=time.perf_counter() - t0,
+        )
+
+    inserted = 0
+    updated = 0
+    unchanged = 0
+    for start in range(0, len(payloads), validated_batch):
+        chunk = payloads[start : start + validated_batch]
+        result = service.store_embedding_batch(chunk)
+        inserted += int(result.inserted_count)
+        updated += int(result.updated_count)
+        unchanged += int(result.unchanged_count)
+
+    return IngestionSummary(
+        mode="db-from-cache",
+        dry_run=False,
+        embedding_model=embedding_model,
+        model_version=pinned_version,
+        preprocessing_version=preprocessing_version,
+        candidate_count=len(payloads),
+        encoded_count=0,
+        inserted_count=inserted,
+        updated_count=updated,
+        unchanged_count=unchanged,
+        pruned_count=pruned_count,
+        metadata_refreshed_count=0,
+        elapsed_seconds=time.perf_counter() - t0,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Incremental batch embedding generator (D06).")
     parser.add_argument("--mode", choices=("offline", "db"), default="offline")
@@ -432,6 +539,7 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--raw-dir", type=Path, default=RAW_DIR)
     parser.add_argument("--output", type=Path, default=DEFAULT_OFFLINE_OUT)
+    parser.add_argument("--from-cache", type=Path, default=None, help="In db mode, import precomputed JSONL without loading E5 locally.")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--no-stale", action="store_true", help="In db mode, skip stale checks.")
     args = parser.parse_args()
@@ -452,26 +560,38 @@ def main() -> None:
         from backend.app.repositories import HistoricalEmbeddingRepository
         from backend.app.services import HistoricalEmbeddingService
 
-        embedder = E5Embedder(
-            model_name=args.embedding_model,
-            revision=args.model_version,
-            preprocessing_version=args.preprocessing_version,
-            device=args.device,
-        )
         session_factory = get_session_factory()
         with session_factory() as session:
             service = HistoricalEmbeddingService(HistoricalEmbeddingRepository(session))
-            summary = run_db_ingestion(
-                service=service,
-                embedder=embedder,
-                embedding_model=args.embedding_model,
-                model_version=args.model_version,
-                preprocessing_version=args.preprocessing_version,
-                batch_size=args.batch_size,
-                include_stale=not args.no_stale,
-                limit=args.limit,
-                dry_run=args.dry_run,
-            )
+            if args.from_cache is not None:
+                summary = run_db_import_from_cache(
+                    service=service,
+                    cache_path=args.from_cache,
+                    raw_dir=args.raw_dir,
+                    embedding_model=args.embedding_model,
+                    model_version=args.model_version,
+                    preprocessing_version=args.preprocessing_version,
+                    batch_size=args.batch_size,
+                    dry_run=args.dry_run,
+                )
+            else:
+                embedder = E5Embedder(
+                    model_name=args.embedding_model,
+                    revision=args.model_version,
+                    preprocessing_version=args.preprocessing_version,
+                    device=args.device,
+                )
+                summary = run_db_ingestion(
+                    service=service,
+                    embedder=embedder,
+                    embedding_model=args.embedding_model,
+                    model_version=args.model_version,
+                    preprocessing_version=args.preprocessing_version,
+                    batch_size=args.batch_size,
+                    include_stale=not args.no_stale,
+                    limit=args.limit,
+                    dry_run=args.dry_run,
+                )
 
     print(json.dumps(summary.to_dict(), indent=2))
 

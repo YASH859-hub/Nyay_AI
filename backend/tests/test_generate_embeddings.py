@@ -17,7 +17,11 @@ from backend.app.schemas.embedding import (
     build_canonical_passage,
     compute_content_hash,
 )
-from scripts.generate_embeddings import run_db_ingestion, run_offline_ingestion
+from scripts.generate_embeddings import (
+    run_db_import_from_cache,
+    run_db_ingestion,
+    run_offline_ingestion,
+)
 from scripts.index_history import RAW_DIR
 
 PINNED_SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -414,3 +418,39 @@ def test_offline_cache_refreshes_category_and_taluka_without_reembedding(tmp_pat
     assert noop.encoded_count == 0
     assert noop.metadata_refreshed_count == 0
     assert noop.unchanged_count == 3
+
+
+def test_db_import_from_cache_filters_ineligible_and_stale_hashes(tmp_path: Path):
+    cache_file = tmp_path / "colab_embeddings.jsonl"
+    embedder = E5Embedder(
+        revision=PINNED_SHA,
+        encoder_fn=lambda texts, _: [_unit_vec(i) for i in range(len(texts))],
+    )
+    run_offline_ingestion(
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=2,
+    )
+    rows = _read_jsonl(cache_file)
+    # Inject a restricted/unknown ID and a stale-hash copy to confirm fail-closed filtering.
+    bad_id = dict(rows[0], grievance_id="GRV-UNKNOWN")
+    bad_hash = dict(rows[1], content_hash="0" * 64)
+    cache_file.write_text(
+        "\n".join(json.dumps(r) for r in [rows[0], bad_id, bad_hash]) + "\n",
+        encoding="utf-8",
+    )
+
+    service = _FakeEmbeddingService(missing=[_cand(rows[0]["grievance_id"], "placeholder")])
+    summary = run_db_import_from_cache(
+        service=service,
+        cache_path=cache_file,
+        model_version=PINNED_SHA,
+        batch_size=50,
+    )
+    assert summary.mode == "db-from-cache"
+    assert summary.candidate_count == 1
+    assert summary.pruned_count == 2
+    assert summary.inserted_count == 1
+    assert len(service.batches) == 1
+    assert service.batches[0][0].grievance_id == rows[0]["grievance_id"]
