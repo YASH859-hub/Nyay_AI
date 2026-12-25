@@ -12,6 +12,7 @@ from backend.tests.grievance_feedback_db_support import (
     apply_migration_008,
     capture_feedback_db_fingerprint,
     cleanup_isolated_grievance_database,
+    compare_active_child_ci_fingerprints,
     execute_migration_008_in_transaction,
     make_synthetic_tracking_number,
     provision_isolated_feedback_database,
@@ -462,7 +463,7 @@ def test_phase5c_full_row_fingerprint_detects_content_mutation():
         assert fp_1 == fp_2
         ci_1 = capture_feedback_ci_fingerprint(isolated.engine)
         ci_2 = capture_feedback_ci_fingerprint(isolated.engine)
-        assert compare_feedback_ci_fingerprints(ci_1, ci_2, scope="full") == []
+        assert compare_active_child_ci_fingerprints(ci_1, ci_2, isolated, scope="full") == []
 
         # Content-only mutation keeping identical row counts, id, grievance_id, and resolution_id
         with isolated.engine.begin() as tx:
@@ -472,7 +473,7 @@ def test_phase5c_full_row_fingerprint_detects_content_mutation():
         ci_mut = capture_feedback_ci_fingerprint(isolated.engine)
         assert fp_mut["counts"] == fp_1["counts"]
         assert fp_mut["phase5c_digests"] != fp_1["phase5c_digests"]
-        diffs = compare_feedback_ci_fingerprints(ci_1, ci_mut, scope="full")
+        diffs = compare_active_child_ci_fingerprints(ci_1, ci_mut, isolated, scope="full")
         assert diffs == ["content digest mismatch for 'grievance_feedback'"]
         assert "SECRET_TAMPERED_VALUE" not in " ".join(diffs)
 
@@ -481,7 +482,15 @@ def test_phase5c_full_row_fingerprint_detects_content_mutation():
             tx.execute(text("SET LOCAL app.allow_feedback_maintenance = 'true'"))
             tx.execute(text("UPDATE app.grievance_feedback SET satisfaction_rating = 5, confirmation_comment = 'Clean repair.' WHERE id = :f"), {"f": fb_id})
         assert capture_feedback_db_fingerprint(isolated.engine) == fp_1
-        assert compare_feedback_ci_fingerprints(ci_1, capture_feedback_ci_fingerprint(isolated.engine), scope="full") == []
+        assert (
+            compare_active_child_ci_fingerprints(
+                ci_1,
+                capture_feedback_ci_fingerprint(isolated.engine),
+                isolated,
+                scope="full",
+            )
+            == []
+        )
     finally:
         cleanup_isolated_grievance_database(bootstrap, isolated)
         assert capture_feedback_db_fingerprint(bootstrap.engine) == before_parent_db

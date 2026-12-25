@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+import copy
 from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
+import re
 from typing import Any
 from uuid import UUID
 
@@ -228,6 +230,128 @@ def capture_feedback_db_fingerprint(engine: Engine) -> dict[str, object]:
     }
 
 
+_ACTIVE_CHILD_DB_PATTERN = re.compile(r"^nyay_grievance_session_[a-z0-9_]+$")
+
+
+def _sanitize_db_label(value: Any) -> str:
+    if isinstance(value, str) and (
+        value == "nyay_grievance_test"
+        or (len(value) <= 63 and _ACTIVE_CHILD_DB_PATTERN.fullmatch(value) is not None)
+    ):
+        return value
+    return "<redacted>"
+
+
+def compare_active_child_ci_fingerprints(
+    baseline: dict[str, Any],
+    current: dict[str, Any],
+    isolated_db: IsolatedGrievanceDatabase,
+    *,
+    scope: str = "full",
+) -> list[str]:
+    """Compare CI fingerprints for an intentionally active, owned isolated child database.
+
+    Validates that ``isolated_db`` represents a properly constructed isolated session
+    database and that both snapshots belong exclusively to that database with exactly
+    ``[isolated_db.database_name]`` in ``unexpected_child_dbs``. Without mutating the
+    caller dictionaries, strips only the verified active child database on temporary
+    deep copies and delegates remaining role, idle-session, row-count, content-digest,
+    and schema-posture checks to ``compare_feedback_ci_fingerprints``.
+    """
+    if scope not in {"shared", "full"}:
+        raise ValueError("scope must be 'shared' or 'full'")
+
+    if not isinstance(isolated_db, IsolatedGrievanceDatabase):
+        return ["invalid or missing isolated child database metadata"]
+
+    expected_db = isolated_db.database_name
+    database_oid = isolated_db.database_oid
+    ownership_token = isolated_db.ownership_token
+    if (
+        not isinstance(expected_db, str)
+        or expected_db != expected_db.strip()
+        or len(expected_db) > 63
+        or _ACTIVE_CHILD_DB_PATTERN.fullmatch(expected_db) is None
+        or not isinstance(database_oid, int)
+        or isinstance(database_oid, bool)
+        or database_oid <= 0
+        or not isinstance(ownership_token, str)
+        or not ownership_token.strip()
+    ):
+        return ["invalid or missing isolated child database metadata"]
+
+    if not isinstance(baseline, dict) or not isinstance(current, dict):
+        return ["malformed fingerprint snapshot payload"]
+
+    diffs: list[str] = []
+    structurally_valid_lists = True
+    for label, snap in (("baseline", baseline), ("current", current)):
+        snap_db = snap.get("database")
+        if not isinstance(snap_db, str) or not snap_db.strip():
+            diffs.append(f"{label} snapshot missing valid database identity")
+        elif snap_db != expected_db:
+            diffs.append(
+                f"{label} snapshot database identity mismatch: "
+                f"expected '{expected_db}', got '{_sanitize_db_label(snap_db)}'"
+            )
+
+        if "unexpected_child_dbs" not in snap:
+            diffs.append(f"{label} snapshot missing 'unexpected_child_dbs' metadata")
+            structurally_valid_lists = False
+            continue
+
+        child_dbs = snap["unexpected_child_dbs"]
+        if not isinstance(child_dbs, list) or any(
+            not isinstance(item, str) or not item.strip() for item in child_dbs
+        ):
+            diffs.append(f"{label} snapshot has malformed 'unexpected_child_dbs' metadata")
+            structurally_valid_lists = False
+            continue
+
+        if child_dbs == []:
+            diffs.append(
+                f"{label} snapshot missing expected active child database '{expected_db}'"
+            )
+        elif child_dbs != [expected_db]:
+            extras = [_sanitize_db_label(item) for item in child_dbs if item != expected_db]
+            if expected_db not in child_dbs:
+                diffs.append(
+                    f"{label} snapshot reports unrelated active child database(s): {extras}"
+                )
+            elif len(child_dbs) != 1:
+                diffs.append(
+                    f"{label} snapshot reports additional unexpected child database(s): {extras}"
+                )
+            else:
+                diffs.append(f"{label} snapshot has duplicate child database entries")
+
+    if not structurally_valid_lists:
+        return diffs
+
+    from scripts.ci.verify_phase_5c_postgres import compare_feedback_ci_fingerprints
+
+    base_copy = copy.deepcopy(baseline)
+    curr_copy = copy.deepcopy(current)
+    # Database identity and child-DB leaks have already been validated and sanitized above.
+    base_copy["database"] = expected_db
+    curr_copy["database"] = expected_db
+    base_copy["unexpected_child_dbs"] = [
+        item for item in base_copy["unexpected_child_dbs"] if item != expected_db
+    ]
+    curr_copy["unexpected_child_dbs"] = [
+        item for item in curr_copy["unexpected_child_dbs"] if item != expected_db
+    ]
+
+    delegated_diffs = compare_feedback_ci_fingerprints(base_copy, curr_copy, scope=scope)
+    if diffs:
+        for item in delegated_diffs:
+            if item.startswith("leaked isolated child databases:"):
+                continue
+            diffs.append(item)
+        return diffs
+    return delegated_diffs
+
+
 __all__ = [
     "BootstrapGrievanceDatabase",
     "IsolatedGrievanceDatabase",
@@ -241,6 +365,7 @@ __all__ = [
     "capture_workflow_db_fingerprint",
     "cleanup_isolated_grievance_database",
     "collect_phase5c_table_fingerprints",
+    "compare_active_child_ci_fingerprints",
     "compute_canonical_rows_digest",
     "execute_migration_008_in_transaction",
     "make_synthetic_tracking_number",

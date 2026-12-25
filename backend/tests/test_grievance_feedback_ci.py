@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import re
@@ -15,9 +16,11 @@ from backend.app.models.grievance_feedback import (
 )
 from backend.app.schemas.grievance import normalize_tracking_number
 from backend.tests.grievance_feedback_db_support import (
+    IsolatedGrievanceDatabase,
     MIGRATION_008_PATH,
     PHASE_5C_FINGERPRINT_COLUMNS,
     collect_phase5c_table_fingerprints,
+    compare_active_child_ci_fingerprints,
     compute_canonical_rows_digest,
     execute_migration_008_in_transaction,
     make_synthetic_tracking_number,
@@ -529,3 +532,339 @@ def test_phase5c_fingerprint_columns_and_canonical_hashing():
         miss_c, miss_d = collect_phase5c_table_fingerprints(_CompatConn(conn))  # type: ignore[arg-type]
         assert miss_c["grievance_feedback_requests"] == -1 and miss_d["grievance_feedback_requests"] == ""
     eng.dispose()
+
+
+def _make_isolated_db(
+    database_name: str = "nyay_grievance_session_6fb29a18c50640",
+    *,
+    database_oid: int = 98765,
+    ownership_token: str = "tok_test_01",
+) -> IsolatedGrievanceDatabase:
+    return IsolatedGrievanceDatabase(
+        database_name=database_name,
+        database_oid=database_oid,
+        ownership_token=ownership_token,
+        url="postgresql+psycopg://nyay_grievance_test:disposable@127.0.0.1:54331/" + database_name,
+        engine=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+
+
+def _make_child_fingerprint(
+    *,
+    database: str = "nyay_grievance_session_6fb29a18c50640",
+    unexpected_child_dbs: list[str] | None = None,
+    feedback_digest: str = "fb_digest_v1",
+    reopening_digest: str = "ro_digest_v1",
+    request_digest: str = "rq_digest_v1",
+    feedback_count: int = 1,
+    synthetic_roles: list[str] | None = None,
+    idle_in_transaction_count: int = 0,
+    phase5a_posture: str = "p5a_ok",
+    phase5b_posture: str = "p5b_ok",
+    phase5c_posture: str = "p5c_ok",
+) -> dict[str, object]:
+    return {
+        "database": database,
+        "server_version_num": 170005,
+        "counts": {
+            "auth_users": 4,
+            "grievances": 3,
+            "grievance_feedback": feedback_count,
+            "grievance_reopenings": 1,
+            "grievance_feedback_requests": 1,
+        },
+        "digests": {
+            "auth_users": "au_ok",
+            "grievances": "gr_ok",
+            "grievance_feedback": feedback_digest,
+            "grievance_reopenings": reopening_digest,
+            "grievance_feedback_requests": request_digest,
+        },
+        "phase5a_posture": phase5a_posture,
+        "phase5b_posture": phase5b_posture,
+        "phase5c_posture": phase5c_posture,
+        "synthetic_roles": [] if synthetic_roles is None else list(synthetic_roles),
+        "unexpected_child_dbs": [database] if unexpected_child_dbs is None else list(unexpected_child_dbs),
+        "idle_in_transaction_count": idle_in_transaction_count,
+    }
+
+
+def test_active_child_fingerprint_comparison_pass_mutate_and_restore():
+    # TEST 01: Identical fingerprints with one verified active child DB must pass.
+    iso = _make_isolated_db()
+    ci_1 = _make_child_fingerprint()
+    ci_2 = _make_child_fingerprint()
+    assert compare_active_child_ci_fingerprints(ci_1, ci_2, iso, scope="full") == []
+
+    # TEST 02: Content-only mutation produces exact digest mismatch without leaking values.
+    ci_mut = _make_child_fingerprint(feedback_digest="fb_digest_tampered")
+    diffs = compare_active_child_ci_fingerprints(ci_1, ci_mut, iso, scope="full")
+    assert diffs == ["content digest mismatch for 'grievance_feedback'"]
+
+    # TEST 03: Restoring original digest returns zero differences.
+    ci_restored = _make_child_fingerprint(feedback_digest="fb_digest_v1")
+    assert compare_active_child_ci_fingerprints(ci_1, ci_restored, iso, scope="full") == []
+
+
+@pytest.mark.parametrize(
+    ("mutate_field", "expected_table"),
+    [
+        ("feedback_digest", "grievance_feedback"),
+        ("reopening_digest", "grievance_reopenings"),
+        ("request_digest", "grievance_feedback_requests"),
+    ],
+)
+def test_active_child_fingerprint_detects_all_phase5c_content_digests(
+    mutate_field: str,
+    expected_table: str,
+):
+    iso = _make_isolated_db()
+    ci_1 = _make_child_fingerprint()
+    ci_mut = _make_child_fingerprint(**{mutate_field: "mutated_digest_value"})
+    assert compare_active_child_ci_fingerprints(ci_1, ci_mut, iso, scope="full") == [
+        f"content digest mismatch for '{expected_table}'"
+    ]
+
+
+@pytest.mark.parametrize(
+    "curr_children",
+    [
+        ["nyay_grievance_session_6fb29a18c50640", "nyay_grievance_session_extra001"],
+        ["nyay_grievance_session_extra001", "nyay_grievance_session_6fb29a18c50640"],
+        ["nyay_grievance_session_6fb29a18c50640", "nyay_grievance_session_6fb29a18c50640"],
+    ],
+)
+def test_active_child_fingerprint_rejects_additional_unexpected_child_dbs(curr_children: list[str]):
+    # TEST 04: Additional unexpected child databases must fail.
+    iso = _make_isolated_db()
+    ci_1 = _make_child_fingerprint()
+    ci_curr = _make_child_fingerprint(unexpected_child_dbs=curr_children)
+    diffs = compare_active_child_ci_fingerprints(ci_1, ci_curr, iso, scope="full")
+    assert diffs
+
+
+@pytest.mark.parametrize(
+    ("base_children", "curr_children"),
+    [
+        (["nyay_grievance_session_other00001"], ["nyay_grievance_session_6fb29a18c50640"]),
+        (["nyay_grievance_session_6fb29a18c50640"], ["nyay_grievance_session_other00001"]),
+        (["nyay_grievance_session_other00001"], ["nyay_grievance_session_other00001"]),
+    ],
+)
+def test_active_child_fingerprint_rejects_unrelated_child_database(
+    base_children: list[str],
+    curr_children: list[str],
+):
+    # TEST 05: Unrelated child database (even with nyay_grievance_session_ prefix) must fail.
+    iso = _make_isolated_db()
+    ci_1 = _make_child_fingerprint(unexpected_child_dbs=base_children)
+    ci_curr = _make_child_fingerprint(unexpected_child_dbs=curr_children)
+    diffs = compare_active_child_ci_fingerprints(ci_1, ci_curr, iso, scope="full")
+    assert diffs
+    assert any("unrelated" in d for d in diffs)
+
+
+@pytest.mark.parametrize(
+    ("base_db", "curr_db"),
+    [
+        ("nyay_grievance_test", "nyay_grievance_session_6fb29a18c50640"),
+        ("nyay_grievance_session_6fb29a18c50640", "nyay_grievance_test"),
+        ("nyay_grievance_test", "nyay_grievance_test"),
+        ("nyay_grievance_session_other00001", "nyay_grievance_session_other00001"),
+    ],
+)
+def test_active_child_fingerprint_rejects_mismatched_database_name(base_db: str, curr_db: str):
+    # TEST 06: Mismatched fingerprint database name must fail even if child list matches expected.
+    iso = _make_isolated_db()
+    ci_1 = _make_child_fingerprint(
+        database=base_db,
+        unexpected_child_dbs=[iso.database_name],
+    )
+    ci_curr = _make_child_fingerprint(
+        database=curr_db,
+        unexpected_child_dbs=[iso.database_name],
+    )
+    diffs = compare_active_child_ci_fingerprints(ci_1, ci_curr, iso, scope="full")
+    assert diffs
+    assert any("database identity mismatch" in d for d in diffs)
+
+
+@pytest.mark.parametrize(
+    "bad_isolated_db",
+    [
+        None,
+        SimpleNamespace(
+            database_name="nyay_grievance_session_6fb29a18c50640",
+            database_oid=98765,
+            ownership_token="tok",
+        ),
+        _make_isolated_db(database_name=""),
+        _make_isolated_db(database_name="nyay_grievance_session_"),
+        _make_isolated_db(database_name="nyay_grievance_test"),
+        _make_isolated_db(database_name="nyay_grievance_session_bad;drop"),
+        _make_isolated_db(database_oid=0),
+        _make_isolated_db(database_oid=-1),
+        _make_isolated_db(ownership_token=""),
+        _make_isolated_db(ownership_token="   "),
+    ],
+)
+def test_active_child_fingerprint_rejects_malformed_isolated_db_metadata(bad_isolated_db):
+    # TEST 07a: Missing or malformed IsolatedGrievanceDatabase metadata must fail.
+    ci_1 = _make_child_fingerprint()
+    ci_2 = _make_child_fingerprint()
+    diffs = compare_active_child_ci_fingerprints(ci_1, ci_2, bad_isolated_db, scope="full")  # type: ignore[arg-type]
+    assert diffs == ["invalid or missing isolated child database metadata"]
+
+
+@pytest.mark.parametrize(
+    "bad_children_value",
+    [
+        "MISSING_KEY",
+        None,
+        "nyay_grievance_session_6fb29a18c50640",
+        [],
+        [123],
+        [""],
+    ],
+)
+def test_active_child_fingerprint_rejects_missing_or_malformed_snapshot_child_metadata(bad_children_value):
+    # TEST 07b: Missing or malformed snapshot child database metadata must fail.
+    iso = _make_isolated_db()
+    ci_1 = _make_child_fingerprint()
+    ci_curr = _make_child_fingerprint()
+    if bad_children_value == "MISSING_KEY":
+        del ci_curr["unexpected_child_dbs"]
+    else:
+        ci_curr["unexpected_child_dbs"] = bad_children_value
+    diffs = compare_active_child_ci_fingerprints(ci_1, ci_curr, iso, scope="full")
+    assert diffs
+
+
+def test_active_child_fingerprint_preserves_role_idle_count_and_posture_checks():
+    iso = _make_isolated_db()
+    ci_1 = _make_child_fingerprint()
+
+    # TEST 08: Unexpected synthetic roles must remain detectable.
+    diffs_roles = compare_active_child_ci_fingerprints(
+        ci_1,
+        _make_child_fingerprint(synthetic_roles=["syn_leaked_role"]),
+        iso,
+        scope="full",
+    )
+    assert diffs_roles == ["leaked synthetic roles: ['syn_leaked_role']"]
+
+    # TEST 09: Idle-in-transaction connections must remain detectable.
+    diffs_idle = compare_active_child_ci_fingerprints(
+        ci_1,
+        _make_child_fingerprint(idle_in_transaction_count=2),
+        iso,
+        scope="full",
+    )
+    assert diffs_idle == ["unexpected idle-in-transaction sessions: 2"]
+
+    # TEST 10: Changed row counts must remain detectable.
+    diffs_counts = compare_active_child_ci_fingerprints(
+        ci_1,
+        _make_child_fingerprint(feedback_count=2),
+        iso,
+        scope="full",
+    )
+    assert diffs_counts == ["row count mismatch for 'grievance_feedback'"]
+
+    # TEST 11: Changed schema/security posture (5A, 5B, 5C) must remain detectable.
+    assert compare_active_child_ci_fingerprints(
+        ci_1,
+        _make_child_fingerprint(phase5a_posture="tampered"),
+        iso,
+        scope="full",
+    ) == ["phase5a schema/security posture digest changed"]
+    assert compare_active_child_ci_fingerprints(
+        ci_1,
+        _make_child_fingerprint(phase5b_posture="tampered"),
+        iso,
+        scope="full",
+    ) == ["phase5b schema/security posture digest changed"]
+    assert compare_active_child_ci_fingerprints(
+        ci_1,
+        _make_child_fingerprint(phase5c_posture="tampered"),
+        iso,
+        scope="full",
+    ) == ["phase5c schema/security posture digest changed"]
+
+
+def test_active_child_fingerprint_never_mutates_input_dictionaries():
+    # TEST 12: Both original fingerprint dictionaries must remain completely unchanged.
+    iso = _make_isolated_db()
+    ci_1 = _make_child_fingerprint()
+    ci_2 = _make_child_fingerprint(feedback_digest="fb_digest_v2")
+    ci_1_orig = copy.deepcopy(ci_1)
+    ci_2_orig = copy.deepcopy(ci_2)
+
+    diffs = compare_active_child_ci_fingerprints(ci_1, ci_2, iso, scope="full")
+    assert diffs == ["content digest mismatch for 'grievance_feedback'"]
+    assert ci_1 == ci_1_orig
+    assert ci_2 == ci_2_orig
+
+
+def test_parent_comparator_still_rejects_surviving_isolated_child_database():
+    # TEST 13: Strict parent comparator must reject every surviving isolated child DB after cleanup.
+    parent_base = _make_child_fingerprint(
+        database="nyay_grievance_test",
+        unexpected_child_dbs=[],
+    )
+    parent_leaked = _make_child_fingerprint(
+        database="nyay_grievance_test",
+        unexpected_child_dbs=["nyay_grievance_session_6fb29a18c50640"],
+    )
+    diffs = compare_feedback_ci_fingerprints(parent_base, parent_leaked, scope="full")
+    assert diffs == ["leaked isolated child databases: ['nyay_grievance_session_6fb29a18c50640']"]
+
+
+def test_active_child_fingerprint_diagnostics_exclude_sensitive_content_and_credentials():
+    # TEST 14: Mismatch diagnostics must never leak raw comments, dispute reasons,
+    # request fingerprints, or credentials.
+    iso = _make_isolated_db()
+    sensitive_comment = "RAW_CONFIRMATION_COMMENT_SECRET_123"
+    sensitive_dispute = "RAW_DISPUTE_REASON_CONFIDENTIAL_456"
+    sensitive_req_fp = "f" * 64
+    sensitive_secret = "postgresql://user:SUPER_SECRET_PASSWORD@db.example.invalid/postgres"
+
+    cols_fb = ("id", "confirmation_comment")
+    cols_ro = ("id", "dispute_reason")
+    cols_rq = ("id", "request_fingerprint")
+    _, fb_d1 = compute_canonical_rows_digest("grievance_feedback", cols_fb, [("1", "Initial OK")])
+    _, fb_d2 = compute_canonical_rows_digest("grievance_feedback", cols_fb, [("1", sensitive_comment)])
+    _, ro_d1 = compute_canonical_rows_digest("grievance_reopenings", cols_ro, [("1", "Old reason")])
+    _, ro_d2 = compute_canonical_rows_digest("grievance_reopenings", cols_ro, [("1", sensitive_dispute)])
+    _, rq_d1 = compute_canonical_rows_digest("grievance_feedback_requests", cols_rq, [("1", "0" * 64)])
+    _, rq_d2 = compute_canonical_rows_digest("grievance_feedback_requests", cols_rq, [("1", sensitive_req_fp)])
+
+    ci_base = _make_child_fingerprint(
+        feedback_digest=fb_d1,
+        reopening_digest=ro_d1,
+        request_digest=rq_d1,
+    )
+    ci_digest_mut = _make_child_fingerprint(
+        feedback_digest=fb_d2,
+        reopening_digest=ro_d2,
+        request_digest=rq_d2,
+    )
+    digest_diffs = compare_active_child_ci_fingerprints(ci_base, ci_digest_mut, iso, scope="full")
+    assert digest_diffs == [
+        "content digest mismatch for 'grievance_feedback'",
+        "content digest mismatch for 'grievance_reopenings'",
+        "content digest mismatch for 'grievance_feedback_requests'",
+    ]
+
+    ci_mut = _make_child_fingerprint(
+        database=sensitive_secret,
+        unexpected_child_dbs=[iso.database_name, sensitive_comment],
+        feedback_digest=fb_d2,
+        reopening_digest=ro_d2,
+        request_digest=rq_d2,
+    )
+    diffs = compare_active_child_ci_fingerprints(ci_base, ci_mut, iso, scope="full")
+    joined = " ".join(diffs)
+    assert diffs
+    for secret in (sensitive_comment, sensitive_dispute, sensitive_req_fp, sensitive_secret, "SUPER_SECRET_PASSWORD"):
+        assert secret not in joined
