@@ -1,0 +1,1239 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nyay Saathi — Officer Management (Nanded District)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'nav-surface': '#0B1528',
+        'nav-surface-elevated': '#13203B',
+        'nav-on-surface': '#F8FAFC',
+        'nav-on-surface-muted': '#94A3B8',
+        'nav-border': '#1E2D4A',
+        'nav-active': '#1D4ED8',
+        'on-nav-active': '#FFFFFF',
+        'success': '#0F766E',
+        'on-success': '#FFFFFF',
+        'success-container': '#CCFBF1',
+        'on-success-container': '#115E59',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'light-primary': '#1D4ED8',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#DBEAFE',
+        'light-on-primary-container': '#1E3A8A',
+        'light-secondary': '#006A61',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#CCFBF1',
+        'light-on-secondary-container': '#005049',
+        'light-tertiary': '#7F2500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFDBCF',
+        'light-on-tertiary-container': '#5C1900',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#F4F6FA',
+        'light-on-background': '#0F172A',
+        'light-surface': '#F4F6FA',
+        'light-surface-dim': '#E2E8F0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F8FAFC',
+        'light-surface-container': '#EFF2F7',
+        'light-surface-container-high': '#E2E8F0',
+        'light-surface-container-highest': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-surface-variant': '#E2E8F0',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#64748B',
+        'light-outline-variant': '#CBD5E1',
+        'light-inverse-surface': '#0F172A',
+        'light-inverse-on-surface': '#F8FAFC',
+        'light-inverse-primary': '#93C5FD',
+        'light-shadow': '#0B1528',
+        'light-scrim': '#000000',
+        'dark-primary': '#93C5FD',
+        'dark-on-primary': '#002682',
+        'dark-primary-container': '#1E3A8A',
+        'dark-on-primary-container': '#DBEAFE',
+        'dark-secondary': '#5EEAD4',
+        'dark-on-secondary': '#003732',
+        'dark-secondary-container': '#0F766E',
+        'dark-on-secondary-container': '#CCFBF1',
+        'dark-tertiary': '#FFB59C',
+        'dark-on-tertiary': '#5C1900',
+        'dark-tertiary-container': '#A73400',
+        'dark-on-tertiary-container': '#FFDBCF',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0B1326',
+        'dark-on-background': '#E2E8F0',
+        'dark-surface': '#0B1326',
+        'dark-surface-dim': '#060E20',
+        'dark-surface-bright': '#1E293B',
+        'dark-surface-container-lowest': '#060E20',
+        'dark-surface-container-low': '#131B2E',
+        'dark-surface-container': '#171F33',
+        'dark-surface-container-high': '#222A3D',
+        'dark-surface-container-highest': '#2D3449',
+        'dark-on-surface': '#E2E8F0',
+        'dark-surface-variant': '#334155',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#94A3B8',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#F8FAFC',
+        'dark-inverse-on-surface': '#0F172A',
+        'dark-inverse-primary': '#1D4ED8',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '24px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['34px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.3px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+
+  <div class="min-h-[1024px] flex flex-col lg:flex-row" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Persistent Midnight Navy Sidebar -->
+    <aside id="sidebar-nav" class="bg-nav-surface text-nav-on-surface w-full lg:w-64 lg:min-h-[1024px] shrink-0 border-b lg:border-b-0 lg:border-r border-nav-border flex flex-col justify-between" data-stitch-vh="lg:min-h-[1024px]===lg:min-h-screen">
+      <div>
+        <!-- Brand Header inside Sidebar -->
+        <div class="h-16 px-gutter-lg flex items-center justify-between border-b border-nav-border">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded bg-nav-active flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-on-nav-active text-headline-md" aria-hidden="true">balance</span>
+            </div>
+            <div>
+              <p class="font-headline text-title-md text-nav-on-surface leading-tight">Nyay Saathi</p>
+              <p class="font-label text-label-sm text-nav-on-surface-muted">Supervisor Portal</p>
+            </div>
+          </div>
+          <button id="mobile-menu-toggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded bg-nav-surface-elevated text-nav-on-surface border border-nav-border">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">menu</span>
+          </button>
+        </div>
+
+        <!-- Primary Navigation -->
+        <nav id="sidebar-links" aria-label="Supervisor Navigation" class="hidden lg:flex flex-col gap-gutter-xs p-gutter-md">
+          <a href="#dashboard" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">dashboard</span>
+            <span>Dashboard</span>
+          </a>
+          <a href="#grievance-overview" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">assignment</span>
+            <span>Grievance Overview</span>
+          </a>
+          <a href="#escalation-management" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">priority_high</span>
+              <span>Escalation Management</span>
+            </span>
+            <span class="px-gutter-sm py-0.5 rounded-full bg-light-error text-light-on-error font-label text-label-sm tabular-nums">4</span>
+          </a>
+          <a href="#officer-management" aria-current="page" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-nav-active text-on-nav-active font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">badge</span>
+            <span>Officer Management</span>
+          </a>
+          <a href="#reports-analytics" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">analytics</span>
+            <span>Reports &amp; Analytics</span>
+          </a>
+          <a href="#notifications" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+              <span>Notifications</span>
+            </span>
+            <span class="px-gutter-sm py-0.5 rounded-full bg-nav-surface-elevated text-nav-on-surface font-label text-label-sm tabular-nums">6</span>
+          </a>
+          <a href="#profile" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">account_circle</span>
+            <span>Profile</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Scope & Audit Assurance Block -->
+      <div class="hidden lg:block p-gutter-md border-t border-nav-border">
+        <div class="rounded bg-nav-surface-elevated border border-nav-border p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center gap-gutter-xs text-nav-on-surface">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">verified_user</span>
+            <span class="font-label text-label-sm">Authorized Scope</span>
+          </div>
+          <p class="font-body text-body-sm text-nav-on-surface-muted">
+            Nanded District only. Citizen PII masked; all actions logged.
+          </p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Operational Workspace -->
+    <div class="flex-1 flex flex-col min-w-0">
+
+      <!-- Top Midnight Navy Command Header -->
+      <header class="bg-nav-surface text-nav-on-surface border-b border-nav-border h-auto min-h-16 px-gutter-lg py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-nav-surface-elevated border border-nav-border font-label text-label-sm text-nav-on-surface">
+            <span class="material-symbols-outlined text-body-md" aria-hidden="true">location_on</span>
+            <span>Nanded District, Maharashtra</span>
+          </span>
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-nav-active text-on-nav-active font-label text-label-sm">
+            <span>HackFusion Prototype</span>
+          </span>
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">
+            <span class="material-symbols-outlined text-body-sm" aria-hidden="true">science</span>
+            <span>Demo Data Only</span>
+          </span>
+        </div>
+
+        <div class="flex items-center gap-gutter-md">
+          <!-- Notifications Icon Button -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications: 6 unread alerts" class="relative inline-flex items-center justify-center w-9 h-9 rounded bg-nav-surface-elevated text-nav-on-surface border border-nav-border hover:bg-nav-active focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+            <span class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-light-error" aria-hidden="true"></span>
+          </button>
+
+          <!-- Supervisor Account & Role -->
+          <div class="flex items-center gap-gutter-sm pl-gutter-md border-l border-nav-border">
+            <div class="w-9 h-9 rounded-full bg-nav-active text-on-nav-active flex items-center justify-center font-label text-label-lg shrink-0">
+              SD
+            </div>
+            <div class="text-left">
+              <p class="font-label text-label-lg text-nav-on-surface leading-tight">S. Deshmukh</p>
+              <p class="font-body text-body-sm text-nav-on-surface-muted leading-tight">District Supervisor • Nanded</p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Officer Management Content Area -->
+      <main id="officer-management" class="flex-1 p-gutter-lg flex flex-col gap-section max-w-7xl w-full mx-auto">
+
+        <!-- Page Heading & Prototype Badge -->
+        <section class="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <h1 class="font-headline text-headline-lg text-light-on-surface text-balance">Officer Management</h1>
+            <p class="font-body text-body-md text-light-on-surface-variant text-pretty">
+              Monitor officer workloads, departmental assignments and service performance across authorised Nanded District departments.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface-variant">
+              <span class="material-symbols-outlined text-body-md text-light-secondary" aria-hidden="true">database</span>
+              <span>Synthetic Demo Data • Prototype</span>
+            </span>
+            <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+              Snapshot: 23 Dec 2026, 09:15 IST
+            </span>
+          </div>
+        </section>
+
+        <!-- 4 Compact Summary Cards -->
+        <section aria-label="Officer Summary Metrics" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md items-stretch">
+          <!-- Card 1: Total Officers -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Total Officers</h2>
+              <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">groups</span>
+            </header>
+            <div class="flex items-baseline justify-between gap-gutter-sm">
+              <p class="font-display text-display-md text-light-on-surface tabular-nums" data-design-text-token="display-md">32</p>
+            </div>
+            <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Across 6 authorised departments</p>
+          </article>
+
+          <!-- Card 2: Active Officers -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Active Officers</h2>
+              <span class="material-symbols-outlined text-success text-headline-md" aria-hidden="true">verified</span>
+            </header>
+            <div class="flex items-baseline justify-between gap-gutter-sm">
+              <p class="font-display text-display-md text-success tabular-nums" data-design-text-token="display-md">29</p>
+            </div>
+            <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">3 on authorised leave / deputation</p>
+          </article>
+
+          <!-- Card 3: Officers with High Workload -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Officers with High Workload</h2>
+              <span class="material-symbols-outlined text-warning text-headline-md" aria-hidden="true">speed</span>
+            </header>
+            <div class="flex items-baseline justify-between gap-gutter-sm">
+              <p class="font-display text-display-md text-warning tabular-nums" data-design-text-token="display-md">7</p>
+            </div>
+            <p class="font-body text-body-sm text-warning" data-design-text-token="body-sm">Above 80% active case capacity</p>
+          </article>
+
+          <!-- Card 4: Officers Requiring Attention -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Officers Requiring Attention</h2>
+              <span class="material-symbols-outlined text-light-error text-headline-md" aria-hidden="true">assignment_late</span>
+            </header>
+            <div class="flex items-baseline justify-between gap-gutter-sm">
+              <p class="font-display text-display-md text-light-error tabular-nums" data-design-text-token="display-md">4</p>
+            </div>
+            <p class="font-body text-body-sm text-light-error" data-design-text-token="body-sm">Critical SLA overload / overdue queue</p>
+          </article>
+        </section>
+
+        <!-- Officer Filter Section -->
+        <section aria-label="Filter Officer Directory" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">filter_list</span>
+              <h2 class="font-headline text-headline-md text-light-on-surface">Filter Officer Directory</h2>
+            </div>
+            <button id="clear-filters-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-light-surface-container text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-high transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">restart_alt</span>
+              <span>Clear Filters</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-gutter-md">
+            <!-- Search Officer Name or ID -->
+            <div class="lg:col-span-4 flex flex-col gap-gutter-xs">
+              <label for="filter-search" class="font-label text-label-sm text-light-on-surface-variant">Search Officer Name or ID</label>
+              <div class="relative">
+                <span class="material-symbols-outlined text-light-outline text-headline-md absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+                <input id="filter-search" type="text" placeholder="e.g. R. Kulkarni or OFF-ND-104" class="w-full pl-10 pr-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+              </div>
+            </div>
+
+            <!-- Department -->
+            <div class="lg:col-span-4 flex flex-col gap-gutter-xs">
+              <label for="filter-department" class="font-label text-label-sm text-light-on-surface-variant">Department</label>
+              <select id="filter-department" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                <option value="all">All Authorised Departments</option>
+                <option value="Water Supply &amp; Sanitation">Water Supply &amp; Sanitation</option>
+                <option value="Public Works Department (PWD)">Public Works Department (PWD)</option>
+                <option value="Revenue &amp; Land Records">Revenue &amp; Land Records</option>
+                <option value="Municipal Health &amp; Hygiene">Municipal Health &amp; Hygiene</option>
+                <option value="MSEDCL &amp; Street Lighting">MSEDCL &amp; Street Lighting</option>
+                <option value="Rural Development &amp; Panchayat">Rural Development &amp; Panchayat</option>
+              </select>
+            </div>
+
+            <!-- Officer Status -->
+            <div class="lg:col-span-2 flex flex-col gap-gutter-xs">
+              <label for="filter-status" class="font-label text-label-sm text-light-on-surface-variant">Officer Status</label>
+              <select id="filter-status" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                <option value="all">All Statuses</option>
+                <option value="Active">Active</option>
+                <option value="On Leave">On Leave</option>
+              </select>
+            </div>
+
+            <!-- Workload Level -->
+            <div class="lg:col-span-2 flex flex-col gap-gutter-xs">
+              <label for="filter-workload" class="font-label text-label-sm text-light-on-surface-variant">Workload Level</label>
+              <select id="filter-workload" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                <option value="all">All Levels</option>
+                <option value="Normal">Normal</option>
+                <option value="High">High</option>
+                <option value="Critical">Critical</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- Officer Directory Table -->
+        <section aria-label="Officer Directory" class="bg-light-surface-container-lowest border border-light-outline-variant rounded shadow-sm overflow-hidden">
+          <header class="px-gutter-lg py-gutter-md border-b border-light-outline-variant flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div>
+              <h2 class="font-headline text-headline-md text-light-on-surface">Officer Directory</h2>
+              <p class="font-body text-body-sm text-light-on-surface-variant">
+                Authorised Nanded District personnel • Personal contact details masked • Human authorisation required for workload changes
+              </p>
+            </div>
+            <span id="directory-count-badge" class="px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm tabular-nums">
+              Showing 8 of 32 officers
+            </span>
+          </header>
+
+          <div class="w-full overflow-x-auto">
+            <!-- COMPONENT: table-standard -->
+            <div data-component-id="table-standard" data-component-type="table" data-component-variant="standard">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-light-surface-container-low border-b border-light-outline-variant">
+                  <tr>
+                    <th scope="col" class="px-1 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Officer Name</span>
+                    </th>
+                    <th scope="col" class="px-1 py-2 font-label text-label-sm text-light-on-surface-variant uppercase whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Officer ID</span>
+                    </th>
+                    <th scope="col" class="px-1 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Designation</span>
+                    </th>
+                    <th scope="col" class="px-1 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Department</span>
+                    </th>
+                    <th scope="col" class="px-1 py-2 font-label text-label-sm text-light-on-surface-variant uppercase text-right">
+                      <span data-design-text-token="label-sm">Assigned Cases</span>
+                    </th>
+                    <th scope="col" class="px-1 py-2 font-label text-label-sm text-light-on-surface-variant uppercase text-right">
+                      <span data-design-text-token="label-sm">Pending Cases</span>
+                    </th>
+                    <th scope="col" class="px-1 py-2 font-label text-label-sm text-light-on-surface-variant uppercase text-right">
+                      <span data-design-text-token="label-sm">Overdue Cases</span>
+                    </th>
+                    <th scope="col" class="px-1 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Workload Indicator</span>
+                    </th>
+                    <th scope="col" class="px-1 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Account Status</span>
+                    </th>
+                    <th scope="col" class="px-1 py-2 font-label text-label-sm text-light-on-surface-variant uppercase text-right">
+                      <span data-design-text-token="label-sm">Action</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-light-outline-variant">
+                  <!-- Officer 1 -->
+                  <tr class="officer-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-id="OFF-ND-104" data-name="R. Kulkarni" data-designation="Dy. Executive Engineer" data-dept="Public Works Department (PWD)" data-division="Nanded North Division" data-assigned="42" data-pending="16" data-overdue="8" data-resolved="18" data-workload="Critical" data-pct="94" data-status="Active" data-advisory="AI Advisory Only: High culvert &amp; road maintenance queue. Suggests supervisor review of temporary division load sharing." data-activity="23 Dec, 08:40 — Logged Ward 14 culvert site inspection|22 Dec, 17:15 — Requested +24h statutory extension on NS-ND-2026-4812|21 Dec, 14:20 — Verified retaining wall repair at Taroda Naka">
+                    <td class="px-1 py-2 font-label text-label-lg text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="label-lg">R. Kulkarni</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-xs py-gutter-xs rounded" data-design-text-token="mono-sm">OFF-ND-104</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Dy. Executive Engineer</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Public Works Department (PWD)</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">42</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">16</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-error tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">8</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">Critical</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Active</span>
+                    </td>
+                    <td class="px-1 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-profile-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Officer 2 -->
+                  <tr class="officer-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-id="OFF-ND-112" data-name="M. Patil" data-designation="Assistant Engineer" data-dept="Water Supply &amp; Sanitation" data-division="Cidco &amp; Vazirabad Zone" data-assigned="38" data-pending="15" data-overdue="7" data-resolved="16" data-workload="Critical" data-pct="91" data-status="Active" data-advisory="AI Advisory Only: Pipeline pressure drop verifications concentrated in Zone B. Human authorisation needed for inter-zone support." data-activity="23 Dec, 09:05 — Submitted Zone B valve pressure log|22 Dec, 16:30 — Flagged lab sample backlog for supervisor review|20 Dec, 11:45 — Closed 3 leakage complaints in Waghala">
+                    <td class="px-1 py-2 font-label text-label-lg text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="label-lg">M. Patil</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-xs py-gutter-xs rounded" data-design-text-token="mono-sm">OFF-ND-112</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Assistant Engineer</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Water Supply &amp; Sanitation</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">38</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">15</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-error tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">7</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">Critical</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Active</span>
+                    </td>
+                    <td class="px-1 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-profile-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Officer 3 -->
+                  <tr class="officer-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-id="OFF-ND-118" data-name="S. Jadhav" data-designation="Naib Tehsildar" data-dept="Revenue &amp; Land Records" data-division="Degloor &amp; Biloli Tehsil" data-assigned="35" data-pending="12" data-overdue="5" data-resolved="18" data-workload="High" data-pct="84" data-status="Active" data-advisory="AI Advisory Only: Mutation verification queue elevated post-camp. Suggests supervisor review of Tehsil desk allocation." data-activity="22 Dec, 18:10 — Completed 4 land mutation hearings|21 Dec, 15:00 — Uploaded certified 7/12 extract verification|19 Dec, 12:30 — Escalated boundary dispute for joint survey">
+                    <td class="px-1 py-2 font-label text-label-lg text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="label-lg">S. Jadhav</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-xs py-gutter-xs rounded" data-design-text-token="mono-sm">OFF-ND-118</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Naib Tehsildar</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Revenue &amp; Land Records</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">35</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">12</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-warning tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">5</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">High</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Active</span>
+                    </td>
+                    <td class="px-1 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-profile-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Officer 4 -->
+                  <tr class="officer-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-id="OFF-ND-125" data-name="A. Shinde" data-designation="Junior Engineer" data-dept="MSEDCL &amp; Street Lighting" data-division="Nanded Urban Feeder" data-assigned="31" data-pending="11" data-overdue="4" data-resolved="16" data-workload="High" data-pct="81" data-status="Active" data-advisory="AI Advisory Only: Hospital feeder load-test sign-off pending. No automatic ticket transfer enabled." data-activity="23 Dec, 07:50 — Logged temporary feeder restoration at Civil Hospital Rd|21 Dec, 19:20 — Replaced 14 LED streetlamps on VIP Road|20 Dec, 16:00 — Submitted transformer oil test report">
+                    <td class="px-1 py-2 font-label text-label-lg text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="label-lg">A. Shinde</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-xs py-gutter-xs rounded" data-design-text-token="mono-sm">OFF-ND-125</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Junior Engineer</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">MSEDCL &amp; Street Lighting</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">31</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">11</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-warning tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">4</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">High</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Active</span>
+                    </td>
+                    <td class="px-1 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-profile-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Officer 5 -->
+                  <tr class="officer-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-id="OFF-ND-131" data-name="P. Chavan" data-designation="Sanitation Inspector" data-dept="Municipal Health &amp; Hygiene" data-division="Shivaji Nagar &amp; Itwara" data-assigned="28" data-pending="8" data-overdue="2" data-resolved="18" data-workload="Normal" data-pct="64" data-status="Active" data-advisory="Workload within normal SLA threshold. No supervisory intervention required." data-activity="22 Dec, 13:15 — Verified backup sanitation fleet route in Shivaji Nagar|21 Dec, 10:00 — Completed ward fogging compliance audit|19 Dec, 17:40 — Closed 5 waste collection grievances">
+                    <td class="px-1 py-2 font-label text-label-lg text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="label-lg">P. Chavan</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-xs py-gutter-xs rounded" data-design-text-token="mono-sm">OFF-ND-131</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Sanitation Inspector</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Municipal Health &amp; Hygiene</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">28</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">8</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface-variant tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">2</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Normal</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Active</span>
+                    </td>
+                    <td class="px-1 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-profile-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Officer 6 -->
+                  <tr class="officer-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-id="OFF-ND-139" data-name="V. Suryawanshi" data-designation="Block Dev. Officer" data-dept="Rural Development &amp; Panchayat" data-division="Ardhapur &amp; Mudkhed Block" data-assigned="26" data-pending="7" data-overdue="1" data-resolved="18" data-workload="Normal" data-pct="58" data-status="Active" data-advisory="Workload balanced across Gram Panchayat cluster. SLA compliance steady." data-activity="22 Dec, 11:20 — Reviewed rural handpump repair log in Ardhapur|20 Dec, 15:45 — Approved Panchayat road patch verification|18 Dec, 14:10 — Conducted weekly block grievance review">
+                    <td class="px-1 py-2 font-label text-label-lg text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="label-lg">V. Suryawanshi</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-xs py-gutter-xs rounded" data-design-text-token="mono-sm">OFF-ND-139</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Block Dev. Officer</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Rural Development &amp; Panchayat</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">26</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">7</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface-variant tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">1</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Normal</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Active</span>
+                    </td>
+                    <td class="px-1 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-profile-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Officer 7 -->
+                  <tr class="officer-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-id="OFF-ND-144" data-name="N. More" data-designation="Sub-Divisional Officer" data-dept="Water Supply &amp; Sanitation" data-division="Kinwat Rural Water" data-assigned="24" data-pending="6" data-overdue="1" data-resolved="17" data-workload="Normal" data-pct="52" data-status="Active" data-advisory="Workload within normal parameters. Available for supervisory-authorised backup support." data-activity="22 Dec, 16:00 — Logged rural overhead tank chlorination report|21 Dec, 12:15 — Closed 4 borewell repair tickets in Kinwat|19 Dec, 09:30 — Attended district water quality briefing">
+                    <td class="px-1 py-2 font-label text-label-lg text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="label-lg">N. More</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-xs py-gutter-xs rounded" data-design-text-token="mono-sm">OFF-ND-144</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Sub-Divisional Officer</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Water Supply &amp; Sanitation</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">24</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">6</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface-variant tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">1</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Normal</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Active</span>
+                    </td>
+                    <td class="px-1 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-profile-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Officer 8 -->
+                  <tr class="officer-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-id="OFF-ND-151" data-name="D. Gaikwad" data-designation="Circle Officer" data-dept="Revenue &amp; Land Records" data-division="Hadgaon Circle" data-assigned="19" data-pending="5" data-overdue="3" data-resolved="11" data-workload="High" data-pct="78" data-status="On Leave" data-advisory="AI Advisory Only: Officer on sanctioned medical leave until 26 Dec. Human authorisation required for interim case handover." data-activity="20 Dec, 17:00 — Handed over urgent file register prior to sanctioned leave|19 Dec, 14:40 — Logged crop-loss panchnama status|18 Dec, 11:00 — Updated Hadgaon boundary survey notes">
+                    <td class="px-1 py-2 font-label text-label-lg text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="label-lg">D. Gaikwad</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-xs py-gutter-xs rounded" data-design-text-token="mono-sm">OFF-ND-151</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Circle Officer</span>
+                    </td>
+                    <td class="px-1 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Revenue &amp; Land Records</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">19</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-light-on-surface tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">5</span>
+                    </td>
+                    <td class="px-1 py-2 font-mono text-mono-sm text-warning tabular-nums text-right">
+                      <span data-design-text-token="mono-sm">3</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">High</span>
+                    </td>
+                    <td class="px-1 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm">On Leave</span>
+                    </td>
+                    <td class="px-1 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-profile-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="empty-filter-state" hidden class="p-gutter-xl text-center flex flex-col items-center gap-gutter-sm border-t border-light-outline-variant">
+            <span class="material-symbols-outlined text-light-outline text-headline-lg" aria-hidden="true">person_search</span>
+            <p class="font-title text-title-md text-light-on-surface">No matching officers in current demo view</p>
+            <p class="font-body text-body-sm text-light-on-surface-variant">Clear filters to inspect all authorised Nanded District officers.</p>
+          </div>
+        </section>
+
+        <!-- Officer Workload Monitoring Section -->
+        <section aria-label="Officer Workload Monitoring" class="bg-light-surface-container-lowest border border-light-outline-variant rounded shadow-sm overflow-hidden">
+          <header class="px-gutter-lg py-gutter-md border-b border-light-outline-variant flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div>
+              <h2 class="font-headline text-headline-md text-light-on-surface">Officer Workload Monitoring</h2>
+              <p class="font-body text-body-sm text-light-on-surface-variant">
+                Active case load distribution across authorised officers. Advisory indicators only; any reassignment requires explicit human authorisation.
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <span class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-light-on-surface-variant">
+                <span class="w-2.5 h-2.5 rounded-full bg-success" aria-hidden="true"></span>
+                <span>Normal (&lt;70%)</span>
+              </span>
+              <span class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-light-on-surface-variant">
+                <span class="w-2.5 h-2.5 rounded-full bg-warning" aria-hidden="true"></span>
+                <span>High (70–89%)</span>
+              </span>
+              <span class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-light-on-surface-variant">
+                <span class="w-2.5 h-2.5 rounded-full bg-light-error" aria-hidden="true"></span>
+                <span>Critical (90%+)</span>
+              </span>
+            </div>
+          </header>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:gap-px bg-light-outline-variant">
+            <!-- Workload Item 1 -->
+            <div class="bg-light-surface-container-lowest p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-start justify-between gap-gutter-sm">
+                <div>
+                  <p class="font-label text-label-lg text-light-on-surface">R. Kulkarni</p>
+                  <p class="font-body text-body-sm text-light-on-surface-variant">Public Works Department (PWD)</p>
+                </div>
+                <div class="flex items-center gap-gutter-sm shrink-0">
+                  <span class="font-mono text-mono-sm text-light-error tabular-nums">94%</span>
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">Critical</span>
+                </div>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden" role="progressbar" aria-valuenow="94" aria-valuemin="0" aria-valuemax="100" aria-label="R. Kulkarni workload 94 percent">
+                <div class="h-full bg-light-error rounded-full" style="width: 94%;"></div>
+              </div>
+              <div class="flex flex-wrap items-center gap-gutter-md font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                <span>Active Assigned: <strong class="text-light-on-surface">42</strong></span>
+                <span>Pending: <strong class="text-light-on-surface">16</strong></span>
+                <span>Overdue: <strong class="text-light-error">8</strong></span>
+              </div>
+            </div>
+
+            <!-- Workload Item 2 -->
+            <div class="bg-light-surface-container-lowest p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-start justify-between gap-gutter-sm">
+                <div>
+                  <p class="font-label text-label-lg text-light-on-surface">M. Patil</p>
+                  <p class="font-body text-body-sm text-light-on-surface-variant">Water Supply &amp; Sanitation</p>
+                </div>
+                <div class="flex items-center gap-gutter-sm shrink-0">
+                  <span class="font-mono text-mono-sm text-light-error tabular-nums">91%</span>
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">Critical</span>
+                </div>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden" role="progressbar" aria-valuenow="91" aria-valuemin="0" aria-valuemax="100" aria-label="M. Patil workload 91 percent">
+                <div class="h-full bg-light-error rounded-full" style="width: 91%;"></div>
+              </div>
+              <div class="flex flex-wrap items-center gap-gutter-md font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                <span>Active Assigned: <strong class="text-light-on-surface">38</strong></span>
+                <span>Pending: <strong class="text-light-on-surface">15</strong></span>
+                <span>Overdue: <strong class="text-light-error">7</strong></span>
+              </div>
+            </div>
+
+            <!-- Workload Item 3 -->
+            <div class="bg-light-surface-container-lowest p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-start justify-between gap-gutter-sm">
+                <div>
+                  <p class="font-label text-label-lg text-light-on-surface">S. Jadhav</p>
+                  <p class="font-body text-body-sm text-light-on-surface-variant">Revenue &amp; Land Records</p>
+                </div>
+                <div class="flex items-center gap-gutter-sm shrink-0">
+                  <span class="font-mono text-mono-sm text-warning tabular-nums">84%</span>
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">High</span>
+                </div>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden" role="progressbar" aria-valuenow="84" aria-valuemin="0" aria-valuemax="100" aria-label="S. Jadhav workload 84 percent">
+                <div class="h-full bg-warning rounded-full" style="width: 84%;"></div>
+              </div>
+              <div class="flex flex-wrap items-center gap-gutter-md font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                <span>Active Assigned: <strong class="text-light-on-surface">35</strong></span>
+                <span>Pending: <strong class="text-light-on-surface">12</strong></span>
+                <span>Overdue: <strong class="text-warning">5</strong></span>
+              </div>
+            </div>
+
+            <!-- Workload Item 4 -->
+            <div class="bg-light-surface-container-lowest p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-start justify-between gap-gutter-sm">
+                <div>
+                  <p class="font-label text-label-lg text-light-on-surface">A. Shinde</p>
+                  <p class="font-body text-body-sm text-light-on-surface-variant">MSEDCL &amp; Street Lighting</p>
+                </div>
+                <div class="flex items-center gap-gutter-sm shrink-0">
+                  <span class="font-mono text-mono-sm text-warning tabular-nums">81%</span>
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">High</span>
+                </div>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden" role="progressbar" aria-valuenow="81" aria-valuemin="0" aria-valuemax="100" aria-label="A. Shinde workload 81 percent">
+                <div class="h-full bg-warning rounded-full" style="width: 81%;"></div>
+              </div>
+              <div class="flex flex-wrap items-center gap-gutter-md font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                <span>Active Assigned: <strong class="text-light-on-surface">31</strong></span>
+                <span>Pending: <strong class="text-light-on-surface">11</strong></span>
+                <span>Overdue: <strong class="text-warning">4</strong></span>
+              </div>
+            </div>
+
+            <!-- Workload Item 5 -->
+            <div class="bg-light-surface-container-lowest p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-start justify-between gap-gutter-sm">
+                <div>
+                  <p class="font-label text-label-lg text-light-on-surface">P. Chavan</p>
+                  <p class="font-body text-body-sm text-light-on-surface-variant">Municipal Health &amp; Hygiene</p>
+                </div>
+                <div class="flex items-center gap-gutter-sm shrink-0">
+                  <span class="font-mono text-mono-sm text-success tabular-nums">64%</span>
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">Normal</span>
+                </div>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden" role="progressbar" aria-valuenow="64" aria-valuemin="0" aria-valuemax="100" aria-label="P. Chavan workload 64 percent">
+                <div class="h-full bg-success rounded-full" style="width: 64%;"></div>
+              </div>
+              <div class="flex flex-wrap items-center gap-gutter-md font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                <span>Active Assigned: <strong class="text-light-on-surface">28</strong></span>
+                <span>Pending: <strong class="text-light-on-surface">8</strong></span>
+                <span>Overdue: <strong class="text-light-on-surface">2</strong></span>
+              </div>
+            </div>
+
+            <!-- Workload Item 6 -->
+            <div class="bg-light-surface-container-lowest p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-start justify-between gap-gutter-sm">
+                <div>
+                  <p class="font-label text-label-lg text-light-on-surface">V. Suryawanshi</p>
+                  <p class="font-body text-body-sm text-light-on-surface-variant">Rural Development &amp; Panchayat</p>
+                </div>
+                <div class="flex items-center gap-gutter-sm shrink-0">
+                  <span class="font-mono text-mono-sm text-success tabular-nums">58%</span>
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">Normal</span>
+                </div>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden" role="progressbar" aria-valuenow="58" aria-valuemin="0" aria-valuemax="100" aria-label="V. Suryawanshi workload 58 percent">
+                <div class="h-full bg-success rounded-full" style="width: 58%;"></div>
+              </div>
+              <div class="flex flex-wrap items-center gap-gutter-md font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                <span>Active Assigned: <strong class="text-light-on-surface">26</strong></span>
+                <span>Pending: <strong class="text-light-on-surface">7</strong></span>
+                <span>Overdue: <strong class="text-light-on-surface">1</strong></span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Governance & Prototype Disclaimer Footer -->
+        <footer class="pt-gutter-md border-t border-light-outline-variant flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-sm text-light-on-surface-variant">
+          <p class="font-body text-body-sm text-pretty">
+            <strong>HackFusion Prototype • Synthetic Demonstration Data Only.</strong> Not an official government portal; no live backend connection.
+          </p>
+          <p class="font-label text-label-sm text-balance">
+            Authorised District Scope • Human Authorization Required • Actions Auditable
+          </p>
+        </footer>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- Officer Profile & Supervisory Authorization Dialog -->
+  <div id="officer-modal" hidden role="dialog" aria-modal="true" aria-labelledby="officer-modal-title" class="fixed inset-0 z-50 flex items-center justify-center p-gutter-md bg-nav-surface/60">
+    <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded shadow-lg max-w-2xl w-full p-gutter-lg flex flex-col gap-gutter-md max-h-[921px] overflow-y-auto" data-stitch-vh="max-h-[921px]===max-h-[90vh]">
+      <div class="flex items-start justify-between gap-gutter-md border-b border-light-outline-variant pb-gutter-sm">
+        <div class="flex flex-col gap-gutter-xs">
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <span id="modal-officer-id" class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded">OFF-ND-104</span>
+            <span id="modal-officer-status" class="px-gutter-sm py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">Active</span>
+            <span class="px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">Authorised Scope Only</span>
+          </div>
+          <h3 id="officer-modal-title" class="font-headline text-headline-md text-light-on-surface">Officer Profile — R. Kulkarni</h3>
+        </div>
+        <button id="close-modal-btn" type="button" aria-label="Close officer profile dialog" class="p-1 rounded text-light-on-surface-variant hover:bg-light-surface-container">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">close</span>
+        </button>
+      </div>
+
+      <!-- Basic Professional Information & Department -->
+      <dl class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm bg-light-surface-container-low border border-light-outline-variant rounded p-gutter-md text-body-sm">
+        <div>
+          <dt class="font-label text-label-sm text-light-on-surface-variant">Designation</dt>
+          <dd id="modal-designation" class="font-body text-body-md text-light-on-surface"></dd>
+        </div>
+        <div>
+          <dt class="font-label text-label-sm text-light-on-surface-variant">Department</dt>
+          <dd id="modal-department" class="font-body text-body-md text-light-on-surface"></dd>
+        </div>
+        <div>
+          <dt class="font-label text-label-sm text-light-on-surface-variant">Authorised Division / Zone</dt>
+          <dd id="modal-division" class="font-body text-body-md text-light-on-surface"></dd>
+        </div>
+        <div>
+          <dt class="font-label text-label-sm text-light-on-surface-variant">Personal Information</dt>
+          <dd class="font-body text-body-sm text-light-on-surface-variant">Masked (District supervisory scope only)</dd>
+        </div>
+      </dl>
+
+      <!-- Assigned Grievance Summary -->
+      <div class="flex flex-col gap-gutter-xs">
+        <h4 class="font-label text-label-lg text-light-on-surface">Assigned Grievance Summary</h4>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-sm">
+          <div class="bg-light-surface-container-low border border-light-outline-variant rounded p-gutter-sm">
+            <p class="font-label text-label-sm text-light-on-surface-variant">Total Assigned</p>
+            <p id="modal-assigned" class="font-headline text-headline-md text-light-on-surface tabular-nums">42</p>
+          </div>
+          <div class="bg-light-surface-container-low border border-light-outline-variant rounded p-gutter-sm">
+            <p class="font-label text-label-sm text-light-on-surface-variant">Pending</p>
+            <p id="modal-pending" class="font-headline text-headline-md text-light-on-surface tabular-nums">16</p>
+          </div>
+          <div class="bg-light-surface-container-low border border-light-outline-variant rounded p-gutter-sm">
+            <p class="font-label text-label-sm text-light-on-surface-variant">Overdue</p>
+            <p id="modal-overdue" class="font-headline text-headline-md text-light-error tabular-nums">8</p>
+          </div>
+          <div class="bg-light-surface-container-low border border-light-outline-variant rounded p-gutter-sm">
+            <p class="font-label text-label-sm text-light-on-surface-variant">Resolved (Cycle)</p>
+            <p id="modal-resolved" class="font-headline text-headline-md text-success tabular-nums">18</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Workload Overview -->
+      <div class="flex flex-col gap-gutter-xs bg-light-surface-container-low border border-light-outline-variant rounded p-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <h4 class="font-label text-label-lg text-light-on-surface">Workload Overview</h4>
+          <div class="flex items-center gap-gutter-sm">
+            <span id="modal-workload-pct" class="font-mono text-mono-sm text-light-on-surface tabular-nums">94%</span>
+            <span id="modal-workload-badge" class="px-gutter-sm py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">Critical</span>
+          </div>
+        </div>
+        <div class="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden">
+          <div id="modal-workload-bar" class="h-full bg-light-error rounded-full" style="width: 94%;"></div>
+        </div>
+        <p id="modal-advisory" class="font-body text-body-sm text-light-on-surface-variant text-pretty pt-gutter-xs"></p>
+      </div>
+
+      <!-- Recent Administrative Activity -->
+      <div class="flex flex-col gap-gutter-xs">
+        <h4 class="font-label text-label-lg text-light-on-surface">Recent Administrative Activity (Demo Log)</h4>
+        <ul id="modal-activity-list" class="flex flex-col gap-gutter-xs bg-light-surface-container-low border border-light-outline-variant rounded p-gutter-md font-body text-body-sm text-light-on-surface-variant">
+        </ul>
+      </div>
+
+      <!-- Human Authorization Action -->
+      <div class="border-t border-light-outline-variant pt-gutter-md flex flex-col gap-gutter-sm">
+        <div class="flex flex-wrap items-center justify-between gap-gutter-xs">
+          <h4 class="font-label text-label-lg text-light-on-surface">Supervisory Action (Human Authorization Required)</h4>
+          <span class="font-body text-body-sm text-light-on-surface-variant">No automatic reassignment or disciplinary action</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="modal-action-select" class="font-label text-label-sm text-light-on-surface-variant">Authorised Action</label>
+            <select id="modal-action-select" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+              <option value="relief">Authorize Temporary Workload Relief (Same Dept)</option>
+              <option value="review">Schedule Supervisory Capacity Review</option>
+              <option value="checkin">Record Departmental Check-in Note</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="modal-action-remarks" class="font-label text-label-sm text-light-on-surface-variant">Supervisor Remarks (Required for Audit)</label>
+            <input id="modal-action-remarks" type="text" placeholder="Enter supervisory rationale..." class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+          </div>
+        </div>
+
+        <div id="modal-feedback" hidden class="rounded bg-success-container text-on-success-container px-gutter-md py-gutter-sm font-label text-label-sm">
+          Human authorization recorded in Nanded District demo audit log.
+        </div>
+
+        <div class="flex flex-wrap items-center justify-end gap-gutter-sm pt-gutter-xs">
+          <button id="cancel-modal-btn" type="button" class="px-gutter-md py-gutter-xs rounded bg-light-surface-container text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-high transition-colors duration-state-change">
+            Close
+          </button>
+          <button id="confirm-modal-btn" type="button" class="px-gutter-md py-gutter-xs rounded bg-light-primary text-light-on-primary font-label text-label-sm hover:opacity-90 transition-opacity duration-state-change">
+            Authorize &amp; Log Action
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var menuToggle = document.getElementById('mobile-menu-toggle');
+      var sidebarLinks = document.getElementById('sidebar-links');
+
+      if (menuToggle && sidebarLinks) {
+        menuToggle.addEventListener('click', function () {
+          var isHidden = sidebarLinks.classList.contains('hidden');
+          if (isHidden) {
+            sidebarLinks.classList.remove('hidden');
+            sidebarLinks.classList.add('flex');
+            menuToggle.setAttribute('aria-expanded', 'true');
+          } else {
+            sidebarLinks.classList.add('hidden');
+            sidebarLinks.classList.remove('flex');
+            menuToggle.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      var searchInput = document.getElementById('filter-search');
+      var deptSelect = document.getElementById('filter-department');
+      var statusSelect = document.getElementById('filter-status');
+      var workloadSelect = document.getElementById('filter-workload');
+      var clearBtn = document.getElementById('clear-filters-btn');
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.officer-row'));
+      var countBadge = document.getElementById('directory-count-badge');
+      var emptyState = document.getElementById('empty-filter-state');
+
+      function applyFilters() {
+        var q = (searchInput.value || '').trim().toLowerCase();
+        var dept = deptSelect.value;
+        var status = statusSelect.value;
+        var workload = workloadSelect.value;
+        var visible = 0;
+
+        rows.forEach(function (row) {
+          var id = (row.getAttribute('data-id') || '').toLowerCase();
+          var name = (row.getAttribute('data-name') || '').toLowerCase();
+          var rowDept = row.getAttribute('data-dept') || '';
+          var rowStatus = row.getAttribute('data-status') || '';
+          var rowWorkload = row.getAttribute('data-workload') || '';
+
+          var matchesSearch = !q || id.indexOf(q) !== -1 || name.indexOf(q) !== -1;
+          var matchesDept = dept === 'all' || rowDept === dept;
+          var matchesStatus = status === 'all' || rowStatus === status;
+          var matchesWorkload = workload === 'all' || rowWorkload === workload;
+
+          if (matchesSearch && matchesDept && matchesStatus && matchesWorkload) {
+            row.hidden = false;
+            visible += 1;
+          } else {
+            row.hidden = true;
+          }
+        });
+
+        countBadge.textContent = 'Showing ' + visible + ' of 32 officers';
+        emptyState.hidden = visible > 0;
+      }
+
+      if (searchInput) { searchInput.addEventListener('input', applyFilters); }
+      if (deptSelect) { deptSelect.addEventListener('change', applyFilters); }
+      if (statusSelect) { statusSelect.addEventListener('change', applyFilters); }
+      if (workloadSelect) { workloadSelect.addEventListener('change', applyFilters); }
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+          searchInput.value = '';
+          deptSelect.value = 'all';
+          statusSelect.value = 'all';
+          workloadSelect.value = 'all';
+          applyFilters();
+        });
+      }
+
+      var modal = document.getElementById('officer-modal');
+      var closeModalBtn = document.getElementById('close-modal-btn');
+      var cancelModalBtn = document.getElementById('cancel-modal-btn');
+      var confirmModalBtn = document.getElementById('confirm-modal-btn');
+      var modalFeedback = document.getElementById('modal-feedback');
+      var modalRemarks = document.getElementById('modal-action-remarks');
+
+      function setWorkloadStyles(level, pct) {
+        var badge = document.getElementById('modal-workload-badge');
+        var bar = document.getElementById('modal-workload-bar');
+        badge.textContent = level;
+        bar.style.width = pct + '%';
+
+        badge.className = 'px-gutter-sm py-0.5 rounded-full font-label text-label-sm ';
+        bar.className = 'h-full rounded-full ';
+        if (level === 'Critical') {
+          badge.className += 'bg-light-error-container text-light-on-error-container';
+          bar.className += 'bg-light-error';
+        } else if (level === 'High') {
+          badge.className += 'bg-warning-container text-on-warning-container';
+          bar.className += 'bg-warning';
+        } else {
+          badge.className += 'bg-success-container text-on-success-container';
+          bar.className += 'bg-success';
+        }
+      }
+
+      function openOfficerModal(row) {
+        document.getElementById('modal-officer-id').textContent = row.getAttribute('data-id');
+        document.getElementById('officer-modal-title').textContent = 'Officer Profile — ' + row.getAttribute('data-name');
+        document.getElementById('modal-designation').textContent = row.getAttribute('data-designation');
+        document.getElementById('modal-department').textContent = row.getAttribute('data-dept');
+        document.getElementById('modal-division').textContent = row.getAttribute('data-division');
+
+        var statusBadge = document.getElementById('modal-officer-status');
+        var status = row.getAttribute('data-status');
+        statusBadge.textContent = status;
+        statusBadge.className = 'px-gutter-sm py-0.5 rounded-full font-label text-label-sm ' +
+          (status === 'Active' ? 'bg-success-container text-on-success-container' : 'bg-light-surface-container text-light-on-surface-variant');
+
+        document.getElementById('modal-assigned').textContent = row.getAttribute('data-assigned');
+        document.getElementById('modal-pending').textContent = row.getAttribute('data-pending');
+        document.getElementById('modal-overdue').textContent = row.getAttribute('data-overdue');
+        document.getElementById('modal-resolved').textContent = row.getAttribute('data-resolved');
+
+        var pct = row.getAttribute('data-pct');
+        document.getElementById('modal-workload-pct').textContent = pct + '%';
+        setWorkloadStyles(row.getAttribute('data-workload'), pct);
+        document.getElementById('modal-advisory').textContent = row.getAttribute('data-advisory');
+
+        var list = document.getElementById('modal-activity-list');
+        list.innerHTML = '';
+        var items = (row.getAttribute('data-activity') || '').split('|');
+        items.forEach(function (item) {
+          if (item) {
+            var li = document.createElement('li');
+            li.className = 'flex items-start gap-gutter-xs';
+            li.textContent = '• ' + item;
+            list.appendChild(li);
+          }
+        });
+
+        modalRemarks.value = '';
+        modalFeedback.hidden = true;
+        modal.hidden = false;
+      }
+
+      document.querySelectorAll('.view-profile-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var row = btn.closest('tr');
+          if (row) { openOfficerModal(row); }
+        });
+      });
+
+      function closeOfficerModal() {
+        modal.hidden = true;
+      }
+
+      if (closeModalBtn) { closeModalBtn.addEventListener('click', closeOfficerModal); }
+      if (cancelModalBtn) { cancelModalBtn.addEventListener('click', closeOfficerModal); }
+
+      if (confirmModalBtn) {
+        confirmModalBtn.addEventListener('click', function () {
+          if (!modalRemarks.value.trim()) {
+            modalRemarks.focus();
+            return;
+          }
+          modalFeedback.hidden = false;
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
