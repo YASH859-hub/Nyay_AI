@@ -3,6 +3,17 @@ from .department import Department
 from .department_membership import DepartmentMembership
 from .grievance import Grievance
 from .grievance_event import GrievanceEvent
+from .grievance_feedback import (
+    GrievanceFeedback,
+    GrievanceFeedbackRequest,
+    GrievanceReopening,
+)
+from .grievance_workflow import (
+    GrievanceAssignment,
+    GrievanceResolution,
+    GrievanceWorkflowAudit,
+    GrievanceWorkflowRequest,
+)
 from .history import HistoricalGrievance
 from .history_embedding import HistoricalGrievanceEmbedding
 from .profile import Profile
@@ -12,8 +23,15 @@ __all__ = [
     "Department",
     "DepartmentMembership",
     "Grievance",
+    "GrievanceAssignment",
     "GrievanceCategory",
     "GrievanceEvent",
+    "GrievanceFeedback",
+    "GrievanceFeedbackRequest",
+    "GrievanceReopening",
+    "GrievanceResolution",
+    "GrievanceWorkflowAudit",
+    "GrievanceWorkflowRequest",
     "HistoricalGrievance",
     "HistoricalGrievanceEmbedding",
     "Profile",

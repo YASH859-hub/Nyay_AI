@@ -77,3 +77,63 @@ class GrievanceNotFoundError(ResourceNotFoundError):
 
 class GrievanceUnavailableError(ServiceUnavailableError):
     """Operational grievance persistence or database dependency is unavailable (HTTP 503)."""
+
+
+class GrievanceVersionConflictError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "GRIEVANCE_VERSION_CONFLICT"
+
+
+class InvalidStatusTransitionError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "INVALID_STATUS_TRANSITION"
+
+
+class OfficerNotEligibleError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "OFFICER_NOT_ELIGIBLE"
+
+
+class AssignmentRequiredError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "ASSIGNMENT_REQUIRED"
+
+
+class AssignmentConflictError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "ASSIGNMENT_CONFLICT"
+
+
+class ResolutionAlreadyExistsError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "RESOLUTION_ALREADY_EXISTS"
+
+
+class WorkflowActionForbiddenError(GrievanceApplicationError):
+    status_code = 403
+    error_code = "WORKFLOW_ACTION_FORBIDDEN"
+
+
+class SensitiveWorkflowRestrictedError(GrievanceApplicationError):
+    status_code = 403
+    error_code = "SENSITIVE_WORKFLOW_RESTRICTED"
+
+
+class ResolutionNotAvailableError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "RESOLUTION_NOT_AVAILABLE"
+
+
+class ResolutionMismatchError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "RESOLUTION_MISMATCH"
+
+
+class DuplicateDecisionError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "DUPLICATE_DECISION"
+
+
+class GrievanceAlreadyReopenedError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "GRIEVANCE_ALREADY_REOPENED"

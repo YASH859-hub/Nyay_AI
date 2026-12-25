@@ -9,6 +9,20 @@ from .grievance import (
     StaffGrievanceFilters,
 )
 from .grievance_event import GrievanceEventProjectionRow, GrievanceEventRepository
+from .grievance_feedback import (
+    FeedbackProjectionRow,
+    GrievanceFeedbackRepository,
+    ReopeningProjectionRow,
+)
+from .grievance_workflow import (
+    AssignmentProjectionRow,
+    DepartmentWorkloadRow,
+    EligibleOfficerRow,
+    GrievanceWorkflowRepository,
+    ResolutionProjectionRow,
+    StaffMembershipSnapshot,
+    WorkflowAuditProjectionRow,
+)
 from .history import (
     HistoricalEvidenceCandidate,
     HistoricalEvidenceMetadata,
@@ -26,14 +40,20 @@ from .pagination import (
 from .taluka import TalukaRepository
 
 __all__ = [
+    "AssignmentProjectionRow",
     "CategoryFilters",
     "CategoryRepository",
     "CitizenGrievanceFilters",
     "DepartmentRepository",
+    "DepartmentWorkloadRow",
+    "EligibleOfficerRow",
+    "FeedbackProjectionRow",
     "GrievanceEventProjectionRow",
     "GrievanceEventRepository",
+    "GrievanceFeedbackRepository",
     "GrievanceProjectionRow",
     "GrievanceRepository",
+    "GrievanceWorkflowRepository",
     "HistoricalEvidenceCandidate",
     "HistoricalEvidenceMetadata",
     "HistoricalGrievanceFilters",
@@ -45,10 +65,14 @@ __all__ = [
     "HistoricalEmbeddingRepository",
     "PaginatedResult",
     "PaginationRequest",
+    "ReopeningProjectionRow",
     "RepositoryDatabaseError",
     "RepositoryValidationError",
+    "ResolutionProjectionRow",
     "ResolutionStatistics",
     "SLAStatistics",
     "StaffGrievanceFilters",
+    "StaffMembershipSnapshot",
     "TalukaRepository",
+    "WorkflowAuditProjectionRow",
 ]

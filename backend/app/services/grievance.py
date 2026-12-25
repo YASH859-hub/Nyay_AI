@@ -15,6 +15,16 @@ from ..repositories.grievance import (
     StaffGrievanceFilters,
 )
 from ..repositories.grievance_event import GrievanceEventRepository
+from ..repositories.grievance_feedback import (
+    FeedbackProjectionRow,
+    GrievanceFeedbackRepository,
+    ReopeningProjectionRow,
+)
+from ..repositories.grievance_workflow import (
+    AssignmentProjectionRow,
+    GrievanceWorkflowRepository,
+    ResolutionProjectionRow,
+)
 from ..repositories.pagination import (
     PaginationRequest,
     RepositoryDatabaseError,
@@ -27,15 +37,21 @@ from ..repositories.taluka import TalukaRepository
 from ..schemas.auth import AuthenticatedUserContext
 from ..schemas.common import PaginatedResponse, PaginationParams
 from ..schemas.grievance import (
+    CitizenFeedbackAction,
+    CitizenFeedbackDecision,
     CitizenGrievanceDetail,
     CitizenGrievanceSummary,
+    CitizenPublicResolution,
     GrievanceCreateRequest,
     GrievancePriority,
     GrievanceReceiptResponse,
     GrievanceStatus,
+    StaffAssignmentSummary,
     StaffGrievanceDetail,
     StaffGrievanceQueueItem,
+    StaffResolutionSummary,
     SubmissionChannel,
+    WorkflowAction,
     normalize_tracking_number,
 )
 from ..schemas.grievance_event import (
@@ -62,6 +78,7 @@ from .exceptions import (
     ServiceUnavailableError,
     ServiceValidationError,
 )
+from .grievance_feedback_policy import compute_available_citizen_actions
 from .grievance_policy import (
     Clock,
     compute_request_fingerprint,
@@ -72,6 +89,15 @@ from .grievance_policy import (
     ensure_utc,
     generate_tracking_number,
     utc_now,
+)
+from .grievance_workflow_policy import (
+    compute_allowed_workflow_actions,
+    compute_resolution_sla_metrics,
+    get_workflow_restriction,
+    project_assignment_summary,
+    project_staff_reopening_summary,
+    project_staff_resolution_summary,
+    resolve_visibility_context,
 )
 from .profile import compute_missing_profile_fields
 from .taluka import TalukaService
@@ -92,6 +118,8 @@ class GrievanceService:
         taluka_repository: TalukaRepository,
         *,
         clock: Clock = utc_now,
+        workflow_repository: GrievanceWorkflowRepository | None = None,
+        feedback_repository: GrievanceFeedbackRepository | None = None,
     ) -> None:
         self._grievances = grievance_repository
         self._events = event_repository
@@ -100,6 +128,8 @@ class GrievanceService:
         self._departments = department_repository
         self._talukas = taluka_repository
         self._clock = clock
+        self._workflow = workflow_repository
+        self._feedback = feedback_repository
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -215,12 +245,39 @@ class GrievanceService:
         row: GrievanceProjectionRow,
         *,
         now: datetime,
+        resolution_row: ResolutionProjectionRow | None = None,
+        latest_res_feedback: FeedbackProjectionRow | None = None,
+        latest_res_reopened: bool = False,
+        latest_overall_feedback: FeedbackProjectionRow | None = None,
+        reopening_count: int = 0,
     ) -> CitizenGrievanceDetail:
         is_sensitive, identity_hiding, auto_resolution_allowed = effective_privacy_flags(row)
         is_overdue, remaining_seconds = compute_sla_metrics(
             status=row.status,
             sla_due_at=row.sla_due_at,
             now=now,
+        )
+        public_resolution = (
+            CitizenPublicResolution(
+                resolution_id=resolution_row.id,
+                resolution_cycle=resolution_row.resolution_cycle,
+                public_resolution_summary=resolution_row.public_resolution_summary,
+                resolved_at=ensure_utc(resolution_row.resolved_at),
+                resolved_within_sla=compute_resolution_sla_metrics(
+                    sla_due_at=row.sla_due_at,
+                    resolved_at=resolution_row.resolved_at,
+                ),
+            )
+            if resolution_row is not None
+            else None
+        )
+        available_actions, has_pending = compute_available_citizen_actions(
+            status=GrievanceStatus(row.status),
+            latest_resolution_id=resolution_row.id if resolution_row is not None else None,
+            latest_resolution_decision=(
+                latest_res_feedback.decision if latest_res_feedback is not None else None
+            ),
+            latest_resolution_reopened=latest_res_reopened,
         )
         return CitizenGrievanceDetail(
             grievance_id=row.id,
@@ -248,6 +305,36 @@ class GrievanceService:
             auto_resolution_allowed=auto_resolution_allowed,
             submission_channel=SubmissionChannel(row.submission_channel),
             version=row.version,
+            resolution=public_resolution,
+            available_actions=available_actions,
+            latest_resolution_cycle=(
+                resolution_row.resolution_cycle if resolution_row is not None else None
+            ),
+            reopening_count=reopening_count,
+            has_pending_resolution_review=has_pending,
+            latest_feedback_decision=(
+                CitizenFeedbackDecision(latest_overall_feedback.decision)
+                if latest_overall_feedback is not None
+                else None
+            ),
+        )
+
+    def _to_staff_assignment_summary(
+        self,
+        row: AssignmentProjectionRow | None,
+    ) -> StaffAssignmentSummary | None:
+        if row is None:
+            return None
+        return StaffAssignmentSummary(
+            assignment_id=row.id,
+            officer_membership_id=row.officer_membership_id,
+            officer_display_name=row.officer_display_name,
+            assigned_by_membership_id=row.assigned_by_membership_id,
+            assigned_by_display_name=row.assigned_by_display_name,
+            department_id=row.department_id,
+            assigned_at=ensure_utc(row.assigned_at),
+            is_active=row.is_active,
+            ended_at=ensure_utc(row.ended_at) if row.ended_at is not None else None,
         )
 
     def _build_staff_queue_item(
@@ -255,6 +342,9 @@ class GrievanceService:
         row: GrievanceProjectionRow,
         *,
         now: datetime,
+        active_assignment_row: AssignmentProjectionRow | None = None,
+        actor_role_val: str | None = None,
+        actor_mem_id: UUID | None = None,
     ) -> StaffGrievanceQueueItem:
         is_sensitive, identity_hiding, _ = effective_privacy_flags(row)
         redacted = is_sensitive or identity_hiding
@@ -263,6 +353,15 @@ class GrievanceService:
             sla_due_at=row.sla_due_at,
             now=now,
         )
+        visibility = resolve_visibility_context(
+            actor_role=actor_role_val,
+            actor_membership_id=actor_mem_id,
+            active_assignment=active_assignment_row,
+            resolution=None,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+        assignment_summary = project_assignment_summary(active_assignment_row, visibility)
         return StaffGrievanceQueueItem(
             grievance_id=row.id,
             tracking_number=row.tracking_number,
@@ -284,6 +383,8 @@ class GrievanceService:
             remaining_seconds=remaining_seconds,
             is_sensitive=is_sensitive,
             identity_hiding=identity_hiding,
+            active_assignment=assignment_summary,
+            is_assigned=active_assignment_row is not None and active_assignment_row.is_active,
         )
 
     def _build_staff_detail(
@@ -291,6 +392,12 @@ class GrievanceService:
         row: GrievanceProjectionRow,
         *,
         now: datetime,
+        active_assignment_row: AssignmentProjectionRow | None = None,
+        resolution_row: ResolutionProjectionRow | None = None,
+        current_user: AuthenticatedUserContext | None = None,
+        reopening_count: int = 0,
+        latest_reopening_row: ReopeningProjectionRow | None = None,
+        latest_reopening_fb: FeedbackProjectionRow | None = None,
     ) -> StaffGrievanceDetail:
         is_sensitive, identity_hiding, auto_resolution_allowed = effective_privacy_flags(row)
         redacted = is_sensitive or identity_hiding
@@ -298,6 +405,49 @@ class GrievanceService:
             status=row.status,
             sla_due_at=row.sla_due_at,
             now=now,
+        )
+        actor_mem_id: UUID | None = None
+        actor_role_val: str | None = None
+        if current_user is not None:
+            role_enum = current_user.role_for_department(row.department_id)
+            actor_role_val = role_enum.value if role_enum is not None else None
+            if self._workflow is not None:
+                db_actor = self._workflow.get_active_membership_for_user_in_department(
+                    current_user.user_id,
+                    row.department_id,
+                )
+                if db_actor is not None:
+                    actor_mem_id = db_actor.membership_id
+                    actor_role_val = db_actor.department_role
+        visibility = resolve_visibility_context(
+            actor_role=actor_role_val,
+            actor_membership_id=actor_mem_id,
+            active_assignment=active_assignment_row,
+            resolution=resolution_row,
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+        assignment_summary = project_assignment_summary(active_assignment_row, visibility)
+        resolution_summary = project_staff_resolution_summary(
+            resolution_row,
+            sla_due_at=row.sla_due_at,
+            visibility=visibility,
+        )
+        workflow_restricted, workflow_restriction_reason = get_workflow_restriction(
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
+        )
+        allowed_actions: list[WorkflowAction] = compute_allowed_workflow_actions(
+            status=GrievanceStatus(row.status),
+            actor_department_role=actor_role_val,
+            actor_membership_id=actor_mem_id,
+            active_officer_membership_id=(
+                active_assignment_row.officer_membership_id
+                if active_assignment_row is not None
+                else None
+            ),
+            is_sensitive=is_sensitive,
+            identity_hiding=identity_hiding,
         )
         return StaffGrievanceDetail(
             grievance_id=row.id,
@@ -326,6 +476,18 @@ class GrievanceService:
             auto_resolution_allowed=auto_resolution_allowed,
             submission_channel=SubmissionChannel(row.submission_channel),
             version=row.version,
+            active_assignment=assignment_summary,
+            is_assigned=active_assignment_row is not None and active_assignment_row.is_active,
+            resolution=resolution_summary,
+            allowed_actions=allowed_actions,
+            workflow_restricted=workflow_restricted,
+            workflow_restriction_reason=workflow_restriction_reason,
+            reopening_count=reopening_count,
+            latest_reopening=project_staff_reopening_summary(
+                latest_reopening_row,
+                latest_reopening_fb,
+                visibility,
+            ),
         )
 
     def submit_grievance(
@@ -592,6 +754,27 @@ class GrievanceService:
             items=items,
         )
 
+    def _load_citizen_detail_feedback(
+        self,
+        row: GrievanceProjectionRow,
+        resolution_row: ResolutionProjectionRow | None,
+    ) -> tuple[FeedbackProjectionRow | None, bool, FeedbackProjectionRow | None, int]:
+        if self._feedback is None or not self._feedback.feedback_tables_present():
+            return None, False, None, 0
+        latest_res_fb = (
+            self._feedback.get_feedback_for_resolution(resolution_row.id)
+            if resolution_row is not None
+            else None
+        )
+        latest_res_reopened = (
+            self._feedback.get_reopening_for_resolution(resolution_row.id) is not None
+            if resolution_row is not None
+            else False
+        )
+        latest_overall_fb = self._feedback.get_latest_feedback_for_grievance(row.id)
+        reopening_count = self._feedback.count_reopenings_for_grievance(row.id)
+        return latest_res_fb, latest_res_reopened, latest_overall_fb, reopening_count
+
     def get_my_grievance(
         self,
         current_user: AuthenticatedUserContext,
@@ -601,11 +784,29 @@ class GrievanceService:
         now = ensure_utc(self._clock())
         try:
             row = self._grievances.get_for_citizen_by_id(citizen.user_id, grievance_id)
+            if row is None:
+                raise GrievanceNotFoundError("Grievance was not found.")
+            resolution_row = (
+                self._workflow.get_latest_resolution_for_grievance(row.id)
+                if self._workflow is not None
+                else None
+            )
+            latest_res_fb, latest_res_reopened, latest_overall_fb, reopening_count = (
+                self._load_citizen_detail_feedback(row, resolution_row)
+            )
+        except GrievanceNotFoundError:
+            raise
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
-        if row is None:
-            raise GrievanceNotFoundError("Grievance was not found.")
-        return self._build_citizen_detail(row, now=now)
+        return self._build_citizen_detail(
+            row,
+            now=now,
+            resolution_row=resolution_row,
+            latest_res_feedback=latest_res_fb,
+            latest_res_reopened=latest_res_reopened,
+            latest_overall_feedback=latest_overall_fb,
+            reopening_count=reopening_count,
+        )
 
     def track_my_grievance(
         self,
@@ -623,11 +824,29 @@ class GrievanceService:
                 citizen.user_id,
                 tracking_number,
             )
+            if row is None:
+                raise GrievanceNotFoundError("Grievance was not found.")
+            resolution_row = (
+                self._workflow.get_latest_resolution_for_grievance(row.id)
+                if self._workflow is not None
+                else None
+            )
+            latest_res_fb, latest_res_reopened, latest_overall_fb, reopening_count = (
+                self._load_citizen_detail_feedback(row, resolution_row)
+            )
+        except GrievanceNotFoundError:
+            raise
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
-        if row is None:
-            raise GrievanceNotFoundError("Grievance was not found.")
-        return self._build_citizen_detail(row, now=now)
+        return self._build_citizen_detail(
+            row,
+            now=now,
+            resolution_row=resolution_row,
+            latest_res_feedback=latest_res_fb,
+            latest_res_reopened=latest_res_reopened,
+            latest_overall_feedback=latest_overall_fb,
+            reopening_count=reopening_count,
+        )
 
     def get_my_grievance_timeline(
         self,
@@ -731,10 +950,50 @@ class GrievanceService:
                 now=now,
                 pagination=repository_pagination(pagination),
             )
+            active_assignments = (
+                self._workflow.get_active_assignments_for_grievances(
+                    [r.id for r in page.items]
+                )
+                if self._workflow is not None
+                else {}
+            )
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
 
-        items = tuple(self._build_staff_queue_item(row, now=now) for row in page.items)
+        actor_mem_by_dept: dict[str, tuple[UUID, str]] = {}
+        if self._workflow is not None:
+            for dept_id in {r.department_id for r in page.items}:
+                db_actor = self._workflow.get_active_membership_for_user_in_department(
+                    current_user.user_id,
+                    dept_id,
+                )
+                if db_actor is not None:
+                    actor_mem_by_dept[dept_id] = (
+                        db_actor.membership_id,
+                        db_actor.department_role,
+                    )
+        items = tuple(
+            self._build_staff_queue_item(
+                row,
+                now=now,
+                active_assignment_row=active_assignments.get(row.id),
+                actor_mem_id=(
+                    actor_mem_by_dept[row.department_id][0]
+                    if row.department_id in actor_mem_by_dept
+                    else None
+                ),
+                actor_role_val=(
+                    actor_mem_by_dept[row.department_id][1]
+                    if row.department_id in actor_mem_by_dept
+                    else (
+                        current_user.role_for_department(row.department_id).value
+                        if current_user.role_for_department(row.department_id) is not None
+                        else None
+                    )
+                ),
+            )
+            for row in page.items
+        )
         return PaginatedResponse(
             page=page.page,
             page_size=page.page_size,
@@ -754,8 +1013,47 @@ class GrievanceService:
         now = ensure_utc(self._clock())
         try:
             row = self._grievances.get_for_staff_departments(authorized, grievance_id)
+            if row is None:
+                raise GrievanceNotFoundError("Grievance was not found.")
+            active_assignments = (
+                self._workflow.get_active_assignments_for_grievances([row.id])
+                if self._workflow is not None
+                else {}
+            )
+            resolution_row = (
+                self._workflow.get_latest_resolution_for_grievance(row.id)
+                if self._workflow is not None
+                else None
+            )
+            feedback_ready = (
+                self._feedback is not None and self._feedback.feedback_tables_present()
+            )
+            reopening_count = (
+                self._feedback.count_reopenings_for_grievance(row.id)
+                if feedback_ready
+                else 0
+            )
+            latest_reopening_row = (
+                self._feedback.get_latest_reopening_for_grievance(row.id)
+                if feedback_ready and reopening_count > 0
+                else None
+            )
+            latest_reopening_fb = (
+                self._feedback.get_feedback_by_id(latest_reopening_row.related_feedback_id)
+                if feedback_ready and latest_reopening_row is not None
+                else None
+            )
+        except GrievanceNotFoundError:
+            raise
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
-        if row is None:
-            raise GrievanceNotFoundError("Grievance was not found.")
-        return self._build_staff_detail(row, now=now)
+        return self._build_staff_detail(
+            row,
+            now=now,
+            active_assignment_row=active_assignments.get(row.id),
+            resolution_row=resolution_row,
+            current_user=current_user,
+            reopening_count=reopening_count,
+            latest_reopening_row=latest_reopening_row,
+            latest_reopening_fb=latest_reopening_fb,
+        )

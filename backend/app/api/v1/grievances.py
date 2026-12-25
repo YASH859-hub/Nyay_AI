@@ -13,7 +13,9 @@ from ...repositories import (
     CategoryRepository,
     DepartmentRepository,
     GrievanceEventRepository,
+    GrievanceFeedbackRepository,
     GrievanceRepository,
+    GrievanceWorkflowRepository,
     TalukaRepository,
 )
 from ...repositories.profile import ProfileRepository
@@ -52,6 +54,8 @@ def _build_grievance_service(session: Session) -> GrievanceService:
         CategoryRepository(session),
         DepartmentRepository(session),
         TalukaRepository(session),
+        workflow_repository=GrievanceWorkflowRepository(session),
+        feedback_repository=GrievanceFeedbackRepository(session),
     )
 
 
