@@ -9,6 +9,11 @@ from .grievance import (
     StaffGrievanceFilters,
 )
 from .grievance_event import GrievanceEventProjectionRow, GrievanceEventRepository
+from .grievance_feedback import (
+    FeedbackProjectionRow,
+    GrievanceFeedbackRepository,
+    ReopeningProjectionRow,
+)
 from .grievance_workflow import (
     AssignmentProjectionRow,
     DepartmentWorkloadRow,
@@ -42,8 +47,10 @@ __all__ = [
     "DepartmentRepository",
     "DepartmentWorkloadRow",
     "EligibleOfficerRow",
+    "FeedbackProjectionRow",
     "GrievanceEventProjectionRow",
     "GrievanceEventRepository",
+    "GrievanceFeedbackRepository",
     "GrievanceProjectionRow",
     "GrievanceRepository",
     "GrievanceWorkflowRepository",
@@ -58,6 +65,7 @@ __all__ = [
     "HistoricalEmbeddingRepository",
     "PaginatedResult",
     "PaginationRequest",
+    "ReopeningProjectionRow",
     "RepositoryDatabaseError",
     "RepositoryValidationError",
     "ResolutionProjectionRow",

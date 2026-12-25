@@ -30,9 +30,13 @@ In Phase 5B:
 - Assigned `OFFICER` members start work (`START_WORK`: `ASSIGNED` → `IN_PROGRESS`) and formally resolve (`RESOLVE`: `IN_PROGRESS` → `RESOLVED`) via `app.grievance_resolutions`.
 - Sensitive and identity-hiding grievances remain content-redacted across all staff projections (`content_redacted = true`) and fail closed (`403 SENSITIVE_WORKFLOW_RESTRICTED` + database resolution trigger) on `START_WORK` and `RESOLVE`.
 
-## Migration 006 & Migration 007 Contract & Schema Drift Detection
+In Phase 5C:
+- Owning active `CITIZEN` confirms (`RESOLVED` → `CLOSED` via `CONFIRM_RESOLUTION`), disputes (`RESOLVED` → `REOPENED` via `DISPUTE_RESOLUTION`), or reopens a previously confirmed grievance (`CLOSED` → `REOPENED` via `REOPEN_CLOSED_GRIEVANCE`), backed by `app.grievance_feedback`, `app.grievance_reopenings`, and `app.grievance_feedback_requests`.
+- Reopened grievances (`REOPENED`) return to department supervisor queues (`POST /api/v1/staff/grievances/{grievance_id}/assign` accepts both `SUBMITTED` and `REOPENED`) and create a new `resolution_cycle` upon subsequent officer resolution while preserving original `tracking_number`, `submitted_at`, `sla_days`, `sla_due_at`, and historical resolution/feedback records.
 
-- `scripts/sql/migrations/006_grievance_foundation.sql` executes transactionally (`lock_timeout = '10s'`, `statement_timeout = '120s'`) and supports idempotent reapplication on a valid schema while failing closed on any schema drift:
+## Migration 006, Migration 007 & Migration 008 Contract & Schema Drift Detection
+
+- `scripts/sql/migrations/006_grievance_foundation.sql`, `007_grievance_workflow.sql`, and `008_grievance_feedback.sql` execute transactionally (`lock_timeout = '10s'`, `statement_timeout = '120s'`) and support idempotent reapplication on a valid schema while failing closed on any schema drift:
   - Exact column types, lengths (`varchar(200)`, `varchar(500)`), nullability, and defaults.
   - Primary keys (`conkey`), foreign keys (`conkey`, `confkey`, `ON DELETE RESTRICT`), and unique constraints (`tracking_number`, `(citizen_id, idempotency_key)`, `(grievance_id, event_sequence)`).
   - Semantic check constraints (rejecting `CHECK (true)`, `OR TRUE`, extra enums, or weak SLA deadlines).

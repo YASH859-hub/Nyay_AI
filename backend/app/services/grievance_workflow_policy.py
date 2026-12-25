@@ -7,6 +7,10 @@ import hashlib
 import json
 from uuid import UUID
 
+from ..repositories.grievance_feedback import (
+    FeedbackProjectionRow,
+    ReopeningProjectionRow,
+)
 from ..repositories.grievance_workflow import (
     AssignmentProjectionRow,
     ResolutionProjectionRow,
@@ -14,7 +18,9 @@ from ..repositories.grievance_workflow import (
 )
 from ..schemas.grievance import (
     GrievanceStatus,
+    ReopeningSource,
     StaffAssignmentSummary,
+    StaffReopeningSummary,
     StaffResolutionSummary,
     WorkflowAction,
 )
@@ -42,7 +48,9 @@ class WorkflowActionSpec:
 WORKFLOW_ACTION_SPECS: dict[WorkflowAction, WorkflowActionSpec] = {
     WorkflowAction.ASSIGN: WorkflowActionSpec(
         action=WorkflowAction.ASSIGN,
-        allowed_previous_statuses=frozenset({GrievanceStatus.SUBMITTED}),
+        allowed_previous_statuses=frozenset(
+            {GrievanceStatus.SUBMITTED, GrievanceStatus.REOPENED}
+        ),
         next_status=GrievanceStatus.ASSIGNED,
         required_department_role="SUPERVISOR",
         event_type=GrievanceEventType.ASSIGNED,
@@ -127,7 +135,10 @@ def compute_allowed_workflow_actions(
         return []
 
     if actor_department_role == "SUPERVISOR":
-        if status == GrievanceStatus.SUBMITTED and active_officer_membership_id is None:
+        if (
+            status in {GrievanceStatus.SUBMITTED, GrievanceStatus.REOPENED}
+            and active_officer_membership_id is None
+        ):
             return [WorkflowAction.ASSIGN]
         if (
             status in {GrievanceStatus.ASSIGNED, GrievanceStatus.IN_PROGRESS}
@@ -450,6 +461,34 @@ def project_workflow_audit_trail(
     return []
 
 
+def project_staff_reopening_summary(
+    reopening: ReopeningProjectionRow | None,
+    feedback: FeedbackProjectionRow | None,
+    visibility: WorkflowVisibilityContext,
+) -> StaffReopeningSummary | None:
+    """Expose reopening summary strictly to department supervisor or current assignee."""
+    if reopening is None:
+        return None
+    if not (visibility.is_supervisor or visibility.is_current_assignee):
+        return None
+    if visibility.workflow_restricted:
+        reason = None
+    elif reopening.reopening_source == ReopeningSource.RESOLUTION_DISPUTE.value:
+        reason = feedback.dispute_reason if feedback is not None else None
+    else:
+        reason = reopening.reopen_reason
+    return StaffReopeningSummary(
+        reopening_id=reopening.id,
+        resolution_id=reopening.resolution_id,
+        resolution_cycle=reopening.resolution_cycle,
+        reopening_source=ReopeningSource(reopening.reopening_source),
+        reason=reason,
+        previous_status=GrievanceStatus(reopening.previous_status),
+        resulting_version=reopening.resulting_version,
+        reopened_at=ensure_utc(reopening.reopened_at),
+    )
+
+
 __all__ = [
     "SENSITIVE_WORKFLOW_RESTRICTION_REASON",
     "WORKFLOW_ACTION_SPECS",
@@ -461,6 +500,7 @@ __all__ = [
     "get_workflow_restriction",
     "project_assignment_history",
     "project_assignment_summary",
+    "project_staff_reopening_summary",
     "project_staff_resolution_summary",
     "project_workflow_audit_trail",
     "resolve_next_status",

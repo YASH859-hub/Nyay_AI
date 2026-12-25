@@ -19,6 +19,7 @@ from ..repositories.grievance import (
     GrievanceRepository,
     StaffGrievanceFilters,
 )
+from ..repositories.grievance_feedback import GrievanceFeedbackRepository
 from ..repositories.grievance_workflow import (
     AssignmentProjectionRow,
     GrievanceWorkflowRepository,
@@ -88,6 +89,7 @@ from .grievance_workflow_policy import (
     get_workflow_restriction,
     project_assignment_history,
     project_assignment_summary,
+    project_staff_reopening_summary,
     project_staff_resolution_summary,
     project_workflow_audit_trail,
     resolve_next_status,
@@ -132,12 +134,14 @@ class GrievanceWorkflowService:
         department_repository: DepartmentRepository,
         *,
         clock: Clock = utc_now,
+        feedback_repository: GrievanceFeedbackRepository | None = None,
     ) -> None:
         self._workflow = workflow_repository
         self._grievances = grievance_repository
         self._categories = category_repository
         self._departments = department_repository
         self._clock = clock
+        self._feedback = feedback_repository
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -250,6 +254,8 @@ class GrievanceWorkflowService:
             sensitive_open_count=row.sensitive_open_count,
             active_officer_count=row.active_officer_count,
             open_total=row.open_total,
+            reopened_count=row.reopened_count,
+            closed_count=row.closed_count,
         )
 
     def list_assigned_to_me(
@@ -594,10 +600,20 @@ class GrievanceWorkflowService:
             identity_hiding=identity_hiding,
         )
 
-        # Preserve original transition semantics
+        # Preserve original transition semantics cleanly (including SUBMITTED vs REOPENED assign)
         replay_result_status = GrievanceStatus(existing_req.result_status)
         if action == WorkflowAction.ASSIGN:
-            previous_status = GrievanceStatus.SUBMITTED
+            audit_row = self._workflow.get_workflow_audit_for_request(
+                grievance_id=grievance.id,
+                action_type=existing_req.action_type,
+                grievance_version=existing_req.resulting_version,
+                assignment_id=existing_req.result_reference,
+            )
+            previous_status = (
+                GrievanceStatus(audit_row.previous_status)
+                if audit_row is not None
+                else GrievanceStatus.SUBMITTED
+            )
         elif action == WorkflowAction.START_WORK:
             previous_status = GrievanceStatus.ASSIGNED
         elif action == WorkflowAction.RESOLVE:
@@ -874,7 +890,7 @@ class GrievanceWorkflowService:
                 )
             previous_status = GrievanceStatus(grievance.status)
             if previous_status not in spec.allowed_previous_statuses:
-                if previous_status == GrievanceStatus.SUBMITTED:
+                if previous_status in {GrievanceStatus.SUBMITTED, GrievanceStatus.REOPENED}:
                     raise AssignmentRequiredError(
                         "Grievance must be assigned before it can be reassigned."
                     )
@@ -1043,7 +1059,10 @@ class GrievanceWorkflowService:
                 )
 
             if active_assignment is None:
-                if GrievanceStatus(grievance.status) == GrievanceStatus.SUBMITTED:
+                if GrievanceStatus(grievance.status) in {
+                    GrievanceStatus.SUBMITTED,
+                    GrievanceStatus.REOPENED,
+                }:
                     raise AssignmentRequiredError(
                         "Grievance must be assigned to an officer before starting work."
                     )
@@ -1209,11 +1228,17 @@ class GrievanceWorkflowService:
                 )
 
             if active_assignment is None:
-                if GrievanceStatus(grievance.status) == GrievanceStatus.RESOLVED:
+                if GrievanceStatus(grievance.status) in {
+                    GrievanceStatus.RESOLVED,
+                    GrievanceStatus.CLOSED,
+                }:
                     raise ResolutionAlreadyExistsError(
                         "Grievance has already been resolved."
                     )
-                if GrievanceStatus(grievance.status) == GrievanceStatus.SUBMITTED:
+                if GrievanceStatus(grievance.status) in {
+                    GrievanceStatus.SUBMITTED,
+                    GrievanceStatus.REOPENED,
+                }:
                     raise AssignmentRequiredError(
                         "Grievance must be assigned and started before resolution."
                     )
@@ -1372,6 +1397,24 @@ class GrievanceWorkflowService:
             assignments = self._workflow.list_assignment_history(grievance_id)
             resolution_row = self._workflow.get_latest_resolution_for_grievance(grievance_id)
             audit_rows = self._workflow.list_workflow_audit(grievance_id)
+            feedback_ready = (
+                self._feedback is not None and self._feedback.feedback_tables_present()
+            )
+            reopening_count = (
+                self._feedback.count_reopenings_for_grievance(grievance_id)
+                if feedback_ready
+                else 0
+            )
+            latest_reopening_row = (
+                self._feedback.get_latest_reopening_for_grievance(grievance_id)
+                if feedback_ready and reopening_count > 0
+                else None
+            )
+            latest_reopening_fb = (
+                self._feedback.get_feedback_by_id(latest_reopening_row.related_feedback_id)
+                if feedback_ready and latest_reopening_row is not None
+                else None
+            )
         except (GrievanceNotFoundError, AuthorizationError):
             raise
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
@@ -1460,6 +1503,12 @@ class GrievanceWorkflowService:
                 for au in visible_audit
             ],
             allowed_actions=allowed,
+            reopening_count=reopening_count,
+            latest_reopening=project_staff_reopening_summary(
+                latest_reopening_row,
+                latest_reopening_fb,
+                visibility,
+            ),
         )
 
 

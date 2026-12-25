@@ -117,3 +117,23 @@ class WorkflowActionForbiddenError(GrievanceApplicationError):
 class SensitiveWorkflowRestrictedError(GrievanceApplicationError):
     status_code = 403
     error_code = "SENSITIVE_WORKFLOW_RESTRICTED"
+
+
+class ResolutionNotAvailableError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "RESOLUTION_NOT_AVAILABLE"
+
+
+class ResolutionMismatchError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "RESOLUTION_MISMATCH"
+
+
+class DuplicateDecisionError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "DUPLICATE_DECISION"
+
+
+class GrievanceAlreadyReopenedError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "GRIEVANCE_ALREADY_REOPENED"

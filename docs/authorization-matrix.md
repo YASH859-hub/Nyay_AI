@@ -12,11 +12,12 @@ Authorization decisions are computed deterministically per request from PostgreS
 | `GET /api/v1/auth/me` | `require_active_user` | `401` (`WWW-Authenticate: Bearer`) | `403` | Any active `CITIZEN`, `STAFF`, `ADMIN` |
 | `GET /api/v1/profiles/me`, `PATCH /api/v1/profiles/me` | `require_citizen` | `401` | `403` | Active `CITIZEN` only |
 | `POST /api/v1/grievances` | `require_citizen` + complete profile + `Idempotency-Key` | `401` | `403` (`409` if incomplete) | Active complete `CITIZEN` only |
-| `GET /api/v1/grievances/me`, `/{grievance_id}`, `/{grievance_id}/timeline`, `/track/{tracking_number}` | `require_citizen` + owner scope | `401` | `403` (`404` if not owner) | Active `CITIZEN` owner only |
-| `GET /api/v1/staff/grievances`, `/{grievance_id}`, `/{grievance_id}/workflow` | `require_authorized_department_staff` | `401` | `403` (`404` out-of-scope detail) | Active `STAFF` with active `OFFICER` or `SUPERVISOR` membership (confidential fields scoped by supervisor / current assignee / resolution author vs peer) |
+| `GET /api/v1/grievances/me`, `/{grievance_id}`, `/{grievance_id}/timeline`, `/{grievance_id}/feedback`, `/track/{tracking_number}` | `require_citizen` + owner scope | `401` | `403` (`404` if not owner) | Active `CITIZEN` owner only |
+| `POST /api/v1/grievances/{grievance_id}/confirm-resolution`, `/dispute`, `/reopen` | `require_citizen` + `Idempotency-Key` | `401` | `403` (`404` if not owner) | Active `CITIZEN` owner only (owner retains sensitive post-resolution review rights; replays rejected if deactivated) |
+| `GET /api/v1/staff/grievances`, `/{grievance_id}`, `/{grievance_id}/workflow` | `require_authorized_department_staff` | `401` | `403` (`404` out-of-scope detail) | Active `STAFF` with active `OFFICER` or `SUPERVISOR` membership (confidential fields & `latest_reopening.reason` scoped by supervisor / current assignee / resolution author vs peer) |
 | `GET /api/v1/departments/{department_id}/officers`, `/workload` | `require_department_staff` + DB `SUPERVISOR` check | `401` | `403` | Active `STAFF` with active `SUPERVISOR` membership in exact `{department_id}` |
 | `GET /api/v1/staff/grievances/assigned-to-me` | `require_authorized_department_staff` + `OFFICER` role | `401` | `403` | Active `STAFF` with active `OFFICER` membership |
-| `POST /api/v1/staff/grievances/{grievance_id}/assign`, `/reassign` | `require_department_staff` + `Idempotency-Key` | `401` | `403` (`404` out-of-scope grievance) | Active `STAFF` `SUPERVISOR` in grievance department |
+| `POST /api/v1/staff/grievances/{grievance_id}/assign`, `/reassign` | `require_department_staff` + `Idempotency-Key` | `401` | `403` (`404` out-of-scope grievance) | Active `STAFF` `SUPERVISOR` in grievance department (`assign` allows `SUBMITTED` and `REOPENED`) |
 | `POST /api/v1/staff/grievances/{grievance_id}/start`, `/resolve` | `require_department_staff` + `Idempotency-Key` | `401` | `403` (`404` out-of-scope grievance) | Currently assigned active `OFFICER` (blocked `403` if sensitive; stale replays rejected `403` on ownership loss) |
 
 ## Composable FastAPI Dependencies (`backend/app/api/auth_dependencies.py`)

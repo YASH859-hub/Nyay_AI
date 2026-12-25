@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from ...repositories import (
     CategoryRepository,
     DepartmentRepository,
+    GrievanceFeedbackRepository,
     GrievanceRepository,
     GrievanceWorkflowRepository,
 )
@@ -56,6 +57,7 @@ def _build_workflow_service(session: Session) -> GrievanceWorkflowService:
         GrievanceRepository(session),
         CategoryRepository(session),
         DepartmentRepository(session),
+        feedback_repository=GrievanceFeedbackRepository(session),
     )
 
 
@@ -167,9 +169,9 @@ def get_department_workload(
         422: {"model": ApiErrorResponse},
         503: {"model": ApiErrorResponse},
     },
-    summary="Assign a submitted grievance to a department officer",
+    summary="Assign a submitted or reopened grievance to a department officer",
     description=(
-        "Assigns a SUBMITTED grievance in the supervisor's department to an active "
+        "Assigns a SUBMITTED or REOPENED grievance in the supervisor's department to an active "
         "OFFICER membership, incrementing version, recording audit history, and requiring Idempotency-Key."
     ),
     operation_id="assignStaffGrievance",
