@@ -78,8 +78,8 @@ def is_record_in_scope(record: Mapping[str, Any], scope: RetrievalScope) -> bool
     if not is_privacy_safe_record(record, include_sensitive=scope.include_sensitive):
         return False
 
-    # Optional completion filter (applies when record carries a status field).
-    if scope.completed_only and "status" in record:
+    # Fail-closed completion filter: missing, None, empty, or unknown status is rejected (FIX-02).
+    if scope.completed_only:
         if _normalize_status(record.get("status")) not in COMPLETED_STATUSES:
             return False
 

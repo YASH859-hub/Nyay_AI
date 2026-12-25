@@ -32,6 +32,20 @@ _STOP_WORDS = frozenset({
     "आहे", "आणि", "मध्ये", "चे", "ची", "च्या", "ला", "ना", "वर", "होते", "असून",
 })
 
+# Generic complaint terms insufficient on their own to establish issue relevance (FIX-02).
+_GENERIC_COMPLAINT_TERMS = frozenset({
+    # English
+    "issue", "issues", "problem", "problems", "complaint", "complaints", "please",
+    "urgent", "help", "delay", "delayed", "report", "reports", "reported", "service",
+    "request", "area", "town", "city", "village", "functioning", "working", "needs",
+    "need", "pending", "matter", "regarding", "facing", "beneficiary", "citizen",
+    "regularly", "time", "today", "still", "very", "bad", "poor", "public",
+    # Hindi
+    "समस्या", "शिकायत", "कृपया", "तत्काल", "मदद", "देरी", "क्षेत्र", "शहर", "गांव", "आ रही",
+    # Marathi
+    "तक्रार", "तातडीचे", "मदत", "उशीर", "परिसरातील", "शहरात", "गावात", "गरज", "होत",
+})
+
 
 @dataclass(frozen=True)
 class SparseCandidate:
@@ -46,6 +60,7 @@ class SparseCandidate:
     evidence_reference: str
     score_type: str = "bm25"
     source: str = "lexical"
+    meaningful_terms: tuple[str, ...] = ()
 
 
 def _validate_top_k(top_k: int) -> int:
@@ -67,16 +82,43 @@ def tokenize_multilingual(text: str, *, remove_stopwords: bool = True) -> list[s
     return tokens
 
 
+def _location_tokens(record: Mapping[str, Any]) -> set[str]:
+    """Collect geographic/location tokens so location-only overlap cannot establish relevance."""
+    parts: list[str] = []
+    for key in ("taluka_name", "taluka", "broad_location_taluka", "broad_location_locality", "location_description"):
+        val = record.get(key)
+        if isinstance(val, str) and val.strip():
+            parts.append(val)
+    return set(tokenize_multilingual(" ".join(parts)))
+
+
+def meaningful_issue_terms(
+    matched_terms: Sequence[str],
+    record: Mapping[str, Any],
+) -> tuple[str, ...]:
+    """Return matched terms that are neither generic complaint words nor pure location tokens."""
+    loc_tokens = _location_tokens(record)
+    return tuple(
+        term
+        for term in matched_terms
+        if term not in _GENERIC_COMPLAINT_TERMS and term not in loc_tokens
+    )
+
+
 def _document_text(record: Mapping[str, Any]) -> str:
     """Compose safe searchable text from redacted complaint and location/category metadata."""
     parts: list[str] = []
     for key in (
         "complaint_text_redacted",
+        "title",
+        "description",
         "category",
         "subcategory",
         "broad_location_taluka",
+        "taluka_name",
         "taluka",
         "broad_location_locality",
+        "location_description",
     ):
         value = record.get(key)
         if isinstance(value, str) and value.strip():
@@ -155,6 +197,7 @@ def search_sparse_local(
             continue
 
         gid = str(rec["grievance_id"])
+        meaningful = meaningful_issue_terms(matched, rec)
         scored.append(
             SparseCandidate(
                 grievance_id=gid,
@@ -164,6 +207,7 @@ def search_sparse_local(
                 lexical_score=score,
                 matched_terms=tuple(matched),
                 evidence_reference=f"history:{gid}",
+                meaningful_terms=meaningful,
             )
         )
 

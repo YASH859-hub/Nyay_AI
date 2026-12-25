@@ -65,27 +65,35 @@ def search_dense_db(
     category_id: str | None = None,
     department_id: str | None = None,
     taluka: str | None = None,
+    allowed_departments: frozenset[str] | None = None,
+    allowed_talukas: frozenset[str] | None = None,
     completed_only: bool = True,
     submission_date_from: datetime.date | None = None,
     submission_date_to: datetime.date | None = None,
 ) -> list[DenseCandidate]:
     """Query ``HistoricalEmbeddingService.search_similar_cases`` with cosine ordering."""
     validated_k = _validate_top_k(top_k)
-    response = service.search_similar_cases(
-        query_embedding=query_embedding,
-        embedding_model=embedding_model,
-        model_version=model_version,
-        preprocessing_version=preprocessing_version,
-        top_k=validated_k,
-        min_similarity=min_similarity,
-        category_id=category_id,
-        department_id=department_id,
-        taluka=taluka,
-        completed_only=completed_only,
-        submission_date_from=submission_date_from,
-        submission_date_to=submission_date_to,
-        require_normalized=True,
-    )
+    kwargs: dict[str, Any] = {
+        "query_embedding": query_embedding,
+        "embedding_model": embedding_model,
+        "model_version": model_version,
+        "preprocessing_version": preprocessing_version,
+        "top_k": validated_k,
+        "min_similarity": min_similarity,
+        "category_id": category_id,
+        "department_id": department_id,
+        "taluka": taluka,
+        "completed_only": completed_only,
+        "submission_date_from": submission_date_from,
+        "submission_date_to": submission_date_to,
+        "require_normalized": True,
+    }
+    if allowed_departments is not None:
+        kwargs["allowed_departments"] = allowed_departments
+    if allowed_talukas is not None:
+        kwargs["allowed_talukas"] = allowed_talukas
+
+    response = service.search_similar_cases(**kwargs)
     candidates = [
         DenseCandidate(
             grievance_id=item.grievance_id,

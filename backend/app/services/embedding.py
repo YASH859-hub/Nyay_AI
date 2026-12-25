@@ -18,6 +18,7 @@ from ..schemas.embedding import (
     DEFAULT_EMBEDDING_MODEL,
     DEFAULT_PREPROCESSING_VERSION,
     DEFAULT_TOP_K,
+    AuthoritativeEmbeddingSource,
     EmbeddingBatchResult,
     EmbeddingContract,
     EmbeddingCoverage,
@@ -217,6 +218,8 @@ class HistoricalEmbeddingService:
         category_id: str | None = None,
         department_id: str | None = None,
         taluka: str | None = None,
+        allowed_departments: frozenset[str] | None = None,
+        allowed_talukas: frozenset[str] | None = None,
         completed_only: bool = True,
         submission_date_from: datetime.date | None = None,
         submission_date_to: datetime.date | None = None,
@@ -233,6 +236,8 @@ class HistoricalEmbeddingService:
                 category_id=category_id,
                 department_id=department_id,
                 taluka=taluka,
+                allowed_departments=allowed_departments,
+                allowed_talukas=allowed_talukas,
                 completed_only=completed_only,
                 submission_date_from=submission_date_from,
                 submission_date_to=submission_date_to,
@@ -303,6 +308,54 @@ class HistoricalEmbeddingService:
             )
         except RepositoryValidationError:
             raise ServiceValidationError("Candidate pagination parameters are invalid.") from None
+        except (RepositoryDatabaseError, SQLAlchemyError):
+            raise ServiceUnavailableError("Embedding service is unavailable.") from None
+
+    def scan_embedding_freshness(
+        self,
+        *,
+        embedding_model: str = DEFAULT_EMBEDDING_MODEL,
+        model_version: str,
+        preprocessing_version: str = DEFAULT_PREPROCESSING_VERSION,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[tuple[EmbeddingIngestionCandidate, ...], int]:
+        contract = self.validate_embedding_contract(
+            embedding_model=embedding_model,
+            model_version=model_version,
+            preprocessing_version=preprocessing_version,
+        )
+        try:
+            return self._embeddings.scan_stale_embedding_candidates(
+                contract,
+                limit=limit,
+                offset=offset,
+            )
+        except RepositoryValidationError:
+            raise ServiceValidationError("Freshness check parameters are invalid.") from None
+        except (RepositoryDatabaseError, SQLAlchemyError):
+            raise ServiceUnavailableError("Embedding service is unavailable.") from None
+
+    def get_authoritative_embedding_sources(
+        self,
+        grievance_ids: Sequence[str],
+        *,
+        embedding_model: str = DEFAULT_EMBEDDING_MODEL,
+        model_version: str,
+        preprocessing_version: str = DEFAULT_PREPROCESSING_VERSION,
+    ) -> dict[str, AuthoritativeEmbeddingSource]:
+        contract = self.validate_embedding_contract(
+            embedding_model=embedding_model,
+            model_version=model_version,
+            preprocessing_version=preprocessing_version,
+        )
+        try:
+            return self._embeddings.get_authoritative_embedding_sources(
+                grievance_ids,
+                contract,
+            )
+        except RepositoryValidationError:
+            raise ServiceValidationError("Authoritative embedding source lookup is invalid.") from None
         except (RepositoryDatabaseError, SQLAlchemyError):
             raise ServiceUnavailableError("Embedding service is unavailable.") from None
 

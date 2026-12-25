@@ -89,11 +89,10 @@ def _collect_db_candidates(
     seen: set[str] = set()
     collected: list[Any] = []
 
-    def _fetch_all(fetcher_name: str) -> None:
-        fetcher = getattr(service, fetcher_name)
+    def _fetch_missing() -> None:
         offset = 0
         while True:
-            page = fetcher(
+            page = service.get_missing_candidates(
                 embedding_model=embedding_model,
                 model_version=model_version,
                 preprocessing_version=preprocessing_version,
@@ -113,9 +112,36 @@ def _collect_db_candidates(
                 break
             offset += len(page)
 
-    _fetch_all("get_missing_candidates")
+    def _fetch_stale() -> None:
+        # Advance offset by underlying scanned rows, never by returned stale count (FIX-03).
+        scan_fn = getattr(service, "scan_embedding_freshness", None)
+        if not callable(scan_fn):
+            raise RuntimeError(
+                "Embedding service must implement scan_embedding_freshness() for complete pagination."
+            )
+        offset = 0
+        while True:
+            stale_page, scanned_count = scan_fn(
+                embedding_model=embedding_model,
+                model_version=model_version,
+                preprocessing_version=preprocessing_version,
+                limit=page_size,
+                offset=offset,
+            )
+            for cand in stale_page:
+                if cand.grievance_id in seen:
+                    continue
+                seen.add(cand.grievance_id)
+                collected.append(cand)
+                if limit is not None and len(collected) >= limit:
+                    return
+            if scanned_count < page_size:
+                break
+            offset += scanned_count
+
+    _fetch_missing()
     if include_stale and (limit is None or len(collected) < limit):
-        _fetch_all("check_embedding_freshness")
+        _fetch_stale()
     return collected
 
 
@@ -421,6 +447,43 @@ def run_offline_ingestion(
     )
 
 
+def _load_cache_rows_strict(
+    path: Path,
+) -> tuple[dict[tuple[str, str, str, str], dict[str, Any]], int]:
+    """Load JSONL cache rows, rejecting conflicting duplicate contract keys."""
+    cache: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    conflicting_keys: set[tuple[str, str, str, str]] = set()
+    pruned = 0
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            key = (
+                row["grievance_id"],
+                row["embedding_model"],
+                row["model_version"],
+                row["preprocessing_version"],
+            )
+            if key in conflicting_keys:
+                pruned += 1
+                continue
+            if key in cache:
+                prev = cache[key]
+                if (
+                    prev.get("content_hash") != row.get("content_hash")
+                    or prev.get("embedding") != row.get("embedding")
+                ):
+                    del cache[key]
+                    conflicting_keys.add(key)
+                    pruned += 2
+                else:
+                    pruned += 1
+                continue
+            cache[key] = row
+    return cache, pruned
+
+
 def run_db_import_from_cache(
     *,
     service: Any,
@@ -435,9 +498,13 @@ def run_db_import_from_cache(
 ) -> IngestionSummary:
     """Validate a precomputed JSONL embedding file (e.g. from Colab) and store in DB.
 
-    Fail-closed: skips/rejects any row that is not currently eligible under master+history
-    privacy flags, has a mismatched model/revision/preprocessing contract, or has a stale
-    ``content_hash`` compared against either local CSVs or authoritative DB candidates.
+    Fail-closed (FIX-03):
+    - Requires ``service.get_authoritative_embedding_sources(...)``; never downgrades
+      to CSV-only verification in database mode.
+    - Rejects conflicting duplicate cache records deterministically.
+    - Batches authoritative DB lookups across *all* candidate IDs (existing, fresh,
+      missing, and stale) and verifies privacy, completion, resolution evidence, and
+      exact ``content_hash`` before writing.
     """
     t0 = time.perf_counter()
     pinned_version = validate_model_version(model_version)
@@ -447,6 +514,13 @@ def run_db_import_from_cache(
 
     if not cache_path.exists():
         raise FileNotFoundError(f"Cache file not found: {cache_path}")
+
+    auth_lookup = getattr(service, "get_authoritative_embedding_sources", None)
+    if not callable(auth_lookup):
+        raise RuntimeError(
+            "Embedding service must implement get_authoritative_embedding_sources() "
+            "for fail-closed cache import."
+        )
 
     split = profile_and_split(raw_dir)
     expected_hashes: dict[str, str] = {}
@@ -458,24 +532,9 @@ def run_db_import_from_cache(
         )
         expected_hashes[row["grievance_id"]] = compute_content_hash(passage)
 
-    # Cross-check authoritative DB candidate content hashes when available.
-    db_hashes: dict[str, str] | None = None
-    if hasattr(service, "get_missing_candidates") and hasattr(service, "check_embedding_freshness"):
-        db_candidates = _collect_db_candidates(
-            service,
-            embedding_model=embedding_model,
-            model_version=pinned_version,
-            preprocessing_version=preprocessing_version,
-            page_size=validated_batch,
-            include_stale=True,
-            limit=None,
-        )
-        if db_candidates:
-            db_hashes = {c.grievance_id: c.content_hash for c in db_candidates}
-
-    cached_rows = _load_offline_cache(cache_path)
-    payloads: list[EmbeddingCreate] = []
-    pruned_count = 0
+    cached_rows, dup_pruned = _load_cache_rows_strict(cache_path)
+    prevalidated: list[dict[str, Any]] = []
+    pruned_count = dup_pruned
 
     for row in cached_rows.values():
         gid = row.get("grievance_id")
@@ -488,7 +547,35 @@ def run_db_import_from_cache(
         ):
             pruned_count += 1
             continue
-        if db_hashes is not None and gid in db_hashes and row.get("content_hash") != db_hashes[gid]:
+        prevalidated.append(row)
+
+    prevalidated.sort(key=lambda r: r["grievance_id"])
+
+    # Bounded batched authoritative DB verification for ALL candidate IDs (FIX-03).
+    auth_by_id: dict[str, Any] = {}
+    all_ids = [r["grievance_id"] for r in prevalidated]
+    for start in range(0, len(all_ids), MAX_EMBEDDING_BATCH_SIZE):
+        id_chunk = all_ids[start : start + MAX_EMBEDDING_BATCH_SIZE]
+        batch_sources = auth_lookup(
+            id_chunk,
+            embedding_model=embedding_model,
+            model_version=pinned_version,
+            preprocessing_version=preprocessing_version,
+        )
+        auth_by_id.update(batch_sources)
+
+    payloads: list[EmbeddingCreate] = []
+    for row in prevalidated:
+        gid = row["grievance_id"]
+        auth = auth_by_id.get(gid)
+        if (
+            auth is None
+            or auth.is_eligible is not True
+            or auth.is_completed is not True
+            or auth.has_resolution_evidence is not True
+            or auth.content_hash is None
+            or row.get("content_hash") != auth.content_hash
+        ):
             pruned_count += 1
             continue
         payloads.append(
@@ -499,7 +586,7 @@ def run_db_import_from_cache(
                 model_version=pinned_version,
                 preprocessing_version=preprocessing_version,
                 embedding_dimension=DEFAULT_EMBEDDING_DIMENSION,
-                content_hash=row["content_hash"],
+                content_hash=auth.content_hash,
                 require_normalized=True,
             )
         )

@@ -70,6 +70,7 @@ def retrieve_similar_grievances(
     include_sensitive: bool = False,
     min_dense_similarity: float | None = DEFAULT_ABSTENTION_SIMILARITY,
     min_lexical_score: float | None = 0.5,
+    require_meaningful_lexical: bool = True,
     embedder: E5Embedder | None = None,
     embedding_service: Any | None = None,
     records: Sequence[Mapping[str, Any]] | None = None,
@@ -116,6 +117,38 @@ def retrieve_similar_grievances(
             model_version=model_version,
         )
 
+    # Fail closed immediately on empty allowlists or explicit filter outside allowlist (FIX-01).
+    if allowed_departments is not None and (
+        not allowed_departments or (department_id is not None and department_id not in allowed_departments)
+    ):
+        return {
+            "matches": [],
+            "retrieval_available": True,
+            "abstained": True,
+            "reason": "unauthorized_scope",
+            "blocker_status": "unknown",
+            "fallback_used": False,
+            "fallback_reason": None,
+            "embedding_model": embedding_model,
+            "model_version": model_version,
+            "locale": locale,
+        }
+    if allowed_talukas is not None and (
+        not allowed_talukas or (taluka_name is not None and taluka_name not in allowed_talukas)
+    ):
+        return {
+            "matches": [],
+            "retrieval_available": True,
+            "abstained": True,
+            "reason": "unauthorized_scope",
+            "blocker_status": "unknown",
+            "fallback_used": False,
+            "fallback_reason": None,
+            "embedding_model": embedding_model,
+            "model_version": model_version,
+            "locale": locale,
+        }
+
     scope = RetrievalScope(
         category_id=category_id,
         department_id=department_id,
@@ -144,9 +177,11 @@ def retrieve_similar_grievances(
                 category_id=category_id,
                 department_id=department_id,
                 taluka=taluka_name,
+                allowed_departments=allowed_departments,
+                allowed_talukas=allowed_talukas,
                 completed_only=True,
             )
-            # Enforce optional caller allowlists defensively in case DB service didn't filter them.
+            # Defensive safeguard after DB-side pre-ranking authorization (FIX-01).
             if allowed_departments is not None:
                 dense_hits = [h for h in dense_hits if h.department_id in allowed_departments]
             if allowed_talukas is not None:
@@ -174,6 +209,7 @@ def retrieve_similar_grievances(
                 top_k=validated_k,
                 min_dense_similarity=min_dense_similarity,
                 min_lexical_score=min_lexical_score,
+                require_meaningful_lexical=require_meaningful_lexical,
             )
     except TimeoutError:
         return _unavailable_response(

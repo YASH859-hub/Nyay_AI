@@ -23,6 +23,7 @@ from ..schemas.embedding import (
     EmbeddingMetadata,
     EmbeddingSearchRequest,
     EmbeddingSearchResult,
+    AuthoritativeEmbeddingSource,
     build_canonical_passage,
     compute_content_hash,
     sanitize_grievance_text,
@@ -296,14 +297,18 @@ class HistoricalEmbeddingRepository:
             )
         return tuple(candidates)
 
-    def get_stale_embedding_candidates(
+    def scan_stale_embedding_candidates(
         self,
         contract: EmbeddingContract,
         *,
         limit: int = 50,
         offset: int = 0,
-    ) -> tuple[EmbeddingIngestionCandidate, ...]:
-        """Inspect a bounded window of embedded eligible grievances for content-hash drift."""
+    ) -> tuple[tuple[EmbeddingIngestionCandidate, ...], int]:
+        """Inspect a bounded window of embedded eligible grievances for content-hash drift.
+
+        Returns ``(stale_candidates, scanned_row_count)`` so callers paginate on the
+        number of underlying rows inspected rather than the number of stale rows returned.
+        """
         limit, offset = _validate_window(limit, offset)
         statement = (
             select(
@@ -359,7 +364,97 @@ class HistoricalEmbeddingRepository:
                         is_stale=True,
                     )
                 )
-        return tuple(stale)
+        return tuple(stale), len(rows)
+
+    def get_stale_embedding_candidates(
+        self,
+        contract: EmbeddingContract,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[EmbeddingIngestionCandidate, ...]:
+        """Inspect a bounded window of embedded eligible grievances for content-hash drift."""
+        stale, _ = self.scan_stale_embedding_candidates(contract, limit=limit, offset=offset)
+        return stale
+
+    def get_authoritative_embedding_sources(
+        self,
+        grievance_ids: Sequence[str],
+        contract: EmbeddingContract,
+    ) -> dict[str, AuthoritativeEmbeddingSource]:
+        """Fetch authoritative privacy, completion, and content-hash metadata by ID.
+
+        Covers existing, missing, stale, fresh, and ineligible IDs in one bounded query.
+        Never returns raw complaint text, raw resolution text, or vectors.
+        """
+        if not grievance_ids:
+            return {}
+        unique_ids = tuple(dict.fromkeys(require_text(gid, "grievance_id") for gid in grievance_ids))
+        if len(unique_ids) > MAX_EMBEDDING_BATCH_SIZE:
+            raise RepositoryValidationError(
+                f"Authoritative lookup batch size must not exceed {MAX_EMBEDDING_BATCH_SIZE}."
+            )
+
+        statement = (
+            select(
+                HistoricalGrievance.grievance_id,
+                HistoricalGrievance.category_id,
+                HistoricalGrievance.department_id,
+                HistoricalGrievance.broad_location_taluka,
+                HistoricalGrievance.submission_date,
+                HistoricalGrievance.resolution_date,
+                HistoricalGrievance.resolution_text,
+                HistoricalGrievance.complaint_text,
+                HistoricalGrievance.sensitive.label("history_sensitive"),
+                HistoricalGrievance.identity_hiding.label("history_identity_hiding"),
+                GrievanceCategory.category_id.label("master_category_id"),
+                GrievanceCategory.sensitive.label("category_sensitive"),
+                GrievanceCategory.identity_hiding.label("category_identity_hiding"),
+            )
+            .outerjoin(
+                GrievanceCategory,
+                GrievanceCategory.category_id == HistoricalGrievance.category_id,
+            )
+            .where(HistoricalGrievance.grievance_id.in_(unique_ids))
+        )
+        rows = rows_all(self._session, statement)
+        out: dict[str, AuthoritativeEmbeddingSource] = {}
+        for row in rows:
+            is_eligible = (
+                row.master_category_id is not None
+                and row.category_sensitive is False
+                and row.category_identity_hiding is False
+                and row.history_sensitive is False
+                and row.history_identity_hiding is False
+            )
+            has_resolution = bool(
+                row.resolution_date is not None
+                and isinstance(row.resolution_text, str)
+                and row.resolution_text.strip()
+            )
+            content_hash: str | None = None
+            if is_eligible and isinstance(row.complaint_text, str) and row.complaint_text.strip():
+                sanitized = sanitize_grievance_text(row.complaint_text)
+                passage = build_canonical_passage(
+                    sanitized,
+                    sanitize=False,
+                    preprocessing_version=contract.preprocessing_version,
+                )
+                content_hash = compute_content_hash(passage)
+
+            out[row.grievance_id] = AuthoritativeEmbeddingSource(
+                grievance_id=row.grievance_id,
+                category_id=row.category_id,
+                department_id=row.department_id,
+                taluka=row.broad_location_taluka,
+                submission_date=row.submission_date,
+                resolution_date=row.resolution_date,
+                is_eligible=is_eligible,
+                is_completed=row.resolution_date is not None,
+                has_resolution_evidence=has_resolution,
+                content_hash=content_hash,
+            )
+        return out
 
     def _validate_eligible_grievance_ids(self, grievance_ids: Sequence[str]) -> None:
         unique_ids = tuple(dict.fromkeys(grievance_ids))
@@ -572,14 +667,40 @@ class HistoricalEmbeddingRepository:
             preprocessing_version=request.preprocessing_version,
         )
 
+        # Enforce allowlists BEFORE cosine distance ordering and LIMIT (FIX-01).
+        if request.allowed_departments is not None:
+            if not request.allowed_departments:
+                return ()
+            if (
+                request.department_id is not None
+                and request.department_id not in request.allowed_departments
+            ):
+                return ()
+
         canonical_taluka: str | None = None
+        taluka_repo = TalukaRepository(self._session)
         if request.taluka is not None:
-            match = TalukaRepository(self._session).get_by_name(request.taluka)
+            match = taluka_repo.get_by_name(request.taluka)
             if match is None:
                 raise RepositoryValidationError(
                     "The requested taluka is not in the master."
                 )
             canonical_taluka = match.name
+
+        canonical_allowed_talukas: frozenset[str] | None = None
+        if request.allowed_talukas is not None:
+            if not request.allowed_talukas:
+                return ()
+            resolved_talukas: set[str] = set()
+            for raw_taluka in sorted(request.allowed_talukas):
+                match = taluka_repo.get_by_name(raw_taluka)
+                if match is not None:
+                    resolved_talukas.add(match.name)
+            if not resolved_talukas:
+                return ()
+            canonical_allowed_talukas = frozenset(resolved_talukas)
+            if canonical_taluka is not None and canonical_taluka not in canonical_allowed_talukas:
+                return ()
 
         distance_expr = self._cosine_distance_expr(request.query_embedding)
         has_resolution_expr = (
@@ -592,6 +713,14 @@ class HistoricalEmbeddingRepository:
             *self._contract_filters(contract),
             *_eligible_history_conditions(),
         ]
+        if request.allowed_departments is not None:
+            conditions.append(
+                HistoricalGrievance.department_id.in_(sorted(request.allowed_departments))
+            )
+        if canonical_allowed_talukas is not None:
+            conditions.append(
+                HistoricalGrievance.broad_location_taluka.in_(sorted(canonical_allowed_talukas))
+            )
         if request.category_id is not None:
             conditions.append(
                 HistoricalGrievance.category_id == request.category_id

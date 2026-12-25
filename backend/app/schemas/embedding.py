@@ -310,6 +310,8 @@ class EmbeddingSearchRequest(BaseModel):
     category_id: str | None = Field(default=None, min_length=1)
     department_id: str | None = Field(default=None, min_length=1)
     taluka: str | None = Field(default=None, min_length=1)
+    allowed_departments: frozenset[str] | None = None
+    allowed_talukas: frozenset[str] | None = None
     completed_only: bool = Field(default=True, strict=True)
     submission_date_from: datetime.date | None = None
     submission_date_to: datetime.date | None = None
@@ -335,6 +337,22 @@ class EmbeddingSearchRequest(BaseModel):
         if not math.isfinite(numeric) or numeric < -1.0 or numeric > 1.0:
             raise ValueError("min_similarity must be between -1.0 and 1.0.")
         return numeric
+
+    @field_validator("allowed_departments", "allowed_talukas", mode="before")
+    @classmethod
+    def validate_allowlist(cls, value: Any) -> frozenset[str] | None:
+        if value is None:
+            return None
+        if isinstance(value, (str, bytes, bytearray, dict)):
+            raise ValueError("Allowlist must be a collection of non-empty strings.")
+        try:
+            items = list(value)
+        except TypeError:
+            raise ValueError("Allowlist must be a collection of non-empty strings.") from None
+        cleaned: set[str] = set()
+        for item in items:
+            cleaned.add(_validate_non_empty_token(item, "allowlist entry"))
+        return frozenset(cleaned)
 
     @field_validator("submission_date_from", "submission_date_to", mode="before")
     @classmethod
@@ -472,3 +490,20 @@ class EmbeddingIngestionCandidate(BaseModel):
             f"is_stale={self.is_stale!r}"
             ")"
         )
+
+
+class AuthoritativeEmbeddingSource(BaseModel):
+    """Authoritative DB eligibility and content-hash metadata for cache import validation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    grievance_id: str = Field(min_length=1)
+    category_id: str | None = None
+    department_id: str | None = None
+    taluka: str | None = None
+    submission_date: datetime.date | None = None
+    resolution_date: datetime.date | None = None
+    is_eligible: bool
+    is_completed: bool
+    has_resolution_evidence: bool
+    content_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")

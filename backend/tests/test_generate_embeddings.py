@@ -12,6 +12,7 @@ import pytest
 from backend.app.intelligence.retrieval.embeddings import E5Embedder
 from backend.app.schemas.embedding import (
     DEFAULT_EMBEDDING_DIMENSION,
+    AuthoritativeEmbeddingSource,
     EmbeddingBatchResult,
     EmbeddingCreate,
     build_canonical_passage,
@@ -53,6 +54,23 @@ class _FakeEmbeddingService:
 
     def check_embedding_freshness(self, *, limit: int, offset: int, **kwargs):
         return tuple(self.stale[offset : offset + limit])
+
+    def scan_embedding_freshness(self, *, limit: int, offset: int, **kwargs):
+        window = self.stale[offset : offset + limit]
+        return tuple(window), len(window)
+
+    def get_authoritative_embedding_sources(self, grievance_ids, **kwargs):
+        out = {}
+        for c in list(self.missing) + list(self.stale):
+            if c.grievance_id in grievance_ids:
+                out[c.grievance_id] = AuthoritativeEmbeddingSource(
+                    grievance_id=c.grievance_id,
+                    is_eligible=True,
+                    is_completed=True,
+                    has_resolution_evidence=True,
+                    content_hash=c.content_hash,
+                )
+        return out
 
     def store_embedding_batch(self, items: list[EmbeddingCreate]) -> EmbeddingBatchResult:
         self.batches.append(list(items))
