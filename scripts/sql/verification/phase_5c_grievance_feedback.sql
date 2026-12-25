@@ -135,11 +135,20 @@ SELECT
         AND ac.not_null IS NOT DISTINCT FROM ec.expected_notnull
         AND coalesce(ac.generated_kind, '') = ''
         AND (
-            (ec.expected_default_kind IS NULL AND ac.default_expr IS NULL)
-            OR (ec.expected_default_kind = 'gen_random_uuid' AND coalesce(ac.default_expr, '') IN ('gen_random_uuid()', 'pg_catalog.gen_random_uuid()'))
-            OR (ec.expected_default_kind = 'now_default' AND coalesce(ac.default_expr, '') IN ('now()', 'pg_catalog.now()'))
-            OR (ec.expected_default_kind = 'reopened_default' AND replace(coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), ac.default_expr), '::text', '') = '''REOPENED''')
-        )
+            CASE
+                WHEN ec.expected_default_kind IS NULL THEN ac.default_expr IS NULL
+                WHEN ec.expected_default_kind = 'gen_random_uuid' THEN
+                    ac.default_expr IS NOT NULL
+                    AND coalesce(ac.default_expr, '') IN ('gen_random_uuid()', 'pg_catalog.gen_random_uuid()')
+                WHEN ec.expected_default_kind = 'now_default' THEN
+                    ac.default_expr IS NOT NULL
+                    AND coalesce(ac.default_expr, '') IN ('now()', 'pg_catalog.now()')
+                WHEN ec.expected_default_kind = 'reopened_default' THEN
+                    ac.default_expr IS NOT NULL
+                    AND replace(coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), ac.default_expr), '::text', '') = '''REOPENED'''
+                ELSE false
+            END
+        ) IS TRUE
     ) AS contract_valid
 FROM expected_columns AS ec
 LEFT JOIN actual_columns AS ac
@@ -209,12 +218,21 @@ col_check AS (
        OR pg_catalog.format_type(a.atttypid, a.atttypmod) IS DISTINCT FROM ec.exp_type
        OR a.attnotnull IS DISTINCT FROM ec.exp_notnull
        OR coalesce(a.attgenerated::text, '') <> ''
-       OR NOT (
-           (ec.exp_def IS NULL AND ad.adbin IS NULL)
-           OR (ec.exp_def = 'gen_random_uuid' AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') IN ('gen_random_uuid()', 'pg_catalog.gen_random_uuid()'))
-           OR (ec.exp_def = 'now_default' AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') IN ('now()', 'pg_catalog.now()'))
-           OR (ec.exp_def = 'reopened_default' AND replace(coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), ''), '::text', '') = '''REOPENED''')
-       )
+       OR (
+           CASE
+               WHEN ec.exp_def IS NULL THEN ad.adbin IS NULL
+               WHEN ec.exp_def = 'gen_random_uuid' THEN
+                   ad.adbin IS NOT NULL
+                   AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') IN ('gen_random_uuid()', 'pg_catalog.gen_random_uuid()')
+               WHEN ec.exp_def = 'now_default' THEN
+                   ad.adbin IS NOT NULL
+                   AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') IN ('now()', 'pg_catalog.now()')
+               WHEN ec.exp_def = 'reopened_default' THEN
+                   ad.adbin IS NOT NULL
+                   AND replace(coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), ''), '::text', '') = '''REOPENED'''
+               ELSE false
+           END
+       ) IS NOT TRUE
 ),
 fk_check AS (
     SELECT COUNT(*) AS valid_fks
@@ -238,6 +256,8 @@ fk_check AS (
     JOIN pg_catalog.pg_class rc ON rc.oid = con.confrelid AND rc.relnamespace = n.nsp_oid
     WHERE con.convalidated IS TRUE
       AND con.confdeltype = 'r'
+      AND con.confupdtype = 'a'
+      AND con.confrelid IS NOT DISTINCT FROM pg_catalog.to_regclass('app.' || efk.ref_tbl)
       AND rc.relname = efk.ref_tbl
       AND ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(attnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum ORDER BY k.ord) = efk.local_cols
       AND ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY k(attnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum ORDER BY k.ord) = efk.ref_cols
@@ -474,10 +494,16 @@ counts_xml AS (
                         (SELECT COUNT(*) FROM app.grievance_reopenings) AS total_reopenings,
                         (SELECT COUNT(*) FROM app.grievance_feedback_requests) AS total_feedback_requests,
                         (SELECT COUNT(*) FROM app.grievance_feedback fb LEFT JOIN app.grievance_resolutions r ON r.id = fb.resolution_id WHERE r.id IS NULL OR r.grievance_id <> fb.grievance_id OR r.resolution_cycle <> fb.resolution_cycle) AS orphan_feedback,
-                        (SELECT COUNT(*) FROM app.grievance_reopenings ro JOIN app.grievance_feedback fb ON fb.id = ro.related_feedback_id WHERE fb.grievance_id <> ro.grievance_id OR fb.resolution_id <> ro.resolution_id OR fb.citizen_id <> ro.citizen_id) AS invalid_reopenings,
+                        (SELECT COUNT(*) FROM app.grievance_reopenings ro LEFT JOIN app.grievance_feedback fb ON fb.id = ro.related_feedback_id WHERE fb.id IS NULL OR fb.grievance_id IS DISTINCT FROM ro.grievance_id OR fb.resolution_id IS DISTINCT FROM ro.resolution_id OR fb.citizen_id IS DISTINCT FROM ro.citizen_id OR fb.resolution_cycle IS DISTINCT FROM ro.resolution_cycle OR (ro.reopening_source = ''RESOLUTION_DISPUTE'' AND (fb.decision IS DISTINCT FROM ''DISPUTE'' OR fb.resulting_version IS DISTINCT FROM ro.resulting_version)) OR (ro.reopening_source = ''CLOSED_GRIEVANCE_REOPEN'' AND (fb.decision IS DISTINCT FROM ''CONFIRM'' OR fb.resulting_version IS NULL OR ro.resulting_version IS NULL OR fb.resulting_version >= ro.resulting_version))) AS invalid_reopenings,
                         (SELECT COUNT(*) FROM app.grievance_feedback fb JOIN app.grievances g ON g.id = fb.grievance_id WHERE g.citizen_id <> fb.citizen_id) AS cross_citizen_feedback,
                         (SELECT COUNT(*) FROM (SELECT resolution_id FROM app.grievance_feedback GROUP BY resolution_id HAVING COUNT(*) > 1) d1) AS duplicate_feedback,
                         (SELECT COUNT(*) FROM (SELECT resolution_id FROM app.grievance_reopenings GROUP BY resolution_id HAVING COUNT(*) > 1) d2) AS duplicate_reopenings,
+                        (SELECT COUNT(*) FROM app.grievance_feedback_requests rq LEFT JOIN app.grievance_feedback fb ON fb.id = rq.result_reference WHERE rq.action_type IN (''CONFIRM_RESOLUTION'', ''DISPUTE_RESOLUTION'') AND fb.id IS NULL) AS missing_feedback_request_outcomes,
+                        (SELECT COUNT(*) FROM app.grievance_feedback_requests rq LEFT JOIN app.grievance_reopenings ro ON ro.id = rq.result_reference WHERE rq.action_type = ''REOPEN_CLOSED_GRIEVANCE'' AND ro.id IS NULL) AS missing_reopening_request_outcomes,
+                        (SELECT COUNT(*) FROM app.grievance_feedback_requests rq LEFT JOIN app.grievance_resolutions r ON r.id = rq.resolution_id LEFT JOIN app.grievance_feedback fb ON fb.id = rq.result_reference AND rq.action_type IN (''CONFIRM_RESOLUTION'', ''DISPUTE_RESOLUTION'') LEFT JOIN app.grievance_reopenings ro ON ro.id = rq.result_reference AND rq.action_type = ''REOPEN_CLOSED_GRIEVANCE'' WHERE r.id IS NULL OR r.grievance_id IS DISTINCT FROM rq.grievance_id OR (rq.action_type IN (''CONFIRM_RESOLUTION'', ''DISPUTE_RESOLUTION'') AND fb.id IS NOT NULL AND (fb.grievance_id IS DISTINCT FROM rq.grievance_id OR fb.resolution_id IS DISTINCT FROM rq.resolution_id OR fb.citizen_id IS DISTINCT FROM rq.actor_user_id OR fb.resolution_cycle IS DISTINCT FROM r.resolution_cycle)) OR (rq.action_type = ''REOPEN_CLOSED_GRIEVANCE'' AND ro.id IS NOT NULL AND (ro.grievance_id IS DISTINCT FROM rq.grievance_id OR ro.resolution_id IS DISTINCT FROM rq.resolution_id OR ro.citizen_id IS DISTINCT FROM rq.actor_user_id OR ro.resolution_cycle IS DISTINCT FROM r.resolution_cycle))) AS cross_scope_request_outcomes,
+                        (SELECT COUNT(*) FROM app.grievance_feedback_requests rq LEFT JOIN app.grievance_feedback fb ON fb.id = rq.result_reference AND rq.action_type IN (''CONFIRM_RESOLUTION'', ''DISPUTE_RESOLUTION'') LEFT JOIN app.grievance_reopenings ro ON ro.id = rq.result_reference AND rq.action_type = ''REOPEN_CLOSED_GRIEVANCE'' WHERE (rq.action_type = ''CONFIRM_RESOLUTION'' AND fb.id IS NOT NULL AND (fb.decision IS DISTINCT FROM ''CONFIRM'' OR rq.previous_status IS DISTINCT FROM ''RESOLVED'' OR rq.resulting_status IS DISTINCT FROM ''CLOSED'' OR fb.previous_status IS DISTINCT FROM rq.previous_status OR fb.resulting_status IS DISTINCT FROM rq.resulting_status OR fb.resulting_version IS DISTINCT FROM rq.resulting_version)) OR (rq.action_type = ''DISPUTE_RESOLUTION'' AND fb.id IS NOT NULL AND (fb.decision IS DISTINCT FROM ''DISPUTE'' OR rq.previous_status IS DISTINCT FROM ''RESOLVED'' OR rq.resulting_status IS DISTINCT FROM ''REOPENED'' OR fb.previous_status IS DISTINCT FROM rq.previous_status OR fb.resulting_status IS DISTINCT FROM rq.resulting_status OR fb.resulting_version IS DISTINCT FROM rq.resulting_version)) OR (rq.action_type = ''REOPEN_CLOSED_GRIEVANCE'' AND ro.id IS NOT NULL AND (ro.reopening_source IS DISTINCT FROM ''CLOSED_GRIEVANCE_REOPEN'' OR rq.previous_status IS DISTINCT FROM ''CLOSED'' OR rq.resulting_status IS DISTINCT FROM ''REOPENED'' OR ro.previous_status IS DISTINCT FROM rq.previous_status OR ro.resulting_status IS DISTINCT FROM rq.resulting_status OR ro.resulting_version IS DISTINCT FROM rq.resulting_version))) AS mismatched_request_outcomes,
+                        (SELECT COUNT(*) FROM app.grievance_feedback_requests rq LEFT JOIN app.grievance_resolutions r ON r.id = rq.resolution_id LEFT JOIN app.grievance_reopenings ro ON ro.related_feedback_id = rq.result_reference WHERE rq.action_type = ''DISPUTE_RESOLUTION'' AND (ro.id IS NULL OR ro.grievance_id IS DISTINCT FROM rq.grievance_id OR ro.resolution_id IS DISTINCT FROM rq.resolution_id OR ro.citizen_id IS DISTINCT FROM rq.actor_user_id OR r.id IS NULL OR ro.resolution_cycle IS DISTINCT FROM r.resolution_cycle OR ro.reopening_source IS DISTINCT FROM ''RESOLUTION_DISPUTE'' OR ro.previous_status IS DISTINCT FROM ''RESOLVED'' OR ro.resulting_status IS DISTINCT FROM ''REOPENED'' OR ro.resulting_version IS DISTINCT FROM rq.resulting_version)) AS dispute_requests_missing_reopening,
+                        (SELECT COUNT(*) FROM app.grievance_feedback_requests rq JOIN app.grievance_reopenings ro ON ro.id = rq.result_reference LEFT JOIN app.grievance_resolutions r ON r.id = rq.resolution_id LEFT JOIN app.grievance_feedback fb ON fb.id = ro.related_feedback_id WHERE rq.action_type = ''REOPEN_CLOSED_GRIEVANCE'' AND (fb.id IS NULL OR fb.grievance_id IS DISTINCT FROM rq.grievance_id OR fb.resolution_id IS DISTINCT FROM rq.resolution_id OR fb.citizen_id IS DISTINCT FROM rq.actor_user_id OR r.id IS NULL OR fb.resolution_cycle IS DISTINCT FROM r.resolution_cycle OR fb.decision IS DISTINCT FROM ''CONFIRM'' OR fb.previous_status IS DISTINCT FROM ''RESOLVED'' OR fb.resulting_status IS DISTINCT FROM ''CLOSED'' OR fb.resulting_version IS NULL OR ro.resulting_version IS NULL OR fb.resulting_version >= ro.resulting_version)) AS reopen_requests_invalid_feedback,
                         (SELECT COUNT(*) FROM app.grievances g WHERE g.status IN (''RESOLVED'', ''CLOSED'') AND EXISTS (SELECT 1 FROM app.grievance_assignments a WHERE a.grievance_id = g.id AND a.is_active IS TRUE)) AS terminal_with_active_assignment,
                         (SELECT COUNT(*) FROM app.grievances g WHERE g.status = ''REOPENED'' AND EXISTS (SELECT 1 FROM app.grievance_assignments a WHERE a.grievance_id = g.id AND a.is_active IS TRUE)) AS reopened_with_active_assignment,
                         (SELECT COUNT(*) FROM app.grievances g WHERE g.sla_due_at <> g.submitted_at + (g.sla_days * interval ''24 hours'')) AS sla_violations',
@@ -499,6 +525,12 @@ SELECT
     (xpath('/row/cross_citizen_feedback/text()', cx.xdoc))[1]::text::bigint AS cross_citizen_feedback,
     (xpath('/row/duplicate_feedback/text()', cx.xdoc))[1]::text::bigint AS duplicate_feedback,
     (xpath('/row/duplicate_reopenings/text()', cx.xdoc))[1]::text::bigint AS duplicate_reopenings,
+    (xpath('/row/missing_feedback_request_outcomes/text()', cx.xdoc))[1]::text::bigint AS missing_feedback_request_outcomes,
+    (xpath('/row/missing_reopening_request_outcomes/text()', cx.xdoc))[1]::text::bigint AS missing_reopening_request_outcomes,
+    (xpath('/row/cross_scope_request_outcomes/text()', cx.xdoc))[1]::text::bigint AS cross_scope_request_outcomes,
+    (xpath('/row/mismatched_request_outcomes/text()', cx.xdoc))[1]::text::bigint AS mismatched_request_outcomes,
+    (xpath('/row/dispute_requests_missing_reopening/text()', cx.xdoc))[1]::text::bigint AS dispute_requests_missing_reopening,
+    (xpath('/row/reopen_requests_invalid_feedback/text()', cx.xdoc))[1]::text::bigint AS reopen_requests_invalid_feedback,
     (xpath('/row/terminal_with_active_assignment/text()', cx.xdoc))[1]::text::bigint AS terminal_with_active_assignment,
     (xpath('/row/reopened_with_active_assignment/text()', cx.xdoc))[1]::text::bigint AS reopened_with_active_assignment,
     (xpath('/row/sla_violations/text()', cx.xdoc))[1]::text::bigint AS sla_violations,
@@ -509,6 +541,12 @@ SELECT
         AND coalesce((xpath('/row/cross_citizen_feedback/text()', cx.xdoc))[1]::text::bigint, 1) = 0
         AND coalesce((xpath('/row/duplicate_feedback/text()', cx.xdoc))[1]::text::bigint, 1) = 0
         AND coalesce((xpath('/row/duplicate_reopenings/text()', cx.xdoc))[1]::text::bigint, 1) = 0
+        AND coalesce((xpath('/row/missing_feedback_request_outcomes/text()', cx.xdoc))[1]::text::bigint, 1) = 0
+        AND coalesce((xpath('/row/missing_reopening_request_outcomes/text()', cx.xdoc))[1]::text::bigint, 1) = 0
+        AND coalesce((xpath('/row/cross_scope_request_outcomes/text()', cx.xdoc))[1]::text::bigint, 1) = 0
+        AND coalesce((xpath('/row/mismatched_request_outcomes/text()', cx.xdoc))[1]::text::bigint, 1) = 0
+        AND coalesce((xpath('/row/dispute_requests_missing_reopening/text()', cx.xdoc))[1]::text::bigint, 1) = 0
+        AND coalesce((xpath('/row/reopen_requests_invalid_feedback/text()', cx.xdoc))[1]::text::bigint, 1) = 0
         AND coalesce((xpath('/row/terminal_with_active_assignment/text()', cx.xdoc))[1]::text::bigint, 1) = 0
         AND coalesce((xpath('/row/reopened_with_active_assignment/text()', cx.xdoc))[1]::text::bigint, 1) = 0
         AND coalesce((xpath('/row/sla_violations/text()', cx.xdoc))[1]::text::bigint, 1) = 0

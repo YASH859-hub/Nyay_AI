@@ -52,15 +52,18 @@ from backend.app.schemas.grievance_workflow import (
 )
 from backend.app.schemas.identity import DepartmentRole, PlatformRole, PreferredLanguage
 from backend.app.services.authorization import AuthorizationError
+from backend.app.repositories.pagination import PaginationRequest
 from backend.app.services.exceptions import (
     DuplicateDecisionError,
     GrievanceAlreadyReopenedError,
+    GrievanceNotFoundError,
     GrievanceUnavailableError,
     GrievanceVersionConflictError,
     IdempotencyConflictError,
     InvalidStatusTransitionError,
     ResolutionMismatchError,
     ResolutionNotAvailableError,
+    ServiceDataIntegrityError,
 )
 from backend.app.services.grievance import GrievanceService
 from backend.app.services.grievance_feedback import GrievanceFeedbackService
@@ -412,6 +415,209 @@ def test_feedback_rollback_on_event_failure_and_db_unavailable():
         assert g_row.status == "RESOLVED" and g_row.version == 4
         assert s.query(func.count(GrievanceFeedback.id)).filter(GrievanceFeedback.grievance_id == gid).scalar() == 0
         assert s.query(func.count(GrievanceReopening.id)).filter(GrievanceReopening.grievance_id == gid).scalar() == 0
+        s.close()
+    finally:
+        engine.dispose()
+
+
+def test_feedback_replay_integrity_rejects_corrupted_outcomes(monkeypatch):
+    engine, SessionLocal, ids, mem_ids, _, _, _ = _seed_feedback_sqlite()
+    now_ref = [datetime(2026, 7, 10, 9, 0, 0, tzinfo=UTC)]
+    try:
+        cit = _ctx(ids["citizen"], PlatformRole.CITIZEN)
+        sup = _ctx(ids["supervisor_d001"], PlatformRole.STAFF, (("D001", DepartmentRole.SUPERVISOR),))
+        off_a = _ctx(ids["officer_d001_a"], PlatformRole.STAFF, (("D001", DepartmentRole.OFFICER),))
+        s, gs, wfs, fbs = _open_services(SessionLocal, now_ref=now_ref)
+
+        rec, _ = gs.submit_grievance(
+            cit,
+            GrievanceCreateRequest(
+                title="Replay outcome integrity validation",
+                description="Testing strict outcome verification during idempotent replay.",
+                category_id="C001",
+                taluka_name="Nanded",
+                original_language=PreferredLanguage("en"),
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        gid = rec.grievance_id
+        wfs.assign_grievance(sup, gid, GrievanceAssignRequest(officer_membership_id=mem_ids["off_d001_a"], expected_version=1), idempotency_key=uuid.uuid4())
+        wfs.start_work(off_a, gid, GrievanceStartWorkRequest(expected_version=2), idempotency_key=uuid.uuid4())
+        r1 = wfs.resolve_grievance(off_a, gid, GrievanceResolveRequest(expected_version=3, public_resolution_summary="Cycle 1 repair done."), idempotency_key=uuid.uuid4())
+        rid1 = r1.resolution.resolution_id  # type: ignore[union-attr]
+
+        k_disp1 = uuid.uuid4()
+        disp_resp = fbs.dispute_resolution(
+            cit,
+            gid,
+            GrievanceDisputeResolutionRequest(resolution_id=rid1, expected_version=4, reason="Cycle 1 dispute reason text."),
+            idempotency_key=k_disp1,
+        )
+        assert disp_resp.reopening_id is not None
+
+        # Valid replay succeeds after reassignment and into cycle 2
+        wfs.assign_grievance(sup, gid, GrievanceAssignRequest(officer_membership_id=mem_ids["off_d001_a"], expected_version=5), idempotency_key=uuid.uuid4())
+        wfs.start_work(off_a, gid, GrievanceStartWorkRequest(expected_version=6), idempotency_key=uuid.uuid4())
+        r2 = wfs.resolve_grievance(off_a, gid, GrievanceResolveRequest(expected_version=7, public_resolution_summary="Cycle 2 repair done."), idempotency_key=uuid.uuid4())
+        rid2 = r2.resolution.resolution_id  # type: ignore[union-attr]
+        k_conf2 = uuid.uuid4()
+        fbs.confirm_resolution(cit, gid, GrievanceConfirmResolutionRequest(resolution_id=rid2, expected_version=8, rating=5), idempotency_key=k_conf2)
+        k_reopen2 = uuid.uuid4()
+        fbs.reopen_closed_grievance(cit, gid, GrievanceReopenRequest(resolution_id=rid2, expected_version=9, reason="Cycle 2 reopened after confirmation."), idempotency_key=k_reopen2)
+
+        rep_disp = fbs.dispute_resolution(cit, gid, GrievanceDisputeResolutionRequest(resolution_id=rid1, expected_version=4, reason="Cycle 1 dispute reason text."), idempotency_key=k_disp1)
+        rep_conf = fbs.confirm_resolution(cit, gid, GrievanceConfirmResolutionRequest(resolution_id=rid2, expected_version=8, rating=5), idempotency_key=k_conf2)
+        assert rep_disp.idempotent_replay is True and rep_disp.reopening_id == disp_resp.reopening_id
+        assert rep_conf.idempotent_replay is True and rep_conf.status == GrievanceStatus.CLOSED
+
+        # Fault 1: DISPUTE missing reopening record must fail closed with ServiceDataIntegrityError (never reopening_id=None)
+        orig_get_ro_for_res = fbs._feedback.get_reopening_for_resolution
+        monkeypatch.setattr(fbs._feedback, "get_reopening_for_resolution", lambda _rid: None)
+        with pytest.raises(ServiceDataIntegrityError):
+            fbs.dispute_resolution(cit, gid, GrievanceDisputeResolutionRequest(resolution_id=rid1, expected_version=4, reason="Cycle 1 dispute reason text."), idempotency_key=k_disp1)
+        monkeypatch.setattr(fbs._feedback, "get_reopening_for_resolution", orig_get_ro_for_res)
+
+        # Fault 2: Missing feedback outcome or wrong grievance/version fails closed
+        orig_get_fb_by_id = fbs._feedback.get_feedback_by_id
+        monkeypatch.setattr(fbs._feedback, "get_feedback_by_id", lambda _fid: None)
+        with pytest.raises(ServiceDataIntegrityError):
+            fbs.confirm_resolution(cit, gid, GrievanceConfirmResolutionRequest(resolution_id=rid2, expected_version=8, rating=5), idempotency_key=k_conf2)
+        monkeypatch.setattr(fbs._feedback, "get_feedback_by_id", orig_get_fb_by_id)
+
+        # Fault 3: Cross-grievance or mismatched outcome version / decision fails closed
+        from dataclasses import replace
+
+        real_fb2 = orig_get_fb_by_id(rep_conf.feedback_id)
+        assert real_fb2 is not None
+        for bad_fb in (
+            replace(real_fb2, grievance_id=uuid.uuid4()),
+            replace(real_fb2, citizen_id=uuid.uuid4()),
+            replace(real_fb2, resolution_id=rid1),
+            replace(real_fb2, decision="DISPUTE"),
+            replace(real_fb2, resulting_version=99),
+            replace(real_fb2, resulting_status="REOPENED"),
+        ):
+            monkeypatch.setattr(fbs._feedback, "get_feedback_by_id", lambda _fid, _b=bad_fb: _b)
+            with pytest.raises(ServiceDataIntegrityError):
+                fbs.confirm_resolution(cit, gid, GrievanceConfirmResolutionRequest(resolution_id=rid2, expected_version=8, rating=5), idempotency_key=k_conf2)
+        monkeypatch.setattr(fbs._feedback, "get_feedback_by_id", orig_get_fb_by_id)
+
+        # Fault 4: REOPEN outcome referencing wrong version / wrong source / feedback version >= reopening version fails closed
+        orig_get_ro_by_id = fbs._feedback.get_reopening_by_id
+        real_ro2 = orig_get_ro_by_id(fbs.reopen_closed_grievance(cit, gid, GrievanceReopenRequest(resolution_id=rid2, expected_version=9, reason="Cycle 2 reopened after confirmation."), idempotency_key=k_reopen2).reopening_id)  # type: ignore[arg-type]
+        assert real_ro2 is not None
+        monkeypatch.setattr(fbs._feedback, "get_reopening_by_id", lambda _rid: replace(real_ro2, reopening_source="RESOLUTION_DISPUTE"))
+        with pytest.raises(ServiceDataIntegrityError):
+            fbs.reopen_closed_grievance(cit, gid, GrievanceReopenRequest(resolution_id=rid2, expected_version=9, reason="Cycle 2 reopened after confirmation."), idempotency_key=k_reopen2)
+        monkeypatch.setattr(fbs._feedback, "get_reopening_by_id", orig_get_ro_by_id)
+
+        monkeypatch.setattr(fbs._feedback, "get_feedback_by_id", lambda _fid: replace(real_fb2, resulting_version=real_ro2.resulting_version))
+        with pytest.raises(ServiceDataIntegrityError):
+            fbs.reopen_closed_grievance(cit, gid, GrievanceReopenRequest(resolution_id=rid2, expected_version=9, reason="Cycle 2 reopened after confirmation."), idempotency_key=k_reopen2)
+        monkeypatch.setattr(fbs._feedback, "get_feedback_by_id", orig_get_fb_by_id)
+        s.close()
+    finally:
+        engine.dispose()
+
+
+def test_feedback_history_pagination_preserves_grievance_metadata_on_empty_pages():
+    engine, SessionLocal, ids, mem_ids, _, _, _ = _seed_feedback_sqlite()
+    now_ref = [datetime(2026, 7, 11, 10, 0, 0, tzinfo=UTC)]
+    try:
+        cit = _ctx(ids["citizen"], PlatformRole.CITIZEN)
+        cit_other = _ctx(ids["citizen_other"], PlatformRole.CITIZEN)
+        sup = _ctx(ids["supervisor_d001"], PlatformRole.STAFF, (("D001", DepartmentRole.SUPERVISOR),))
+        off_a = _ctx(ids["officer_d001_a"], PlatformRole.STAFF, (("D001", DepartmentRole.OFFICER),))
+        s, gs, wfs, fbs = _open_services(SessionLocal, now_ref=now_ref)
+
+        rec, _ = gs.submit_grievance(
+            cit,
+            GrievanceCreateRequest(
+                title="Paginated metadata consistency check",
+                description="Ensuring out-of-range pages still preserve grievance review status.",
+                category_id="C001",
+                taluka_name="Nanded",
+                original_language=PreferredLanguage("en"),
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        gid = rec.grievance_id
+
+        # 1. No resolutions yet -> both page=1 and empty page=2 have latest_resolution_cycle=None, available_actions=[]
+        for pg in (1, 2):
+            h0 = fbs.get_feedback_history(cit, gid, pagination=PaginationRequest(page=pg, page_size=5))
+            assert h0.total_items == 0 and h0.cycles == []
+            assert h0.latest_resolution_cycle is None and h0.available_actions == []
+            assert h0.has_pending_resolution_review is False and h0.reopening_count == 0
+
+        # Resolve cycle 1 (pending review) -> page 1 AND empty page 2 MUST both advertise pending CONFIRM/DISPUTE!
+        wfs.assign_grievance(sup, gid, GrievanceAssignRequest(officer_membership_id=mem_ids["off_d001_a"], expected_version=1), idempotency_key=uuid.uuid4())
+        wfs.start_work(off_a, gid, GrievanceStartWorkRequest(expected_version=2), idempotency_key=uuid.uuid4())
+        r1 = wfs.resolve_grievance(
+            off_a,
+            gid,
+            GrievanceResolveRequest(expected_version=3, public_resolution_summary="Cycle 1 resolution summary completed cleanly.", internal_resolution_notes="HIDDEN_INTERNAL_NOTE_1"),
+            idempotency_key=uuid.uuid4(),
+        )
+        rid1 = r1.resolution.resolution_id  # type: ignore[union-attr]
+        det_p1 = gs.get_my_grievance(cit, gid)
+        for pg in (1, 2, 5):
+            hp = fbs.get_feedback_history(cit, gid, pagination=PaginationRequest(page=pg, page_size=1))
+            assert hp.total_items == 1 and hp.total_pages == 1
+            assert hp.latest_resolution_cycle == 1
+            assert hp.has_pending_resolution_review is True
+            assert hp.available_actions == det_p1.available_actions == [CitizenFeedbackAction.CONFIRM_RESOLUTION, CitizenFeedbackAction.DISPUTE_RESOLUTION]
+            assert hp.latest_feedback_decision is None
+            if pg > 1:
+                assert hp.cycles == [] and hp.has_previous is True and hp.has_next is False
+
+        # Confirm (CLOSED) -> empty out-of-range page still exposes REOPEN_CLOSED_GRIEVANCE and CONFIRM
+        fbs.confirm_resolution(cit, gid, GrievanceConfirmResolutionRequest(resolution_id=rid1, expected_version=4, rating=4), idempotency_key=uuid.uuid4())
+        hc_empty = fbs.get_feedback_history(cit, gid, pagination=PaginationRequest(page=4, page_size=1))
+        assert hc_empty.cycles == [] and hc_empty.total_items == 1
+        assert hc_empty.status == GrievanceStatus.CLOSED
+        assert hc_empty.available_actions == [CitizenFeedbackAction.REOPEN_CLOSED_GRIEVANCE]
+        assert hc_empty.latest_feedback_decision == CitizenFeedbackDecision.CONFIRM
+        assert hc_empty.has_pending_resolution_review is False
+
+        # Reopen -> currently assigned / IN_PROGRESS cycle 2 -> empty page still reports reopened_count=1 and [] actions
+        fbs.reopen_closed_grievance(cit, gid, GrievanceReopenRequest(resolution_id=rid1, expected_version=5, reason="Closed reopening persistence check."), idempotency_key=uuid.uuid4())
+        wfs.assign_grievance(sup, gid, GrievanceAssignRequest(officer_membership_id=mem_ids["off_d001_a"], expected_version=6), idempotency_key=uuid.uuid4())
+        wfs.start_work(off_a, gid, GrievanceStartWorkRequest(expected_version=7), idempotency_key=uuid.uuid4())
+        h_prog = fbs.get_feedback_history(cit, gid, pagination=PaginationRequest(page=3, page_size=1))
+        assert h_prog.status == GrievanceStatus.IN_PROGRESS and h_prog.reopening_count == 1
+        assert h_prog.available_actions == [] and h_prog.latest_resolution_cycle == 1
+
+        # Resolve cycle 2 -> Dispute cycle 2 -> Multi-cycle page_size=1: page 1 vs page 2 vs empty page 3
+        r2 = wfs.resolve_grievance(
+            off_a,
+            gid,
+            GrievanceResolveRequest(expected_version=8, public_resolution_summary="Cycle 2 resolution summary completed cleanly.", internal_resolution_notes="HIDDEN_INTERNAL_NOTE_2"),
+            idempotency_key=uuid.uuid4(),
+        )
+        rid2 = r2.resolution.resolution_id  # type: ignore[union-attr]
+
+        # While RESOLVED cycle 2 is pending review, inspecting page 1 (which shows cycle 1!) must still return cycle 2 metadata
+        h_p1_while_c2_pending = fbs.get_feedback_history(cit, gid, pagination=PaginationRequest(page=1, page_size=1))
+        assert [c.resolution_cycle for c in h_p1_while_c2_pending.cycles] == [1]
+        assert h_p1_while_c2_pending.latest_resolution_cycle == 2
+        assert h_p1_while_c2_pending.available_actions == [CitizenFeedbackAction.CONFIRM_RESOLUTION, CitizenFeedbackAction.DISPUTE_RESOLUTION]
+        assert h_p1_while_c2_pending.has_pending_resolution_review is True
+
+        # Dispute cycle 2 -> empty page 3 preserves DISPUTE & reopening_count=2
+        fbs.dispute_resolution(cit, gid, GrievanceDisputeResolutionRequest(resolution_id=rid2, expected_version=9, reason="Cycle 2 still leaking at joint."), idempotency_key=uuid.uuid4())
+        det_disputed = gs.get_my_grievance(cit, gid)
+        for pg in (1, 2, 3):
+            hp = fbs.get_feedback_history(cit, gid, pagination=PaginationRequest(page=pg, page_size=1))
+            assert hp.total_items == 2 and hp.total_pages == 2
+            assert hp.latest_resolution_cycle == 2
+            assert hp.reopening_count == 2
+            assert hp.available_actions == det_disputed.available_actions == []
+            assert hp.latest_feedback_decision == CitizenFeedbackDecision.DISPUTE
+            assert "HIDDEN_INTERNAL_NOTE" not in str(hp)
+
+        with pytest.raises(GrievanceNotFoundError):
+            fbs.get_feedback_history(cit_other, gid)
         s.close()
     finally:
         engine.dispose()

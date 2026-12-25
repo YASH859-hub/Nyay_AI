@@ -31,7 +31,7 @@ Across multiple dispute/confirm/reopen cycles:
 
 - `app.grievance_feedback` — one immutable citizen decision (`CONFIRM` or `DISPUTE`) per `resolution_id` (`grievance_feedback_resolution_id_key`), foreign keys on `grievance_id`, `resolution_id`, and `citizen_id`, plus strict `decision`/`previous_status`/`resulting_status`/`satisfaction_rating`/`confirmation_comment`/`dispute_reason` CHECK constraints.
 - `app.grievance_reopenings` — one immutable reopening record per `resolution_id` (`grievance_reopenings_resolution_id_key`), linked to `related_feedback_id` via composite FK `(related_feedback_id, grievance_id, resolution_id, citizen_id)` -> `app.grievance_feedback`, plus DB triggers requiring matching `resolution_cycle`, `related_feedback.decision = 'DISPUTE'` for `RESOLUTION_DISPUTE`, and `related_feedback.decision = 'CONFIRM'` for `CLOSED_GRIEVANCE_REOPEN`.
-- `app.grievance_feedback_requests` — per-actor, per-grievance `Idempotency-Key` + SHA-256 `request_fingerprint` lock/replay table for `CONFIRM_RESOLUTION`, `DISPUTE_RESOLUTION`, and `REOPEN_CLOSED_GRIEVANCE`.
+- `app.grievance_feedback_requests` — per-actor, per-grievance `Idempotency-Key` + SHA-256 `request_fingerprint` lock/replay table for `CONFIRM_RESOLUTION`, `DISPUTE_RESOLUTION`, and `REOPEN_CLOSED_GRIEVANCE`. PostgreSQL insert triggers and service replay validation enforce that `result_reference` strictly matches the persisted feedback/reopening outcome (citizen, grievance, resolution, cycle, transition, and version, plus linked `RESOLUTION_DISPUTE` reopening for disputes and prior earlier-version `CONFIRM` feedback for closed reopenings) without relying on mutable current grievance status, keeping historical replays valid after later transitions.
 
 ## Key Backend Files
 

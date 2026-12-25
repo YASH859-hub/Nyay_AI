@@ -118,9 +118,14 @@ def test_feedback_api_routes_headers_pagination_and_replay():
         # Paginated feedback history (page_size=1) exposes cycles 1 & 2 cleanly without internal staff notes
         p1 = client.get(f"/api/v1/grievances/{gid}/feedback?page=1&page_size=1", headers=c_h)
         p2 = client.get(f"/api/v1/grievances/{gid}/feedback?page=2&page_size=1", headers=c_h)
+        p3 = client.get(f"/api/v1/grievances/{gid}/feedback?page=3&page_size=1", headers=c_h)
         assert p1.status_code == 200 and p1.json()["has_next"] is True and p1.json()["cycles"][0]["resolution_cycle"] == 1
         assert p2.status_code == 200 and p2.json()["has_next"] is False and p2.json()["cycles"][0]["resolution_cycle"] == 2
-        assert "API_SECRET_INTERNAL" not in json.dumps([p1.json(), p2.json()])
+        assert p3.status_code == 200 and p3.json()["cycles"] == [] and p3.json()["total_items"] == 2
+        assert p3.json()["latest_resolution_cycle"] == 2
+        assert p3.json()["available_actions"] == ["REOPEN_CLOSED_GRIEVANCE"]
+        assert p3.json()["latest_feedback_decision"] == "CONFIRM"
+        assert "API_SECRET_INTERNAL" not in json.dumps([p1.json(), p2.json(), p3.json()])
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(prev)

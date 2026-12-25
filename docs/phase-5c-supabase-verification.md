@@ -22,7 +22,7 @@ What it performs safely inside a single transaction:
 
 Execute `scripts/sql/verification/phase_5c_grievance_feedback.sql` verbatim in the Supabase SQL Editor. It runs strictly inside `BEGIN TRANSACTION READ ONLY; ... ROLLBACK;` and reports:
 - Query `04`: `phase_5c_schema_and_security_ready = true` (`bad_columns = 0`, `valid_fks = 11`, `valid_indexes = 15`, `valid_checks = 25`, `invalid_triggers = 0`, `invalid_functions = 0`, `exposed_table_privileges = 0`, `exposed_column_privileges = 0`, `prerequisites_intact = true` confirming `20` departments, `30` categories, `800` history rows, `16` talukas)
-- Query `05`: `phase_5c_feedback_integrity_ready = true` (`orphan_feedback = 0`, `invalid_reopenings = 0`, `cross_citizen_feedback = 0`, `duplicate_feedback = 0`, `duplicate_reopenings = 0`, `terminal_with_active_assignment = 0`, `reopened_with_active_assignment = 0`, `sla_violations = 0`)
+- Query `05`: `phase_5c_feedback_integrity_ready = true` (`orphan_feedback = 0`, `invalid_reopenings = 0`, `cross_citizen_feedback = 0`, `duplicate_feedback = 0`, `duplicate_reopenings = 0`, `missing_feedback_request_outcomes = 0`, `missing_reopening_request_outcomes = 0`, `cross_scope_request_outcomes = 0`, `mismatched_request_outcomes = 0`, `dispute_requests_missing_reopening = 0`, `reopen_requests_invalid_feedback = 0`, `terminal_with_active_assignment = 0`, `reopened_with_active_assignment = 0`, `sla_violations = 0`)
 
 ## 4. Quick Read-Only Spot-Check Queries (Supabase SQL Editor)
 

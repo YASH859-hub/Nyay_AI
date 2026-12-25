@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -412,18 +413,10 @@ class GrievanceFeedbackRepository:
         except SQLAlchemyError as exc:
             raise translate_sqlalchemy_error(exc) from None
 
-    def list_resolutions_for_grievance(
-        self,
-        grievance_id: UUID,
-        *,
-        pagination: PaginationRequest | None = None,
-    ) -> PaginatedResult[ResolutionProjectionRow]:
-        if not isinstance(grievance_id, UUID):
-            raise RepositoryValidationError("grievance_id must be a UUID.")
-        req = pagination or PaginationRequest()
+    def _resolution_select(self):
         mem_alias = aliased(DepartmentMembership)
         prof_alias = aliased(Profile)
-        stmt = (
+        return (
             select(
                 GrievanceResolution.id,
                 GrievanceResolution.grievance_id,
@@ -438,6 +431,112 @@ class GrievanceFeedbackRepository:
             )
             .join(mem_alias, mem_alias.id == GrievanceResolution.resolved_by_membership_id)
             .join(prof_alias, prof_alias.id == mem_alias.user_id)
+        )
+
+    @staticmethod
+    def _to_resolution_projection(row) -> ResolutionProjectionRow:
+        return ResolutionProjectionRow(
+            id=row[0],
+            grievance_id=row[1],
+            assignment_id=row[2],
+            resolved_by_membership_id=row[3],
+            resolved_by_display_name=row[4],
+            department_id=row[5],
+            resolution_cycle=int(row[6]),
+            public_resolution_summary=row[7],
+            internal_resolution_notes=row[8],
+            resolved_at=row[9],
+        )
+
+    def get_resolution_by_id(
+        self,
+        resolution_id: UUID,
+    ) -> ResolutionProjectionRow | None:
+        if not isinstance(resolution_id, UUID):
+            raise RepositoryValidationError("resolution_id must be a UUID.")
+        try:
+            with self._session.no_autoflush:
+                row = self._session.execute(
+                    self._resolution_select()
+                    .where(GrievanceResolution.id == resolution_id)
+                    .limit(1)
+                ).first()
+                return self._to_resolution_projection(row) if row is not None else None
+        except SQLAlchemyError as exc:
+            raise translate_sqlalchemy_error(exc) from None
+
+    def get_latest_resolution_projection(
+        self,
+        grievance_id: UUID,
+    ) -> ResolutionProjectionRow | None:
+        if not isinstance(grievance_id, UUID):
+            raise RepositoryValidationError("grievance_id must be a UUID.")
+        try:
+            with self._session.no_autoflush:
+                row = self._session.execute(
+                    self._resolution_select()
+                    .where(GrievanceResolution.grievance_id == grievance_id)
+                    .order_by(
+                        GrievanceResolution.resolution_cycle.desc(),
+                        GrievanceResolution.id.desc(),
+                    )
+                    .limit(1)
+                ).first()
+                return self._to_resolution_projection(row) if row is not None else None
+        except SQLAlchemyError as exc:
+            raise translate_sqlalchemy_error(exc) from None
+
+    def list_feedback_for_resolutions(
+        self,
+        resolution_ids: Sequence[UUID],
+    ) -> dict[UUID, FeedbackProjectionRow]:
+        if not resolution_ids:
+            return {}
+        for rid in resolution_ids:
+            if not isinstance(rid, UUID):
+                raise RepositoryValidationError("resolution_ids must contain UUIDs.")
+        try:
+            with self._session.no_autoflush:
+                rows = self._session.execute(
+                    self._feedback_select().where(
+                        GrievanceFeedback.resolution_id.in_(tuple(resolution_ids))
+                    )
+                ).all()
+                return {row[2]: _to_feedback_projection(row) for row in rows}
+        except SQLAlchemyError as exc:
+            raise translate_sqlalchemy_error(exc) from None
+
+    def list_reopenings_for_resolutions(
+        self,
+        resolution_ids: Sequence[UUID],
+    ) -> dict[UUID, ReopeningProjectionRow]:
+        if not resolution_ids:
+            return {}
+        for rid in resolution_ids:
+            if not isinstance(rid, UUID):
+                raise RepositoryValidationError("resolution_ids must contain UUIDs.")
+        try:
+            with self._session.no_autoflush:
+                rows = self._session.execute(
+                    self._reopening_select().where(
+                        GrievanceReopening.resolution_id.in_(tuple(resolution_ids))
+                    )
+                ).all()
+                return {row[2]: _to_reopening_projection(row) for row in rows}
+        except SQLAlchemyError as exc:
+            raise translate_sqlalchemy_error(exc) from None
+
+    def list_resolutions_for_grievance(
+        self,
+        grievance_id: UUID,
+        *,
+        pagination: PaginationRequest | None = None,
+    ) -> PaginatedResult[ResolutionProjectionRow]:
+        if not isinstance(grievance_id, UUID):
+            raise RepositoryValidationError("grievance_id must be a UUID.")
+        req = pagination or PaginationRequest()
+        stmt = (
+            self._resolution_select()
             .where(GrievanceResolution.grievance_id == grievance_id)
             .order_by(GrievanceResolution.resolution_cycle.asc(), GrievanceResolution.id.asc())
         )

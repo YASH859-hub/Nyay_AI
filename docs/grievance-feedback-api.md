@@ -51,7 +51,10 @@ All Phase 5C endpoints require `Authorization: Bearer <supabase_access_token>` f
 - **Operation ID**: `getMyGrievanceFeedbackHistory`
 - **Query Params**: `page` (`>= 1`), `page_size` (`1..100`) — unknown query keys rejected with `422`.
 - **Response (`200 OK`, `CitizenGrievanceFeedbackHistoryResponse`)**:
-  Returns `available_actions`, `latest_resolution_cycle`, `reopening_count`, `has_pending_resolution_review`, `latest_feedback_decision`, pagination metadata, and ordered `cycles[]` (`CitizenResolutionCycleItem` with `resolved_within_sla`, `feedback`, and `reopening`; never exposes `internal_resolution_notes` or staff/peer private IDs).
+  Returns grievance-level metadata (`available_actions`, `latest_resolution_cycle`, `reopening_count`, `has_pending_resolution_review`, `latest_feedback_decision`) computed independently of page boundaries (always accurate even on empty or out-of-range pages and consistent with `/api/v1/grievances/{grievance_id}`), alongside page metadata and bounded `cycles[]` (`CitizenResolutionCycleItem` with `resolved_within_sla`, `feedback`, and `reopening`; never exposes `internal_resolution_notes` or staff/peer private IDs).
+
+Note on Idempotent Replays:
+- Valid historical replays remain replayable across subsequent lifecycle transitions (e.g., after later reopening or resolution cycles). If stored outcome rows are missing or inconsistent (including a `DISPUTE_RESOLUTION` request missing its `RESOLUTION_DISPUTE` reopening), the service fails closed with sanitized `ServiceDataIntegrityError` instead of returning `reopening_id = null`.
 
 ## Updated Phase 5A / 5B Contracts
 

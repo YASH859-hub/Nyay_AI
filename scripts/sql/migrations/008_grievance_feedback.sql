@@ -546,6 +546,8 @@ DECLARE
     griev_row record;
     prof_row record;
     res_row record;
+    fb_row record;
+    ro_row record;
 BEGIN
     SELECT g.id, g.citizen_id
       INTO griev_row
@@ -565,12 +567,123 @@ BEGIN
         RAISE EXCEPTION 'Feedback request actor must be an active CITIZEN';
     END IF;
 
-    SELECT r.id, r.grievance_id
+    SELECT r.id, r.grievance_id, r.resolution_cycle
       INTO res_row
       FROM app.grievance_resolutions AS r
      WHERE r.id = NEW.resolution_id;
     IF NOT FOUND OR res_row.grievance_id IS DISTINCT FROM NEW.grievance_id THEN
         RAISE EXCEPTION 'Feedback request resolution_id must belong to grievance_id';
+    END IF;
+
+    IF NEW.action_type = 'CONFIRM_RESOLUTION' THEN
+        IF NEW.previous_status IS DISTINCT FROM 'RESOLVED'
+           OR NEW.resulting_status IS DISTINCT FROM 'CLOSED' THEN
+            RAISE EXCEPTION 'CONFIRM_RESOLUTION request transition does not match contract';
+        END IF;
+
+        SELECT fb.id, fb.grievance_id, fb.resolution_id, fb.resolution_cycle,
+               fb.citizen_id, fb.decision, fb.previous_status,
+               fb.resulting_status, fb.resulting_version
+          INTO fb_row
+          FROM app.grievance_feedback AS fb
+         WHERE fb.id = NEW.result_reference;
+        IF NOT FOUND
+           OR fb_row.citizen_id IS DISTINCT FROM NEW.actor_user_id
+           OR fb_row.grievance_id IS DISTINCT FROM NEW.grievance_id
+           OR fb_row.resolution_id IS DISTINCT FROM NEW.resolution_id
+           OR fb_row.resolution_cycle IS DISTINCT FROM res_row.resolution_cycle
+           OR fb_row.decision IS DISTINCT FROM 'CONFIRM'
+           OR fb_row.previous_status IS DISTINCT FROM NEW.previous_status
+           OR fb_row.resulting_status IS DISTINCT FROM NEW.resulting_status
+           OR fb_row.resulting_version IS DISTINCT FROM NEW.resulting_version THEN
+            RAISE EXCEPTION 'CONFIRM_RESOLUTION request result_reference failed feedback integrity check';
+        END IF;
+    ELSIF NEW.action_type = 'DISPUTE_RESOLUTION' THEN
+        IF NEW.previous_status IS DISTINCT FROM 'RESOLVED'
+           OR NEW.resulting_status IS DISTINCT FROM 'REOPENED' THEN
+            RAISE EXCEPTION 'DISPUTE_RESOLUTION request transition does not match contract';
+        END IF;
+
+        SELECT fb.id, fb.grievance_id, fb.resolution_id, fb.resolution_cycle,
+               fb.citizen_id, fb.decision, fb.previous_status,
+               fb.resulting_status, fb.resulting_version
+          INTO fb_row
+          FROM app.grievance_feedback AS fb
+         WHERE fb.id = NEW.result_reference;
+        IF NOT FOUND
+           OR fb_row.citizen_id IS DISTINCT FROM NEW.actor_user_id
+           OR fb_row.grievance_id IS DISTINCT FROM NEW.grievance_id
+           OR fb_row.resolution_id IS DISTINCT FROM NEW.resolution_id
+           OR fb_row.resolution_cycle IS DISTINCT FROM res_row.resolution_cycle
+           OR fb_row.decision IS DISTINCT FROM 'DISPUTE'
+           OR fb_row.previous_status IS DISTINCT FROM NEW.previous_status
+           OR fb_row.resulting_status IS DISTINCT FROM NEW.resulting_status
+           OR fb_row.resulting_version IS DISTINCT FROM NEW.resulting_version THEN
+            RAISE EXCEPTION 'DISPUTE_RESOLUTION request result_reference failed feedback integrity check';
+        END IF;
+
+        SELECT ro.id, ro.grievance_id, ro.resolution_id, ro.resolution_cycle,
+               ro.citizen_id, ro.related_feedback_id, ro.reopening_source,
+               ro.previous_status, ro.resulting_status, ro.resulting_version
+          INTO ro_row
+          FROM app.grievance_reopenings AS ro
+         WHERE ro.related_feedback_id = fb_row.id;
+        IF NOT FOUND
+           OR ro_row.citizen_id IS DISTINCT FROM NEW.actor_user_id
+           OR ro_row.grievance_id IS DISTINCT FROM NEW.grievance_id
+           OR ro_row.resolution_id IS DISTINCT FROM NEW.resolution_id
+           OR ro_row.resolution_cycle IS DISTINCT FROM res_row.resolution_cycle
+           OR ro_row.reopening_source IS DISTINCT FROM 'RESOLUTION_DISPUTE'
+           OR ro_row.previous_status IS DISTINCT FROM 'RESOLVED'
+           OR ro_row.resulting_status IS DISTINCT FROM 'REOPENED'
+           OR ro_row.resulting_version IS DISTINCT FROM NEW.resulting_version THEN
+            RAISE EXCEPTION 'DISPUTE_RESOLUTION request requires valid linked RESOLUTION_DISPUTE reopening';
+        END IF;
+    ELSIF NEW.action_type = 'REOPEN_CLOSED_GRIEVANCE' THEN
+        IF NEW.previous_status IS DISTINCT FROM 'CLOSED'
+           OR NEW.resulting_status IS DISTINCT FROM 'REOPENED' THEN
+            RAISE EXCEPTION 'REOPEN_CLOSED_GRIEVANCE request transition does not match contract';
+        END IF;
+
+        SELECT ro.id, ro.grievance_id, ro.resolution_id, ro.resolution_cycle,
+               ro.citizen_id, ro.related_feedback_id, ro.reopening_source,
+               ro.previous_status, ro.resulting_status, ro.resulting_version
+          INTO ro_row
+          FROM app.grievance_reopenings AS ro
+         WHERE ro.id = NEW.result_reference;
+        IF NOT FOUND
+           OR ro_row.citizen_id IS DISTINCT FROM NEW.actor_user_id
+           OR ro_row.grievance_id IS DISTINCT FROM NEW.grievance_id
+           OR ro_row.resolution_id IS DISTINCT FROM NEW.resolution_id
+           OR ro_row.resolution_cycle IS DISTINCT FROM res_row.resolution_cycle
+           OR ro_row.reopening_source IS DISTINCT FROM 'CLOSED_GRIEVANCE_REOPEN'
+           OR ro_row.previous_status IS DISTINCT FROM NEW.previous_status
+           OR ro_row.resulting_status IS DISTINCT FROM NEW.resulting_status
+           OR ro_row.resulting_version IS DISTINCT FROM NEW.resulting_version THEN
+            RAISE EXCEPTION 'REOPEN_CLOSED_GRIEVANCE request result_reference failed reopening integrity check';
+        END IF;
+
+        SELECT fb.id, fb.grievance_id, fb.resolution_id, fb.resolution_cycle,
+               fb.citizen_id, fb.decision, fb.previous_status,
+               fb.resulting_status, fb.resulting_version
+          INTO fb_row
+          FROM app.grievance_feedback AS fb
+         WHERE fb.id = ro_row.related_feedback_id;
+        IF NOT FOUND
+           OR fb_row.citizen_id IS DISTINCT FROM NEW.actor_user_id
+           OR fb_row.grievance_id IS DISTINCT FROM NEW.grievance_id
+           OR fb_row.resolution_id IS DISTINCT FROM NEW.resolution_id
+           OR fb_row.resolution_cycle IS DISTINCT FROM res_row.resolution_cycle
+           OR fb_row.decision IS DISTINCT FROM 'CONFIRM'
+           OR fb_row.previous_status IS DISTINCT FROM 'RESOLVED'
+           OR fb_row.resulting_status IS DISTINCT FROM 'CLOSED'
+           OR fb_row.resulting_version IS NULL
+           OR ro_row.resulting_version IS NULL
+           OR fb_row.resulting_version >= ro_row.resulting_version THEN
+            RAISE EXCEPTION 'REOPEN_CLOSED_GRIEVANCE request requires valid earlier CONFIRM feedback';
+        END IF;
+    ELSE
+        RAISE EXCEPTION 'Feedback request action_type is unsupported';
     END IF;
 
     RETURN NEW;
@@ -781,12 +894,21 @@ BEGIN
         OR pg_catalog.format_type(a.atttypid, a.atttypmod) IS DISTINCT FROM ec.exp_type
         OR a.attnotnull IS DISTINCT FROM ec.exp_notnull
         OR coalesce(a.attgenerated::text, '') <> ''
-        OR NOT (
-            (ec.exp_def IS NULL AND ad.adbin IS NULL)
-            OR (ec.exp_def = 'gen_random_uuid' AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') IN ('gen_random_uuid()', 'pg_catalog.gen_random_uuid()'))
-            OR (ec.exp_def = 'now_default' AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') IN ('now()', 'pg_catalog.now()'))
-            OR (ec.exp_def = 'reopened_default' AND replace(coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), ''), '::text', '') = '''REOPENED''')
-        );
+        OR (
+            CASE
+                WHEN ec.exp_def IS NULL THEN ad.adbin IS NULL
+                WHEN ec.exp_def = 'gen_random_uuid' THEN
+                    ad.adbin IS NOT NULL
+                    AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') IN ('gen_random_uuid()', 'pg_catalog.gen_random_uuid()')
+                WHEN ec.exp_def = 'now_default' THEN
+                    ad.adbin IS NOT NULL
+                    AND coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') IN ('now()', 'pg_catalog.now()')
+                WHEN ec.exp_def = 'reopened_default' THEN
+                    ad.adbin IS NOT NULL
+                    AND replace(coalesce(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), ''), '::text', '') = '''REOPENED'''
+                ELSE false
+            END
+        ) IS NOT TRUE;
     IF bad_count > 0 THEN
         RAISE EXCEPTION 'Schema drift: % Phase 5C feedback columns failed contract check', bad_count;
     END IF;
@@ -814,6 +936,8 @@ BEGIN
      WHERE con.oid IS NULL
         OR NOT con.convalidated
         OR con.confdeltype <> 'r'
+        OR con.confupdtype <> 'a'
+        OR con.confrelid IS DISTINCT FROM pg_catalog.to_regclass('app.' || efk.ref_tbl)
         OR rc.relname IS DISTINCT FROM efk.ref_tbl
         OR ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(attnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum ORDER BY k.ord) IS DISTINCT FROM efk.local_cols
         OR ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY k(attnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum ORDER BY k.ord) IS DISTINCT FROM efk.ref_cols;

@@ -116,6 +116,12 @@ def _healthy_5c_integrity_row():
         "cross_citizen_feedback": 0,
         "duplicate_feedback": 0,
         "duplicate_reopenings": 0,
+        "missing_feedback_request_outcomes": 0,
+        "missing_reopening_request_outcomes": 0,
+        "cross_scope_request_outcomes": 0,
+        "mismatched_request_outcomes": 0,
+        "dispute_requests_missing_reopening": 0,
+        "reopen_requests_invalid_feedback": 0,
         "terminal_with_active_assignment": 0,
         "reopened_with_active_assignment": 0,
         "sla_violations": 0,
@@ -153,6 +159,27 @@ def test_phase_5c_ci_workflow_and_sql_evaluator(tmp_path, monkeypatch):
     bad_i = dict(i_row, duplicate_feedback=1, phase_5c_feedback_integrity_ready=False)
     ok, _, _ = evaluate_phase_5c_sql_file(_FakeEngine([s_set, (list(bad_i.keys()), [tuple(bad_i.values())])]), sql_file)
     assert ok is False
+
+    # Every new outcome counter must reject nonzero, NULL, or missing counters
+    for counter in (
+        "missing_feedback_request_outcomes",
+        "missing_reopening_request_outcomes",
+        "cross_scope_request_outcomes",
+        "mismatched_request_outcomes",
+        "dispute_requests_missing_reopening",
+        "reopen_requests_invalid_feedback",
+    ):
+        nz = dict(i_row, **{counter: 1})
+        ok_nz, _, errs_nz = evaluate_phase_5c_sql_file(_FakeEngine([s_set, (list(nz.keys()), [tuple(nz.values())])]), sql_file)
+        assert ok_nz is False and any(counter in e for e in errs_nz)
+
+        nul = dict(i_row, **{counter: None})
+        ok_nul, _, errs_nul = evaluate_phase_5c_sql_file(_FakeEngine([s_set, (list(nul.keys()), [tuple(nul.values())])]), sql_file)
+        assert ok_nul is False and any(counter in e for e in errs_nul)
+
+        missing = {k: v for k, v in i_row.items() if k != counter}
+        ok_mis, _, errs_mis = evaluate_phase_5c_sql_file(_FakeEngine([s_set, (list(missing.keys()), [tuple(missing.values())])]), sql_file)
+        assert ok_mis is False and any(counter in e for e in errs_mis)
 
     import scripts.verify_grievance_feedback as vgf
     monkeypatch.setattr(vgf, "_run_sql_verification_assertions", lambda _c: (True, True, True, True, None))

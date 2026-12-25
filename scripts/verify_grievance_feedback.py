@@ -362,7 +362,11 @@ def _run_offline_checks(results: VerificationResults) -> None:
         assert CitizenGrievanceFeedbackHistoryResponse.model_fields["cycles"] is not None
     except Exception as exc:
         schema_ok = False
-        results.record("schema_validation", False, diagnostic=sanitized_exception_diagnostic(exc))
+        results.record(
+            "schema_validation",
+            False,
+            diagnostic=sanitized_exception_diagnostic("schema_validation", exc),
+        )
     if schema_ok:
         results.record("schema_validation", True)
 
@@ -763,6 +767,7 @@ def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str 
             SELECT c.relname AS tbl, a.attname AS col,
                    pg_catalog.format_type(a.atttypid, a.atttypmod) AS typ,
                    a.attnotnull AS nn,
+                   coalesce(a.attgenerated::text, '') AS gen_kind,
                    pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS def_expr
             FROM pg_catalog.pg_attribute a
             JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
@@ -817,17 +822,23 @@ def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str 
     bad_cols = []
     for k, (et, enn, edef) in expected_cols.items():
         r = col_map.get(k)
-        if r is None or r.typ != et or bool(r.nn) != enn:
+        if r is None or r.typ != et or bool(r.nn) != enn or r.gen_kind != "":
             bad_cols.append(f"{k[0]}.{k[1]}")
             continue
         d = (r.def_expr or "").replace("::text", "")
-        if edef is None and r.def_expr is not None:
-            bad_cols.append(f"{k[0]}.{k[1]}")
-        elif edef == "gen_random_uuid" and d not in ("gen_random_uuid()", "pg_catalog.gen_random_uuid()"):
-            bad_cols.append(f"{k[0]}.{k[1]}")
-        elif edef == "now" and d not in ("now()", "pg_catalog.now()"):
-            bad_cols.append(f"{k[0]}.{k[1]}")
-        elif edef == "REOPENED" and d != "'REOPENED'":
+        if edef is None:
+            if r.def_expr is not None:
+                bad_cols.append(f"{k[0]}.{k[1]}")
+        elif edef == "gen_random_uuid":
+            if r.def_expr is None or d not in ("gen_random_uuid()", "pg_catalog.gen_random_uuid()"):
+                bad_cols.append(f"{k[0]}.{k[1]}")
+        elif edef == "now":
+            if r.def_expr is None or d not in ("now()", "pg_catalog.now()"):
+                bad_cols.append(f"{k[0]}.{k[1]}")
+        elif edef == "REOPENED":
+            if r.def_expr is None or d != "'REOPENED'":
+                bad_cols.append(f"{k[0]}.{k[1]}")
+        else:
             bad_cols.append(f"{k[0]}.{k[1]}")
 
     # Semantic CHECKs
@@ -862,7 +873,10 @@ def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str 
     fk_rows = conn.execute(
         text(
             """
-            SELECT lc.relname AS tbl, con.conname, con.convalidated, con.confdeltype::text AS del_type,
+            SELECT lc.relname AS tbl, con.conname, con.convalidated,
+                   con.confdeltype::text AS del_type,
+                   con.confupdtype::text AS upd_type,
+                   rn.nspname AS ref_nsp,
                    rc.relname AS ref_tbl,
                    ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(attnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum ORDER BY k.ord) AS lcols,
                    ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY k(attnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum ORDER BY k.ord) AS rcols
@@ -870,6 +884,7 @@ def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str 
             JOIN pg_catalog.pg_class lc ON lc.oid = con.conrelid
             JOIN pg_catalog.pg_namespace n ON n.oid = lc.relnamespace
             JOIN pg_catalog.pg_class rc ON rc.oid = con.confrelid
+            JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
             WHERE n.nspname = 'app'
               AND lc.relname IN ('grievance_feedback', 'grievance_reopenings', 'grievance_feedback_requests')
               AND con.contype = 'f'
@@ -880,8 +895,19 @@ def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str 
     bad_fks = []
     for key, (elcols, eref, ercols) in _EXPECTED_PHASE_5C_FKS.items():
         r = by_fk.get(key)
-        if r is None or not r.convalidated or r.del_type != "r" or r.ref_tbl != eref or list(r.lcols) != elcols or list(r.rcols) != ercols:
+        if (
+            r is None
+            or not r.convalidated
+            or r.del_type != "r"
+            or r.upd_type != "a"
+            or r.ref_nsp != "app"
+            or r.ref_tbl != eref
+            or list(r.lcols) != elcols
+            or list(r.rcols) != ercols
+        ):
             bad_fks.append(f"{key[0]}.{key[1]}")
+    for extra_key in sorted(set(by_fk.keys()) - set(_EXPECTED_PHASE_5C_FKS.keys())):
+        bad_fks.append(f"unexpected:{extra_key[0]}.{extra_key[1]}")
 
     # Exact index contracts (15)
     idx_rows = conn.execute(
@@ -1050,10 +1076,16 @@ def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str 
             """
             SELECT
                 (SELECT COUNT(*) FROM app.grievance_feedback fb LEFT JOIN app.grievance_resolutions r ON r.id = fb.resolution_id WHERE r.id IS NULL OR r.grievance_id <> fb.grievance_id OR r.resolution_cycle <> fb.resolution_cycle) AS orphan_fb,
-                (SELECT COUNT(*) FROM app.grievance_reopenings ro JOIN app.grievance_feedback fb ON fb.id = ro.related_feedback_id WHERE fb.grievance_id <> ro.grievance_id OR fb.resolution_id <> ro.resolution_id OR fb.citizen_id <> ro.citizen_id) AS bad_ro,
+                (SELECT COUNT(*) FROM app.grievance_reopenings ro LEFT JOIN app.grievance_feedback fb ON fb.id = ro.related_feedback_id WHERE fb.id IS NULL OR fb.grievance_id IS DISTINCT FROM ro.grievance_id OR fb.resolution_id IS DISTINCT FROM ro.resolution_id OR fb.citizen_id IS DISTINCT FROM ro.citizen_id OR fb.resolution_cycle IS DISTINCT FROM ro.resolution_cycle OR (ro.reopening_source = 'RESOLUTION_DISPUTE' AND (fb.decision IS DISTINCT FROM 'DISPUTE' OR fb.resulting_version IS DISTINCT FROM ro.resulting_version)) OR (ro.reopening_source = 'CLOSED_GRIEVANCE_REOPEN' AND (fb.decision IS DISTINCT FROM 'CONFIRM' OR fb.resulting_version IS NULL OR ro.resulting_version IS NULL OR fb.resulting_version >= ro.resulting_version))) AS bad_ro,
                 (SELECT COUNT(*) FROM app.grievance_feedback fb JOIN app.grievances g ON g.id = fb.grievance_id WHERE g.citizen_id <> fb.citizen_id) AS cross_cit,
                 (SELECT COUNT(*) FROM (SELECT resolution_id FROM app.grievance_feedback GROUP BY resolution_id HAVING COUNT(*) > 1) d1) AS dup_fb,
                 (SELECT COUNT(*) FROM (SELECT resolution_id FROM app.grievance_reopenings GROUP BY resolution_id HAVING COUNT(*) > 1) d2) AS dup_ro,
+                (SELECT COUNT(*) FROM app.grievance_feedback_requests rq LEFT JOIN app.grievance_feedback fb ON fb.id = rq.result_reference WHERE rq.action_type IN ('CONFIRM_RESOLUTION', 'DISPUTE_RESOLUTION') AND fb.id IS NULL) AS missing_fb_req,
+                (SELECT COUNT(*) FROM app.grievance_feedback_requests rq LEFT JOIN app.grievance_reopenings ro ON ro.id = rq.result_reference WHERE rq.action_type = 'REOPEN_CLOSED_GRIEVANCE' AND ro.id IS NULL) AS missing_ro_req,
+                (SELECT COUNT(*) FROM app.grievance_feedback_requests rq LEFT JOIN app.grievance_resolutions r ON r.id = rq.resolution_id LEFT JOIN app.grievance_feedback fb ON fb.id = rq.result_reference AND rq.action_type IN ('CONFIRM_RESOLUTION', 'DISPUTE_RESOLUTION') LEFT JOIN app.grievance_reopenings ro ON ro.id = rq.result_reference AND rq.action_type = 'REOPEN_CLOSED_GRIEVANCE' WHERE r.id IS NULL OR r.grievance_id IS DISTINCT FROM rq.grievance_id OR (rq.action_type IN ('CONFIRM_RESOLUTION', 'DISPUTE_RESOLUTION') AND fb.id IS NOT NULL AND (fb.grievance_id IS DISTINCT FROM rq.grievance_id OR fb.resolution_id IS DISTINCT FROM rq.resolution_id OR fb.citizen_id IS DISTINCT FROM rq.actor_user_id OR fb.resolution_cycle IS DISTINCT FROM r.resolution_cycle)) OR (rq.action_type = 'REOPEN_CLOSED_GRIEVANCE' AND ro.id IS NOT NULL AND (ro.grievance_id IS DISTINCT FROM rq.grievance_id OR ro.resolution_id IS DISTINCT FROM rq.resolution_id OR ro.citizen_id IS DISTINCT FROM rq.actor_user_id OR ro.resolution_cycle IS DISTINCT FROM r.resolution_cycle))) AS cross_scope_req,
+                (SELECT COUNT(*) FROM app.grievance_feedback_requests rq LEFT JOIN app.grievance_feedback fb ON fb.id = rq.result_reference AND rq.action_type IN ('CONFIRM_RESOLUTION', 'DISPUTE_RESOLUTION') LEFT JOIN app.grievance_reopenings ro ON ro.id = rq.result_reference AND rq.action_type = 'REOPEN_CLOSED_GRIEVANCE' WHERE (rq.action_type = 'CONFIRM_RESOLUTION' AND fb.id IS NOT NULL AND (fb.decision IS DISTINCT FROM 'CONFIRM' OR rq.previous_status IS DISTINCT FROM 'RESOLVED' OR rq.resulting_status IS DISTINCT FROM 'CLOSED' OR fb.previous_status IS DISTINCT FROM rq.previous_status OR fb.resulting_status IS DISTINCT FROM rq.resulting_status OR fb.resulting_version IS DISTINCT FROM rq.resulting_version)) OR (rq.action_type = 'DISPUTE_RESOLUTION' AND fb.id IS NOT NULL AND (fb.decision IS DISTINCT FROM 'DISPUTE' OR rq.previous_status IS DISTINCT FROM 'RESOLVED' OR rq.resulting_status IS DISTINCT FROM 'REOPENED' OR fb.previous_status IS DISTINCT FROM rq.previous_status OR fb.resulting_status IS DISTINCT FROM rq.resulting_status OR fb.resulting_version IS DISTINCT FROM rq.resulting_version)) OR (rq.action_type = 'REOPEN_CLOSED_GRIEVANCE' AND ro.id IS NOT NULL AND (ro.reopening_source IS DISTINCT FROM 'CLOSED_GRIEVANCE_REOPEN' OR rq.previous_status IS DISTINCT FROM 'CLOSED' OR rq.resulting_status IS DISTINCT FROM 'REOPENED' OR ro.previous_status IS DISTINCT FROM rq.previous_status OR ro.resulting_status IS DISTINCT FROM rq.resulting_status OR ro.resulting_version IS DISTINCT FROM rq.resulting_version))) AS mismatch_req,
+                (SELECT COUNT(*) FROM app.grievance_feedback_requests rq LEFT JOIN app.grievance_resolutions r ON r.id = rq.resolution_id LEFT JOIN app.grievance_reopenings ro ON ro.related_feedback_id = rq.result_reference WHERE rq.action_type = 'DISPUTE_RESOLUTION' AND (ro.id IS NULL OR ro.grievance_id IS DISTINCT FROM rq.grievance_id OR ro.resolution_id IS DISTINCT FROM rq.resolution_id OR ro.citizen_id IS DISTINCT FROM rq.actor_user_id OR r.id IS NULL OR ro.resolution_cycle IS DISTINCT FROM r.resolution_cycle OR ro.reopening_source IS DISTINCT FROM 'RESOLUTION_DISPUTE' OR ro.previous_status IS DISTINCT FROM 'RESOLVED' OR ro.resulting_status IS DISTINCT FROM 'REOPENED' OR ro.resulting_version IS DISTINCT FROM rq.resulting_version)) AS disp_missing_ro,
+                (SELECT COUNT(*) FROM app.grievance_feedback_requests rq JOIN app.grievance_reopenings ro ON ro.id = rq.result_reference LEFT JOIN app.grievance_resolutions r ON r.id = rq.resolution_id LEFT JOIN app.grievance_feedback fb ON fb.id = ro.related_feedback_id WHERE rq.action_type = 'REOPEN_CLOSED_GRIEVANCE' AND (fb.id IS NULL OR fb.grievance_id IS DISTINCT FROM rq.grievance_id OR fb.resolution_id IS DISTINCT FROM rq.resolution_id OR fb.citizen_id IS DISTINCT FROM rq.actor_user_id OR r.id IS NULL OR fb.resolution_cycle IS DISTINCT FROM r.resolution_cycle OR fb.decision IS DISTINCT FROM 'CONFIRM' OR fb.previous_status IS DISTINCT FROM 'RESOLVED' OR fb.resulting_status IS DISTINCT FROM 'CLOSED' OR fb.resulting_version IS NULL OR ro.resulting_version IS NULL OR fb.resulting_version >= ro.resulting_version)) AS reopen_bad_fb,
                 (SELECT COUNT(*) FROM app.grievances g WHERE g.status IN ('RESOLVED', 'CLOSED') AND EXISTS (SELECT 1 FROM app.grievance_assignments a WHERE a.grievance_id = g.id AND a.is_active IS TRUE)) AS term_active,
                 (SELECT COUNT(*) FROM app.grievances g WHERE g.status = 'REOPENED' AND EXISTS (SELECT 1 FROM app.grievance_assignments a WHERE a.grievance_id = g.id AND a.is_active IS TRUE)) AS reopen_active,
                 (SELECT COUNT(*) FROM app.grievances g WHERE g.sla_due_at <> g.submitted_at + (g.sla_days * interval '24 hours')) AS sla_bad
@@ -1070,16 +1102,27 @@ def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str 
         and priv_row.tbl_privs == 0
         and priv_row.col_privs == 0
     )
-    data_ok = (
-        data_row.orphan_fb == 0
-        and data_row.bad_ro == 0
-        and data_row.cross_cit == 0
-        and data_row.dup_fb == 0
-        and data_row.dup_ro == 0
-        and data_row.term_active == 0
-        and data_row.reopen_active == 0
-        and data_row.sla_bad == 0
-    )
+    bad_data_fields = [
+        name
+        for name, val in (
+            ("orphan_feedback", data_row.orphan_fb),
+            ("invalid_reopenings", data_row.bad_ro),
+            ("cross_citizen_feedback", data_row.cross_cit),
+            ("duplicate_feedback", data_row.dup_fb),
+            ("duplicate_reopenings", data_row.dup_ro),
+            ("missing_feedback_request_outcomes", data_row.missing_fb_req),
+            ("missing_reopening_request_outcomes", data_row.missing_ro_req),
+            ("cross_scope_request_outcomes", data_row.cross_scope_req),
+            ("mismatched_request_outcomes", data_row.mismatch_req),
+            ("dispute_requests_missing_reopening", data_row.disp_missing_ro),
+            ("reopen_requests_invalid_feedback", data_row.reopen_bad_fb),
+            ("terminal_with_active_assignment", data_row.term_active),
+            ("reopened_with_active_assignment", data_row.reopen_active),
+            ("sla_violations", data_row.sla_bad),
+        )
+        if val != 0
+    ]
+    data_ok = not bad_data_fields
     diag_parts = []
     if bad_cols:
         diag_parts.append(f"bad_cols={bad_cols}")
@@ -1094,10 +1137,69 @@ def _run_sql_verification_assertions(conn) -> tuple[bool, bool, bool, bool, str 
     if bad_fns:
         diag_parts.append(f"bad_fns={bad_fns}")
     if not priv_ok:
-        diag_parts.append("priv=False")
-    if not data_ok:
-        diag_parts.append("data=False")
+        priv_bad = [
+            name
+            for name, val in (
+                ("missing_roles", priv_row.missing_roles),
+                ("rls_disabled", priv_row.rls_disabled),
+                ("unexpected_policies", priv_row.policies),
+                ("exposed_table_privileges", priv_row.tbl_privs),
+                ("exposed_column_privileges", priv_row.col_privs),
+            )
+            if val != 0
+        ]
+        diag_parts.append(f"priv={priv_bad}")
+    if bad_data_fields:
+        diag_parts.append(f"data={bad_data_fields}")
     return schema_ok, idx_ok, priv_ok, data_ok, ("; ".join(diag_parts) if diag_parts else None)
+
+
+def _probe_feedback_immutability_trigger(
+    engine,
+    feedback_id: uuid.UUID,
+) -> tuple[bool, str | None]:
+    """Verify the app.grievance_feedback immutability trigger rejects a valid no-op UPDATE with P0001."""
+    from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+
+    try:
+        with engine.connect() as conn:
+            trans = conn.begin()
+            try:
+                target = conn.execute(
+                    text("SELECT id FROM app.grievance_feedback WHERE id = :id"),
+                    {"id": feedback_id},
+                ).scalar_one_or_none()
+                if target is None:
+                    return False, "target_feedback_row_missing"
+                try:
+                    conn.execute(
+                        text(
+                            "UPDATE app.grievance_feedback SET decision = decision WHERE id = :id"
+                        ),
+                        {"id": feedback_id},
+                    )
+                    return False, "immutability_trigger_did_not_block_update"
+                except DBAPIError as exc:
+                    orig = getattr(exc, "orig", exc)
+                    sqlstate = getattr(orig, "sqlstate", None)
+                    diag = getattr(orig, "diag", None)
+                    primary = getattr(diag, "message_primary", None) if diag is not None else None
+                    msg = str(primary or orig)
+                    if sqlstate != "P0001":
+                        return False, f"unexpected_trigger_sqlstate:{sqlstate}"
+                    if (
+                        "app.grievance_feedback" not in msg
+                        or "immutable" not in msg.lower()
+                        or "update" not in msg.lower()
+                    ):
+                        return False, "unexpected_trigger_message"
+                    return True, None
+            finally:
+                trans.rollback()
+    except SQLAlchemyError as exc:
+        return False, f"trigger_probe_db_error:{sanitized_exception_diagnostic('docker_db_trigger_and_constraint_guards', exc)}"
+    except Exception as exc:
+        return False, f"trigger_probe_error:{sanitized_exception_diagnostic('docker_db_trigger_and_constraint_guards', exc)}"
 
 
 def _run_docker_checks(results: VerificationResults) -> None:
@@ -1259,14 +1361,12 @@ def _run_docker_checks(results: VerificationResults) -> None:
             app.dependency_overrides.clear()
             app.dependency_overrides.update(prev)
 
-        # DB trigger guard smoke test inside isolated DB
-        trig_ok = False
-        try:
-            with isolated.engine.begin() as tx:
-                tx.execute(text("UPDATE app.grievance_feedback SET decision = 'CONFIRM' WHERE resolution_id = :r"), {"r": rid1})
-        except Exception:
-            trig_ok = True
-        results.record("docker_db_trigger_and_constraint_guards", trig_ok)
+        # DB trigger guard smoke test inside isolated DB (FIX-05: real P0001 immutable trigger probe)
+        trig_ok, trig_diag = _probe_feedback_immutability_trigger(
+            isolated.engine,
+            uuid.UUID(disp.json()["feedback_id"]),
+        )
+        results.record("docker_db_trigger_and_constraint_guards", trig_ok, diagnostic=trig_diag)
 
         with isolated.engine.connect() as conn:
             conn.execute(text("SET TRANSACTION READ ONLY"))
@@ -1323,7 +1423,11 @@ def _run_hosted_checks(results: VerificationResults) -> None:
         results.record("hosted_feedback_data_integrity", d_ok, diagnostic=diag if not d_ok else None)
         results.record("hosted_reference_data_preserved", ref_ok)
     except Exception as exc:
-        results.record("hosted_db_connection", False, diagnostic=sanitized_exception_diagnostic(exc))
+        results.record(
+            "hosted_db_connection",
+            False,
+            diagnostic=sanitized_exception_diagnostic("hosted_db_connection", exc),
+        )
     finally:
         dispose_engine()
 

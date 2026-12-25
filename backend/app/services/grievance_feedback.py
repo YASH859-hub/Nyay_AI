@@ -122,29 +122,107 @@ class GrievanceFeedbackService:
         self,
         *,
         grievance,
+        actor_user_id: UUID,
         existing_req: GrievanceFeedbackRequest,
     ) -> CitizenFeedbackActionResponse:
-        action = CitizenFeedbackAction(existing_req.action_type)
+        if (
+            existing_req.actor_user_id != actor_user_id
+            or existing_req.grievance_id != grievance.id
+            or grievance.citizen_id != actor_user_id
+        ):
+            raise ServiceDataIntegrityError("Recorded feedback request ownership is inconsistent.")
+        try:
+            action = CitizenFeedbackAction(existing_req.action_type)
+        except ValueError:
+            raise ServiceDataIntegrityError("Recorded feedback request action is unsupported.") from None
+
+        spec = CITIZEN_ACTION_SPECS[action]
+        if (
+            existing_req.previous_status != spec.allowed_previous_status.value
+            or existing_req.resulting_status != spec.next_status.value
+            or existing_req.resulting_version < 2
+        ):
+            raise ServiceDataIntegrityError("Recorded feedback request transition is inconsistent.")
+
+        res = self._feedback.get_resolution_by_id(existing_req.resolution_id)
+        if res is None or res.grievance_id != grievance.id:
+            raise ServiceDataIntegrityError("Recorded resolution outcome is missing or mismatched.")
+
         feedback_id: UUID
         reopening_id: UUID | None = None
-        resolution_cycle: int
+        resolution_cycle: int = res.resolution_cycle
 
         if action == CitizenFeedbackAction.REOPEN_CLOSED_GRIEVANCE:
             ro = self._feedback.get_reopening_by_id(existing_req.result_reference)
-            if ro is None:
-                raise ServiceDataIntegrityError("Recorded reopening outcome is missing.")
-            feedback_id = ro.related_feedback_id
-            reopening_id = ro.id
-            resolution_cycle = ro.resolution_cycle
-        else:
-            fb = self._feedback.get_feedback_by_id(existing_req.result_reference)
-            if fb is None:
-                raise ServiceDataIntegrityError("Recorded feedback outcome is missing.")
+            if (
+                ro is None
+                or ro.id != existing_req.result_reference
+                or ro.grievance_id != grievance.id
+                or ro.resolution_id != existing_req.resolution_id
+                or ro.resolution_cycle != res.resolution_cycle
+                or ro.citizen_id != actor_user_id
+                or ro.reopening_source != ReopeningSource.CLOSED_GRIEVANCE_REOPEN.value
+                or ro.previous_status != GrievanceStatus.CLOSED.value
+                or ro.resulting_status != GrievanceStatus.REOPENED.value
+                or ro.resulting_version != existing_req.resulting_version
+            ):
+                raise ServiceDataIntegrityError("Recorded reopening outcome is missing or inconsistent.")
+
+            fb = self._feedback.get_feedback_by_id(ro.related_feedback_id)
+            if (
+                fb is None
+                or fb.id != ro.related_feedback_id
+                or fb.grievance_id != grievance.id
+                or fb.resolution_id != existing_req.resolution_id
+                or fb.resolution_cycle != res.resolution_cycle
+                or fb.citizen_id != actor_user_id
+                or fb.decision != CitizenFeedbackDecision.CONFIRM.value
+                or fb.previous_status != GrievanceStatus.RESOLVED.value
+                or fb.resulting_status != GrievanceStatus.CLOSED.value
+                or fb.resulting_version >= ro.resulting_version
+            ):
+                raise ServiceDataIntegrityError("Recorded reopening feedback reference is inconsistent.")
             feedback_id = fb.id
-            resolution_cycle = fb.resolution_cycle
+            reopening_id = ro.id
+        else:
+            expected_decision = (
+                CitizenFeedbackDecision.CONFIRM.value
+                if action == CitizenFeedbackAction.CONFIRM_RESOLUTION
+                else CitizenFeedbackDecision.DISPUTE.value
+            )
+            fb = self._feedback.get_feedback_by_id(existing_req.result_reference)
+            if (
+                fb is None
+                or fb.id != existing_req.result_reference
+                or fb.grievance_id != grievance.id
+                or fb.resolution_id != existing_req.resolution_id
+                or fb.resolution_cycle != res.resolution_cycle
+                or fb.citizen_id != actor_user_id
+                or fb.decision != expected_decision
+                or fb.previous_status != existing_req.previous_status
+                or fb.resulting_status != existing_req.resulting_status
+                or fb.resulting_version != existing_req.resulting_version
+            ):
+                raise ServiceDataIntegrityError("Recorded feedback outcome is missing or inconsistent.")
+            feedback_id = fb.id
             if action == CitizenFeedbackAction.DISPUTE_RESOLUTION:
                 ro = self._feedback.get_reopening_for_resolution(existing_req.resolution_id)
-                reopening_id = ro.id if ro is not None else None
+                if (
+                    ro is None
+                    or ro.related_feedback_id != fb.id
+                    or ro.grievance_id != grievance.id
+                    or ro.resolution_id != existing_req.resolution_id
+                    or ro.resolution_cycle != res.resolution_cycle
+                    or ro.citizen_id != actor_user_id
+                    or ro.reopening_source != ReopeningSource.RESOLUTION_DISPUTE.value
+                    or ro.previous_status != GrievanceStatus.RESOLVED.value
+                    or ro.resulting_status != GrievanceStatus.REOPENED.value
+                    or ro.resulting_version != existing_req.resulting_version
+                ):
+                    raise ServiceDataIntegrityError(
+                        "Recorded dispute outcome is missing its associated reopening record."
+                    )
+                reopening_id = ro.id
 
         return CitizenFeedbackActionResponse(
             grievance_id=grievance.id,
@@ -199,6 +277,7 @@ class GrievanceFeedbackService:
                     )
                 replay = self._build_safe_citizen_replay_response(
                     grievance=grievance,
+                    actor_user_id=profile.id,
                     existing_req=existing_req,
                 )
                 self._feedback.rollback()
@@ -315,6 +394,7 @@ class GrievanceFeedbackService:
             ResolutionNotAvailableError,
             ResolutionMismatchError,
             DuplicateDecisionError,
+            ServiceDataIntegrityError,
         ):
             self._feedback.rollback()
             raise
@@ -357,6 +437,7 @@ class GrievanceFeedbackService:
                     )
                 replay = self._build_safe_citizen_replay_response(
                     grievance=grievance,
+                    actor_user_id=profile.id,
                     existing_req=existing_req,
                 )
                 self._feedback.rollback()
@@ -498,6 +579,7 @@ class GrievanceFeedbackService:
             ResolutionMismatchError,
             DuplicateDecisionError,
             GrievanceAlreadyReopenedError,
+            ServiceDataIntegrityError,
         ):
             self._feedback.rollback()
             raise
@@ -540,6 +622,7 @@ class GrievanceFeedbackService:
                     )
                 replay = self._build_safe_citizen_replay_response(
                     grievance=grievance,
+                    actor_user_id=profile.id,
                     existing_req=existing_req,
                 )
                 self._feedback.rollback()
@@ -667,6 +750,7 @@ class GrievanceFeedbackService:
             ResolutionNotAvailableError,
             ResolutionMismatchError,
             GrievanceAlreadyReopenedError,
+            ServiceDataIntegrityError,
         ):
             self._feedback.rollback()
             raise
@@ -690,34 +774,34 @@ class GrievanceFeedbackService:
                 grievance_id,
                 pagination=repository_pagination(pagination) or PaginationRequest(),
             )
-            all_feedback = self._feedback.list_feedback_for_grievance(grievance_id)
-            all_reopenings = self._feedback.list_reopenings_for_grievance(grievance_id)
+            page_res_ids = [r.id for r in page.items]
+            fb_by_res = self._feedback.list_feedback_for_resolutions(page_res_ids)
+            reopen_by_res = self._feedback.list_reopenings_for_resolutions(page_res_ids)
+            latest_res = self._feedback.get_latest_resolution_projection(grievance_id)
+            latest_overall_fb = self._feedback.get_latest_feedback_for_grievance(grievance_id)
+            reopening_count = self._feedback.count_reopenings_for_grievance(grievance_id)
+
+            latest_res_cycle: int | None = None
+            latest_res_id: UUID | None = None
+            latest_res_decision: str | None = None
+            latest_res_reopened = False
+            if latest_res is not None:
+                latest_res_cycle = latest_res.resolution_cycle
+                latest_res_id = latest_res.id
+                latest_res_fb = (
+                    fb_by_res[latest_res.id]
+                    if latest_res.id in fb_by_res
+                    else self._feedback.get_feedback_for_resolution(latest_res.id)
+                )
+                latest_res_decision = latest_res_fb.decision if latest_res_fb is not None else None
+                latest_res_reopened = (
+                    latest_res.id in reopen_by_res
+                    or self._feedback.get_reopening_for_resolution(latest_res.id) is not None
+                )
         except GrievanceNotFoundError:
             raise
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             raise self._translate_repo_error(exc) from None
-
-        fb_by_res = {f.resolution_id: f for f in all_feedback}
-        reopen_by_res = {r.resolution_id: r for r in all_reopenings}
-        latest_fb = all_feedback[-1] if all_feedback else None
-
-        # Derive latest resolution across all cycles even when inspecting page 1
-        latest_res_cycle: int | None = None
-        latest_res_id: UUID | None = None
-        latest_res_decision: str | None = None
-        latest_res_reopened = False
-        if page.items:
-            max_cycle_page = self._feedback.list_resolutions_for_grievance(
-                grievance_id,
-                pagination=PaginationRequest(page=max(1, page.total_pages), page_size=page.page_size),
-            )
-            if max_cycle_page.items:
-                last_r = max_cycle_page.items[-1]
-                latest_res_cycle = last_r.resolution_cycle
-                latest_res_id = last_r.id
-                last_fb = fb_by_res.get(last_r.id)
-                latest_res_decision = last_fb.decision if last_fb is not None else None
-                latest_res_reopened = last_r.id in reopen_by_res
 
         available_actions, has_pending = compute_available_citizen_actions(
             status=GrievanceStatus(grievance_row.status),
@@ -784,11 +868,11 @@ class GrievanceFeedbackService:
             version=grievance_row.version,
             available_actions=available_actions,
             latest_resolution_cycle=latest_res_cycle,
-            reopening_count=len(all_reopenings),
+            reopening_count=reopening_count,
             has_pending_resolution_review=has_pending,
             latest_feedback_decision=(
-                CitizenFeedbackDecision(latest_fb.decision)
-                if latest_fb is not None
+                CitizenFeedbackDecision(latest_overall_fb.decision)
+                if latest_overall_fb is not None
                 else None
             ),
             page=page.page,
