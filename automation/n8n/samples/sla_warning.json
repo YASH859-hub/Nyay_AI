@@ -1,0 +1,10 @@
+{
+  "event_id": "demo-sla_warning",
+  "action_key": "action-sla_warning",
+  "delivery_id": "email-sla_warning",
+  "trace_id": "trace-demo",
+  "alias": "citizen-demo",
+  "locale": "en",
+  "template": "sla_warning",
+  "channel": "email"
+}
