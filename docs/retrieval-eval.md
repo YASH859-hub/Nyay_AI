@@ -65,3 +65,21 @@ Keep expected labels out of prompts and retrieval queries.
 ### Examples for Haroon
 - **Supported match:** `RET-Q01` -> cites `GRV-00008` (`C025`, Hadgaon, Closed) with redacted rationale.
 - **Honest abstention:** `RET-Q06` -> `evidence: []`, `abstained: true`, `reason: "insufficient_evidence"`.
+
+## 6. Real `intfloat/multilingual-e5-base` Verification (Colab Run, 2026-12-24)
+
+Verified live in Google Colab (zero local RAM impact, hosted Supabase untouched):
+- **Pinned `model_version` (immutable HF commit SHA):** `d128750597153bb5987e10b1c3493a34e5a4502a`
+- **Output shape:** `(6, 768)` (matches `app.grievance_history_embeddings.embedding vector(768)`)
+- **L2 norms:** `[1.0, 1.0, 1.0, 1.0, 1.0, 1.0]` (passes `1.0 ± 1e-3`)
+- **Cosine similarity ordering (`query:` vs `passage:`):**
+
+| Query (Locale) | Target Relevant Passage | Relevant Score | Unrelated Score | Margin |
+|---|---|---:|---:|---:|
+| Hindi (`RET-Q03`-style) | `GRV-00008` (ration, EN) | **0.9004** | 0.8002 | +0.1002 |
+| Marathi (`RET-Q04`) | `GRV-00010` (water, EN) | **0.9003** | 0.7849 | +0.1154 |
+| English (`RET-Q01`) | `GRV-00008` (ration, EN) | **0.9164** | 0.7478 | +0.1686 |
+
+### Calibration Insights
+1. **Anisotropic baseline:** `e5-base` scores unrelated pairs at **`0.75–0.80`**. Do **not** use a naive `min_similarity=0.5` cutoff for abstention; calibrate thresholds against the full 435-row corpus and held-out negatives (initial candidate range: **`0.83–0.85`**).
+2. **Immutable SHA resolution:** `config._name_or_path` returned the model name instead of the snapshot path in Colab (`sentence-transformers` v6+/newer). Pass `revision=<commit-sha>` explicitly from `huggingface_hub.HfApi().model_info("intfloat/multilingual-e5-base").sha` (or the HF cache `snapshots/` directory name).

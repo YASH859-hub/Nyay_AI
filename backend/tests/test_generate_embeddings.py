@@ -12,12 +12,17 @@ import pytest
 from backend.app.intelligence.retrieval.embeddings import E5Embedder
 from backend.app.schemas.embedding import (
     DEFAULT_EMBEDDING_DIMENSION,
+    AuthoritativeEmbeddingSource,
     EmbeddingBatchResult,
     EmbeddingCreate,
     build_canonical_passage,
     compute_content_hash,
 )
-from scripts.generate_embeddings import run_db_ingestion, run_offline_ingestion
+from scripts.generate_embeddings import (
+    run_db_import_from_cache,
+    run_db_ingestion,
+    run_offline_ingestion,
+)
 from scripts.index_history import RAW_DIR
 
 PINNED_SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -49,6 +54,23 @@ class _FakeEmbeddingService:
 
     def check_embedding_freshness(self, *, limit: int, offset: int, **kwargs):
         return tuple(self.stale[offset : offset + limit])
+
+    def scan_embedding_freshness(self, *, limit: int, offset: int, **kwargs):
+        window = self.stale[offset : offset + limit]
+        return tuple(window), len(window)
+
+    def get_authoritative_embedding_sources(self, grievance_ids, **kwargs):
+        out = {}
+        for c in list(self.missing) + list(self.stale):
+            if c.grievance_id in grievance_ids:
+                out[c.grievance_id] = AuthoritativeEmbeddingSource(
+                    grievance_id=c.grievance_id,
+                    is_eligible=True,
+                    is_completed=True,
+                    has_resolution_evidence=True,
+                    content_hash=c.content_hash,
+                )
+        return out
 
     def store_embedding_batch(self, items: list[EmbeddingCreate]) -> EmbeddingBatchResult:
         self.batches.append(list(items))
@@ -414,3 +436,74 @@ def test_offline_cache_refreshes_category_and_taluka_without_reembedding(tmp_pat
     assert noop.encoded_count == 0
     assert noop.metadata_refreshed_count == 0
     assert noop.unchanged_count == 3
+
+
+def test_db_import_from_cache_filters_ineligible_and_stale_hashes(tmp_path: Path):
+    cache_file = tmp_path / "colab_embeddings.jsonl"
+    embedder = E5Embedder(
+        revision=PINNED_SHA,
+        encoder_fn=lambda texts, _: [_unit_vec(i) for i in range(len(texts))],
+    )
+    run_offline_ingestion(
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=2,
+    )
+    rows = _read_jsonl(cache_file)
+    # Inject a restricted/unknown ID and a stale-hash copy to confirm fail-closed filtering.
+    bad_id = dict(rows[0], grievance_id="GRV-UNKNOWN")
+    bad_hash = dict(rows[1], content_hash="0" * 64)
+    cache_file.write_text(
+        "\n".join(json.dumps(r) for r in [rows[0], bad_id, bad_hash]) + "\n",
+        encoding="utf-8",
+    )
+
+    service = _FakeEmbeddingService(missing=[_cand(rows[0]["grievance_id"], "placeholder")])
+    # Ensure DB candidate hash matches rows[0] so authoritative DB check accepts it.
+    service.missing = [_FakeCandidate(rows[0]["grievance_id"], "", "", rows[0]["content_hash"])]
+    summary = run_db_import_from_cache(
+        service=service,
+        cache_path=cache_file,
+        model_version=PINNED_SHA,
+        batch_size=50,
+    )
+    assert summary.mode == "db-from-cache"
+    assert summary.candidate_count == 1
+    assert summary.pruned_count == 2
+    assert summary.inserted_count == 1
+    assert len(service.batches) == 1
+    assert service.batches[0][0].grievance_id == rows[0]["grievance_id"]
+
+
+def test_db_import_from_cache_rejects_db_hash_mismatch_and_honors_limit(tmp_path: Path):
+    cache_file = tmp_path / "colab_embeddings.jsonl"
+    embedder = E5Embedder(
+        revision=PINNED_SHA,
+        encoder_fn=lambda texts, _: [_unit_vec(i) for i in range(len(texts))],
+    )
+    run_offline_ingestion(
+        output_path=cache_file,
+        embedder=embedder,
+        model_version=PINNED_SHA,
+        limit=3,
+    )
+    rows = sorted(_read_jsonl(cache_file), key=lambda r: r["grievance_id"])
+    # DB reports row 0 as hash-mismatched; rows 1 & 2 match. With limit=1 only row 1 should import.
+    db_cands = [
+        _FakeCandidate(rows[0]["grievance_id"], "", "", "f" * 64),
+        _FakeCandidate(rows[1]["grievance_id"], "", "", rows[1]["content_hash"]),
+        _FakeCandidate(rows[2]["grievance_id"], "", "", rows[2]["content_hash"]),
+    ]
+    service = _FakeEmbeddingService(missing=db_cands)
+    summary = run_db_import_from_cache(
+        service=service,
+        cache_path=cache_file,
+        model_version=PINNED_SHA,
+        batch_size=50,
+        limit=1,
+    )
+    assert summary.pruned_count == 1
+    assert summary.candidate_count == 1
+    assert summary.inserted_count == 1
+    assert service.batches[0][0].grievance_id == rows[1]["grievance_id"]
