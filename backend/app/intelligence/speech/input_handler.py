@@ -8,14 +8,13 @@ def prepare_input(
     api_key=None,
     client=None,
 ):
-    """Prepare citizen input for the complaint understanding agent."""
+    """Prepare editable citizen input without submitting a complaint."""
 
     if text is not None and audio is not None:
         raise ValueError("Provide either text or audio.")
 
     if text is not None:
         cleaned = text.strip()
-
         if not cleaned:
             raise ValueError("Complaint text cannot be empty.")
 
@@ -25,6 +24,9 @@ def prepare_input(
             "language": locale,
             "needs_review": True,
             "fallback": None,
+            "language_fallback_used": False,
+            "uncertainty": None,
+            "editable": True,
         }
 
     if audio is None:
@@ -50,4 +52,9 @@ def prepare_input(
         "language": result["language"],
         "needs_review": True,
         "fallback": result["fallback"],
+        "language_fallback_used": result.get(
+            "language_fallback_used", False
+        ),
+        "uncertainty": result.get("uncertainty"),
+        "editable": result.get("editable", True),
     }
