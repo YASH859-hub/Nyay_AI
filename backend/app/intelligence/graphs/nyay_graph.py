@@ -20,6 +20,8 @@ from ..agents import (
 from ..agents.common import make_trace_entry, resolve_caller_scope
 from ..llm.base import StructuredLLMClient
 from ..orchestration.contracts import (
+    Agent03EvidencePackage,
+    Agent04IncidentCandidates,
     AgentId,
     IncidentSearchPort,
     PolicyMasterPort,
@@ -39,6 +41,12 @@ def _route_from_dispatch(state: NyaySaathiGraphState) -> str:
     if track in {WorkflowTrack.INTAKE_DRAFT, WorkflowTrack.FULL_LIFECYCLE}:
         return "a01_intake"
     return "a02_policy"
+
+
+def _route_after_authorize(state: NyaySaathiGraphState) -> str:
+    if state.get("halted_reason"):
+        return END
+    return "a03_evidence"
 
 
 def _route_after_a03(state: NyaySaathiGraphState) -> str:
@@ -65,10 +73,46 @@ def _route_after_a05(state: NyaySaathiGraphState) -> str:
 
 
 def _route_after_a06(state: NyaySaathiGraphState) -> str:
+    if state.get("halted_reason"):
+        return END
     track = WorkflowTrack(state.get("track") or WorkflowTrack.INTAKE_DRAFT)
     if track == WorkflowTrack.FULL_LIFECYCLE and state.get("requires_confirmation", True):
         return "confirmation_gate"
     return END
+
+
+def _route_after_confirmation(state: NyaySaathiGraphState) -> str:
+    if state.get("halted_reason"):
+        return END
+    if state.get("submission_ready") is True:
+        return END
+    if state.get("requires_clarification") is True:
+        return "confirmation_gate"
+    return END
+
+
+def _build_confirmation_payload(state: NyaySaathiGraphState | dict[str, Any]) -> dict[str, Any]:
+    """Build privacy-safe citizen confirmation preview using an explicit allowlist."""
+    a01 = dict(state.get("a01") or {})
+    a02 = dict(state.get("a02") or {})
+    return {
+        "kind": "EXPLICIT_CITIZEN_CONFIRMATION",
+        "requires_clarification": bool(state.get("requires_clarification", False)),
+        "clarification_questions": list(a01.get("clarification_questions") or ()),
+        "missing_fields": list(a01.get("missing_fields") or ()),
+        "draft_preview": {
+            "title": a01.get("title"),
+            "description_redacted": a01.get("description_redacted"),
+            "category_id": a02.get("category_id") or a01.get("category_id"),
+            "taluka_name": a01.get("taluka_name"),
+            "location_description_redacted": a01.get("location_description_redacted"),
+            "preferred_language": a01.get("preferred_language"),
+            "department_id": a02.get("department_id"),
+            "department_name": a02.get("department_name"),
+            "priority": a02.get("priority"),
+            "sla_days": a02.get("sla_days"),
+        },
+    }
 
 
 def build_nyay_saathi_graph(
@@ -94,6 +138,59 @@ def build_nyay_saathi_graph(
             master_port=master_port,
         )
 
+    def node_authorize_scope(state: NyaySaathiGraphState) -> dict[str, Any]:
+        """Enforce department & master-resolution authorization before any retrieval or workflow step."""
+        scope = resolve_caller_scope(state, AgentId.A02)
+        track = WorkflowTrack(state.get("track") or WorkflowTrack.INTAKE_DRAFT)
+        a02 = state.get("a02") or {}
+        verified_case = state.get("verified_case") or {}
+
+        dept_id = verified_case.get("department_id") or a02.get("department_id")
+        cat_id = verified_case.get("category_id") or a02.get("category_id")
+
+        if track in {WorkflowTrack.OFFICER_COPILOT, WorkflowTrack.RESOLUTION_REVIEW} or scope.role in {
+            "OFFICER",
+            "SUPERVISOR",
+        }:
+            if not cat_id or not dept_id:
+                trace_entry = make_trace_entry(
+                    state,
+                    agent_id=AgentId.A02,
+                    action="pre_retrieval_authorization",
+                    outcome="DENIED",
+                    policy_rules=tuple(a02.get("rules") or ()),
+                    summary="halted=POLICY_CATEGORY_UNRESOLVED prior to retrieval",
+                )
+                return {
+                    "authorization_checked": True,
+                    "halted_reason": "POLICY_CATEGORY_UNRESOLVED",
+                    "trace": [trace_entry],
+                }
+
+        if scope.role in {"OFFICER", "SUPERVISOR"}:
+            role_in_dept = scope.role_for_department(str(dept_id)) if dept_id else None
+            authorized = (
+                bool(dept_id)
+                and str(dept_id) in scope.allowed_departments
+                and (not scope.department_roles or role_in_dept is not None)
+            )
+            if not authorized:
+                trace_entry = make_trace_entry(
+                    state,
+                    agent_id=AgentId.A02,
+                    action="pre_retrieval_authorization",
+                    outcome="DENIED",
+                    policy_rules=tuple(a02.get("rules") or ()),
+                    summary="halted=DEPARTMENT_SCOPE_DENIED prior to retrieval",
+                )
+                return {
+                    "authorization_checked": True,
+                    "halted_reason": "DEPARTMENT_SCOPE_DENIED",
+                    "trace": [trace_entry],
+                }
+
+        return {"authorization_checked": True}
+
     def node_a03(state: NyaySaathiGraphState) -> dict[str, Any]:
         return run_a03_evidence(
             state,
@@ -114,47 +211,29 @@ def build_nyay_saathi_graph(
 
     def node_confirmation_gate(state: NyaySaathiGraphState) -> dict[str, Any]:
         """Pause graph execution via LangGraph interrupt until explicit citizen confirmation."""
-        resolve_caller_scope(state, AgentId.A01)
-        a01 = dict(state.get("a01") or {})
-        a02 = dict(state.get("a02") or {})
-        a03 = dict(state.get("a03") or {})
-        a04 = dict(state.get("a04") or {})
+        scope = resolve_caller_scope(state, AgentId.A01)
+        prior_a01 = dict(state.get("a01") or {})
+        prior_a02 = dict(state.get("a02") or {})
+        prior_a03 = dict(state.get("a03") or {})
+        prior_a04 = dict(state.get("a04") or {})
+        interrupt_payload = _build_confirmation_payload(state)
 
-        interrupt_payload: dict[str, Any] = {
-            "kind": "EXPLICIT_CITIZEN_CONFIRMATION",
-            "requires_clarification": bool(state.get("requires_clarification", False)),
-            "clarification_questions": list(a01.get("clarification_questions") or ()),
-            "missing_fields": list(a01.get("missing_fields") or ()),
-            "draft_preview": {
-                "title": a01.get("title"),
-                "description_redacted": a01.get("description_redacted"),
-                "category_id": a02.get("category_id") or a01.get("category_id"),
-                "taluka_name": a01.get("taluka_name"),
-                "preferred_language": a01.get("preferred_language"),
-                "department_id": a02.get("department_id"),
-                "department_name": a02.get("department_name"),
-                "priority": a02.get("priority"),
-                "sla_days": a02.get("sla_days"),
-                "is_sensitive": a02.get("is_sensitive"),
-                "identity_hiding": a02.get("identity_hiding"),
-                "policy_decision": a02.get("decision"),
-                "policy_rules": a02.get("rules"),
-            },
-            "evidence_refs": [
-                item.get("evidence_reference")
-                for item in (a03.get("results") or ())
-                if isinstance(item, dict) and item.get("evidence_reference")
-            ],
-            "incident_review_recommendation": a04.get("review_recommendation", "NONE"),
-        }
-
-        if state.get("citizen_confirmed") is True and not state.get("requires_clarification"):
+        prior_unresolved = (
+            prior_a02.get("category_id") is None
+            or prior_a02.get("department_id") is None
+            or "R3_UNKNOWN_CATEGORY" in (prior_a02.get("rules") or ())
+        )
+        if (
+            state.get("citizen_confirmed") is True
+            and not state.get("requires_clarification")
+            and not prior_unresolved
+        ):
             trace_entry = make_trace_entry(
                 state,
                 agent_id=AgentId.A01,
                 action="explicit_confirmation_gate",
                 outcome="OK",
-                policy_rules=tuple(a02.get("rules") or ()),
+                policy_rules=tuple(prior_a02.get("rules") or ()),
                 summary="preconfirmed_clean_submission_ready",
             )
             return {
@@ -168,49 +247,197 @@ def build_nyay_saathi_graph(
         if not isinstance(resume_value, dict):
             resume_value = {"confirmed": False}
 
+        confirmed = resume_value.get("confirmed") is True
         clarifications = resume_value.get("clarifications")
         updated_state: dict[str, Any] = dict(state)
+        # Clear transient initial client hints when absent from clarifications so preserved prior_a01 wins
+        # unless caller supplied explicit clarification overrides.
+        for hint_key in (
+            "title",
+            "category_id_hint",
+            "taluka_hint",
+            "location_description",
+            "survival_risk_hint",
+            "locale",
+        ):
+            updated_state[hint_key] = None
+
+        material_edit = False
+        location_edit_only = False
         if isinstance(clarifications, dict):
             if isinstance(clarifications.get("title"), str):
-                updated_state["title"] = clarifications["title"]
+                updated_state["title"] = redact_text(clarifications["title"])
             if isinstance(clarifications.get("description"), str):
-                updated_state["raw_text"] = clarifications["description"]
+                red_desc = redact_text(clarifications["description"])
+                if red_desc != prior_a01.get("description_redacted"):
+                    material_edit = True
+                updated_state["raw_text"] = red_desc
             if isinstance(clarifications.get("category_id"), str):
+                if clarifications["category_id"].strip() != prior_a01.get("category_id"):
+                    material_edit = True
                 updated_state["category_id_hint"] = clarifications["category_id"]
             if isinstance(clarifications.get("taluka_name"), str):
+                if clarifications["taluka_name"].strip() != prior_a01.get("taluka_name"):
+                    material_edit = True
                 updated_state["taluka_hint"] = clarifications["taluka_name"]
             if isinstance(clarifications.get("location_description"), str):
-                updated_state["location_description"] = clarifications["location_description"]
+                red_loc = redact_text(clarifications["location_description"])
+                if red_loc != prior_a01.get("location_description_redacted"):
+                    location_edit_only = True
+                updated_state["location_description"] = red_loc
             if clarifications.get("survival_risk") is not None:
                 updated_state["survival_risk_hint"] = bool(clarifications["survival_risk"])
             if isinstance(clarifications.get("locale"), str):
+                if clarifications["locale"].strip().casefold() != str(prior_a01.get("preferred_language") or "").casefold():
+                    material_edit = True
                 updated_state["locale"] = clarifications["locale"]
 
-            # Recheck A01 extraction slots & A02 current master deterministically before acceptance!
-            a01_recheck = run_a01_intake(
-                updated_state,  # type: ignore[arg-type]
-                master_port=master_port,
-                llm_client=None,
-            )
-            updated_state["a01"] = a01_recheck["a01"]
-            updated_state["requires_clarification"] = a01_recheck["requires_clarification"]
-            a02_recheck = run_a02_policy(
-                updated_state,  # type: ignore[arg-type]
-                master_port=master_port,
-            )
-            updated_state["a02"] = a02_recheck["a02"]
-            updated_state["human_review_required"] = a02_recheck["human_review_required"]
-        else:
-            # Even without edits, always recheck the current master policy before confirmation completion.
-            a02_recheck = run_a02_policy(
-                updated_state,  # type: ignore[arg-type]
-                master_port=master_port,
-            )
-            updated_state["a02"] = a02_recheck["a02"]
-            updated_state["human_review_required"] = a02_recheck["human_review_required"]
+        # Always re-validate intake slots (preserving prior corrected fields) & recheck current master.
+        a01_recheck = run_a01_intake(
+            updated_state,  # type: ignore[arg-type]
+            master_port=master_port,
+            llm_client=None,
+        )
+        updated_state["a01"] = a01_recheck["a01"]
+        updated_state["raw_text"] = a01_recheck["raw_text"]
+        updated_state["locale"] = a01_recheck["locale"]
+        updated_state["requires_clarification"] = a01_recheck["requires_clarification"]
+        updated_state["risk_conflict_detected"] = a01_recheck["risk_conflict_detected"]
 
-        confirmed = resume_value.get("confirmed") is True
-        still_missing = bool(updated_state.get("requires_clarification", False))
+        a02_recheck = run_a02_policy(
+            updated_state,  # type: ignore[arg-type]
+            master_port=master_port,
+        )
+        updated_state["a02"] = a02_recheck["a02"]
+        updated_state["human_review_required"] = a02_recheck["human_review_required"]
+
+        a01_after = updated_state.get("a01") or {}
+        a02_after = updated_state.get("a02") or {}
+
+        if (
+            (a02_after.get("category_id") != prior_a02.get("category_id"))
+            or (a02_after.get("department_id") != prior_a02.get("department_id"))
+            or (bool(a02_after.get("is_sensitive")) != bool(prior_a02.get("is_sensitive")))
+            or (bool(a02_after.get("identity_hiding")) != bool(prior_a02.get("identity_hiding")))
+            or (a01_after.get("taluka_name") != prior_a01.get("taluka_name"))
+            or (a01_after.get("description_redacted") != prior_a01.get("description_redacted"))
+            or (a01_after.get("preferred_language") != prior_a01.get("preferred_language"))
+        ):
+            material_edit = True
+        if a01_after.get("location_description_redacted") != prior_a01.get("location_description_redacted"):
+            location_edit_only = True
+
+        master_unresolved = (
+            a02_after.get("category_id") is None
+            or a02_after.get("department_id") is None
+            or "R3_UNKNOWN_CATEGORY" in (a02_after.get("rules") or ())
+        )
+        still_missing = bool(updated_state.get("requires_clarification", False)) or master_unresolved
+
+        extra_traces: list[dict[str, Any]] = []
+        track = WorkflowTrack(state.get("track") or WorkflowTrack.INTAKE_DRAFT)
+
+        # FIX-11: Re-check department authorization BEFORE any downstream retrieval or matching.
+        new_dept_id = a02_after.get("department_id")
+        if scope.role in {"OFFICER", "SUPERVISOR"} and (
+            not new_dept_id or new_dept_id not in scope.allowed_departments
+        ):
+            denied_trace = make_trace_entry(
+                updated_state,  # type: ignore[arg-type]
+                agent_id=AgentId.A02,
+                action="post_edit_authorization",
+                outcome="DENIED",
+                policy_rules=tuple(a02_after.get("rules") or ()),
+                summary="halted=DEPARTMENT_SCOPE_DENIED prior to downstream recomputation",
+            )
+            return {
+                "a01": updated_state.get("a01"),
+                "a02": updated_state.get("a02"),
+                "a03": None,
+                "a04": None,
+                "a05": None,
+                "a06": None,
+                "raw_text": updated_state.get("raw_text"),
+                "locale": updated_state.get("locale"),
+                "human_review_required": True,
+                "risk_conflict_detected": updated_state.get("risk_conflict_detected", False),
+                "requires_clarification": still_missing,
+                "citizen_confirmed": False,
+                "confirmation_payload": _build_confirmation_payload(updated_state),
+                "submission_ready": False,
+                "halted_reason": "DEPARTMENT_SCOPE_DENIED",
+                "trace": [denied_trace],
+            }
+
+        # Clear stale evidence/incidents when category becomes unresolved (never leave stale refs!).
+        if master_unresolved and (material_edit or location_edit_only or prior_a03 or prior_a04):
+            updated_state["a03"] = Agent03EvidencePackage(
+                backend_available=bool(prior_a03.get("backend_available", retrieval_port is not None)),
+                results=(),
+                abstained=True,
+                reason="category_unresolved",
+            ).model_dump(mode="json")
+            updated_state["a04"] = Agent04IncidentCandidates(
+                backend_available=bool(prior_a04.get("backend_available", incident_port is not None)),
+                abstained=True,
+                reason="category_unresolved",
+                days_window=int(prior_a04.get("days_window") or state.get("days_window") or 14),
+            ).model_dump(mode="json")
+        elif confirmed and (material_edit or location_edit_only):
+            # Trigger recomputation only when citizen did not decline
+            if material_edit:
+                updated_state["a03"] = None
+                a03_recheck = run_a03_evidence(
+                    updated_state,  # type: ignore[arg-type]
+                    retrieval_port=retrieval_port,
+                )
+                updated_state["a03"] = a03_recheck["a03"]
+                extra_traces.extend(a03_recheck["trace"])
+            updated_state["a04"] = None
+            a04_recheck = run_a04_incidents(
+                updated_state,  # type: ignore[arg-type]
+                incident_port=incident_port,
+            )
+            updated_state["a04"] = a04_recheck["a04"]
+            extra_traces.extend(a04_recheck["trace"])
+
+            if (
+                material_edit
+                and (
+                    track == WorkflowTrack.FULL_LIFECYCLE
+                    or state.get("a05") is not None
+                )
+            ):
+                a05_recheck = run_a05_triage_sla(updated_state)  # type: ignore[arg-type]
+                updated_state["a05"] = a05_recheck.get("a05")
+                extra_traces.extend(a05_recheck["trace"])
+
+            if (
+                material_edit
+                and (
+                    track == WorkflowTrack.FULL_LIFECYCLE
+                    or state.get("a06") is not None
+                )
+            ):
+                a06_recheck = run_a06_resolution(updated_state)  # type: ignore[arg-type]
+                updated_state["a06"] = a06_recheck.get("a06")
+                extra_traces.extend(a06_recheck["trace"])
+
+        refreshed_payload = _build_confirmation_payload(updated_state)
+        persisted_core = {
+            "a01": updated_state.get("a01"),
+            "a02": updated_state.get("a02"),
+            "a03": updated_state.get("a03"),
+            "a04": updated_state.get("a04"),
+            "a05": updated_state.get("a05"),
+            "a06": updated_state.get("a06"),
+            "raw_text": updated_state.get("raw_text"),
+            "locale": updated_state.get("locale"),
+            "title": a01_after.get("title"),
+            "location_description": a01_after.get("location_description_redacted"),
+            "risk_conflict_detected": updated_state.get("risk_conflict_detected", False),
+            "confirmation_payload": refreshed_payload,
+        }
 
         if confirmed and not still_missing:
             trace_entry = make_trace_entry(
@@ -218,51 +445,62 @@ def build_nyay_saathi_graph(
                 agent_id=AgentId.A01,
                 action="explicit_confirmation_gate",
                 outcome="OK",
-                policy_rules=tuple((updated_state.get("a02") or {}).get("rules") or ()),
+                policy_rules=tuple(a02_after.get("rules") or ()),
                 summary="citizen_confirmed_master_rechecked_ready",
             )
             return {
-                "a01": updated_state.get("a01"),
-                "a02": updated_state.get("a02"),
+                **persisted_core,
                 "human_review_required": updated_state.get("human_review_required", False),
                 "requires_clarification": False,
                 "citizen_confirmed": True,
-                "confirmation_payload": interrupt_payload,
                 "submission_ready": True,
                 "halted_reason": None,
-                "trace": [trace_entry],
+                "trace": [*extra_traces, trace_entry],
             }
 
-        reason = (
-            "CLARIFICATION_INCOMPLETE"
-            if confirmed and still_missing
-            else "CITIZEN_DECLINED_CONFIRMATION"
-        )
-        summary_text = redact_text(f"halted={reason}")
+        if not confirmed:
+            trace_entry = make_trace_entry(
+                updated_state,  # type: ignore[arg-type]
+                agent_id=AgentId.A01,
+                action="explicit_confirmation_gate",
+                outcome="VETOED",
+                policy_rules=tuple(a02_after.get("rules") or ()),
+                summary=redact_text("halted=CITIZEN_DECLINED_CONFIRMATION"),
+            )
+            return {
+                **persisted_core,
+                "human_review_required": updated_state.get("human_review_required", True),
+                "requires_clarification": still_missing,
+                "citizen_confirmed": False,
+                "submission_ready": False,
+                "halted_reason": "CITIZEN_DECLINED_CONFIRMATION",
+                "trace": [*extra_traces, trace_entry],
+            }
+
+        # Confirmed attempted while required fields or master data remain invalid -> keep paused cleanly!
         trace_entry = make_trace_entry(
             updated_state,  # type: ignore[arg-type]
             agent_id=AgentId.A01,
             action="explicit_confirmation_gate",
-            outcome="CLARIFICATION_REQUIRED" if reason == "CLARIFICATION_INCOMPLETE" else "VETOED",
-            policy_rules=tuple((updated_state.get("a02") or {}).get("rules") or ()),
-            summary=summary_text,
+            outcome="CLARIFICATION_REQUIRED",
+            policy_rules=tuple(a02_after.get("rules") or ()),
+            summary="clarification_incomplete_awaiting_correction",
         )
         return {
-            "a01": updated_state.get("a01"),
-            "a02": updated_state.get("a02"),
-            "human_review_required": updated_state.get("human_review_required", False),
-            "requires_clarification": still_missing,
+            **persisted_core,
+            "human_review_required": True,
+            "requires_clarification": True,
             "citizen_confirmed": False,
-            "confirmation_payload": interrupt_payload,
             "submission_ready": False,
-            "halted_reason": reason,
-            "trace": [trace_entry],
+            "halted_reason": None,
+            "trace": [*extra_traces, trace_entry],
         }
 
     builder = StateGraph(NyaySaathiGraphState)
     builder.add_node("dispatch_track", _dispatch_track)
     builder.add_node("a01_intake", node_a01)
     builder.add_node("a02_policy", node_a02)
+    builder.add_node("authorize_scope", node_authorize_scope)
     builder.add_node("a03_evidence", node_a03)
     builder.add_node("a04_incidents", node_a04)
     builder.add_node("a05_triage_sla", node_a05)
@@ -279,7 +517,15 @@ def build_nyay_saathi_graph(
         },
     )
     builder.add_edge("a01_intake", "a02_policy")
-    builder.add_edge("a02_policy", "a03_evidence")
+    builder.add_edge("a02_policy", "authorize_scope")
+    builder.add_conditional_edges(
+        "authorize_scope",
+        _route_after_authorize,
+        {
+            "a03_evidence": "a03_evidence",
+            END: END,
+        },
+    )
     builder.add_conditional_edges(
         "a03_evidence",
         _route_after_a03,
@@ -312,7 +558,14 @@ def build_nyay_saathi_graph(
             END: END,
         },
     )
-    builder.add_edge("confirmation_gate", END)
+    builder.add_conditional_edges(
+        "confirmation_gate",
+        _route_after_confirmation,
+        {
+            "confirmation_gate": "confirmation_gate",
+            END: END,
+        },
+    )
 
     resolved_checkpointer = checkpointer if checkpointer is not None else MemorySaver()
     return builder.compile(checkpointer=resolved_checkpointer)

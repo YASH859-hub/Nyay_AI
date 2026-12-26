@@ -26,12 +26,13 @@ class NyaySaathiGraphState(TypedDict, total=False):
     location_description: str | None
     survival_risk_hint: bool | None
 
-    # Existing grievance / workflow context for A05 & A06 tracks
+    # Existing authoritative grievance context for A05 & A06 tracks (verified from PostgreSQL)
     existing_grievance_id: str | None
     existing_status: str | None
     submitted_at: datetime | None
     sla_due_at: datetime | None
     proposed_resolution_summary: str | None
+    verified_case: dict[str, Any] | None
     top_k: int
     days_window: int
 
@@ -44,11 +45,14 @@ class NyaySaathiGraphState(TypedDict, total=False):
     a06: dict[str, Any] | None
 
     # Human-in-the-loop & deterministic policy gate control flags
+    authorization_checked: bool
     requires_clarification: bool
     requires_confirmation: bool
     citizen_confirmed: bool | None
     confirmation_payload: dict[str, Any] | None
     human_review_required: bool
+    risk_conflict_detected: bool
+    allow_risk_downgrade: bool
     submission_ready: bool
     halted_reason: str | None
 

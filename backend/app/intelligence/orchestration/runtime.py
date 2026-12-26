@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ...core.exceptions import AuthorizationError
 from ...services.exceptions import ResourceNotFoundError, ServiceValidationError
 from ..llm.base import StructuredLLMClient
+from .redaction import redact_text
 from .contracts import (
     Agent01Extraction,
     Agent02PolicyAssessment,
@@ -165,28 +166,102 @@ class NyaySaathiOrchestrator:
         requires_confirmation: bool = True,
         thread_id: str | None = None,
     ) -> OrchestrationRunResult:
+        raw_text_redacted = redact_text(raw_text) if raw_text else ""
+        title_redacted = redact_text(title) or None if title else None
+        loc_redacted = redact_text(location_description) or None if location_description else None
+        proposal_redacted = (
+            redact_text(proposed_resolution_summary) or None
+            if proposed_resolution_summary
+            else None
+        )
         resolved_thread_id = thread_id or uuid.uuid4().hex
         config = {"configurable": {"thread_id": resolved_thread_id}}
         initial_state: dict[str, Any] = {
             "trace_id": caller_scope.trace_id,
             "track": track,
             "caller_scope": caller_scope.model_dump(mode="json"),
-            "raw_text": raw_text,
+            "raw_text": raw_text_redacted,
             "locale": locale,
-            "title": title,
+            "title": title_redacted,
             "category_id_hint": category_id_hint,
             "taluka_hint": taluka_hint,
-            "location_description": location_description,
+            "location_description": loc_redacted,
             "survival_risk_hint": survival_risk_hint,
             "existing_grievance_id": existing_grievance_id,
             "existing_status": existing_status,
-            "submitted_at": submitted_at,
-            "sla_due_at": sla_due_at,
-            "proposed_resolution_summary": proposed_resolution_summary,
+            "submitted_at": submitted_at.isoformat() if isinstance(submitted_at, datetime) else submitted_at,
+            "sla_due_at": sla_due_at.isoformat() if isinstance(sla_due_at, datetime) else sla_due_at,
+            "proposed_resolution_summary": proposal_redacted,
+            "verified_case": None,
             "top_k": top_k,
             "days_window": days_window,
             "citizen_confirmed": citizen_confirmed,
             "requires_confirmation": requires_confirmation,
+            "risk_conflict_detected": False,
+            "allow_risk_downgrade": False,
+            "trace": [],
+        }
+        output = self._graph.invoke(initial_state, config=config)
+        return self._to_result(thread_id=resolved_thread_id, raw_output=output)
+
+    def start_workflow_with_verified_case(
+        self,
+        *,
+        track: WorkflowTrack,
+        caller_scope: CallerScope,
+        verified_case: dict[str, Any] | None = None,
+        raw_text: str = "",
+        locale: str | None = None,
+        title: str | None = None,
+        category_id_hint: str | None = None,
+        taluka_hint: str | None = None,
+        location_description: str | None = None,
+        survival_risk_hint: bool | None = None,
+        proposed_resolution_summary: str | None = None,
+        top_k: int = 3,
+        days_window: int = 14,
+        citizen_confirmed: bool | None = None,
+        requires_confirmation: bool = False,
+        thread_id: str | None = None,
+    ) -> OrchestrationRunResult:
+        raw_text_redacted = redact_text(raw_text) if raw_text else ""
+        title_redacted = redact_text(title) or None if title else None
+        loc_redacted = redact_text(location_description) or None if location_description else None
+        proposal_redacted = (
+            redact_text(proposed_resolution_summary) or None
+            if proposed_resolution_summary
+            else None
+        )
+        resolved_thread_id = thread_id or uuid.uuid4().hex
+        config = {"configurable": {"thread_id": resolved_thread_id}}
+        vc = dict(verified_case) if verified_case is not None else None
+        if vc and isinstance(vc.get("description_redacted"), str):
+            vc["description_redacted"] = redact_text(vc["description_redacted"])
+        if vc and isinstance(vc.get("public_resolution_summary"), str):
+            vc["public_resolution_summary"] = redact_text(vc["public_resolution_summary"])
+        initial_state: dict[str, Any] = {
+            "trace_id": caller_scope.trace_id,
+            "track": track,
+            "caller_scope": caller_scope.model_dump(mode="json"),
+            "raw_text": raw_text_redacted,
+            "locale": locale,
+            "title": title_redacted,
+            "category_id_hint": (vc.get("category_id") if vc else category_id_hint),
+            "taluka_hint": (vc.get("taluka_name") if vc else taluka_hint),
+            "location_description": loc_redacted,
+            "survival_risk_hint": survival_risk_hint,
+            "existing_grievance_id": vc.get("grievance_id") if vc else None,
+            "existing_status": vc.get("status") if vc else None,
+            "submitted_at": vc.get("submitted_at") if vc else None,
+            "sla_due_at": vc.get("sla_due_at") if vc else None,
+            "proposed_resolution_summary": proposal_redacted,
+            "verified_case": vc,
+            "top_k": top_k,
+            "days_window": days_window,
+            "citizen_confirmed": citizen_confirmed,
+            "requires_confirmation": requires_confirmation,
+            "risk_conflict_detected": False,
+            "allow_risk_downgrade": False,
             "trace": [],
         }
         output = self._graph.invoke(initial_state, config=config)
@@ -199,9 +274,16 @@ class NyaySaathiOrchestrator:
         caller_id: str,
         confirmed: bool,
         clarifications: dict[str, Any] | None = None,
+        caller_scope: CallerScope | None = None,
+        is_active: bool = True,
     ) -> OrchestrationRunResult:
         if not thread_id or not thread_id.strip():
             raise ServiceValidationError("thread_id is required.")
+        if not is_active:
+            raise AuthorizationError("Deactivated users cannot resume protected workflows.")
+        if caller_scope is not None and caller_scope.caller_id != caller_id:
+            raise AuthorizationError("Caller scope identity mismatch on workflow resume.")
+
         config = {"configurable": {"thread_id": thread_id.strip()}}
         snapshot = self._graph.get_state(config)
         values = snapshot.values if snapshot is not None else None
@@ -210,11 +292,29 @@ class NyaySaathiOrchestrator:
         stored_scope = values.get("caller_scope") or {}
         if stored_scope.get("caller_id") != caller_id:
             raise AuthorizationError("Caller is not authorized to resume this orchestration thread.")
+
+        if caller_scope is not None:
+            stored_role = stored_scope.get("role")
+            if caller_scope.role != stored_role:
+                raise AuthorizationError("Caller role is no longer authorized to resume this workflow.")
+            stored_depts = set(stored_scope.get("allowed_departments") or ())
+            if stored_role in {"OFFICER", "SUPERVISOR"} and (
+                not caller_scope.allowed_departments
+                or not stored_depts.issubset(set(caller_scope.allowed_departments))
+            ):
+                raise AuthorizationError("Caller department membership is no longer authorized to resume.")
+
         if not snapshot.next:
             raise ServiceValidationError("Orchestration thread has no pending confirmation interrupt.")
 
         resume_payload: dict[str, Any] = {"confirmed": bool(confirmed)}
         if clarifications is not None:
-            resume_payload["clarifications"] = dict(clarifications)
+            sanitized_clarifications = dict(clarifications)
+            for text_key in ("title", "description", "location_description"):
+                if isinstance(sanitized_clarifications.get(text_key), str):
+                    sanitized_clarifications[text_key] = redact_text(
+                        sanitized_clarifications[text_key]
+                    )
+            resume_payload["clarifications"] = sanitized_clarifications
         output = self._graph.invoke(Command(resume=resume_payload), config=config)
         return self._to_result(thread_id=thread_id.strip(), raw_output=output)

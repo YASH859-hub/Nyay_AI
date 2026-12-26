@@ -16,7 +16,7 @@ from .common import make_trace_entry, resolve_caller_scope
 
 
 class EmptyRetrievalSearchAdapter:
-    """Default fail-closed retrieval port returning clean abstention when retrieval is unattached."""
+    """Default fail-closed retrieval port returning clean unavailable signal when unconfigured."""
 
     def search_historical_evidence(
         self,
@@ -29,6 +29,7 @@ class EmptyRetrievalSearchAdapter:
         scope: CallerScope,
     ) -> Agent03EvidencePackage:
         return Agent03EvidencePackage(
+            backend_available=False,
             results=(),
             abstained=True,
             reason="retrieval_port_unconfigured",
@@ -42,10 +43,12 @@ def run_a03_evidence(
 ) -> dict[str, Any]:
     """Retrieve bounded non-sensitive historical precedents strictly as untrusted data."""
     scope = resolve_caller_scope(state, AgentId.A03)
+    a01 = state.get("a01") or {}
+    a02 = state.get("a02") or {}
 
-    # Citizens can never elevate include_sensitive to retrieve restricted precedents.
     if scope.role == "CITIZEN" and scope.include_sensitive:
         package = Agent03EvidencePackage(
+            backend_available=True,
             results=(),
             abstained=True,
             reason="sensitive_scope_denied_for_citizen",
@@ -63,10 +66,30 @@ def run_a03_evidence(
             "trace": [trace_entry],
         }
 
-    port = retrieval_port or EmptyRetrievalSearchAdapter()
-    a01 = state.get("a01") or {}
-    a02 = state.get("a02") or {}
+    dept_id = a02.get("department_id")
+    if scope.role in {"OFFICER", "SUPERVISOR"} and (
+        not dept_id or dept_id not in scope.allowed_departments
+    ):
+        package = Agent03EvidencePackage(
+            backend_available=True,
+            results=(),
+            abstained=True,
+            reason="department_scope_denied",
+        )
+        trace_entry = make_trace_entry(
+            state,
+            agent_id=AgentId.A03,
+            action="historical_evidence_search",
+            outcome="DENIED",
+            abstained=True,
+            summary="department jurisdiction denied prior to retrieval",
+        )
+        return {
+            "a03": package.model_dump(mode="json"),
+            "trace": [trace_entry],
+        }
 
+    port = retrieval_port or EmptyRetrievalSearchAdapter()
     query_redacted = redact_text(
         a01.get("description_redacted") or state.get("raw_text") or ""
     )
@@ -78,9 +101,14 @@ def run_a03_evidence(
 
     if not query_redacted.strip():
         package = Agent03EvidencePackage(
+            backend_available=not isinstance(port, EmptyRetrievalSearchAdapter),
             results=(),
             abstained=True,
-            reason="insufficient_evidence",
+            reason=(
+                "retrieval_port_unconfigured"
+                if isinstance(port, EmptyRetrievalSearchAdapter)
+                else "insufficient_evidence"
+            ),
         )
     else:
         try:
@@ -94,20 +122,29 @@ def run_a03_evidence(
             )
         except Exception:
             package = Agent03EvidencePackage(
+                backend_available=False,
                 results=(),
                 abstained=True,
                 reason="retrieval_unavailable_fallback",
             )
 
     refs = tuple(item.evidence_reference for item in package.results)
+    if not package.backend_available:
+        outcome = "FALLBACK"
+    elif package.abstained:
+        outcome = "ABSTAINED"
+    else:
+        outcome = "OK"
+
     trace_entry = make_trace_entry(
         state,
         agent_id=AgentId.A03,
         action="historical_evidence_search",
-        outcome="ABSTAINED" if package.abstained else "OK",
+        outcome=outcome,
         abstained=package.abstained,
         evidence_refs=refs,
         summary=(
+            f"backend_available={package.backend_available}; "
             f"abstained={package.abstained}; count={len(package.results)}; "
             f"reason={package.reason or 'matched'}"
         ),

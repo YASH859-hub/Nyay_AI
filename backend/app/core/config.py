@@ -102,6 +102,12 @@ class Settings(BaseSettings):
     ollama_base_url: str = Field(default="http://127.0.0.1:11434", repr=False)
     ollama_model: str = "qwen3:8b"
     ollama_timeout_seconds: float = Field(default=30.0, gt=0.0, le=120.0)
+    embedding_model_version: str = Field(
+        default="d128750597153bb5987e10b1c3493a34e5a4502a"
+    )
+    ai_incident_days_window: int = Field(default=14, ge=1, le=90)
+    ai_checkpoint_pool_max_size: int = Field(default=2, ge=1, le=10)
+    ai_checkpoint_pool_timeout_seconds: float = Field(default=10.0, gt=0.0, le=30.0)
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,

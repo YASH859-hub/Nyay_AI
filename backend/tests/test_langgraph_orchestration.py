@@ -2,14 +2,16 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 import json
+from types import SimpleNamespace
 import uuid
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import MemorySaver
 
 from backend.app.api.auth_dependencies import get_current_user
-from backend.app.api.v1.ai import get_ai_orchestration_service
+from backend.app.api.v1.ai import get_ai_orchestration_service, get_citizen_intake_runner
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import AuthorizationError
 from backend.app.database.catalog import load_catalog
@@ -26,17 +28,23 @@ from backend.app.intelligence.orchestration import (
     AgentId,
     CallerScope,
     CatalogPolicyMasterAdapter,
+    GrievanceIncidentSearchAdapter,
     HistoricalEvidenceItem,
     NyaySaathiOrchestrator,
+    PgVectorRetrievalSearchAdapter,
+    RepositoryPolicyMasterAdapter,
     WorkflowTrack,
     redact_text,
 )
 from backend.app.main import app
-from backend.app.schemas.ai import AIIntakeAnalyzeRequest
+from backend.app.repositories.grievance import GrievanceProjectionRow
+from backend.app.repositories.pagination import PaginatedResult
+from backend.app.schemas.ai import AICopilotAnalyzeRequest, AIIntakeAnalyzeRequest
 from backend.app.schemas.auth import (
     AuthenticatedUserContext,
     DepartmentMembershipSummary,
 )
+from backend.app.schemas.embedding import EmbeddingSearchResponse, EmbeddingSearchResult
 from backend.app.schemas.identity import (
     DepartmentRole,
     PlatformRole,
@@ -44,7 +52,8 @@ from backend.app.schemas.identity import (
 )
 from backend.app.services.ai_orchestration import (
     AIOrchestrationService,
-    reset_shared_ai_checkpointer,
+    _project_citizen_response,
+    execute_citizen_intake_released,
 )
 
 
@@ -154,6 +163,8 @@ class _FakeIncidentPort:
         taluka_name: str | None,
         days_window: int,
         scope: CallerScope,
+        department_id: str | None = None,
+        location_description: str | None = None,
     ) -> Agent04IncidentCandidates:
         return Agent04IncidentCandidates(
             candidate_incident_id="INC-CLUSTER-01" if self._member_refs else None,
@@ -496,37 +507,42 @@ def test_client_policy_spoof_rejected_and_ai_api_rbac_end_to_end():
             }
         )
 
-    reset_shared_ai_checkpointer()
     master = _master_adapter()
+    shared_cp = MemorySaver()
     citizen = _citizen_context()
     other_citizen = _citizen_context()
     staff = _staff_context(department_id=routine.responsible_department_id)
+    fake_llm = _FakeLLMClient(
+        {
+            "title": "Water pipe leak near school",
+            "category_id": routine.category_id,
+            "taluka_name": "Hadgaon",
+            "preferred_language": "en",
+            "survival_risk_signal": False,
+            "confidence": 0.93,
+        }
+    )
 
     try:
         with TestClient(app) as client:
-            # Unauthenticated fails closed with 401
             unauth = client.post(
                 "/api/v1/ai/intake/analyze",
                 json={"raw_text": "Water leak in Hadgaon village road."},
             )
             assert unauth.status_code == 401
 
-            app.dependency_overrides[get_ai_orchestration_service] = lambda: AIOrchestrationService(
+            svc = AIOrchestrationService(
                 master_port=master,
-                llm_client=_FakeLLMClient(
-                    {
-                        "title": "Water pipe leak near school",
-                        "category_id": routine.category_id,
-                        "taluka_name": "Hadgaon",
-                        "preferred_language": "en",
-                        "survival_risk_signal": False,
-                        "confidence": 0.93,
-                    }
-                ),
+                llm_client=fake_llm,
+                incident_port=_FakeIncidentPort(("NYAY-2026-23456789ABCD",)),
+                checkpointer=shared_cp,
+            )
+            app.dependency_overrides[get_ai_orchestration_service] = lambda: svc
+            app.dependency_overrides[get_citizen_intake_runner] = (
+                lambda: lambda user, payload: svc.analyze_citizen_intake(user, payload)
             )
 
             app.dependency_overrides[get_current_user] = lambda: citizen
-            # Citizen cannot invoke staff copilot
             forbidden_copilot = client.post(
                 "/api/v1/ai/copilot/analyze",
                 json={"category_id": routine.category_id, "raw_text": "Review queue item"},
@@ -542,9 +558,11 @@ def test_client_policy_spoof_rejected_and_ai_api_rbac_end_to_end():
             assert body["status"] == "AWAITING_CONFIRMATION"
             assert body["submission_ready"] is False
             assert body["a02"]["department_id"] == routine.responsible_department_id
+            # 5C: Citizen response must not expose peer grievance references
+            assert body["a04"]["member_grievance_refs"] == []
+            assert body["a04"]["candidate_incident_id"] is None
             thread_id = body["thread_id"]
 
-            # Another citizen cannot confirm this thread
             app.dependency_overrides[get_current_user] = lambda: other_citizen
             hijack = client.post(
                 f"/api/v1/ai/intake/{thread_id}/confirm",
@@ -552,7 +570,6 @@ def test_client_policy_spoof_rejected_and_ai_api_rbac_end_to_end():
             )
             assert hijack.status_code == 403
 
-            # Owner citizen confirms -> COMPLETED
             app.dependency_overrides[get_current_user] = lambda: citizen
             confirmed = client.post(
                 f"/api/v1/ai/intake/{thread_id}/confirm",
@@ -562,8 +579,8 @@ def test_client_policy_spoof_rejected_and_ai_api_rbac_end_to_end():
             confirmed_body = confirmed.json()
             assert confirmed_body["status"] == "COMPLETED"
             assert confirmed_body["submission_ready"] is True
+            assert confirmed_body["a04"]["member_grievance_refs"] == []
 
-            # Staff copilot allowed for matching department officer
             app.dependency_overrides[get_current_user] = lambda: staff
             copilot = client.post(
                 "/api/v1/ai/copilot/analyze",
@@ -580,4 +597,620 @@ def test_client_policy_spoof_rejected_and_ai_api_rbac_end_to_end():
             assert copilot_body["a05"]["department_id"] == routine.responsible_department_id
     finally:
         app.dependency_overrides.clear()
-        reset_shared_ai_checkpointer()
+
+
+def test_fix01_and_fix02_concrete_a03_pgvector_and_a04_incident_adapters():
+    routine, _ = _sample_categories()
+
+    class _FakeEmbedder:
+        def embed_query(self, text: str, *, sanitize: bool = True):
+            return [1.0 / (768 ** 0.5)] * 768
+
+    class _FakeEmbeddingService:
+        def __init__(self, *, fail: bool = False) -> None:
+            self._fail = fail
+
+        def search_similar_cases(self, **kwargs):
+            assert kwargs["completed_only"] is True
+            if self._fail:
+                raise RuntimeError("pgvector unavailable")
+            return EmbeddingSearchResponse(
+                items=(
+                    EmbeddingSearchResult(
+                        grievance_id="GRV-00008",
+                        category_id=routine.category_id,
+                        category=routine.category,
+                        subcategory=routine.subcategory,
+                        department_id=routine.responsible_department_id,
+                        taluka="Hadgaon",
+                        submission_date=datetime(2025, 1, 10, tzinfo=UTC).date(),
+                        resolution_date=datetime(2025, 1, 12, tzinfo=UTC).date(),
+                        sla_days=5,
+                        priority="MEDIUM",
+                        resolution_status="COMPLETED",
+                        has_resolution_evidence=True,
+                        cosine_distance=0.05,
+                        similarity_score=0.95,
+                        evidence_reference="history:GRV-00008",
+                    ),
+                ),
+                returned_count=1,
+                requested_top_k=3,
+                embedding_model="intfloat/multilingual-e5-base",
+                model_version="d128750597153bb5987e10b1c3493a34e5a4502a",
+                preprocessing_version="v1",
+                completed_only=True,
+            )
+
+    class _FakeHistoryRepo:
+        def get_by_id(self, gid: str):
+            return SimpleNamespace(
+                sensitive=False,
+                identity_hiding=False,
+                resolution_text="Repaired damaged pipeline valve cleanly. user@example.com",
+            )
+
+    scope = CallerScope(
+        caller_id="staff-1",
+        role="OFFICER",
+        agent_id=AgentId.A03,
+        allowed_departments=(routine.responsible_department_id,),
+        department_roles={routine.responsible_department_id: "OFFICER"},
+        trace_id="trace-fix01",
+    )
+
+    ok_adapter = PgVectorRetrievalSearchAdapter(
+        _FakeEmbeddingService(),  # type: ignore[arg-type]
+        history_repository=_FakeHistoryRepo(),  # type: ignore[arg-type]
+        embedder=_FakeEmbedder(),  # type: ignore[arg-type]
+    )
+    pkg = ok_adapter.search_historical_evidence(
+        query_redacted="pipeline leakage in Hadgaon",
+        locale="en",
+        category_id=routine.category_id,
+        taluka_name="Hadgaon",
+        top_k=3,
+        scope=scope,
+    )
+    assert pkg.backend_available is True
+    assert pkg.abstained is False
+    assert pkg.results[0].grievance_id == "GRV-00008"
+    assert "[REDACTED_EMAIL]" in pkg.results[0].why_relevant_redacted
+    assert "user@example.com" not in pkg.results[0].why_relevant_redacted
+
+    down_adapter = PgVectorRetrievalSearchAdapter(
+        _FakeEmbeddingService(fail=True),  # type: ignore[arg-type]
+        embedder=_FakeEmbedder(),  # type: ignore[arg-type]
+    )
+    down_pkg = down_adapter.search_historical_evidence(
+        query_redacted="pipeline leakage",
+        locale="en",
+        category_id=routine.category_id,
+        taluka_name="Hadgaon",
+        top_k=3,
+        scope=scope,
+    )
+    assert down_pkg.backend_available is False
+    assert down_pkg.abstained is True
+
+    # FIX-02: Live GrievanceRepository -> Deven match_incident_candidates clustering
+    now = datetime.now(UTC)
+
+    class _FakeGrievanceRepo:
+        def __init__(self, rows: tuple[GrievanceProjectionRow, ...]) -> None:
+            self._rows = rows
+
+        def list_active_for_incident_matching(self, **kwargs):
+            return self._rows
+
+    def _proj(gid: uuid.UUID, tracking: str, desc: str) -> GrievanceProjectionRow:
+        return GrievanceProjectionRow(
+            id=gid,
+            tracking_number=tracking,
+            title="Water pipeline burst near Hadgaon market",
+            description=desc,
+            original_language="en",
+            category_id=routine.category_id,
+            category_name=routine.category,
+            subcategory_name=routine.subcategory,
+            department_id=routine.responsible_department_id,
+            department_name="Water Dept",
+            taluka_name="Hadgaon",
+            location_description="Main chowk Hadgaon",
+            status="SUBMITTED",
+            priority="MEDIUM",
+            sla_days=routine.sla_days,
+            sla_due_at=now + timedelta(days=3),
+            is_sensitive=False,
+            identity_hiding=False,
+            auto_resolution_allowed=True,
+            submission_channel="WEB",
+            submitted_at=now - timedelta(days=1),
+            updated_at=now,
+            version=1,
+            idempotency_key=None,
+            request_fingerprint=None,
+            current_category_sensitive=False,
+            current_category_identity_hiding=False,
+            current_category_auto_resolution_allowed=True,
+        )
+
+    rows = (
+        _proj(uuid.uuid4(), "NYAY-2026-23456789ABCD", "Main water pipeline burst near Hadgaon market"),
+        _proj(uuid.uuid4(), "NYAY-2026-3456789ABCDE", "Same water pipeline failure in Hadgaon market area"),
+    )
+    inc_adapter = GrievanceIncidentSearchAdapter(_FakeGrievanceRepo(rows))  # type: ignore[arg-type]
+    cand = inc_adapter.find_active_candidates(
+        query_redacted="Water pipeline burst near Hadgaon market causing flooding",
+        category_id=routine.category_id,
+        taluka_name="Hadgaon",
+        location_description="Main chowk Hadgaon",
+        days_window=14,
+        scope=scope,
+    )
+    assert cand.backend_available is True
+    assert cand.auto_merged is False
+    assert cand.preserves_individual_rights is True
+    assert cand.review_recommendation == "SUPERVISOR_CLUSTER_REVIEW"
+    assert len(cand.member_grievance_refs) >= 1
+
+    zero_adapter = GrievanceIncidentSearchAdapter(_FakeGrievanceRepo(()))  # type: ignore[arg-type]
+    zero_cand = zero_adapter.find_active_candidates(
+        query_redacted="Unique unrelated problem",
+        category_id=routine.category_id,
+        taluka_name="Hadgaon",
+        days_window=14,
+        scope=scope,
+    )
+    assert zero_cand.backend_available is True
+    assert zero_cand.review_recommendation == "NONE"
+
+
+def test_fix03_early_department_authorization_and_mixed_roles():
+    catalog = load_catalog()
+    cats_by_dept = {}
+    for c in catalog.categories.values():
+        if not c.sensitive and c.responsible_department_id not in cats_by_dept:
+            cats_by_dept[c.responsible_department_id] = c
+    d1, d2 = sorted(cats_by_dept.keys())[:2]
+    c_d1, c_d2 = cats_by_dept[d1], cats_by_dept[d2]
+
+    spy_calls: list[str] = []
+
+    class _SpyRetrieval:
+        def search_historical_evidence(self, **kwargs):
+            spy_calls.append("A03")
+            return Agent03EvidencePackage(backend_available=True, results=(), abstained=True)
+
+    class _SpyIncident:
+        def find_active_candidates(self, **kwargs):
+            spy_calls.append("A04")
+            return Agent04IncidentCandidates(backend_available=True)
+
+    # Employee is OFFICER in D1 and SUPERVISOR in D2
+    mixed_user = AuthenticatedUserContext(
+        user_id=uuid.uuid4(),
+        platform_role=PlatformRole.STAFF,
+        preferred_language=PreferredLanguage.ENGLISH,
+        is_active=True,
+        department_memberships=(
+            DepartmentMembershipSummary(department_id=d1, department_role=DepartmentRole.OFFICER),
+            DepartmentMembershipSummary(department_id=d2, department_role=DepartmentRole.SUPERVISOR),
+        ),
+    )
+
+    # Running officer in D1 only requesting D2 across OFFICER_COPILOT and RESOLUTION_REVIEW
+    # MUST halt in authorize_scope BEFORE A03/A04 ever execute!
+    orch = NyaySaathiOrchestrator(
+        master_port=_master_adapter(),
+        retrieval_port=_SpyRetrieval(),
+        incident_port=_SpyIncident(),
+    )
+    d1_only_scope = CallerScope(
+        caller_id=str(mixed_user.user_id),
+        role="OFFICER",
+        agent_id=AgentId.A02,
+        allowed_departments=(d1,),
+        department_roles={d1: "OFFICER"},
+        trace_id="trace-early-auth",
+    )
+    for track in (WorkflowTrack.OFFICER_COPILOT, WorkflowTrack.RESOLUTION_REVIEW):
+        res = orch.start_workflow(
+            track=track,
+            caller_scope=d1_only_scope,
+            category_id_hint=c_d2.category_id,
+            raw_text="Unauthorized cross-department probe",
+        )
+        assert res.status == "HALTED"
+        assert res.halted_reason == "DEPARTMENT_SCOPE_DENIED"
+        assert res.a03 is None
+        assert res.a04 is None
+        assert res.a05 is None
+        assert res.a06 is None
+    assert spy_calls == []  # A03/A04 never called!
+
+    # Preserves distinct per-department role when allowed across both D1 and D2
+    svc = AIOrchestrationService(
+        master_port=_master_adapter(),
+        retrieval_port=_SpyRetrieval(),
+        incident_port=_SpyIncident(),
+        checkpointer=MemorySaver(),
+    )
+    res_d1 = svc.analyze_staff_copilot(
+        mixed_user,
+        AICopilotAnalyzeRequest(track=WorkflowTrack.OFFICER_COPILOT, category_id=c_d1.category_id),
+    )
+    res_d2 = svc.analyze_staff_copilot(
+        mixed_user,
+        AICopilotAnalyzeRequest(track=WorkflowTrack.OFFICER_COPILOT, category_id=c_d2.category_id),
+    )
+    assert res_d1.a05 is not None and res_d1.a05.caller_department_role == "OFFICER"
+    assert res_d2.a05 is not None and res_d2.a05.caller_department_role == "SUPERVISOR"
+
+
+def test_fix04_clarification_preserves_slots_recomputes_and_blocks_missing_master():
+    catalog = load_catalog()
+    cats = [c for c in catalog.categories.values() if not c.sensitive and c.auto_resolution_allowed]
+    c1, c2 = cats[0], cats[1]
+    mutable_categories = dict(catalog.categories)
+    master = CatalogPolicyMasterAdapter(
+        catalog.__class__(
+            categories=mutable_categories,
+            departments=catalog.departments,
+            history_count=0,
+        )
+    )
+
+    retrieval_queries: list[str | None] = []
+
+    class _TrackingRetrieval:
+        def search_historical_evidence(self, *, category_id=None, **kwargs):
+            retrieval_queries.append(category_id)
+            return Agent03EvidencePackage(backend_available=True, results=(), abstained=True)
+
+    orch = NyaySaathiOrchestrator(
+        master_port=master,
+        llm_client=_FakeLLMClient(
+            {
+                "title": "Initial extracted title",
+                "category_id": c1.category_id,
+                "taluka_name": "Hadgaon",
+                "preferred_language": "en",
+                "survival_risk_signal": False,
+                "confidence": 0.94,
+            }
+        ),
+        retrieval_port=_TrackingRetrieval(),
+    )
+    scope = CallerScope(
+        caller_id="cit-fix04",
+        role="CITIZEN",
+        agent_id=AgentId.A01,
+        trace_id="trace-fix04",
+    )
+    paused = orch.start_workflow(
+        track=WorkflowTrack.INTAKE_DRAFT,
+        caller_scope=scope,
+        raw_text="Water pipe damaged in Hadgaon market area.",
+    )
+    assert paused.status == "AWAITING_CONFIRMATION"
+    assert retrieval_queries == [c1.category_id]
+
+    # Edit only the title -> category_id and taluka_name must remain preserved!
+    confirmed_same = orch.resume_confirmation(
+        thread_id=paused.thread_id,
+        caller_id="cit-fix04",
+        confirmed=True,
+        clarifications={"title": "Edited street pipeline title"},
+    )
+    assert confirmed_same.status == "COMPLETED"
+    assert confirmed_same.submission_ready is True
+    assert confirmed_same.a01 is not None
+    assert confirmed_same.a01.title == "Edited street pipeline title"
+    assert confirmed_same.a01.category_id == c1.category_id
+    assert confirmed_same.a01.taluka_name == "Hadgaon"
+
+    # Now verify category deactivation mid-flow blocks submission_ready & keeps thread editable
+    paused_2 = orch.start_workflow(
+        track=WorkflowTrack.INTAKE_DRAFT,
+        caller_scope=scope,
+        raw_text="Second grievance about municipal service disruption.",
+    )
+    del mutable_categories[c1.category_id]
+
+    blocked = orch.resume_confirmation(
+        thread_id=paused_2.thread_id,
+        caller_id="cit-fix04",
+        confirmed=True,
+    )
+    assert blocked.status == "CLARIFICATION_REQUIRED"
+    assert blocked.submission_ready is False
+    assert blocked.a02 is not None and "R3_UNKNOWN_CATEGORY" in blocked.a02.rules
+
+    # Citizen selects active category c2 -> triggers A03 recomputation and completes
+    fixed = orch.resume_confirmation(
+        thread_id=paused_2.thread_id,
+        caller_id="cit-fix04",
+        confirmed=True,
+        clarifications={"category_id": c2.category_id},
+    )
+    assert fixed.status == "COMPLETED"
+    assert fixed.submission_ready is True
+    assert retrieval_queries[-1] == c2.category_id
+
+
+def test_fix05_survival_risk_signal_cannot_be_downgraded_by_client_hint():
+    routine, _ = _sample_categories()
+    orch = NyaySaathiOrchestrator(
+        master_port=_master_adapter(),
+        llm_client=_FakeLLMClient(
+            {
+                "title": "Critical emergency drinking water outage",
+                "category_id": routine.category_id,
+                "taluka_name": "Hadgaon",
+                "preferred_language": "en",
+                "survival_risk_signal": True,
+                "confidence": 0.96,
+            }
+        ),
+    )
+    scope = CallerScope(
+        caller_id="cit-risk",
+        role="CITIZEN",
+        agent_id=AgentId.A01,
+        trace_id="trace-fix05",
+    )
+
+    paused = orch.start_workflow(
+        track=WorkflowTrack.INTAKE_DRAFT,
+        caller_scope=scope,
+        raw_text="No clean drinking water for elders and children.",
+        survival_risk_hint=False,  # Negative client hint conflicting with positive LLM signal
+    )
+    assert paused.a01 is not None and paused.a01.survival_risk_signal is True
+    assert paused.a02 is not None
+    assert paused.a02.priority == "CRITICAL"
+    assert "R2_SURVIVAL" in paused.a02.rules
+    assert "R3_RISK_SIGNAL_CONFLICT" in paused.a02.rules
+    assert paused.human_review_required is True
+
+    resumed = orch.resume_confirmation(
+        thread_id=paused.thread_id,
+        caller_id="cit-risk",
+        confirmed=True,
+        clarifications={"title": "Updated emergency water title", "survival_risk": False},
+    )
+    assert resumed.a01 is not None and resumed.a01.survival_risk_signal is True
+    assert resumed.a02 is not None and resumed.a02.priority == "CRITICAL"
+
+
+def test_fix06_authoritative_db_context_required_and_loaded_for_staff_copilot():
+    routine, _ = _sample_categories()
+    # Spoofed operational fields must be rejected by strict schema validation
+    with pytest.raises(Exception):
+        AICopilotAnalyzeRequest.model_validate(
+            {
+                "existing_grievance_id": str(uuid.uuid4()),
+                "existing_status": "RESOLVED",
+                "submitted_at": datetime.now(UTC).isoformat(),
+            }
+        )
+
+    gid = uuid.uuid4()
+    past_due = datetime.now(UTC) - timedelta(days=2)
+    staff = _staff_context(
+        department_id=routine.responsible_department_id,
+        role=DepartmentRole.SUPERVISOR,
+    )
+
+    class _FakeGrievanceRepo:
+        def get_for_staff_departments(self, dept_ids, target_id):
+            if routine.responsible_department_id not in dept_ids or target_id != gid:
+                return None
+            return GrievanceProjectionRow(
+                id=gid,
+                tracking_number="NYAY-2026-23456789ABCD",
+                title="Verified DB Grievance",
+                description="Verified DB description about pipeline failure.",
+                original_language="en",
+                category_id=routine.category_id,
+                category_name=routine.category,
+                subcategory_name=routine.subcategory,
+                department_id=routine.responsible_department_id,
+                department_name="Water Supply",
+                taluka_name="Hadgaon",
+                location_description=None,
+                status="IN_PROGRESS",
+                priority="HIGH",
+                sla_days=routine.sla_days,
+                sla_due_at=past_due,
+                is_sensitive=False,
+                identity_hiding=False,
+                auto_resolution_allowed=True,
+                submission_channel="WEB",
+                submitted_at=past_due - timedelta(days=5),
+                updated_at=datetime.now(UTC),
+                version=3,
+                idempotency_key=None,
+                request_fingerprint=None,
+                current_category_sensitive=False,
+                current_category_identity_hiding=False,
+                current_category_auto_resolution_allowed=True,
+            )
+
+    officer_mid = uuid.uuid4()
+
+    class _FakeWorkflowRepo:
+        def get_active_assignments_for_grievances(self, ids):
+            return {gid: SimpleNamespace(officer_membership_id=officer_mid)}
+
+    class _FakeFeedbackRepo:
+        def feedback_tables_present(self):
+            return True
+
+        def get_latest_resolution_projection(self, target_id):
+            return SimpleNamespace(
+                resolution_cycle=2,
+                public_resolution_summary="Valve replacement verified in cycle 2.",
+            )
+
+        def count_reopenings_for_grievance(self, target_id):
+            return 1
+
+        def get_latest_feedback_for_grievance(self, target_id):
+            return SimpleNamespace(decision="DISPUTED")
+
+    svc = AIOrchestrationService(
+        master_port=_master_adapter(),
+        grievance_repository=_FakeGrievanceRepo(),  # type: ignore[arg-type]
+        workflow_repository=_FakeWorkflowRepo(),  # type: ignore[arg-type]
+        feedback_repository=_FakeFeedbackRepo(),  # type: ignore[arg-type]
+        checkpointer=MemorySaver(),
+    )
+    res = svc.analyze_staff_copilot(
+        staff,
+        AICopilotAnalyzeRequest(
+            track=WorkflowTrack.FULL_LIFECYCLE,
+            existing_grievance_id=gid,
+            category_id=routine.category_id,
+        ),
+    )
+    assert res.a05 is not None
+    assert res.a05.case_verified_from_db is True
+    assert res.a05.is_overdue is True
+    assert res.a05.assigned_officer_membership_id == str(officer_mid)
+    assert res.a06 is not None
+    assert res.a06.case_verified_from_db is True
+    assert res.a06.resolution_cycle == 2
+    assert res.a06.reopening_count == 1
+    assert res.a06.latest_feedback_decision == "DISPUTED"
+    assert res.a06.can_close is False
+
+
+def test_fix07_paginated_category_catalogue_loads_all_30_categories():
+    catalog = load_catalog()
+    all_cats = list(catalog.categories.values())
+    assert len(all_cats) == 30
+
+    class _PagedCategoryRepo:
+        def list_all(self, filters=None, pagination=None):
+            page = pagination.page if pagination else 1
+            size = 20  # Simulate default page size limit truncation unless paginated cleanly
+            start = (page - 1) * size
+            chunk = tuple(all_cats[start : start + size])
+            return PaginatedResult(
+                items=chunk,
+                page=page,
+                page_size=size,
+                offset=start,
+                total=len(all_cats),
+                total_pages=2,
+                has_next=page < 2,
+                has_previous=page > 1,
+            )
+
+    class _SimpleTalukaRepo:
+        def list_all(self, pagination=None):
+            return PaginatedResult(
+                items=(SimpleNamespace(name="Hadgaon"),),
+                page=1,
+                page_size=20,
+                offset=0,
+                total=1,
+                total_pages=1,
+                has_next=False,
+                has_previous=False,
+            )
+
+    adapter = RepositoryPolicyMasterAdapter(
+        _PagedCategoryRepo(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        _SimpleTalukaRepo(),  # type: ignore[arg-type]
+    )
+    summaries = adapter.list_category_summaries()
+    assert len(summaries) == 30
+    assert {s["category_id"] for s in summaries} == set(catalog.categories.keys())
+
+
+def test_5d_database_session_released_before_ollama_inference(monkeypatch):
+    import backend.app.services.ai_orchestration as ai_svc_mod
+
+    routine, _ = _sample_categories()
+    catalog = load_catalog()
+    events: list[str] = []
+
+    class _SessionSpy:
+        def __init__(self, name: str) -> None:
+            self.name = name
+            self.closed = False
+
+        def connection(self):
+            return SimpleNamespace(execute=lambda *_a, **_k: None)
+
+        def rollback(self):
+            events.append(f"rollback:{self.name}")
+
+        def close(self):
+            self.closed = True
+            events.append(f"close:{self.name}")
+
+    sessions = [_SessionSpy("snapshot"), _SessionSpy("live")]
+    session_iter = iter(sessions)
+
+    class _OrderCheckingLLM:
+        @property
+        def model_name(self):
+            return "qwen3:8b-order"
+
+        def extract_structured(self, *, system_prompt, user_prompt, schema):
+            assert sessions[0].closed is True, "Snapshot DB session must be closed before Ollama call!"
+            assert not sessions[1].closed and "close:live" not in events
+            events.append("ollama_call")
+            return schema.model_validate(
+                {
+                    "title": "Ordered street light repair",
+                    "category_id": routine.category_id,
+                    "taluka_name": "Hadgaon",
+                    "preferred_language": "en",
+                    "survival_risk_signal": False,
+                    "confidence": 0.95,
+                }
+            )
+
+    monkeypatch.setattr(
+        ai_svc_mod,
+        "build_snapshot_master_from_repos",
+        lambda *_a, **_k: CatalogPolicyMasterAdapter(catalog),
+    )
+    monkeypatch.setattr(
+        ai_svc_mod,
+        "RepositoryPolicyMasterAdapter",
+        lambda *_a, **_k: CatalogPolicyMasterAdapter(catalog),
+    )
+    monkeypatch.setattr(
+        ai_svc_mod,
+        "PgVectorRetrievalSearchAdapter",
+        lambda *_a, **_k: SimpleNamespace(
+            search_historical_evidence=lambda **kw: Agent03EvidencePackage(backend_available=True)
+        ),
+    )
+    monkeypatch.setattr(
+        ai_svc_mod,
+        "GrievanceIncidentSearchAdapter",
+        lambda *_a, **_k: SimpleNamespace(
+            find_active_candidates=lambda **kw: Agent04IncidentCandidates(backend_available=True)
+        ),
+    )
+
+    response = execute_citizen_intake_released(
+        _citizen_context(),
+        AIIntakeAnalyzeRequest(raw_text="Street light out in Hadgaon bazaar."),
+        llm_client=_OrderCheckingLLM(),  # type: ignore[arg-type]
+        session_factory=lambda: next(session_iter),
+        checkpointer=MemorySaver(),
+    )
+    assert events.index("close:snapshot") < events.index("ollama_call")
+    assert events[-1] == "close:live"
+    assert response.status == "AWAITING_CONFIRMATION"
+    assert response.a04 is not None and response.a04.member_grievance_refs == ()
+    assert _project_citizen_response is not None

@@ -96,13 +96,20 @@
       },
       "AICopilotAnalyzeRequest": {
         "additionalProperties": false,
-        "description": "Staff copilot analysis payload (department scope is derived strictly server-side).",
+        "description": "Staff copilot analysis payload; existing cases load authoritative DB state.",
         "properties": {
           "category_id": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Category Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
           },
           "days_window": {
             "default": 14,
@@ -114,8 +121,7 @@
           "existing_grievance_id": {
             "anyOf": [
               {
-                "maxLength": 100,
-                "minLength": 1,
+                "format": "uuid",
                 "type": "string"
               },
               {
@@ -123,19 +129,6 @@
               }
             ],
             "title": "Existing Grievance Id"
-          },
-          "existing_status": {
-            "anyOf": [
-              {
-                "maxLength": 50,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Existing Status"
           },
           "locale": {
             "anyOf": [
@@ -164,30 +157,6 @@
             "maxLength": 5000,
             "title": "Raw Text",
             "type": "string"
-          },
-          "sla_due_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sla Due At"
-          },
-          "submitted_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Submitted At"
           },
           "survival_risk_hint": {
             "anyOf": [
@@ -231,9 +200,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "category_id"
-        ],
         "title": "AICopilotAnalyzeRequest",
         "type": "object"
       },
@@ -755,6 +721,11 @@
             "title": "Abstained",
             "type": "boolean"
           },
+          "backend_available": {
+            "default": true,
+            "title": "Backend Available",
+            "type": "boolean"
+          },
           "reason": {
             "anyOf": [
               {
@@ -789,9 +760,19 @@
         "additionalProperties": false,
         "description": "Active-case recurrence candidates for review only (never auto-merged).",
         "properties": {
+          "abstained": {
+            "default": false,
+            "title": "Abstained",
+            "type": "boolean"
+          },
           "auto_merged": {
             "default": false,
             "title": "Auto Merged",
+            "type": "boolean"
+          },
+          "backend_available": {
+            "default": true,
+            "title": "Backend Available",
             "type": "boolean"
           },
           "candidate_incident_id": {
@@ -820,6 +801,12 @@
             "title": "Differences",
             "type": "array"
           },
+          "duplicate_retry_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Duplicate Retry Count",
+            "type": "integer"
+          },
           "matching_factors": {
             "default": [],
             "items": {
@@ -841,6 +828,17 @@
             "title": "Preserves Individual Rights",
             "type": "boolean"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
           "review_recommendation": {
             "default": "NONE",
             "enum": [
@@ -858,6 +856,33 @@
         "additionalProperties": false,
         "description": "Department-scoped SLA & queue triage assessment produced by Agent A05.",
         "properties": {
+          "assigned_officer_membership_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Officer Membership Id"
+          },
+          "caller_department_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caller Department Role"
+          },
+          "case_verified_from_db": {
+            "default": false,
+            "title": "Case Verified From Db",
+            "type": "boolean"
+          },
           "department_id": {
             "anyOf": [
               {
@@ -940,6 +965,11 @@
             "title": "Can Close",
             "type": "boolean"
           },
+          "case_verified_from_db": {
+            "default": false,
+            "title": "Case Verified From Db",
+            "type": "boolean"
+          },
           "dispute_rights_preserved": {
             "default": true,
             "title": "Dispute Rights Preserved",
@@ -964,6 +994,17 @@
             ],
             "title": "Grievance Id"
           },
+          "latest_feedback_decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Feedback Decision"
+          },
           "proposal_status": {
             "enum": [
               "READY_FOR_CITIZEN_REVIEW",
@@ -980,6 +1021,11 @@
             "title": "Proposed Action Redacted",
             "type": "string"
           },
+          "reopening_count": {
+            "default": 0,
+            "title": "Reopening Count",
+            "type": "integer"
+          },
           "requires_citizen_confirmation": {
             "default": true,
             "title": "Requires Citizen Confirmation",
@@ -989,6 +1035,17 @@
             "default": true,
             "title": "Requires Human Review",
             "type": "boolean"
+          },
+          "resolution_cycle": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Cycle"
           },
           "veto_reasons": {
             "default": [],
@@ -4549,6 +4606,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
           },
           "422": {
             "content": {

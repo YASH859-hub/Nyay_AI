@@ -1,0 +1,214 @@
+name: Phase 6 AI PostgreSQL Integration
+
+on:
+  push:
+    branches:
+      - dev/yash
+      - develop
+  pull_request:
+    branches:
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase-6-postgres-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phase6-postgres:
+    name: Phase 6 - PostgreSQL 17 & PostgresSaver Integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: nyay_grievance_test
+          POSTGRES_USER: nyay_grievance_test
+          POSTGRES_PASSWORD: nyay_ci_grievance_disposable_only
+        ports:
+          - 54331:5432
+        options: >-
+          --health-cmd="pg_isready -U nyay_grievance_test -d nyay_grievance_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      TEST_DISPOSABLE_MUTATION: "true"
+      TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
+      TEST_DATABASE_URL: "postgresql+psycopg://nyay_grievance_test:nyay_ci_grievance_disposable_only@127.0.0.1:54331/nyay_grievance_test"
+      RUN_DB_INTEGRATION_TESTS: "true"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies and verify pinned checkpoint versions
+        id: pip_install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+          python -m pip check
+          python -c "import importlib.metadata as md; assert md.version('langgraph-checkpoint-postgres') == '3.3.0'; assert md.version('psycopg-pool') == '3.3.4'; print('Pinned versions OK')"
+
+      - name: Verify PostgreSQL client tools
+        id: pg_client
+        run: |
+          if ! command -v psql >/dev/null 2>&1 || ! command -v pg_isready >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          psql --version
+          pg_isready --version
+          pg_isready -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test
+
+      - name: Pre-marker disposable PostgreSQL 17 preflight
+        id: preflight
+        run: |
+          mkdir -p "${{ runner.temp }}/phase6"
+          python -m scripts.ci.verify_phase_6_postgres preflight --stage pre-marker
+
+      - name: Bootstrap disposable DB and prerequisite Migrations 004, 005, 006, 007, 008
+        id: bootstrap
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_grievance_test.sql
+          python -m scripts.ci.verify_phase_6_postgres preflight --stage post-marker
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_phase_6_test.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/004_identity_schema.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/005_history_embeddings.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/006_grievance_foundation.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/007_grievance_workflow.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/008_grievance_feedback.sql
+          python -m scripts.ci.verify_phase_6_postgres preflight --stage phase6-ready
+
+      - name: Capture BASELINE A pre-migration-009 fingerprint
+        id: baseline_a
+        run: |
+          python -m scripts.ci.verify_phase_6_postgres capture-fingerprint --output "${{ runner.temp }}/phase6/baseline_a.json"
+
+      - name: Apply Migration 009 twice and verify shared table preservation
+        id: migration_009
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/009_ai_checkpoints.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/009_ai_checkpoints.sql
+          python -m scripts.ci.verify_phase_6_postgres compare-fingerprint --baseline "${{ runner.temp }}/phase6/baseline_a.json" --label post-009-reapply --scope shared
+
+      - name: Initial read-only SQL verification audit
+        id: sql_initial
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/verification/phase_6_ai_checkpoints.sql > "${{ runner.temp }}/phase6/sql_audit.log"
+          python -m scripts.ci.verify_phase_6_postgres verify-sql --sql-file scripts/sql/verification/phase_6_ai_checkpoints.sql --output "${{ runner.temp }}/phase6/sql_initial.json"
+
+      - name: Seed Phase 6 preservation fixtures and capture BASELINE B
+        id: baseline_b
+        run: |
+          python -m scripts.ci.verify_phase_6_postgres seed-preservation
+          python -m scripts.ci.verify_phase_6_postgres capture-fingerprint --output "${{ runner.temp }}/phase6/baseline_b.json"
+
+      - name: Reapply Migration 009 over populated checkpoints and verify preservation
+        id: migration_009_populated_reapply
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/009_ai_checkpoints.sql
+          python -m scripts.ci.verify_phase_6_postgres compare-fingerprint --baseline "${{ runner.temp }}/phase6/baseline_b.json" --label post-populated-009-reapply --scope full
+
+      - name: Run Phase 6 PostgreSQL 17 integration tests
+        id: pytest_integration
+        run: |
+          python -m pytest -vv -rs backend/tests/test_ai_checkpoints_integration.py --junitxml="${{ runner.temp }}/phase6/junit_integration.xml"
+
+      - name: Run Phase 6 database fault-injection tests
+        id: pytest_fault
+        run: |
+          python -m pytest -vv -rs backend/tests/test_ai_checkpoints_fault_injection.py --junitxml="${{ runner.temp }}/phase6/junit_fault.xml"
+
+      - name: Run Phase 6 CI & verifier unit tests
+        id: pytest_ci
+        run: |
+          python -m pytest -vv -rs backend/tests/test_ai_checkpoints.py backend/tests/test_ai_checkpoints_ci.py backend/tests/test_ai_agent_imports.py backend/tests/test_langgraph_orchestration.py backend/tests/test_phase6_a01_intake.py --junitxml="${{ runner.temp }}/phase6/junit_unit.xml"
+
+      - name: Run Phase 6 PostgreSQL verifier twice
+        id: docker_verifier
+        run: |
+          python -m scripts.verify_ai_checkpoints --docker
+          python -m scripts.verify_ai_checkpoints --docker
+
+      - name: Validate pytest JUnit XML test accounting
+        id: junit_check
+        run: |
+          python -m scripts.ci.verify_phase_6_postgres check-junit \
+            --suite "test_ai_checkpoints_integration=${{ runner.temp }}/phase6/junit_integration.xml" \
+            --suite "test_ai_checkpoints_fault_injection=${{ runner.temp }}/phase6/junit_fault.xml" \
+            --suite "test_ai_checkpoints_unit=${{ runner.temp }}/phase6/junit_unit.xml" \
+            --output "${{ runner.temp }}/phase6/junit_summary.json"
+
+      - name: Final read-only SQL verification audit
+        id: sql_final
+        run: |
+          python -m scripts.ci.verify_phase_6_postgres verify-sql --sql-file scripts/sql/verification/phase_6_ai_checkpoints.sql --output "${{ runner.temp }}/phase6/sql_final.json"
+
+      - name: Verify BASELINE B preservation and clean post-test state
+        id: preservation_final
+        run: |
+          python -m scripts.ci.verify_phase_6_postgres compare-fingerprint \
+            --baseline "${{ runner.temp }}/phase6/baseline_b.json" \
+            --label final-preservation \
+            --scope full \
+            --result-file "${{ runner.temp }}/phase6/preservation.json"
+
+      - name: Publish sanitized verification summary
+        if: always()
+        run: |
+          python -m scripts.ci.verify_phase_6_postgres write-summary \
+            --suite "test_ai_checkpoints_integration=${{ runner.temp }}/phase6/junit_integration.xml" \
+            --suite "test_ai_checkpoints_fault_injection=${{ runner.temp }}/phase6/junit_fault.xml" \
+            --suite "test_ai_checkpoints_unit=${{ runner.temp }}/phase6/junit_unit.xml" \
+            --stage "PG Client & Preflight=${{ steps.preflight.outcome }}" \
+            --stage "Bootstrap & Migrations 004-008=${{ steps.bootstrap.outcome }}" \
+            --stage "Migration 009 Apply x2=${{ steps.migration_009.outcome }}" \
+            --stage "Initial SQL Audit=${{ steps.sql_initial.outcome }}" \
+            --stage "Preservation Fixture=${{ steps.baseline_b.outcome }}" \
+            --stage "Populated 009 Reapply=${{ steps.migration_009_populated_reapply.outcome }}" \
+            --stage "Pytest Integration=${{ steps.pytest_integration.outcome }}" \
+            --stage "Pytest Fault Injection=${{ steps.pytest_fault.outcome }}" \
+            --stage "Pytest Unit & Graph=${{ steps.pytest_ci.outcome }}" \
+            --stage "verify_ai_checkpoints --docker x2=${{ steps.docker_verifier.outcome }}" \
+            --stage "JUnit XML Gate=${{ steps.junit_check.outcome }}" \
+            --stage "Final SQL Audit=${{ steps.sql_final.outcome }}" \
+            --stage "BASELINE B Preservation=${{ steps.preservation_final.outcome }}"
+
+      - name: Upload sanitized Phase 6 CI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase-6-postgres-evidence
+          path: |
+            ${{ runner.temp }}/phase6/sql_initial.json
+            ${{ runner.temp }}/phase6/sql_final.json
+            ${{ runner.temp }}/phase6/junit_summary.json
+            ${{ runner.temp }}/phase6/preservation.json
+          if-no-files-found: ignore

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_
 
 from ...database.catalog import Catalog, Category
 from ...repositories import CategoryRepository, DepartmentRepository, TalukaRepository
+from ...repositories.pagination import MAX_PAGE_SIZE, PaginationRequest
 from ...schemas.identity import PreferredLanguage
 
 
@@ -38,10 +39,18 @@ class CallerScope(BaseModel):
     role: Literal["CITIZEN", "OFFICER", "SUPERVISOR", "ADMIN", "SYSTEM_AGENT"]
     agent_id: AgentId
     allowed_departments: tuple[str, ...] = ()
+    department_roles: dict[str, Literal["OFFICER", "SUPERVISOR"]] = Field(
+        default_factory=dict
+    )
     allowed_talukas: tuple[str, ...] = ()
     include_sensitive: StrictBool = False
     case_id: str | None = Field(default=None, repr=False)
     trace_id: str = Field(min_length=1)
+
+    def role_for_department(
+        self, department_id: str
+    ) -> Literal["OFFICER", "SUPERVISOR"] | None:
+        return self.department_roles.get(department_id)
 
     def __repr__(self) -> str:
         return (
@@ -146,6 +155,7 @@ class Agent03EvidencePackage(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    backend_available: StrictBool = True
     results: tuple[HistoricalEvidenceItem, ...] = ()
     abstained: StrictBool = True
     reason: str | None = "insufficient_evidence"
@@ -168,11 +178,15 @@ class Agent04IncidentCandidates(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    backend_available: StrictBool = True
+    abstained: StrictBool = False
+    reason: str | None = None
     candidate_incident_id: str | None = None
     matching_factors: tuple[str, ...] = ()
     differences: tuple[str, ...] = ()
     days_window: StrictInt = Field(default=14, ge=1, le=90)
     member_grievance_refs: tuple[str, ...] = ()
+    duplicate_retry_count: StrictInt = Field(default=0, ge=0)
     review_recommendation: Literal["NONE", "SUPERVISOR_CLUSTER_REVIEW"] = "NONE"
     preserves_individual_rights: StrictBool = True
     auto_merged: StrictBool = False
@@ -191,6 +205,9 @@ class Agent05QueueAssessment(BaseModel):
     identity_hidden: StrictBool = True
     escalation_recommended: StrictBool = False
     requires_human_assignment: StrictBool = True
+    case_verified_from_db: StrictBool = False
+    assigned_officer_membership_id: str | None = None
+    caller_department_role: str | None = None
     recommended_queue_lane: Literal[
         "STANDARD",
         "PRIORITY_ESCALATION",
@@ -216,6 +233,10 @@ class Agent06ResolutionVerification(BaseModel):
     requires_citizen_confirmation: StrictBool = True
     can_close: StrictBool = False
     dispute_rights_preserved: StrictBool = True
+    case_verified_from_db: StrictBool = False
+    resolution_cycle: int | None = None
+    reopening_count: int = 0
+    latest_feedback_decision: str | None = None
     veto_reasons: tuple[str, ...] = ()
 
 
@@ -262,6 +283,8 @@ class IncidentSearchPort(Protocol):
         taluka_name: str | None,
         days_window: int,
         scope: CallerScope,
+        department_id: str | None = None,
+        location_description: str | None = None,
     ) -> Agent04IncidentCandidates: ...
 
 
@@ -354,18 +377,96 @@ class RepositoryPolicyMasterAdapter:
         return row.department_name if row is not None else None
 
     def list_category_summaries(self) -> tuple[dict[str, str], ...]:
-        result = self._category_repo.list_all()
-        return tuple(
-            {
-                "category_id": item.category_id,
-                "category": item.category,
-                "subcategory": item.subcategory,
-            }
-            for item in result.items
-        )
+        summaries: list[dict[str, str]] = []
+        page = 1
+        while True:
+            result = self._category_repo.list_all(
+                pagination=PaginationRequest(page=page, page_size=MAX_PAGE_SIZE)
+            )
+            for item in result.items:
+                summaries.append(
+                    {
+                        "category_id": item.category_id,
+                        "category": item.category,
+                        "subcategory": item.subcategory,
+                    }
+                )
+            if not result.has_next:
+                break
+            page += 1
+        return tuple(summaries)
 
     def list_taluka_names(self) -> tuple[str, ...]:
-        return tuple(item.name for item in self._taluka_repo.list_all().items)
+        names: list[str] = []
+        page = 1
+        while True:
+            result = self._taluka_repo.list_all(
+                PaginationRequest(page=page, page_size=MAX_PAGE_SIZE)
+            )
+            names.extend(item.name for item in result.items)
+            if not result.has_next:
+                break
+            page += 1
+        return tuple(names)
 
     def is_valid_taluka(self, taluka_name: str) -> bool:
         return self._taluka_repo.exists(taluka_name.strip())
+
+
+def build_snapshot_master_from_repos(
+    category_repo: CategoryRepository,
+    department_repo: DepartmentRepository,
+    taluka_repo: TalukaRepository,
+) -> CatalogPolicyMasterAdapter:
+    """Load an immutable master-catalogue snapshot so DB sessions close before LLM inference."""
+    categories: dict[str, Category] = {}
+    page = 1
+    while True:
+        cat_page = category_repo.list_all(
+            pagination=PaginationRequest(page=page, page_size=MAX_PAGE_SIZE)
+        )
+        for row in cat_page.items:
+            categories[row.category_id] = Category(
+                category_id=row.category_id,
+                category=row.category,
+                subcategory=row.subcategory,
+                responsible_department_id=row.responsible_department_id,
+                default_assignee=row.default_assignee,
+                sla_days=row.sla_days,
+                sensitive=bool(row.sensitive),
+                identity_hiding=bool(row.identity_hiding),
+                auto_resolution_allowed=bool(row.auto_resolution_allowed),
+                default_priority=row.default_priority,
+                policy_note=row.policy_note,
+            )
+        if not cat_page.has_next:
+            break
+        page += 1
+
+    departments: dict[str, str] = {}
+    page = 1
+    while True:
+        dept_page = department_repo.list_all(
+            pagination=PaginationRequest(page=page, page_size=MAX_PAGE_SIZE)
+        )
+        for row in dept_page.items:
+            departments[row.department_id] = row.department_name
+        if not dept_page.has_next:
+            break
+        page += 1
+
+    talukas: list[str] = []
+    page = 1
+    while True:
+        taluka_page = taluka_repo.list_all(
+            PaginationRequest(page=page, page_size=MAX_PAGE_SIZE)
+        )
+        talukas.extend(row.name for row in taluka_page.items)
+        if not taluka_page.has_next:
+            break
+        page += 1
+
+    return CatalogPolicyMasterAdapter(
+        Catalog(categories=categories, departments=departments, history_count=0),
+        talukas=tuple(talukas),
+    )

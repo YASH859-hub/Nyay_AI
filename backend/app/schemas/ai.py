@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from ..intelligence.orchestration.contracts import (
     Agent01Extraction,
@@ -59,7 +59,7 @@ class AIIntakeConfirmRequest(BaseModel):
 
 
 class AICopilotAnalyzeRequest(BaseModel):
-    """Staff copilot analysis payload (department scope is derived strictly server-side)."""
+    """Staff copilot analysis payload; existing cases load authoritative DB state."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -70,16 +70,19 @@ class AICopilotAnalyzeRequest(BaseModel):
     ] = WorkflowTrack.OFFICER_COPILOT
     raw_text: str = Field(default="", max_length=5000, repr=False)
     locale: PreferredLanguage | None = None
-    category_id: str = Field(min_length=1, max_length=100)
+    category_id: str | None = Field(default=None, min_length=1, max_length=100)
     taluka_name: str | None = Field(default=None, min_length=1, max_length=200)
     survival_risk_hint: StrictBool | None = None
-    existing_grievance_id: str | None = Field(default=None, min_length=1, max_length=100)
-    existing_status: str | None = Field(default=None, min_length=1, max_length=50)
-    submitted_at: datetime | None = None
-    sla_due_at: datetime | None = None
+    existing_grievance_id: UUID | None = None
     proposed_resolution_summary: str | None = Field(default=None, max_length=1000, repr=False)
     top_k: StrictInt = Field(default=3, ge=1, le=15)
     days_window: StrictInt = Field(default=14, ge=1, le=90)
+
+    @model_validator(mode="after")
+    def validate_reference_target(self) -> "AICopilotAnalyzeRequest":
+        if self.existing_grievance_id is None and not self.category_id:
+            raise ValueError("Either existing_grievance_id or category_id is required.")
+        return self
 
 
 class AIOrchestrationResponse(BaseModel):

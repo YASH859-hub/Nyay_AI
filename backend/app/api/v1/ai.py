@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Response
@@ -9,8 +10,23 @@ from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
 from ...intelligence.llm import build_llm_client
-from ...intelligence.orchestration import RepositoryPolicyMasterAdapter
-from ...repositories import CategoryRepository, DepartmentRepository, TalukaRepository
+from ...intelligence.orchestration import (
+    GrievanceIncidentSearchAdapter,
+    PgVectorRetrievalSearchAdapter,
+    RepositoryPolicyMasterAdapter,
+    get_postgres_checkpointer,
+    get_shared_e5_embedder,
+)
+from ...repositories import (
+    CategoryRepository,
+    DepartmentRepository,
+    GrievanceFeedbackRepository,
+    GrievanceRepository,
+    GrievanceWorkflowRepository,
+    HistoricalGrievanceRepository,
+    TalukaRepository,
+)
+from ...repositories.embedding import HistoricalEmbeddingRepository
 from ...schemas.ai import (
     AICopilotAnalyzeRequest,
     AIIntakeAnalyzeRequest,
@@ -19,7 +35,12 @@ from ...schemas.ai import (
 )
 from ...schemas.api import ApiErrorResponse
 from ...schemas.auth import AuthenticatedUserContext
-from ...services.ai_orchestration import AIOrchestrationService
+from ...schemas.identity import PlatformRole
+from ...services.ai_orchestration import (
+    AIOrchestrationService,
+    execute_citizen_intake_released,
+)
+from ...services.embedding import HistoricalEmbeddingService
 from ..auth_dependencies import require_citizen, require_staff
 from ..dependencies import (
     get_reference_db,
@@ -33,17 +54,58 @@ router = APIRouter(prefix="/ai", tags=["AI Orchestration"])
 def get_ai_orchestration_service(
     session: Annotated[Session, Depends(get_reference_db)],
 ) -> AIOrchestrationService:
+    """Build live PostgreSQL + pgvector + PostgresSaver orchestration service."""
     settings = get_settings()
     master_port = RepositoryPolicyMasterAdapter(
         CategoryRepository(session),
         DepartmentRepository(session),
         TalukaRepository(session),
     )
+    retrieval_port = PgVectorRetrievalSearchAdapter(
+        HistoricalEmbeddingService(HistoricalEmbeddingRepository(session)),
+        history_repository=HistoricalGrievanceRepository(session),
+        embedder=get_shared_e5_embedder(model_version=settings.embedding_model_version),
+        model_version=settings.embedding_model_version,
+    )
+    grievance_repo = GrievanceRepository(session)
+    incident_port = GrievanceIncidentSearchAdapter(grievance_repo)
     llm_client = build_llm_client(settings)
+    checkpointer = get_postgres_checkpointer(settings)
+
     return AIOrchestrationService(
         master_port=master_port,
         llm_client=llm_client,
+        retrieval_port=retrieval_port,
+        incident_port=incident_port,
+        grievance_repository=grievance_repo,
+        workflow_repository=GrievanceWorkflowRepository(session),
+        feedback_repository=GrievanceFeedbackRepository(session),
+        checkpointer=checkpointer,
     )
+
+
+def get_citizen_intake_runner() -> Callable[[AuthenticatedUserContext, AIIntakeAnalyzeRequest], AIOrchestrationResponse]:
+    """Dependency executing citizen intake while closing DB connections prior to Ollama calls."""
+
+    def _run(
+        current_user: AuthenticatedUserContext,
+        payload: AIIntakeAnalyzeRequest,
+    ) -> AIOrchestrationResponse:
+        if current_user.platform_role != PlatformRole.CITIZEN:
+            from ...core.exceptions import AuthorizationError
+
+            raise AuthorizationError("Only active citizens can start citizen intake drafts.")
+        settings = get_settings()
+        llm_client = build_llm_client(settings)
+        return execute_citizen_intake_released(
+            current_user,
+            payload,
+            llm_client=llm_client,
+            embedding_model_version=settings.embedding_model_version,
+            checkpointer=get_postgres_checkpointer(settings),
+        )
+
+    return _run
 
 
 @router.post(
@@ -63,10 +125,13 @@ def analyze_citizen_intake(
     response: Response,
     _: Annotated[None, Depends(reject_detail_query)],
     current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen)],
-    service: Annotated[AIOrchestrationService, Depends(get_ai_orchestration_service)],
+    runner: Annotated[
+        Callable[[AuthenticatedUserContext, AIIntakeAnalyzeRequest], AIOrchestrationResponse],
+        Depends(get_citizen_intake_runner),
+    ],
 ) -> AIOrchestrationResponse:
     set_private_cache_headers(response)
-    return service.analyze_citizen_intake(current_user, payload)
+    return runner(current_user, payload)
 
 
 @router.post(
@@ -104,6 +169,7 @@ def confirm_citizen_intake(
     responses={
         401: {"model": ApiErrorResponse},
         403: {"model": ApiErrorResponse},
+        404: {"model": ApiErrorResponse},
         422: {"model": ApiErrorResponse},
         503: {"model": ApiErrorResponse},
     },

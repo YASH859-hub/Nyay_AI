@@ -20,21 +20,27 @@ def run_a02_policy(
     *,
     master_port: PolicyMasterPort,
 ) -> dict[str, Any]:
-    """Read current master policy and produce deterministic V9 rules (never trusting client/LLM policy overrides)."""
+    """Read current master policy (and verified DB case if present) to enforce V9 gates."""
     resolve_caller_scope(state, AgentId.A02)
     a01 = state.get("a01") or {}
+    verified_case = state.get("verified_case") or {}
+    risk_conflict = bool(state.get("risk_conflict_detected", False))
 
+    # Verified DB category takes strict precedence over any intake/client hint.
     category_id = (
-        a01.get("category_id")
+        verified_case.get("category_id")
+        or a01.get("category_id")
         or state.get("category_id_hint")
     )
     cleaned_category_id = str(category_id).strip() if category_id else ""
 
-    survival_risk = (
-        a01.get("survival_risk_signal")
-        if "survival_risk_signal" in a01
-        else state.get("survival_risk_hint")
-    )
+    if risk_conflict:
+        survival_risk: bool | None = True
+    elif "survival_risk_signal" in a01:
+        survival_risk = a01.get("survival_risk_signal")
+    else:
+        survival_risk = state.get("survival_risk_hint")
+
     confidence = a01.get("confidence") if "confidence" in a01 else None
 
     policy = (
@@ -52,30 +58,57 @@ def run_a02_policy(
         policy,
     )
 
-    department_id = gate_result["department_id"]
+    rules_list = [str(r) for r in gate_result["rules"]]
+    if risk_conflict and "R3_RISK_SIGNAL_CONFLICT" not in rules_list:
+        rules_list.append("R3_RISK_SIGNAL_CONFLICT")
+    decision = "HUMAN_REVIEW" if risk_conflict else gate_result["decision"]
+
+    department_id = verified_case.get("department_id") or gate_result["department_id"]
     department_name = (
-        master_port.get_department_name(department_id)
-        if department_id is not None
-        else None
+        verified_case.get("department_name")
+        or (
+            master_port.get_department_name(department_id)
+            if department_id is not None
+            else None
+        )
     )
-    is_sensitive = bool(policy.sensitive) if policy is not None else True
-    identity_hiding = bool(policy.identity_hiding) if policy is not None else True
-    auto_res = bool(policy.auto_resolution_allowed) if policy is not None else False
-    rules = tuple(str(r) for r in gate_result["rules"])
+    is_sensitive = (
+        bool(verified_case.get("is_sensitive"))
+        or (bool(policy.sensitive) if policy is not None else True)
+    )
+    identity_hiding = (
+        bool(verified_case.get("identity_hiding"))
+        or (bool(policy.identity_hiding) if policy is not None else True)
+    )
+    auto_res = (
+        bool(policy.auto_resolution_allowed)
+        and not is_sensitive
+        and not identity_hiding
+        if policy is not None
+        else False
+    )
 
     assessment = Agent02PolicyAssessment(
-        decision=gate_result["decision"],
-        rules=rules,
+        decision=decision,  # type: ignore[arg-type]
+        rules=tuple(rules_list),
         category_id=policy.category_id if policy is not None else None,
         department_id=department_id,
         department_name=department_name,
         default_assignee=gate_result["default_assignee"],
-        sla_days=gate_result["sla_days"],
-        priority=gate_result["priority"],
+        sla_days=(
+            int(verified_case["sla_days"])
+            if verified_case.get("sla_days") is not None
+            else gate_result["sla_days"]
+        ),
+        priority=(
+            str(verified_case["priority"])
+            if verified_case.get("priority") and not risk_conflict
+            else gate_result["priority"]
+        ),
         is_sensitive=is_sensitive,
         identity_hiding=identity_hiding,
         auto_resolution_allowed=auto_res,
-        hide_identity=bool(gate_result["hide_identity"]),
+        hide_identity=bool(gate_result["hide_identity"] or is_sensitive or identity_hiding),
         can_close=False,
         policy_source="CURRENT_MASTER",
     )
@@ -89,7 +122,8 @@ def run_a02_policy(
         policy_rules=assessment.rules,
         summary=(
             f"decision={assessment.decision}; dept={assessment.department_id or 'NONE'}; "
-            f"sensitive={assessment.is_sensitive}; hide_identity={assessment.hide_identity}"
+            f"sensitive={assessment.is_sensitive}; hide_identity={assessment.hide_identity}; "
+            f"risk_conflict={risk_conflict}"
         ),
     )
 
