@@ -312,34 +312,52 @@ def verify_checkpoint_db_contract(
         else:
             out[tbl_key] = "PASS" if (tables_ok and cols_ok) else "FAIL"
 
-        # Primary keys and indexes
-        pk_tables = set(
-            conn.execute(
-                text(
-                    "SELECT c.relname "
-                    "FROM pg_catalog.pg_constraint AS con "
-                    "JOIN pg_catalog.pg_class AS c ON c.oid = con.conrelid "
-                    "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
-                    "WHERE n.nspname = 'app' "
-                    "  AND con.contype = 'p' AND con.convalidated "
-                    "  AND c.relname IN ('checkpoint_migrations', 'checkpoints', 'checkpoint_blobs', 'checkpoint_writes')"
-                )
-            ).scalars().all()
-        )
-        ready_indexes = set(
-            conn.execute(
-                text(
-                    "SELECT idx.relname "
-                    "FROM pg_catalog.pg_index AS i "
-                    "JOIN pg_catalog.pg_class AS idx ON idx.oid = i.indexrelid "
-                    "JOIN pg_catalog.pg_namespace AS n ON n.oid = idx.relnamespace "
-                    "WHERE n.nspname = 'app' "
-                    "  AND i.indisvalid AND i.indisready "
-                    "  AND idx.relname IN ('checkpoints_thread_id_idx', 'checkpoint_blobs_thread_id_idx', 'checkpoint_writes_thread_id_idx')"
-                )
-            ).scalars().all()
-        )
-        pk_idx_ok = pk_tables == set(EXPECTED_COLUMNS.keys()) and ready_indexes == set(EXPECTED_INDEXES)
+        # Primary keys (exact ordered columns) and indexes (exact parent table & column)
+        pk_rows = conn.execute(
+            text(
+                "SELECT c.relname, ARRAY_AGG(a.attname ORDER BY ord.n)::text[] AS cols "
+                "FROM pg_catalog.pg_constraint AS con "
+                "JOIN pg_catalog.pg_class AS c ON c.oid = con.conrelid "
+                "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
+                "JOIN LATERAL pg_catalog.unnest(con.conkey) WITH ORDINALITY AS ord(attnum, n) ON TRUE "
+                "JOIN pg_catalog.pg_attribute AS a "
+                "  ON a.attrelid = con.conrelid AND a.attnum = ord.attnum "
+                "WHERE n.nspname = 'app' "
+                "  AND con.contype = 'p' AND con.convalidated "
+                "  AND c.relname IN ('checkpoint_migrations', 'checkpoints', 'checkpoint_blobs', 'checkpoint_writes') "
+                "GROUP BY c.relname"
+            )
+        ).all()
+        actual_pks = {str(tbl): list(cols) for tbl, cols in pk_rows}
+        expected_pks = {
+            "checkpoint_migrations": ["v"],
+            "checkpoints": ["thread_id", "checkpoint_ns", "checkpoint_id"],
+            "checkpoint_blobs": ["thread_id", "checkpoint_ns", "channel", "version"],
+            "checkpoint_writes": ["thread_id", "checkpoint_ns", "checkpoint_id", "task_id", "idx"],
+        }
+        idx_rows = conn.execute(
+            text(
+                "SELECT idx.relname, c.relname AS parent_tbl, ARRAY_AGG(a.attname ORDER BY ord.n)::text[] AS cols "
+                "FROM pg_catalog.pg_index AS i "
+                "JOIN pg_catalog.pg_class AS idx ON idx.oid = i.indexrelid "
+                "JOIN pg_catalog.pg_namespace AS n ON n.oid = idx.relnamespace "
+                "JOIN pg_catalog.pg_class AS c ON c.oid = i.indrelid "
+                "JOIN LATERAL pg_catalog.unnest(i.indkey) WITH ORDINALITY AS ord(attnum, n) ON TRUE "
+                "JOIN pg_catalog.pg_attribute AS a "
+                "  ON a.attrelid = i.indrelid AND a.attnum = ord.attnum "
+                "WHERE n.nspname = 'app' "
+                "  AND i.indisvalid AND i.indisready "
+                "  AND idx.relname IN ('checkpoints_thread_id_idx', 'checkpoint_blobs_thread_id_idx', 'checkpoint_writes_thread_id_idx') "
+                "GROUP BY idx.relname, c.relname"
+            )
+        ).all()
+        actual_indexes = {str(idx): (str(parent), list(cols)) for idx, parent, cols in idx_rows}
+        expected_index_defs = {
+            "checkpoints_thread_id_idx": ("checkpoints", ["thread_id"]),
+            "checkpoint_blobs_thread_id_idx": ("checkpoint_blobs", ["thread_id"]),
+            "checkpoint_writes_thread_id_idx": ("checkpoint_writes", ["thread_id"]),
+        }
+        pk_idx_ok = actual_pks == expected_pks and actual_indexes == expected_index_defs
         out[f"{prefix}primary_keys_and_indexes"] = "PASS" if pk_idx_ok else "FAIL"
 
         # Migration version metadata

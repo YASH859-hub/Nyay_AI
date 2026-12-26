@@ -62,6 +62,8 @@ def run_a06_resolution(state: NyaySaathiGraphState) -> dict[str, Any]:
         veto_reasons.append("SENSITIVE_CASE_AUTO_CLOSE_FORBIDDEN")
     if not auto_allowed:
         veto_reasons.append("CATEGORY_AUTO_RESOLUTION_DISALLOWED")
+    if bool(a02.get("survival_risk_detected") or state.get("survival_risk_detected") or state.get("risk_conflict_detected")):
+        veto_reasons.append("SURVIVAL_RISK_REQUIRES_HUMAN_REVIEW")
     if reopening_count > 0 or latest_feedback_decision == "DISPUTED":
         veto_reasons.append("PREVIOUSLY_DISPUTED_OR_REOPENED_REQUIRES_REVIEW")
     if abstained or not evidence_refs:

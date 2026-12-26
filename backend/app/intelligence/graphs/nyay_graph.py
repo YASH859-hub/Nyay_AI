@@ -86,7 +86,7 @@ def _route_after_confirmation(state: NyaySaathiGraphState) -> str:
         return END
     if state.get("submission_ready") is True:
         return END
-    if state.get("requires_clarification") is True:
+    if state.get("requires_clarification") is True or state.get("requires_confirmation") is True:
         return "confirmation_gate"
     return END
 
@@ -104,12 +104,13 @@ def _build_confirmation_payload(state: NyaySaathiGraphState | dict[str, Any]) ->
             "title": a01.get("title"),
             "description_redacted": a01.get("description_redacted"),
             "category_id": a02.get("category_id") or a01.get("category_id"),
+            "category_name": a02.get("category_name"),
             "taluka_name": a01.get("taluka_name"),
             "location_description_redacted": a01.get("location_description_redacted"),
             "preferred_language": a01.get("preferred_language"),
             "department_id": a02.get("department_id"),
             "department_name": a02.get("department_name"),
-            "priority": a02.get("priority"),
+            "priority": a02.get("effective_review_priority") or a02.get("priority"),
             "sla_days": a02.get("sla_days"),
         },
     }
@@ -261,6 +262,8 @@ def build_nyay_saathi_graph(
             "locale",
         ):
             updated_state[hint_key] = None
+        updated_state["category_hint_invalid"] = False
+        updated_state["taluka_hint_invalid"] = False
 
         material_edit = False
         location_edit_only = False
@@ -272,14 +275,24 @@ def build_nyay_saathi_graph(
                 if red_desc != prior_a01.get("description_redacted"):
                     material_edit = True
                 updated_state["raw_text"] = red_desc
-            if isinstance(clarifications.get("category_id"), str):
-                if clarifications["category_id"].strip() != prior_a01.get("category_id"):
+            if "category_id" in clarifications:
+                if clarifications.get("category_hint_invalid"):
+                    updated_state["category_hint_invalid"] = True
+                    updated_state["category_id_hint"] = None
                     material_edit = True
-                updated_state["category_id_hint"] = clarifications["category_id"]
-            if isinstance(clarifications.get("taluka_name"), str):
-                if clarifications["taluka_name"].strip() != prior_a01.get("taluka_name"):
+                elif isinstance(clarifications.get("category_id"), str):
+                    if clarifications["category_id"].strip() != prior_a01.get("category_id"):
+                        material_edit = True
+                    updated_state["category_id_hint"] = clarifications["category_id"]
+            if "taluka_name" in clarifications:
+                if clarifications.get("taluka_hint_invalid"):
+                    updated_state["taluka_hint_invalid"] = True
+                    updated_state["taluka_hint"] = None
                     material_edit = True
-                updated_state["taluka_hint"] = clarifications["taluka_name"]
+                elif isinstance(clarifications.get("taluka_name"), str):
+                    if clarifications["taluka_name"].strip() != prior_a01.get("taluka_name"):
+                        material_edit = True
+                    updated_state["taluka_hint"] = clarifications["taluka_name"]
             if isinstance(clarifications.get("location_description"), str):
                 red_loc = redact_text(clarifications["location_description"])
                 if red_loc != prior_a01.get("location_description_redacted"):
@@ -310,6 +323,8 @@ def build_nyay_saathi_graph(
         )
         updated_state["a02"] = a02_recheck["a02"]
         updated_state["human_review_required"] = a02_recheck["human_review_required"]
+        updated_state["survival_risk_detected"] = a02_recheck["survival_risk_detected"]
+        updated_state["risk_conflict_detected"] = a02_recheck["risk_conflict_detected"]
 
         a01_after = updated_state.get("a01") or {}
         a02_after = updated_state.get("a02") or {}
@@ -435,9 +450,42 @@ def build_nyay_saathi_graph(
             "locale": updated_state.get("locale"),
             "title": a01_after.get("title"),
             "location_description": a01_after.get("location_description_redacted"),
+            "category_hint_invalid": updated_state.get("category_hint_invalid", False),
+            "taluka_hint_invalid": updated_state.get("taluka_hint_invalid", False),
             "risk_conflict_detected": updated_state.get("risk_conflict_detected", False),
+            "survival_risk_detected": updated_state.get("survival_risk_detected", False),
             "confirmation_payload": refreshed_payload,
         }
+
+        prior_was_ready = not prior_unresolved and not bool(
+            state.get("requires_clarification", False)
+        )
+        substantial_preview_change = prior_was_ready and (
+            (a02_after.get("category_id") != prior_a02.get("category_id"))
+            or (a02_after.get("department_id") != prior_a02.get("department_id"))
+            or (bool(a02_after.get("is_sensitive")) != bool(prior_a02.get("is_sensitive")))
+            or (a01_after.get("taluka_name") != prior_a01.get("taluka_name"))
+        )
+
+        if confirmed and not still_missing and substantial_preview_change:
+            trace_entry = make_trace_entry(
+                updated_state,  # type: ignore[arg-type]
+                agent_id=AgentId.A01,
+                action="explicit_confirmation_gate",
+                outcome="CONFIRMATION_REQUIRED",
+                policy_rules=tuple(a02_after.get("rules") or ()),
+                summary="material_preview_changed_awaiting_reconfirmation",
+            )
+            return {
+                **persisted_core,
+                "human_review_required": updated_state.get("human_review_required", True),
+                "requires_clarification": False,
+                "requires_confirmation": True,
+                "citizen_confirmed": False,
+                "submission_ready": False,
+                "halted_reason": None,
+                "trace": [*extra_traces, trace_entry],
+            }
 
         if confirmed and not still_missing:
             trace_entry = make_trace_entry(
@@ -452,6 +500,7 @@ def build_nyay_saathi_graph(
                 **persisted_core,
                 "human_review_required": updated_state.get("human_review_required", False),
                 "requires_clarification": False,
+                "requires_confirmation": False,
                 "citizen_confirmed": True,
                 "submission_ready": True,
                 "halted_reason": None,

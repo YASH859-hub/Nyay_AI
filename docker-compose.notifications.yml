@@ -1,0 +1,127 @@
+name: nyay-saathi-notifications-local
+
+# Isolated local integration stack connecting:
+#   - postgres (disposable pgvector/pg17, loopback-only host port)
+#   - backend (http://backend:8000 inside Compose network)
+#   - notification-dispatcher (polling outbox -> n8n)
+#   - sla-monitor (deterministic SLA evaluation -> transactional outbox)
+#   - notification-simulator (http://notification-simulator:8000 inside Compose network)
+#   - n8n (http://n8n:5678 inside Compose network, preserves external persistent data volume)
+#
+# Supply secrets via an ignored local .env file (never commit real secrets).
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nyay_grievance_test}
+      POSTGRES_USER: ${POSTGRES_USER:-nyay_test}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nyay_local_disposable_password}
+    ports:
+      - "127.0.0.1:54333:5432"
+    volumes:
+      - nyay_notifications_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nyay_test} -d ${POSTGRES_DB:-nyay_grievance_test}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    image: python:3.12-slim
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+    command: >
+      sh -c "pip install --no-cache-dir -r backend/requirements.txt &&
+      python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}
+      NOTIFICATIONS_ENABLED: "true"
+      NOTIFICATION_DISPATCHER_ENABLED: "true"
+      SLA_MONITOR_ENABLED: "true"
+      N8N_BASE_URL: http://n8n:5678
+      N8N_EVENT_SECRET: ${N8N_EVENT_SECRET:?set disposable N8N_EVENT_SECRET}
+      N8N_CALLBACK_SECRET: ${N8N_CALLBACK_SECRET:?set distinct N8N_CALLBACK_SECRET}
+      N8N_WEBHOOK_HEADER_NAME: ${N8N_WEBHOOK_HEADER_NAME:-X-Nyay-Webhook-Key}
+      N8N_WEBHOOK_HEADER_VALUE: ${N8N_WEBHOOK_HEADER_VALUE:?set N8N_WEBHOOK_HEADER_VALUE}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  notification-dispatcher:
+    image: python:3.12-slim
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+    command: >
+      sh -c "pip install --no-cache-dir -r backend/requirements.txt &&
+      python -m scripts.run_notification_dispatcher --worker --poll-interval 5"
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}
+      NOTIFICATIONS_ENABLED: "true"
+      NOTIFICATION_DISPATCHER_ENABLED: "true"
+      N8N_BASE_URL: http://n8n:5678
+      N8N_EVENT_SECRET: ${N8N_EVENT_SECRET:?set disposable N8N_EVENT_SECRET}
+      N8N_CALLBACK_SECRET: ${N8N_CALLBACK_SECRET:?set distinct N8N_CALLBACK_SECRET}
+      N8N_WEBHOOK_HEADER_NAME: ${N8N_WEBHOOK_HEADER_NAME:-X-Nyay-Webhook-Key}
+      N8N_WEBHOOK_HEADER_VALUE: ${N8N_WEBHOOK_HEADER_VALUE:?set N8N_WEBHOOK_HEADER_VALUE}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      n8n:
+        condition: service_started
+
+  sla-monitor:
+    image: python:3.12-slim
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+    command: >
+      sh -c "pip install --no-cache-dir -r backend/requirements.txt &&
+      python -m scripts.run_sla_monitor --worker --interval 60"
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}
+      NOTIFICATIONS_ENABLED: "true"
+      SLA_MONITOR_ENABLED: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  notification-simulator:
+    image: python:3.12-slim
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - nyay_simulator_sqlite:/workspace/work
+    command: >
+      sh -c "pip install --no-cache-dir -r backend/requirements.txt &&
+      python -m uvicorn backend.app.automation.mock_api:app --host 0.0.0.0 --port 8000"
+    environment:
+      N8N_EVENT_SECRET: ${N8N_EVENT_SECRET:?set disposable N8N_EVENT_SECRET}
+      N8N_CALLBACK_SECRET: ${N8N_CALLBACK_SECRET:?set distinct N8N_CALLBACK_SECRET}
+      N8N_SIMULATOR_DB: /workspace/work/notification-simulator.sqlite
+      SIMULATE_SMS_FAILURE: ${SIMULATE_SMS_FAILURE:-0}
+
+  n8n:
+    image: n8nio/n8n:latest
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set persistent N8N_ENCRYPTION_KEY}
+      WEBHOOK_URL: http://n8n:5678/
+      EXECUTIONS_DATA_SAVE_ON_ERROR: none
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+    ports:
+      - "127.0.0.1:5678:5678"
+    volumes:
+      - nyay_n8n_data:/home/node/.n8n
+
+volumes:
+  nyay_notifications_pg_data:
+  nyay_simulator_sqlite:
+  nyay_n8n_data:
+    external: false

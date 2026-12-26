@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal, Protocol, runtime_checkable
+import math
+from typing import Any, Literal, Mapping, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 
@@ -122,11 +123,16 @@ class Agent02PolicyAssessment(BaseModel):
     decision: Literal["HUMAN_REVIEW", "REQUIRES_ACTION_VERIFICATION"]
     rules: tuple[str, ...]
     category_id: str | None = None
+    category_name: str | None = None
     department_id: str | None = None
     department_name: str | None = None
     default_assignee: str | None = None
     sla_days: int | None = None
     priority: str | None = None
+    stored_priority: str | None = None
+    effective_review_priority: str | None = None
+    survival_risk_detected: StrictBool = False
+    risk_conflict_detected: StrictBool = False
     is_sensitive: StrictBool = True
     identity_hiding: StrictBool = True
     auto_resolution_allowed: StrictBool = False
@@ -145,9 +151,26 @@ class HistoricalEvidenceItem(BaseModel):
     category_id: str = Field(min_length=1)
     department_id: str = Field(min_length=1)
     taluka: str = Field(min_length=1)
-    score_type: Literal["cosine_similarity", "lexical_score", "rerank_score"] = "cosine_similarity"
+    score_type: Literal[
+        "cosine_similarity",
+        "rrf_rank_score",
+        "rerank_score",
+        "lexical_score",
+    ] = "cosine_similarity"
     score: float
+    ranking_score: float | None = None
+    cosine_similarity: float | None = None
+    dense_rank: StrictInt | None = Field(default=None, ge=1)
+    lexical_rank: StrictInt | None = Field(default=None, ge=1)
+    retrieval_sources: tuple[str, ...] = ()
     why_relevant_redacted: str = Field(min_length=1, max_length=300)
+
+    @field_validator("score", "ranking_score", "cosine_similarity")
+    @classmethod
+    def _ensure_finite_score(cls, value: float | None) -> float | None:
+        if value is not None and not math.isfinite(float(value)):
+            raise ValueError("Retrieval score must be finite.")
+        return value
 
 
 class Agent03EvidencePackage(BaseModel):
@@ -200,6 +223,10 @@ class Agent05QueueAssessment(BaseModel):
     grievance_id: str | None = None
     department_id: str | None = None
     sla_days: int | None = None
+    stored_priority: str | None = None
+    effective_review_priority: str | None = None
+    survival_risk_detected: StrictBool = False
+    risk_conflict_detected: StrictBool = False
     is_overdue: StrictBool = False
     remaining_seconds: StrictInt = Field(default=0, ge=0)
     identity_hidden: StrictBool = True
@@ -213,6 +240,14 @@ class Agent05QueueAssessment(BaseModel):
         "PRIORITY_ESCALATION",
         "SENSITIVE_SUPERVISOR",
     ] = "STANDARD"
+    prediction_available: StrictBool = False
+    deadline_risk: Literal["none", "warning", "overdue"] | None = None
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] | None = None
+    prediction_reason: str | None = None
+    historical_sample_size: StrictInt = Field(default=0, ge=0)
+    fallback_used: StrictBool = False
+    late_fraction: float | None = None
+    median_resolution_days: float | None = None
 
 
 class Agent06ResolutionVerification(BaseModel):
@@ -285,6 +320,7 @@ class IncidentSearchPort(Protocol):
         scope: CallerScope,
         department_id: str | None = None,
         location_description: str | None = None,
+        source_metadata: Mapping[str, Any] | None = None,
     ) -> Agent04IncidentCandidates: ...
 
 

@@ -686,6 +686,17 @@
             ],
             "title": "Category Id"
           },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
           "decision": {
             "enum": [
               "HUMAN_REVIEW",
@@ -727,6 +738,17 @@
             ],
             "title": "Department Name"
           },
+          "effective_review_priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Review Priority"
+          },
           "hide_identity": {
             "default": true,
             "title": "Hide Identity",
@@ -759,6 +781,11 @@
             ],
             "title": "Priority"
           },
+          "risk_conflict_detected": {
+            "default": false,
+            "title": "Risk Conflict Detected",
+            "type": "boolean"
+          },
           "rules": {
             "items": {
               "type": "string"
@@ -776,6 +803,22 @@
               }
             ],
             "title": "Sla Days"
+          },
+          "stored_priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored Priority"
+          },
+          "survival_risk_detected": {
+            "default": false,
+            "title": "Survival Risk Detected",
+            "type": "boolean"
           }
         },
         "required": [
@@ -956,6 +999,22 @@
             "title": "Case Verified From Db",
             "type": "boolean"
           },
+          "deadline_risk": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "warning",
+                  "overdue"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Risk"
+          },
           "department_id": {
             "anyOf": [
               {
@@ -967,9 +1026,25 @@
             ],
             "title": "Department Id"
           },
+          "effective_review_priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Review Priority"
+          },
           "escalation_recommended": {
             "default": false,
             "title": "Escalation Recommended",
+            "type": "boolean"
+          },
+          "fallback_used": {
+            "default": false,
+            "title": "Fallback Used",
             "type": "boolean"
           },
           "grievance_id": {
@@ -983,6 +1058,12 @@
             ],
             "title": "Grievance Id"
           },
+          "historical_sample_size": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Historical Sample Size",
+            "type": "integer"
+          },
           "identity_hidden": {
             "default": true,
             "title": "Identity Hidden",
@@ -992,6 +1073,44 @@
             "default": false,
             "title": "Is Overdue",
             "type": "boolean"
+          },
+          "late_fraction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Late Fraction"
+          },
+          "median_resolution_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Resolution Days"
+          },
+          "prediction_available": {
+            "default": false,
+            "title": "Prediction Available",
+            "type": "boolean"
+          },
+          "prediction_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prediction Reason"
           },
           "recommended_queue_lane": {
             "default": "STANDARD",
@@ -1014,6 +1133,28 @@
             "title": "Requires Human Assignment",
             "type": "boolean"
           },
+          "risk_conflict_detected": {
+            "default": false,
+            "title": "Risk Conflict Detected",
+            "type": "boolean"
+          },
+          "risk_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "LOW",
+                  "MEDIUM",
+                  "HIGH",
+                  "CRITICAL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Level"
+          },
           "sla_days": {
             "anyOf": [
               {
@@ -1024,6 +1165,22 @@
               }
             ],
             "title": "Sla Days"
+          },
+          "stored_priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored Priority"
+          },
+          "survival_risk_detected": {
+            "default": false,
+            "title": "Survival Risk Detected",
+            "type": "boolean"
           }
         },
         "title": "Agent05QueueAssessment",
@@ -1240,6 +1397,386 @@
           "file"
         ],
         "title": "Body_transcribeCitizenSpeech",
+        "type": "object"
+      },
+      "CitizenAIClarification": {
+        "additionalProperties": false,
+        "description": "Privacy-safe citizen clarification and explicit confirmation envelope.",
+        "properties": {
+          "clarification_questions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Clarification Questions",
+            "type": "array"
+          },
+          "draft_preview": {
+            "$ref": "#/components/schemas/CitizenAIConfirmationPreview"
+          },
+          "kind": {
+            "const": "EXPLICIT_CITIZEN_CONFIRMATION",
+            "default": "EXPLICIT_CITIZEN_CONFIRMATION",
+            "title": "Kind",
+            "type": "string"
+          },
+          "missing_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "requires_clarification": {
+            "default": false,
+            "title": "Requires Clarification",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "draft_preview"
+        ],
+        "title": "CitizenAIClarification",
+        "type": "object"
+      },
+      "CitizenAIConfirmationPreview": {
+        "additionalProperties": false,
+        "description": "Explicitly allowlisted citizen draft fields shown in confirmation prompts.",
+        "properties": {
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "department_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Name"
+          },
+          "description_redacted": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Redacted"
+          },
+          "location_description_redacted": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Description Redacted"
+          },
+          "preferred_language": {
+            "$ref": "#/components/schemas/PreferredLanguage",
+            "default": "mr"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "sla_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Days"
+          },
+          "taluka_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taluka Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "CitizenAIConfirmationPreview",
+        "type": "object"
+      },
+      "CitizenAIIntakeDraft": {
+        "additionalProperties": false,
+        "description": "Approved citizen-visible intake summary (excludes internal policy/retrieval/incident data).",
+        "properties": {
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
+          "clarification_questions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Clarification Questions",
+            "type": "array"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "department_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Name"
+          },
+          "description_redacted": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Redacted"
+          },
+          "fallback_used": {
+            "default": false,
+            "title": "Fallback Used",
+            "type": "boolean"
+          },
+          "location_description_redacted": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Description Redacted"
+          },
+          "missing_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "preferred_language": {
+            "$ref": "#/components/schemas/PreferredLanguage",
+            "default": "mr"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "sla_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Days"
+          },
+          "taluka_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taluka Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "CitizenAIIntakeDraft",
+        "type": "object"
+      },
+      "CitizenAIIntakeResponse": {
+        "additionalProperties": false,
+        "description": "Dedicated allowlisted citizen API response excluding historical IDs, rules, scores, incidents & traces.",
+        "properties": {
+          "clarification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitizenAIClarification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitizenAIIntakeDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "human_review_required": {
+            "default": true,
+            "title": "Human Review Required",
+            "type": "boolean"
+          },
+          "requires_clarification": {
+            "default": false,
+            "title": "Requires Clarification",
+            "type": "boolean"
+          },
+          "requires_confirmation": {
+            "default": true,
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "AWAITING_CONFIRMATION",
+              "CLARIFICATION_REQUIRED",
+              "COMPLETED",
+              "DECLINED",
+              "HALTED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submission_ready": {
+            "default": false,
+            "title": "Submission Ready",
+            "type": "boolean"
+          },
+          "thread_id": {
+            "minLength": 1,
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "trace_id": {
+            "minLength": 1,
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "trace_id",
+          "status"
+        ],
+        "title": "CitizenAIIntakeResponse",
         "type": "object"
       },
       "CitizenFeedbackAction": {
@@ -2877,6 +3414,29 @@
             "title": "Category Id",
             "type": "string"
           },
+          "cosine_similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cosine Similarity"
+          },
+          "dense_rank": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dense Rank"
+          },
           "department_id": {
             "minLength": 1,
             "title": "Department Id",
@@ -2892,6 +3452,37 @@
             "title": "Grievance Id",
             "type": "string"
           },
+          "lexical_rank": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lexical Rank"
+          },
+          "ranking_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ranking Score"
+          },
+          "retrieval_sources": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Retrieval Sources",
+            "type": "array"
+          },
           "score": {
             "title": "Score",
             "type": "number"
@@ -2900,8 +3491,9 @@
             "default": "cosine_similarity",
             "enum": [
               "cosine_similarity",
-              "lexical_score",
-              "rerank_score"
+              "rrf_rank_score",
+              "rerank_score",
+              "lexical_score"
             ],
             "title": "Score Type",
             "type": "string"
@@ -2928,6 +3520,31 @@
           "why_relevant_redacted"
         ],
         "title": "HistoricalEvidenceItem",
+        "type": "object"
+      },
+      "N8NCallbackAckResponse": {
+        "additionalProperties": false,
+        "description": "Minimal sanitized acknowledgement returned to n8n callback callers.",
+        "properties": {
+          "accepted": {
+            "const": true,
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "delivered",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "N8NCallbackAckResponse",
         "type": "object"
       },
       "PaginatedApiResponse_CitizenGrievanceSummary_": {
@@ -4655,9 +5272,9 @@
     }
   },
   "info": {
-    "description": "Synthetic reference-data APIs. No writes, inference or outbound actions.",
+    "description": "Public grievance redressal backend supporting Supabase Auth ES256/JWKS authentication, citizen profile management, deterministic grievance registration, department assignment and resolution workflows, citizen confirmation/dispute/reopening, AI-assisted intake/copilot orchestration (A01-A06) with human review and confirmation gates, Sarvam speech-to-draft transcription, and transactional notification outbox with authenticated n8n delivery callbacks. Automated grievance submission and closure are disabled.",
     "title": "Nyay Saathi — Grievance Redressal API",
-    "version": "0.3.0"
+    "version": "0.6.2"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -4765,7 +5382,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AIOrchestrationResponse"
+                  "$ref": "#/components/schemas/CitizenAIIntakeResponse"
                 }
               }
             },
@@ -4855,7 +5472,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AIOrchestrationResponse"
+                  "$ref": "#/components/schemas/CitizenAIIntakeResponse"
                 }
               }
             },
@@ -5043,6 +5660,78 @@
         "summary": "Get Current User Profile",
         "tags": [
           "Authentication"
+        ]
+      }
+    },
+    "/api/v1/callbacks/n8n": {
+      "post": {
+        "description": "Verifies an HMAC-SHA256 signed callback envelope from n8n/simulator using N8N_CALLBACK_SECRET and a 5-minute timestamp freshness window, applying monotonic idempotent delivery status updates in app.notification_deliveries.",
+        "operationId": "receiveN8nDeliveryCallback",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/N8NCallbackAckResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Receive HMAC-signed n8n delivery callback confirmation",
+        "tags": [
+          "Callbacks"
         ]
       }
     },

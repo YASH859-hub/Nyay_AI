@@ -239,7 +239,9 @@ def test_speech_transcribe_endpoint_rbac_validation_fallback_and_intake_handoff(
             assert analyzed.status_code == 200
             analyzed_body = analyzed.json()
             assert analyzed_body["status"] == "AWAITING_CONFIRMATION"
-            assert analyzed_body["a02"]["department_id"] == "D002"
+            assert analyzed_body["draft"]["department_id"] == "D002"
+            assert "a02" not in analyzed_body
+            assert "trace" not in analyzed_body
 
             confirmed = client.post(
                 f"/api/v1/ai/intake/{analyzed_body['thread_id']}/confirm",

@@ -392,8 +392,11 @@ def test_langgraph_interrupt_resume_concurrency_replay_and_no_fallback(phase6_pg
                 ),
             )
             assert r1.status == "CLARIFICATION_REQUIRED"
-            assert r1.a01 is not None and r1.a01.survival_risk_signal is True
-            assert "R3_RISK_SIGNAL_CONFLICT" in r1.a02.rules  # type: ignore[union-attr]
+            assert r1.human_review_required is True
+            assert r1.draft is not None and r1.draft.priority == "CRITICAL"
+            snap_r1 = svc_hi._orchestrator._graph.get_state({"configurable": {"thread_id": r0.thread_id}})
+            assert snap_r1.values["a01"]["survival_risk_signal"] is True
+            assert "R3_RISK_SIGNAL_CONFLICT" in snap_r1.values["a02"]["rules"]
 
         close_postgres_checkpointer()
         saver_3 = get_postgres_checkpointer(settings)
@@ -418,10 +421,12 @@ def test_langgraph_interrupt_resume_concurrency_replay_and_no_fallback(phase6_pg
             )
             assert r2.status == "COMPLETED"
             assert r2.submission_ready is True
-            assert r2.a01 is not None
-            assert r2.a01.description_redacted == "संशोधित विवरण: स्कूल के पास मुख्य पानी की पाइपलाइन फटी है।"
-            assert r2.a01.survival_risk_signal is True
-            assert r2.a01.preferred_language == PreferredLanguage.HINDI
+            assert r2.draft is not None
+            assert r2.draft.description_redacted == "संशोधित विवरण: स्कूल के पास मुख्य पानी की पाइपलाइन फटी है।"
+            assert r2.draft.priority == "CRITICAL"
+            assert r2.draft.preferred_language == PreferredLanguage.HINDI
+            snap_r2 = svc3._orchestrator._graph.get_state({"configurable": {"thread_id": r0.thread_id}})
+            assert snap_r2.values["a01"]["survival_risk_signal"] is True
     finally:
         close_postgres_checkpointer()
         rt_engine.dispose()
@@ -499,11 +504,11 @@ def test_authorization_privacy_redaction_and_canary_exclusion_in_postgres(phase6
                     location_description="Main chowk Hadgaon",
                 ),
             )
-            # Citizen response must exclude peer cluster IDs and member refs
-            assert started.a04 is not None
-            assert started.a04.candidate_incident_id is None
-            assert started.a04.member_grievance_refs == ()
-            assert started.a04.backend_available is True
+            # Citizen response must use allowlist and exclude peer cluster IDs, member refs, rules & traces
+            started_dumped = started.model_dump()
+            for forbidden_top in ("a01", "a02", "a03", "a04", "a05", "a06", "trace"):
+                assert forbidden_top not in started_dumped
+            assert started.draft is not None and started.draft.department_id == "D002"
 
             # Citizen B guessing thread_id cannot resume Citizen A's checkpoint
             with pytest.raises(AuthorizationError):
@@ -550,10 +555,12 @@ def test_authorization_privacy_redaction_and_canary_exclusion_in_postgres(phase6
                     },
                 ),
             )
-            assert resumed_sens.a02 is not None
-            assert resumed_sens.a02.is_sensitive is True
-            assert resumed_sens.a02.auto_resolution_allowed is False
+            assert resumed_sens.draft is not None
+            assert resumed_sens.draft.department_id == "D005"
             assert resumed_sens.human_review_required is True
+            snap_sens = svc._orchestrator._graph.get_state({"configurable": {"thread_id": started.thread_id}})
+            assert snap_sens.values["a02"]["is_sensitive"] is True
+            assert snap_sens.values["a02"]["auto_resolution_allowed"] is False
     finally:
         close_postgres_checkpointer()
         rt_engine.dispose()
@@ -628,12 +635,17 @@ def test_six_agent_regression_raj_handoff_deven_ports_and_session_release(phase6
             checkpointer=saver,
         )
         assert released_resp.status == "AWAITING_CONFIRMATION"
-        assert released_resp.a02 is not None and released_resp.a02.department_id == "D002"
-        assert released_resp.a03 is not None and released_resp.a03.backend_available is True
-        assert released_resp.a03.abstained is False and len(released_resp.a03.results) >= 1
-        assert released_resp.a04 is not None and released_resp.a04.backend_available is True
-        assert released_resp.a04.auto_merged is False
-        assert released_resp.a04.preserves_individual_rights is True
+        assert released_resp.draft is not None and released_resp.draft.department_id == "D002"
+        assert "a03" not in released_resp.model_dump()
+        assert "a04" not in released_resp.model_dump()
+        released_tup = saver.get_tuple({"configurable": {"thread_id": released_resp.thread_id}})
+        assert released_tup is not None
+        cv = released_tup.checkpoint["channel_values"]
+        assert cv["a03"]["backend_available"] is True
+        assert cv["a03"]["abstained"] is False and len(cv["a03"]["results"]) >= 1
+        assert cv["a04"]["backend_available"] is True
+        assert cv["a04"]["auto_merged"] is False
+        assert cv["a04"]["preserves_individual_rights"] is True
         assert rt_engine.pool.checkedout() == 0
 
         # 2. Staff full-track regression across A02-A06 + unauthorized dept rejection + mixed role checks

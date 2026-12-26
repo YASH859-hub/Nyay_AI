@@ -45,8 +45,15 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Nyay Saathi — Grievance Redressal API",
-    version="0.3.0",
-    description="Synthetic reference-data APIs. No writes, inference or outbound actions.",
+    version="0.6.2",
+    description=(
+        "Public grievance redressal backend supporting Supabase Auth ES256/JWKS authentication, "
+        "citizen profile management, deterministic grievance registration, department assignment and "
+        "resolution workflows, citizen confirmation/dispute/reopening, AI-assisted intake/copilot "
+        "orchestration (A01-A06) with human review and confirmation gates, Sarvam speech-to-draft "
+        "transcription, and transactional notification outbox with authenticated n8n delivery callbacks. "
+        "Automated grievance submission and closure are disabled."
+    ),
     lifespan=lifespan,
 )
 app.include_router(health_router)

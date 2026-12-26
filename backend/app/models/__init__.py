@@ -16,6 +16,13 @@ from .grievance_workflow import (
 )
 from .history import HistoricalGrievance
 from .history_embedding import HistoricalGrievanceEmbedding
+from .notification import (
+    NotificationCallbackReceipt,
+    NotificationDelivery,
+    NotificationDeliveryAttempt,
+    NotificationOutbox,
+    SlaAlertClaim,
+)
 from .profile import Profile
 from .taluka import Taluka
 
@@ -34,6 +41,11 @@ __all__ = [
     "GrievanceWorkflowRequest",
     "HistoricalGrievance",
     "HistoricalGrievanceEmbedding",
+    "NotificationCallbackReceipt",
+    "NotificationDelivery",
+    "NotificationDeliveryAttempt",
+    "NotificationOutbox",
     "Profile",
+    "SlaAlertClaim",
     "Taluka",
 ]

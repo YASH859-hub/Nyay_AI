@@ -136,20 +136,20 @@ jobs:
           psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/009_ai_checkpoints.sql
           python -m scripts.ci.verify_phase_6_postgres compare-fingerprint --baseline "${{ runner.temp }}/phase6/baseline_b.json" --label post-populated-009-reapply --scope full
 
-      - name: Run Phase 6 PostgreSQL 17 integration tests
+      - name: Run Phase 6 & 6.1 PostgreSQL 17 integration tests
         id: pytest_integration
         run: |
-          python -m pytest -vv -rs backend/tests/test_ai_checkpoints_integration.py --junitxml="${{ runner.temp }}/phase6/junit_integration.xml"
+          python -m pytest -vv -rs backend/tests/test_ai_checkpoints_integration.py backend/tests/test_ai_phase_6_1_integration.py --junitxml="${{ runner.temp }}/phase6/junit_integration.xml"
 
-      - name: Run Phase 6 database fault-injection tests
+      - name: Run Phase 6 & 6.1 database fault-injection tests
         id: pytest_fault
         run: |
-          python -m pytest -vv -rs backend/tests/test_ai_checkpoints_fault_injection.py --junitxml="${{ runner.temp }}/phase6/junit_fault.xml"
+          python -m pytest -vv -rs backend/tests/test_ai_checkpoints_fault_injection.py backend/tests/test_ai_phase_6_1_fault_injection.py --junitxml="${{ runner.temp }}/phase6/junit_fault.xml"
 
-      - name: Run Phase 6 CI & verifier unit tests
+      - name: Run Phase 6 & 6.1 CI & verifier unit tests
         id: pytest_ci
         run: |
-          python -m pytest -vv -rs backend/tests/test_ai_checkpoints.py backend/tests/test_ai_checkpoints_ci.py backend/tests/test_ai_agent_imports.py backend/tests/test_langgraph_orchestration.py backend/tests/test_phase6_a01_intake.py --junitxml="${{ runner.temp }}/phase6/junit_unit.xml"
+          python -m pytest -vv -rs backend/tests/test_ai_checkpoints.py backend/tests/test_ai_checkpoints_ci.py backend/tests/test_ai_agent_imports.py backend/tests/test_langgraph_orchestration.py backend/tests/test_phase6_a01_intake.py backend/tests/test_ai_citizen_privacy.py backend/tests/test_ai_checkpoint_redaction.py backend/tests/test_ai_survival_risk.py backend/tests/test_ai_intake_consistency.py backend/tests/test_ai_incident_metadata.py backend/tests/test_ai_retrieval_scores.py backend/tests/test_ai_session_lifecycle.py backend/tests/test_ai_prediction_integration.py --junitxml="${{ runner.temp }}/phase6/junit_unit.xml"
 
       - name: Run Phase 6 PostgreSQL verifier twice
         id: docker_verifier

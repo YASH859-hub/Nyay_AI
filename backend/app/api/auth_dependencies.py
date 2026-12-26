@@ -4,13 +4,15 @@ from collections.abc import Callable, Iterable
 import threading
 from typing import Annotated
 
-from fastapi import Depends, Path, Security
+from fastapi import Depends, Path, Request, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..core.config import Settings, get_settings
-from ..core.exceptions import AuthenticationError
+from ..core.exceptions import AuthenticationError, DatabaseConfigurationError
 from ..core.security import SupabaseJwtVerifier, create_jwt_verifier
+from ..database.session import get_session_factory
 from ..repositories.identity import IdentityRepository
 from ..schemas.auth import AuthenticatedUserContext, VerifiedTokenClaims
 from ..schemas.identity import DepartmentRole, PlatformRole
@@ -104,6 +106,64 @@ def require_citizen(
     current_user: Annotated[AuthenticatedUserContext, Depends(require_active_user)],
 ) -> AuthenticatedUserContext:
     return AuthorizationService.require_citizen(current_user)
+
+
+def require_citizen_released(
+    request: Request,
+    verifier: Annotated[SupabaseJwtVerifier, Depends(get_jwt_verifier)],
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None,
+        Security(_BEARER_SCHEME),
+    ] = None,
+) -> AuthenticatedUserContext:
+    """Resolve and verify active citizen identity using a short-lived DB session closed before return."""
+    overrides = getattr(request.app, "dependency_overrides", {}) or {}
+    if get_current_user in overrides:
+        current_user = overrides[get_current_user]()
+        return AuthorizationService.require_citizen(
+            AuthorizationService.require_active(current_user)
+        )
+
+    token = extract_bearer_token(credentials)
+    if get_verified_token_claims in overrides:
+        claims = overrides[get_verified_token_claims]()
+    else:
+        claims = verifier.verify_access_token(token)
+
+    if get_reference_db in overrides:
+        gen = overrides[get_reference_db]()
+        session = next(gen)
+        try:
+            current_user = AuthenticationService(
+                verifier, IdentityRepository(session)
+            ).resolve_user_context(claims)
+        finally:
+            try:
+                gen.close()
+            except Exception:
+                pass
+    else:
+        session = get_session_factory()()
+        try:
+            conn = session.connection()
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            read_only = conn.execute(text("SHOW transaction_read_only")).scalar_one()
+            if read_only != "on":
+                raise DatabaseConfigurationError(
+                    "The authentication transaction could not be set read-only."
+                )
+            current_user = AuthenticationService(
+                verifier, IdentityRepository(session)
+            ).resolve_user_context(claims)
+        except BaseException:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    return AuthorizationService.require_citizen(
+        AuthorizationService.require_active(current_user)
+    )
 
 
 def require_staff(

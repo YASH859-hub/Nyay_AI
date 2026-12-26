@@ -90,9 +90,13 @@ def test_verify_checkpoint_schema_audit_sql_avoids_pg_reserved_notnull_and_check
             return {
                 "search_path_ok": True,
                 "tbl_cnt": 4,
-                "pk_cnt": 4,
-                "idx_cnt": 3,
+                "pub_cnt": 0,
+                "pk_valid": True,
+                "idx_valid": True,
                 "cols_valid": True,
+                "rls_ok": True,
+                "client_priv_ok": True,
+                "runtime_rls_ok": True,
                 "mig_cnt": 10,
                 "mig_min": 0,
                 "mig_max": 9,
@@ -105,3 +109,21 @@ def test_verify_checkpoint_schema_audit_sql_avoids_pg_reserved_notnull_and_check
     assert re.search(r"\bnotnull\b", audit_sql, re.IGNORECASE) is None
     assert "a.attnotnull AS is_not_null" in audit_sql
     assert "tbl='checkpoint_blobs' AND col='blob' AND typ='bytea' AND NOT is_not_null" in audit_sql
+    assert "pk_cols AS" in audit_sql
+    assert "runtime_rls_ok" in audit_sql
+
+
+def test_transaction_pooler_port_6543_rejected_without_leaking_credentials():
+    close_postgres_checkpointer()
+    try:
+        with pytest.raises(DatabaseNotConfiguredError) as exc_info:
+            get_postgres_checkpointer(
+                Settings(
+                    _env_file=None,
+                    database_url="postgresql+psycopg://postgres.proj:SecretPoolPwd99@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
+                )
+            )
+        assert "SecretPoolPwd99" not in str(exc_info.value)
+        assert "6543" in str(exc_info.value)
+    finally:
+        close_postgres_checkpointer()

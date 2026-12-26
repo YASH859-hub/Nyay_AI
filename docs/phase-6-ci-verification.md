@@ -1,21 +1,34 @@
-# Phase 6 — AI Orchestration, PostgreSQL Checkpoints & CI Verification
+# Phase 6 & Phase 6.1 — AI Orchestration, PostgreSQL Checkpoints & CI Verification
 
-## Architecture & Schema Summary
+## Six-Agent Ownership & Integration Boundaries
+
+| Agent | Owner | Scope & Integration Contract |
+|---|---|---|
+| **A01** | Yash | Multilingual intake (EN/HI/MR), Ollama (`qwen3:8b`) structured extraction, deterministic offline fallback, taluka/location consistency & clarification loop |
+| **A02** | Yash | Deterministic policy & sensitive/hardship/risk gatekeeper (`CURRENT_MASTER`, `R1`–`R6`, never overridden by LLM or client hints) |
+| **A03** | Deven | Scoped historical precedent retrieval (`PgVectorRetrievalSearchAdapter` + E5 + pgvector/hybrid/rerank), preserves true `score_type` (`cosine_similarity`, `rrf_rank_score`, `rerank_score`, `lexical_score`) & `cosine_similarity` |
+| **A04** | Deven | Active incident & recurrence matching (`GrievanceIncidentSearchAdapter`), receives authoritative verified case metadata (`title`, `description_redacted`, `location_description_redacted`, `status`, `priority`, `submitted_at`, `is_sensitive`, `identity_hiding`), never auto-merges |
+| **A05** | Yash (SLA) / Raj (Prediction) | Authoritative SLA countdown (`compute_sla_metrics`) + advisory `predict_deadline` cohort integration, survival-risk urgent review (`effective_review_priority`) without mutating `stored_priority`, `CLOSED` guard |
+| **A06** | Yash | Resolution verification & accountability guard (`can_close=False`, enforces sensitive, survival-risk, reopened, and citizen-confirmation vetoes) |
+| **Speech** | Raj / Yash | Server-side Sarvam adapter (`prepare_input`) + authenticated `POST /api/v1/ai/speech/transcribe` (releases auth DB session before Sarvam HTTP) returning an editable redacted draft |
+| **Frontend** | Haroon | React portals consuming allowlisted `CitizenAIIntakeResponse` on `/api/v1/ai/intake/*` and `AIOrchestrationResponse` on `/api/v1/ai/copilot/analyze` |
+
+## Architecture, Pool & Hosted Database Compatibility
 
 - **Checkpointer**: Production runtime paths use `langgraph-checkpoint-postgres==3.3.0` with `psycopg-pool==3.3.4` (`get_postgres_checkpointer`) scoped strictly to schema `app` via connection `configure` (`SET search_path TO app, pg_catalog`), `prepare_threshold=0`, `autocommit=True`, and `dict_row`.
-- **No Runtime DDL**: The FastAPI application never runs `PostgresSaver.setup()` at runtime. `verify_checkpoint_schema()` inspects `app.checkpoint_migrations` (`v=0..9`), `app.checkpoints`, `app.checkpoint_blobs`, `app.checkpoint_writes`, primary keys, indexes, column contracts, and `search_path`, failing closed with `ServiceUnavailableError` (`HTTP 503`) if unconfigured or unmigrated, with zero silent fallback to `MemorySaver`.
-- **Migration 009 (`scripts/sql/migrations/009_ai_checkpoints.sql`)**:
-  - Creates the 4 `PostgresSaver` v0..9 compatible tables inside `app` with no `CREATE INDEX CONCURRENTLY` (safe in Supabase SQL Editor transactions).
-  - Enables Row Level Security (`ENABLE ROW LEVEL SECURITY`) on all 4 tables with zero `PUBLIC`, `anon`, or `authenticated` table/column privileges.
-- **Least-Privileged Runtime Role**:
-  - Operational runtime connections do not require `SUPERUSER`, `CREATEDB`, `CREATEROLE`, schema `CREATE`, table DDL, or `checkpoint_migrations` mutation rights—only `USAGE` on `app`, `SELECT` on `app.checkpoint_migrations`, and `SELECT, INSERT, UPDATE, DELETE` on `app.checkpoints`, `app.checkpoint_blobs`, `app.checkpoint_writes` (plus read-only `SELECT` on master/reference/grievance/history tables).
+- **Session-Pooler vs Transaction-Pooler Compatibility**: `PostgresSaver` relies on session-level `SET search_path TO app, pg_catalog` (`_configure_app_connection`) and pooled multi-statement lifecycle. Use a **direct PostgreSQL connection** or **Supabase Session Pooler (port `5432`)**. **Transaction poolers (port `6543`) are unsupported** and are explicitly rejected with `DatabaseNotConfiguredError`.
+- **No Runtime DDL**: The FastAPI application never runs `PostgresSaver.setup()` at runtime. `verify_checkpoint_schema()` inspects `app.checkpoint_migrations` (`v=0..9` exact set), absence of shadow tables in `public`, exact ordered primary keys, index parent tables & `thread_id` keys, column types/nullability/defaults (`parent_checkpoint_id`, `checkpoints.type`, `checkpoint_blobs.blob`, `checkpoint_writes.type` nullable; `checkpoint_ns`, `metadata`, `task_path` defaults), RLS enabled, zero `PUBLIC`/`anon`/`authenticated` access, and effective runtime RLS visibility, failing closed with `ServiceUnavailableError` (`HTTP 503`) with zero silent `MemorySaver` fallback.
+- **Migration 009 Hosted Status**: `scripts/sql/migrations/009_ai_checkpoints.sql` is reported by the project owner as already applied to the hosted Supabase database (not independently executed or modified during Phase 6.1 verification). It remains immutable: `ENABLE ROW LEVEL SECURITY` with zero policies and all `PUBLIC`/`anon`/`authenticated` privileges revoked. Note: a non-owner, non-`BYPASSRLS` runtime role with table `GRANT`s cannot read/write RLS-enabled tables without explicit role-scoped policies; keep `app.checkpoints` access restricted to the backend role (`BYPASSRLS` or dedicated owner/policy) and never use the Supabase service-role HTTP secret key as a database login.
+- **Short-Lived DB Sessions Before External Inference**: `require_citizen_released` closes the authentication DB session before endpoint execution begins, and `execute_citizen_intake_released` snapshots master catalogues and computes E5 query embeddings outside any open DB transaction (`0` checked-out sessions during Ollama HTTP inference, Sarvam transcription, or embedding init).
 
-## Privacy, Authorization & Secret Protection
+## Privacy, Response Separation & Fallback Contracts
 
-- **Pre-Checkpoint Redaction**: `NyaySaathiOrchestrator` and `execute_citizen_intake_released` pass user-supplied `raw_text`, `title`, `location_description`, `proposed_resolution_summary`, and `clarifications` through `redact_text()` prior to graph invocation or resume so JWTs, Bearer tokens, database URLs, API keys, passwords, emails, phone numbers, and ID numbers are never written into `app.checkpoint_blobs` or `app.checkpoints`.
-- **Resume Re-Authorization**: Every confirmation/clarification resume re-validates `caller_id`, `is_active`, platform role, and authorized department scope against live identity context before continuing the graph, and rejects replayed confirmations once the thread has exited the interrupt gate (`snapshot.next == ()`).
-- **Citizen Privacy Projection**: Citizen responses strip internal peer cluster IDs (`candidate_incident_id`), `review_recommendation`, and peer grievance references (`member_grievance_refs`, `A04` trace `evidence_refs`), and confirmation interrupts use an explicit allowlist excluding `is_sensitive`, `identity_hiding`, `policy_decision`, `policy_rules`, `evidence_refs`, and `incident_review_recommendation`.
-- **Speech Intake Trust Boundary**: The two-field HTTP intake contract (`raw_text`, `locale`) intentionally excludes client-side speech metadata (`uncertainty`, `editable`, `needs_review`, `fallback`, `language_fallback_used`) and cannot prove human transcript review over the wire; the frontend MUST enforce interactive citizen review of speech transcripts prior to submission, and the backend independently enforces the `/intake/{thread_id}/confirm` gate and `GrievanceCreateRequest` confirmation rules. Note: `backend/app/intelligence/speech/phase6_mapper.py` (commit `68a863d`) is not yet present on `dev/yash`; existing PR #20 `submission_mapper.py` and `handoff_request.py` contracts remain compatible and preserved.
+- **Dedicated Citizen vs Staff Schemas**:
+  - Citizen endpoints (`POST /api/v1/ai/intake/analyze`, `POST /api/v1/ai/intake/{thread_id}/confirm`) return strict allowlist `CitizenAIIntakeResponse` (`draft`, `clarification`, `submission_ready`, `requires_clarification`, `requires_confirmation`, `human_review_required`) excluding historical grievance IDs, resolution text, retrieval scores, `a02` rules/decisions, `a03`/`a04`/`a05`/`a06` payloads, and internal `trace` entries.
+  - Staff copilot (`POST /api/v1/ai/copilot/analyze`) returns `AIOrchestrationResponse` strictly within authorized departments (`require_staff`).
+- **Pre-Checkpoint Redaction & Canonicalization**: Centralized helpers (`prepare_initial_checkpoint_state`, `prepare_resume_clarifications`, `sanitize_verified_case_for_checkpoint`) redact free text and canonicalize `category_id`, `taluka_name`, and `locale` against `CURRENT_MASTER` **prior** to `graph.invoke(...)` or `Command(resume=...)`, storing only boolean invalidation flags instead of unvalidated input strings.
+- **Advisory Prediction Limitations**: A05 `predict_deadline` integrates historical cohort metadata (`list_evidence_metadata`, zero complaint/resolution text) strictly as advisory context (`prediction_available`, `deadline_risk`, `risk_level`, `prediction_reason`, `historical_sample_size`, `fallback_used`). When `submitted_at` is missing or the cohort fails/is empty, A05 falls back cleanly (`fallback_used=True`) while retaining authoritative `compute_sla_metrics` deadlines and survival-risk urgent escalation (`effective_review_priority="CRITICAL"` without altering `stored_priority`).
+- **Speech & AI Fallbacks**: When Sarvam is unconfigured or fails, `/api/v1/ai/speech/transcribe` returns `fallback="text_or_retry"` with `editable=True`. When Ollama is unavailable or times out, A01 falls back deterministically (`fallback_used=True`) and requests citizen clarification without auto-submitting or auto-closing (`can_close=False`).
 
 ## Checkpoint Retention and Cleanup Requirements
 
@@ -42,11 +55,10 @@ uv run python -m pytest -q backend/tests -m "not integration"
 Runs on `ubuntu-24.04` with `pgvector/pgvector:pg17` (`nyay_grievance_test`), verifying:
 - Migration `009` fresh install, idempotent reapplication, and Baseline A shared/embedding preservation.
 - Strictly read-only SQL verification (`scripts/sql/verification/phase_6_ai_checkpoints.sql`).
-- Live `PostgresSaver` lifecycle, pool close/recreate, Unicode (Marathi/Hindi/English), concurrent threads, and 6-agent regression (`backend/tests/test_ai_checkpoints_integration.py`) under least-privileged role `nyay_ai_runtime`.
-- Isolated disposable database fault injections (`backend/tests/test_ai_checkpoints_fault_injection.py`).
+- Live `PostgresSaver` lifecycle, pool close/recreate, Unicode (Marathi/Hindi/English), concurrent threads, 6-agent regression (`backend/tests/test_ai_checkpoints_integration.py`), and Phase 6.1 Postgres regression (`backend/tests/test_ai_phase_6_1_integration.py`) under least-privileged role `nyay_ai_runtime`.
+- Isolated disposable database fault injections (`backend/tests/test_ai_checkpoints_fault_injection.py` and `backend/tests/test_ai_phase_6_1_fault_injection.py`).
 - Repeated `python -m scripts.verify_ai_checkpoints --docker` passes, JUnit XML zero-skip enforcement, and Baseline B canonical row/digest preservation.
 
-### Hosted Supabase Manual Rollout (Separate Human Step)
+### Hosted Supabase Manual Verification (Read-Only Check)
 
-1. Review and run `scripts/sql/migrations/009_ai_checkpoints.sql` manually in the Supabase SQL Editor (never automated from CI).
-2. Run `scripts/sql/verification/phase_6_ai_checkpoints.sql` in the SQL Editor and confirm all checks pass in the read-only transaction.
+1. Run `scripts/sql/verification/phase_6_ai_checkpoints.sql` inside the Supabase SQL Editor (`BEGIN TRANSACTION READ ONLY;`) and confirm all 7 result sets pass.

@@ -60,6 +60,7 @@ from .grievance_feedback_policy import (
 )
 from .grievance_policy import Clock, ensure_utc, utc_now
 from .grievance_workflow_policy import compute_resolution_sla_metrics
+from .notification_outbox import NotificationOutboxService
 
 
 class GrievanceFeedbackService:
@@ -80,10 +81,12 @@ class GrievanceFeedbackService:
         grievance_repository: GrievanceRepository,
         *,
         clock: Clock = utc_now,
+        notification_outbox: NotificationOutboxService | None = None,
     ) -> None:
         self._feedback = feedback_repository
         self._grievances = grievance_repository
         self._clock = clock
+        self._notifications = notification_outbox
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -340,20 +343,19 @@ class GrievanceFeedbackService:
             self._feedback.flush()
 
             event_seq = self._feedback.get_next_event_sequence(grievance.id)
-            self._feedback.add_and_flush(
-                GrievanceEvent(
-                    grievance_id=grievance.id,
-                    event_type=spec.event_type.value,
-                    previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
-                    actor_type=GrievanceActorType.CITIZEN.value,
-                    actor_user_id=profile.id,
-                    occurred_at=now,
-                    event_sequence=event_seq,
-                    citizen_visible=True,
-                    metadata_json={"department_id": grievance.department_id},
-                )
+            confirm_event = GrievanceEvent(
+                grievance_id=grievance.id,
+                event_type=spec.event_type.value,
+                previous_status=previous_status.value,
+                new_status=spec.next_status.value,
+                actor_type=GrievanceActorType.CITIZEN.value,
+                actor_user_id=profile.id,
+                occurred_at=now,
+                event_sequence=event_seq,
+                citizen_visible=True,
+                metadata_json={"department_id": grievance.department_id},
             )
+            self._feedback.add_and_flush(confirm_event)
             self._feedback.add_and_flush(
                 GrievanceFeedbackRequest(
                     actor_user_id=profile.id,
@@ -524,20 +526,19 @@ class GrievanceFeedbackService:
             self._feedback.flush()
 
             event_seq = self._feedback.get_next_event_sequence(grievance.id)
-            self._feedback.add_and_flush(
-                GrievanceEvent(
-                    grievance_id=grievance.id,
-                    event_type=spec.event_type.value,
-                    previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
-                    actor_type=GrievanceActorType.CITIZEN.value,
-                    actor_user_id=profile.id,
-                    occurred_at=now,
-                    event_sequence=event_seq,
-                    citizen_visible=True,
-                    metadata_json={"department_id": grievance.department_id},
-                )
+            confirm_event = GrievanceEvent(
+                grievance_id=grievance.id,
+                event_type=spec.event_type.value,
+                previous_status=previous_status.value,
+                new_status=spec.next_status.value,
+                actor_type=GrievanceActorType.CITIZEN.value,
+                actor_user_id=profile.id,
+                occurred_at=now,
+                event_sequence=event_seq,
+                citizen_visible=True,
+                metadata_json={"department_id": grievance.department_id},
             )
+            self._feedback.add_and_flush(confirm_event)
             self._feedback.add_and_flush(
                 GrievanceFeedbackRequest(
                     actor_user_id=profile.id,
@@ -553,6 +554,15 @@ class GrievanceFeedbackService:
                     created_at=now,
                 )
             )
+            if self._notifications is not None:
+                self._notifications.enqueue_grievance_reopened(
+                    grievance_id=grievance.id,
+                    reopening_id=reopening.id,
+                    source_event_id=confirm_event.id,
+                    preferred_language=grievance.original_language,
+                    is_sensitive_masked=bool(grievance.is_sensitive or grievance.identity_hiding),
+                    occurred_at=now,
+                )
             self._feedback.commit()
             return CitizenFeedbackActionResponse(
                 grievance_id=grievance.id,
@@ -696,20 +706,19 @@ class GrievanceFeedbackService:
             self._feedback.flush()
 
             event_seq = self._feedback.get_next_event_sequence(grievance.id)
-            self._feedback.add_and_flush(
-                GrievanceEvent(
-                    grievance_id=grievance.id,
-                    event_type=spec.event_type.value,
-                    previous_status=previous_status.value,
-                    new_status=spec.next_status.value,
-                    actor_type=GrievanceActorType.CITIZEN.value,
-                    actor_user_id=profile.id,
-                    occurred_at=now,
-                    event_sequence=event_seq,
-                    citizen_visible=True,
-                    metadata_json={"department_id": grievance.department_id},
-                )
+            reopen_event = GrievanceEvent(
+                grievance_id=grievance.id,
+                event_type=spec.event_type.value,
+                previous_status=previous_status.value,
+                new_status=spec.next_status.value,
+                actor_type=GrievanceActorType.CITIZEN.value,
+                actor_user_id=profile.id,
+                occurred_at=now,
+                event_sequence=event_seq,
+                citizen_visible=True,
+                metadata_json={"department_id": grievance.department_id},
             )
+            self._feedback.add_and_flush(reopen_event)
             self._feedback.add_and_flush(
                 GrievanceFeedbackRequest(
                     actor_user_id=profile.id,
@@ -725,6 +734,15 @@ class GrievanceFeedbackService:
                     created_at=now,
                 )
             )
+            if self._notifications is not None:
+                self._notifications.enqueue_grievance_reopened(
+                    grievance_id=grievance.id,
+                    reopening_id=reopening.id,
+                    source_event_id=reopen_event.id,
+                    preferred_language=grievance.original_language,
+                    is_sensitive_masked=bool(grievance.is_sensitive or grievance.identity_hiding),
+                    occurred_at=now,
+                )
             self._feedback.commit()
             return CitizenFeedbackActionResponse(
                 grievance_id=grievance.id,

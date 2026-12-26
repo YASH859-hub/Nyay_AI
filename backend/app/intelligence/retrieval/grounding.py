@@ -84,6 +84,8 @@ def ground_hybrid_response(
                     if item.dense_similarity is not None
                     else None
                 ),
+                "dense_rank": item.dense_rank,
+                "lexical_rank": item.lexical_rank,
                 "sources": list(item.sources),
                 "why_relevant": build_relevance_rationale(
                     item,

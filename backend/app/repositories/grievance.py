@@ -449,53 +449,6 @@ class GrievanceRepository:
             _row_to_projection,
         )
 
-    def list_active_for_incident_matching(
-        self,
-        *,
-        since_utc: datetime,
-        authorized_department_ids: frozenset[str] | None = None,
-        taluka_name: str | None = None,
-        category_id: str | None = None,
-        limit: int = 50,
-    ) -> tuple[GrievanceProjectionRow, ...]:
-        """Return bounded non-sensitive active grievances for Agent 04 cluster review."""
-        if authorized_department_ids is not None and not authorized_department_ids:
-            return ()
-        if type(limit) is not int or limit < 1 or limit > 100:
-            raise RepositoryValidationError("limit must be an integer between 1 and 100.")
-        conditions = [
-            Grievance.status.in_(("SUBMITTED", "ASSIGNED", "IN_PROGRESS", "REOPENED")),
-            Grievance.submitted_at >= since_utc,
-            Grievance.is_sensitive.is_(False),
-            Grievance.identity_hiding.is_(False),
-            GrievanceCategory.sensitive.is_(False),
-            GrievanceCategory.identity_hiding.is_(False),
-        ]
-        if authorized_department_ids is not None:
-            conditions.append(
-                Grievance.department_id.in_(sorted(authorized_department_ids))
-            )
-        if taluka_name is not None and taluka_name.strip():
-            conditions.append(
-                func.lower(func.btrim(Grievance.taluka_name))
-                == taluka_name.strip().lower()
-            )
-        if category_id is not None and category_id.strip():
-            conditions.append(Grievance.category_id == category_id.strip())
-
-        stmt = (
-            self._base_joined_select()
-            .where(and_(*conditions))
-            .order_by(Grievance.submitted_at.desc(), Grievance.id.desc())
-            .limit(limit)
-        )
-        try:
-            with self._session.no_autoflush:
-                rows = self._session.execute(stmt).all()
-                return tuple(_row_to_projection(*row) for row in rows)
-        except SQLAlchemyError as exc:
-            raise translate_sqlalchemy_error(exc) from None
-
     def citizen_owns_grievance(
         self,
         citizen_id: UUID,

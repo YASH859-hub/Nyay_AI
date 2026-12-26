@@ -82,6 +82,7 @@ from .grievance_policy import (
     ensure_utc,
     utc_now,
 )
+from .notification_outbox import NotificationOutboxService
 from .grievance_workflow_policy import (
     WORKFLOW_ACTION_SPECS,
     compute_allowed_workflow_actions,
@@ -135,6 +136,7 @@ class GrievanceWorkflowService:
         *,
         clock: Clock = utc_now,
         feedback_repository: GrievanceFeedbackRepository | None = None,
+        notification_outbox: NotificationOutboxService | None = None,
     ) -> None:
         self._workflow = workflow_repository
         self._grievances = grievance_repository
@@ -142,6 +144,7 @@ class GrievanceWorkflowService:
         self._departments = department_repository
         self._clock = clock
         self._feedback = feedback_repository
+        self._notifications = notification_outbox
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -759,26 +762,26 @@ class GrievanceWorkflowService:
             grievance.updated_at = now
             self._workflow.flush()
 
+            assign_source_event: GrievanceEvent | None = None
             if should_emit_citizen_timeline_event(
                 WorkflowAction.ASSIGN,
                 previous_status,
                 next_status,
             ) and spec.event_type is not None:
                 event_seq = self._workflow.get_next_event_sequence(grievance.id)
-                self._workflow.add_and_flush(
-                    GrievanceEvent(
-                        grievance_id=grievance.id,
-                        event_type=spec.event_type.value,
-                        previous_status=previous_status.value,
-                        new_status=next_status.value,
-                        actor_type=GrievanceActorType.STAFF.value,
-                        actor_user_id=actor_db.user_id,
-                        occurred_at=now,
-                        event_sequence=event_seq,
-                        citizen_visible=True,
-                        metadata_json={"department_id": grievance.department_id},
-                    )
+                assign_source_event = GrievanceEvent(
+                    grievance_id=grievance.id,
+                    event_type=spec.event_type.value,
+                    previous_status=previous_status.value,
+                    new_status=next_status.value,
+                    actor_type=GrievanceActorType.STAFF.value,
+                    actor_user_id=actor_db.user_id,
+                    occurred_at=now,
+                    event_sequence=event_seq,
+                    citizen_visible=True,
+                    metadata_json={"department_id": grievance.department_id},
                 )
+                self._workflow.add_and_flush(assign_source_event)
 
             self._workflow.add_and_flush(
                 GrievanceWorkflowAudit(
@@ -809,6 +812,17 @@ class GrievanceWorkflowService:
                     created_at=now,
                 )
             )
+            if self._notifications is not None:
+                self._notifications.enqueue_grievance_assigned(
+                    grievance_id=grievance.id,
+                    source_event_id=(
+                        assign_source_event.id if assign_source_event is not None else None
+                    ),
+                    grievance_version=new_version,
+                    preferred_language=grievance.original_language,
+                    is_sensitive_masked=bool(grievance.is_sensitive or grievance.identity_hiding),
+                    occurred_at=now,
+                )
             self._workflow.commit()
             return self._build_action_response(
                 grievance=grievance,
@@ -1289,26 +1303,26 @@ class GrievanceWorkflowService:
             grievance.updated_at = now
             self._workflow.flush()
 
+            resolve_source_event: GrievanceEvent | None = None
             if should_emit_citizen_timeline_event(
                 WorkflowAction.RESOLVE,
                 previous_status,
                 next_status,
             ) and spec.event_type is not None:
                 event_seq = self._workflow.get_next_event_sequence(grievance.id)
-                self._workflow.add_and_flush(
-                    GrievanceEvent(
-                        grievance_id=grievance.id,
-                        event_type=spec.event_type.value,
-                        previous_status=previous_status.value,
-                        new_status=next_status.value,
-                        actor_type=GrievanceActorType.STAFF.value,
-                        actor_user_id=actor_db.user_id,
-                        occurred_at=now,
-                        event_sequence=event_seq,
-                        citizen_visible=True,
-                        metadata_json={"department_id": grievance.department_id},
-                    )
+                resolve_source_event = GrievanceEvent(
+                    grievance_id=grievance.id,
+                    event_type=spec.event_type.value,
+                    previous_status=previous_status.value,
+                    new_status=next_status.value,
+                    actor_type=GrievanceActorType.STAFF.value,
+                    actor_user_id=actor_db.user_id,
+                    occurred_at=now,
+                    event_sequence=event_seq,
+                    citizen_visible=True,
+                    metadata_json={"department_id": grievance.department_id},
                 )
+                self._workflow.add_and_flush(resolve_source_event)
 
             self._workflow.add_and_flush(
                 GrievanceWorkflowAudit(
@@ -1339,6 +1353,17 @@ class GrievanceWorkflowService:
                     created_at=now,
                 )
             )
+            if self._notifications is not None:
+                self._notifications.enqueue_resolution_proposed(
+                    grievance_id=grievance.id,
+                    source_event_id=(
+                        resolve_source_event.id if resolve_source_event is not None else None
+                    ),
+                    resolution_cycle=next_cycle,
+                    preferred_language=grievance.original_language,
+                    is_sensitive_masked=bool(grievance.is_sensitive or grievance.identity_hiding),
+                    occurred_at=now,
+                )
             self._workflow.commit()
             return self._build_action_response(
                 grievance=grievance,

@@ -20,6 +20,7 @@ from ...schemas.grievance_feedback import (
     GrievanceReopenRequest,
 )
 from ...services.grievance_feedback import GrievanceFeedbackService
+from ...services.notification_outbox import NotificationOutboxService
 from ..auth_dependencies import require_citizen
 from ..dependencies import (
     get_pagination,
@@ -41,6 +42,7 @@ def _build_feedback_service(session: Session) -> GrievanceFeedbackService:
     return GrievanceFeedbackService(
         GrievanceFeedbackRepository(session),
         GrievanceRepository(session),
+        notification_outbox=NotificationOutboxService(session),
     )
 
 
