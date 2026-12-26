@@ -50,27 +50,20 @@ function Landing() {
             <span><Clock3 size={16} />{t("tracking")}</span>
             <span><CheckCircle2 size={16} />{t("accessible")}</span>
           </div>
-          <a href="#portals" className="primary-button">{t("explore")} <ArrowRight size={18} /></a>
+          <div className="citizen-access">
+            <div className="access-icon"><Users size={24} /></div>
+            <div className="access-copy">
+              <span className="access-kicker">CITIZEN SERVICES</span>
+              <h2>{t("citizenPortal")}</h2>
+              <p>{t("citizenDescription")}</p>
+            </div>
+            <div className="access-actions">
+              <Link to="/login/citizen" className="access-login">{t("signIn")} <ArrowRight size={17} /></Link>
+              <Link to="/signup/citizen" className="access-signup">{t("createAccount")}</Link>
+            </div>
+          </div>
         </div>
         <div className="hero-location"><MapPin size={15} /> Nanded, Maharashtra</div>
-      </section>
-
-      <section className="portal-section" id="portals">
-        <div className="section-heading">
-          <span className="section-kicker">NYAY SAATHI</span>
-          <h2>{t("choosePortal")}</h2>
-          <p>{t("chooseDescription")}</p>
-        </div>
-        <div className="portal-grid">
-          {portals.map((portal) => (
-            <article className={`portal-card ${portal.color}`} key={portal.path}>
-              <div className="portal-icon">{portal.icon}</div>
-              <h3>{portal.title}</h3>
-              <p>{portal.desc}</p>
-              <Link to={portal.path} className="portal-link">{t("enterPortal")} <ArrowRight size={17} /></Link>
-            </article>
-          ))}
-        </div>
       </section>
 
       <footer className="site-footer" id="contact">
@@ -148,7 +141,8 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
         throw new Error("This account does not have access to the selected portal.");
       }
 
-      setAuthSuccess("Authentication successful. Portal integration is next.");
+      if (role === "citizen") { window.location.href = "/citizen/dashboard"; return; }
+      setAuthSuccess("Authentication successful.");
     } catch (error) {
       setAuthError(
         error instanceof Error
