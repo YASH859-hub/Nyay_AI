@@ -219,8 +219,7 @@ def seed_phase6_preservation_fixture(engine: Engine) -> dict[str, Any]:
         model_ver = "d128750597153bb5987e10b1c3493a34e5a4502a"
         sample_hist = conn.execute(
             text(
-                "SELECT grievance_id, category_id, category, subcategory, department_id, "
-                "broad_location_taluka, complaint_text "
+                "SELECT grievance_id, complaint_text "
                 "FROM app.mock_grievance_history "
                 "WHERE sensitive IS FALSE AND identity_hiding IS FALSE AND department_id = 'D002' "
                 "ORDER BY grievance_id LIMIT 5"
@@ -230,10 +229,8 @@ def seed_phase6_preservation_fixture(engine: Engine) -> dict[str, Any]:
         unit_vec_lit = "[" + ",".join([f"{norm_val:.6f}"] * DEFAULT_EMBEDDING_DIMENSION) + "]"
         for row in sample_hist:
             passage = build_canonical_passage(
-                category=str(row["category"]),
-                subcategory=str(row["subcategory"]),
-                taluka=str(row["broad_location_taluka"]),
-                complaint_text=str(row["complaint_text"]),
+                str(row["complaint_text"]),
+                preprocessing_version=DEFAULT_PREPROCESSING_VERSION,
             )
             c_hash = compute_content_hash(passage)
             conn.execute(

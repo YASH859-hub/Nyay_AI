@@ -222,22 +222,38 @@ def test_seed_phase6_preservation_fixture_satisfies_exact_sla_deadline(monkeypat
     from datetime import timedelta
 
     recorded_grievance_params: list[dict[str, object]] = []
+    recorded_embedding_params: list[dict[str, object]] = []
 
     class _ScalarResult:
-        def __init__(self, val):
+        def __init__(self, val, rows=None):
             self._val = val
+            self._rows = rows or []
 
         def scalar_one_or_none(self):
             return self._val
 
         def mappings(self):
-            return SimpleNamespace(all=lambda: [])
+            return SimpleNamespace(all=lambda: self._rows)
 
     class _FakeConn:
         def execute(self, stmt, params=None):
             sql = str(stmt)
             if "INSERT INTO app.grievances" in sql and params:
                 recorded_grievance_params.append(dict(params))
+                return _ScalarResult(None)
+            if "FROM app.mock_grievance_history" in sql:
+                return _ScalarResult(
+                    None,
+                    rows=[
+                        {
+                            "grievance_id": "H0001",
+                            "complaint_text": "Synthetic water pipeline issue in Hadgaon.",
+                        }
+                    ],
+                )
+            if "INSERT INTO app.grievance_history_embeddings" in sql and params:
+                recorded_embedding_params.append(dict(params))
+                return _ScalarResult(None)
             return _ScalarResult(None)
 
     class _FakeBegin:
@@ -255,3 +271,5 @@ def test_seed_phase6_preservation_fixture_satisfies_exact_sla_deadline(monkeypat
     assert len(recorded_grievance_params) == 2
     for params in recorded_grievance_params:
         assert params["due"] == params["ts"] + timedelta(hours=24 * 3)  # type: ignore[operator]
+    assert len(recorded_embedding_params) == 1
+    assert len(str(recorded_embedding_params[0]["chash"])) == 64
