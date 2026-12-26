@@ -15,6 +15,7 @@ class Transcript:
     language: str | None
     uncertainty: str = "provider_confidence_unavailable"
     editable: bool = True
+    language_fallback_used: bool = False
 
 
 class SpeechUnavailable(Exception):
@@ -63,6 +64,14 @@ def transcribe(audio: bytes, mime: str, locale: str, consent: bool, api_key: str
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Empty transcript")
         language = data.get("language_code")
-        return Transcript(text.strip(), language if language in LANGUAGES else None)
+        aliases = {"mr": "mr-IN", "hi": "hi-IN", "en": "en-IN"}
+        detected = aliases.get(language, language) if isinstance(language, str) else None
+        fallback_used = detected not in LANGUAGES
+
+        return Transcript(
+            text.strip(),
+            locale if fallback_used else detected,
+            language_fallback_used=fallback_used,
+        )
     except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
         raise SpeechUnavailable("Speech unavailable; use text or retry") from exc

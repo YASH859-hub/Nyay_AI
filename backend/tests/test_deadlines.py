@@ -8,7 +8,7 @@ START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize("hours,expected", [(23, Alert.NONE), (24, Alert.WARNING),
-                                           (47, Alert.WARNING), (48, Alert.OVERDUE),
+                                           (47, Alert.WARNING), (48, Alert.WARNING),
                                            (49, Alert.OVERDUE)])
 def test_boundary(hours, expected):
     result = assess(START, 2, START + timedelta(hours=hours))
@@ -35,7 +35,7 @@ def test_dedup_and_thresholds():
             return True
     store = Store()
     warning = assess(START, 2, START + timedelta(days=1))
-    overdue = assess(START, 2, START + timedelta(days=2))
+    overdue = assess(START, 2, START + timedelta(days=2, microseconds=1))
     assert alert_intent("A", warning, store)
     assert alert_intent("A", warning, store) is None
     assert alert_intent("A", overdue, store)
@@ -63,3 +63,24 @@ def test_alert_claim_survives_restart(tmp_path):
         assert alert_intent("A", warning, SQLiteAlertStore(db))
     with sqlite3.connect(path) as db:
         assert alert_intent("A", warning, SQLiteAlertStore(db)) is None
+def test_deadline_matches_shared_policy():
+    from backend.app.services.grievance_policy import compute_sla_metrics
+
+    deadline = START + timedelta(days=2)
+
+    for offset, expected in [
+        (-1, Alert.WARNING),
+        (0, Alert.WARNING),
+        (1, Alert.OVERDUE),
+    ]:
+        now = deadline + timedelta(microseconds=offset)
+        result = assess(START, 2, now)
+
+        is_overdue, _ = compute_sla_metrics(
+            status="SUBMITTED",
+            sla_due_at=deadline,
+            now=now,
+        )
+
+        assert result.alert == expected
+        assert (result.alert == Alert.OVERDUE) == is_overdue

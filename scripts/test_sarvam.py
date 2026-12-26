@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 from pathlib import Path
 
@@ -24,6 +25,20 @@ def get_api_key():
     return None
 
 
+def safe_diagnostics(result):
+    language = result.get("language")
+    fallback = result.get("fallback")
+
+    return {
+        "transcript_received": bool(result.get("transcript")),
+        "language": language if language in {
+            "mr-IN", "hi-IN", "en-IN"
+        } else "unknown",
+        "fallback_used": fallback is not None,
+        "language_fallback_used": result.get("language_fallback_used") is True,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("audio", type=Path)
@@ -36,7 +51,7 @@ def main():
     args = parser.parse_args()
 
     if not args.consent_live:
-        print("Live request disabled. Use --consent-live to send audio.")
+        print("Live request disabled.")
         return
 
     key = get_api_key()
@@ -58,12 +73,11 @@ def main():
                 api_key=key,
                 client=client,
             )
-        print("Transcript:", result["transcript"])
-        print("Language:", result["language"])
-        print("Uncertainty:", result["uncertainty"])
-        print("Fallback:", result["fallback"])
-    except ValueError as exc:
-        print("Invalid audio:", exc)
+
+        print(json.dumps(safe_diagnostics(result)))
+
+    except (ValueError, OSError):
+        print("Audio validation or file access failed.")
 
 
 if __name__ == "__main__":

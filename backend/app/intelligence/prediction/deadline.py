@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from statistics import median
+from ...services.grievance_policy import compute_sla_due_at
 
 
 class Alert(str, Enum):
@@ -40,9 +41,9 @@ def assess(submitted_at: datetime, sla_days: int, now: datetime,
     if type(sla_days) is not int or sla_days <= 0 or warning_window <= timedelta(0):
         raise ValueError("Positive SLA and warning window required")
     submitted, current = utc(submitted_at), utc(now)
-    deadline = submitted + timedelta(days=sla_days)
+    deadline = compute_sla_due_at(submitted, sla_days)
     remaining = deadline - current
-    alert = (Alert.OVERDUE if remaining <= timedelta(0) else
+    alert = (Alert.OVERDUE if remaining < timedelta(0) else
              Alert.WARNING if remaining <= warning_window else Alert.NONE)
     durations, late = [], 0
     for case in cohort:
