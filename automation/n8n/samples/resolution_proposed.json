@@ -1,0 +1,10 @@
+{
+  "event_id": "demo-resolution_proposed",
+  "action_key": "action-resolution_proposed",
+  "delivery_id": "email-resolution_proposed",
+  "trace_id": "trace-demo",
+  "alias": "citizen-demo",
+  "locale": "en",
+  "template": "resolution_proposed",
+  "channel": "email"
+}
