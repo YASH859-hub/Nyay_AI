@@ -33,6 +33,7 @@ from scripts.verify_ai_checkpoints import (
     EXPECTED_INDEXES,
     OFFLINE_MANDATORY_CHECKS,
     main as verify_ai_main,
+    verify_checkpoint_db_contract,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -273,3 +274,62 @@ def test_seed_phase6_preservation_fixture_satisfies_exact_sla_deadline(monkeypat
         assert params["due"] == params["ts"] + timedelta(hours=24 * 3)  # type: ignore[operator]
     assert len(recorded_embedding_params) == 1
     assert len(str(recorded_embedding_params[0]["chash"])) == 64
+
+
+def test_verify_checkpoint_db_contract_handles_missing_tables_without_undefined_table_error():
+    executed_sql: list[str] = []
+
+    class _FakeResult:
+        def __init__(self, *, scalars_list=None, rows_list=None, scalar_val=0):
+            self._scalars = scalars_list or []
+            self._rows = rows_list or []
+            self._scalar = scalar_val
+
+        def scalars(self):
+            return SimpleNamespace(all=lambda: self._scalars)
+
+        def all(self):
+            return self._rows
+
+        def scalar_one(self):
+            return self._scalar
+
+    class _FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def execute(self, stmt, _params=None):
+            sql = str(stmt)
+            executed_sql.append(sql)
+            if "WHERE n.nspname = 'app'" in sql and "c.relkind IN ('r', 'p')" in sql:
+                return _FakeResult(
+                    scalars_list=["checkpoint_migrations", "checkpoints", "checkpoint_blobs"]
+                )
+            if "WHERE n.nspname = 'public'" in sql:
+                return _FakeResult(scalars_list=[])
+            if "SELECT c.relname, c.relrowsecurity" in sql:
+                return _FakeResult(
+                    rows_list=[
+                        ("checkpoint_migrations", True),
+                        ("checkpoints", True),
+                        ("checkpoint_blobs", True),
+                    ]
+                )
+            if "SELECT COUNT(*)" in sql:
+                return _FakeResult(scalar_val=0)
+            return _FakeResult(scalars_list=[], rows_list=[])
+
+        def rollback(self):
+            return None
+
+    fake_engine = SimpleNamespace(connect=lambda: _FakeConn())
+    contract = verify_checkpoint_db_contract(fake_engine, prefix="pg_")  # type: ignore[arg-type]
+    assert contract["pg_migration_009_tables_in_app_only"] == "FAIL"
+    assert contract["pg_rls_and_client_privileges_restricted"] == "FAIL"
+    priv_queries = [q for q in executed_sql if "has_table_privilege" in q]
+    assert len(priv_queries) == 1
+    assert "pg_catalog.has_table_privilege(r.rolname, c.oid" in priv_queries[0]
+    assert "'app.' || t.tbl" not in priv_queries[0]

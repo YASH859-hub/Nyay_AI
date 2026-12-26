@@ -244,6 +244,7 @@ def test_fault_corrupted_checkpoint_ownership_and_replayed_confirmation():
         res = orch.start_workflow(
             track=WorkflowTrack.INTAKE_DRAFT,
             caller_scope=owner_scope,
+            title="Broken drain near Hadgaon market",
             raw_text="Broken drain near Hadgaon market",
             category_id_hint="C008",
             taluka_hint="Hadgaon",
