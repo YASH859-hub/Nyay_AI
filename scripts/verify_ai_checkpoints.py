@@ -468,26 +468,32 @@ def _run_docker_checks() -> dict[str, str]:
         sentinel_thread = f"verify-ai-cp-{uuid.uuid4().hex[:12]}"
         try:
             saver = get_postgres_checkpointer(runtime_settings)
-            # Runtime must NOT have setup() / DDL privileges.
+            # Runtime must NOT have schema/table DDL or checkpoint_migrations mutation privileges.
             ddl_blocked = False
-            try:
-                saver.setup()
-            except Exception:
-                ddl_blocked = True
+            mig_write_blocked = False
+            with saver._cursor() as cur:
+                try:
+                    cur.execute("CREATE TABLE app.verify_runtime_ddl_probe (id integer)")
+                except Exception:
+                    ddl_blocked = True
+                try:
+                    cur.execute("INSERT INTO app.checkpoint_migrations (v) VALUES (99)")
+                except Exception:
+                    mig_write_blocked = True
 
             # Verify least-privileged write/read/isolation using PostgresSaver directly on temp thread.
             cfg = {"configurable": {"thread_id": sentinel_thread, "checkpoint_ns": "verify"}}
             cp_id = f"cp-{uuid.uuid4().hex[:8]}"
             checkpoint_payload = {
-                "v": 1,
+                "v": 4,
                 "id": cp_id,
                 "ts": datetime.now(UTC).isoformat(),
-                "channel_values": {"status": "VERIFIED", "note": "मराठी तपासणी"},
-                "channel_versions": {"status": 1, "note": 1},
+                "channel_values": {"status": "VERIFIED", "note": "मराठी तपासणी", "blob_meta": {"ok": True}},
+                "channel_versions": {"status": 1, "note": 1, "blob_meta": 1},
                 "versions_seen": {},
-                "updated_channels": ["status", "note"],
+                "updated_channels": ["status", "note", "blob_meta"],
             }
-            next_cfg = saver.put(cfg, checkpoint_payload, {"source": "loop", "step": 0, "writes": {}}, {"status": 1, "note": 1})
+            next_cfg = saver.put(cfg, checkpoint_payload, {"source": "loop", "step": 0, "writes": {}}, {"status": 1, "note": 1, "blob_meta": 1})
             fetched = saver.get_tuple(next_cfg)
             wrong_ns = saver.get_tuple({"configurable": {"thread_id": sentinel_thread, "checkpoint_ns": "other"}})
 
@@ -495,10 +501,11 @@ def _run_docker_checks() -> dict[str, str]:
             saver_reopened = get_postgres_checkpointer(runtime_settings)
             fetched_after_reopen = saver_reopened.get_tuple(next_cfg)
 
-            lp_ok = ddl_blocked and fetched is not None and fetched_after_reopen is not None
+            lp_ok = ddl_blocked and mig_write_blocked and fetched is not None and fetched_after_reopen is not None
             roundtrip_ok = (
                 fetched is not None
                 and fetched.checkpoint["channel_values"]["note"] == "मराठी तपासणी"
+                and fetched.checkpoint["channel_values"]["blob_meta"] == {"ok": True}
                 and wrong_ns is None
                 and fetched_after_reopen is not None
                 and fetched_after_reopen.checkpoint["id"] == cp_id

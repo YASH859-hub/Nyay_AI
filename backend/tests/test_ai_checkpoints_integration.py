@@ -76,8 +76,14 @@ pytestmark = pytest.mark.integration
 
 
 class _DeterministicStubLLM:
-    model = "qwen3:8b"
-    calls = 0
+    def __init__(self, *, taluka_name: str | None = "Hadgaon", language: str = "en") -> None:
+        self._taluka_name = taluka_name
+        self._language = language
+        self.calls = 0
+
+    @property
+    def model_name(self) -> str:
+        return "qwen3:8b"
 
     def extract_structured(self, *, system_prompt: str, user_prompt: str, schema: Any):
         self.calls += 1
@@ -85,8 +91,8 @@ class _DeterministicStubLLM:
             {
                 "title": "Water pipeline burst near Hadgaon market",
                 "category_id": "C003",
-                "taluka_name": "Hadgaon",
-                "preferred_language": "en",
+                "taluka_name": self._taluka_name,
+                "preferred_language": self._language,
                 "location_description": "Main chowk Hadgaon",
                 "survival_risk_signal": False,
                 "confidence": 0.95,
@@ -150,13 +156,15 @@ def test_real_postgres_saver_lifecycle_least_privileged_role_and_unicode(phase6_
     try:
         saver = get_postgres_checkpointer(settings)
 
-        # Runtime role must NOT possess setup()/DDL rights
-        with pytest.raises(Exception):
-            saver.setup()
-
-        # Pool connections target schema `app` cleanly across pooled acquire cycles
+        # Runtime role must NOT possess schema/table DDL or checkpoint_migrations mutation privileges
         with saver._cursor() as cur:
-            cur.execute("SELECT pg_catalog.current_schemas(false) AS schemas")
+            with pytest.raises(Exception):
+                cur.execute("CREATE TABLE app.unauthorized_ddl_probe (id integer)")
+            with pytest.raises(Exception):
+                cur.execute("INSERT INTO app.checkpoint_migrations (v) VALUES (99)")
+
+            # Pool connections target schema `app` cleanly across pooled acquire cycles
+            cur.execute("SELECT pg_catalog.current_schemas(false)::text[] AS schemas")
             schemas = cur.fetchone()["schemas"]
             assert schemas[0] == "app"
 
@@ -168,23 +176,36 @@ def test_real_postgres_saver_lifecycle_least_privileged_role_and_unicode(phase6_
 
         unicode_text = "मराठी तक्रार: पाणी पुरवठा खंडित | हिंदी शिकायत: नल टूटा है | English water leak"
         cp1 = {
-            "v": 1,
+            "v": 4,
             "id": f"cp-1-{uuid.uuid4().hex[:6]}",
             "ts": datetime.now(UTC).isoformat(),
-            "channel_values": {"raw_text": unicode_text, "step_no": 1},
-            "channel_versions": {"raw_text": 1, "step_no": 1},
+            "channel_values": {
+                "raw_text": unicode_text,
+                "step_no": 1,
+                "blob_payload": {"locale_note": unicode_text},
+            },
+            "channel_versions": {"raw_text": 1, "step_no": 1, "blob_payload": 1},
             "versions_seen": {},
-            "updated_channels": ["raw_text", "step_no"],
+            "updated_channels": ["raw_text", "step_no", "blob_payload"],
         }
-        saved_cfg_1 = saver.put(cfg_a1, cp1, {"source": "input", "step": 0, "writes": {}}, {"raw_text": 1, "step_no": 1})
+        saved_cfg_1 = saver.put(
+            cfg_a1,
+            cp1,
+            {"source": "input", "step": 0, "writes": {}},
+            {"raw_text": 1, "step_no": 1, "blob_payload": 1},
+        )
         saver.put_writes(saved_cfg_1, [("draft_flag", {"pending": True})], task_id="task-1")
 
         cp2 = {
-            "v": 1,
+            "v": 4,
             "id": f"cp-2-{uuid.uuid4().hex[:6]}",
             "ts": datetime.now(UTC).isoformat(),
-            "channel_values": {"raw_text": unicode_text, "step_no": 2},
-            "channel_versions": {"raw_text": 1, "step_no": 2},
+            "channel_values": {
+                "raw_text": unicode_text,
+                "step_no": 2,
+                "blob_payload": {"locale_note": unicode_text},
+            },
+            "channel_versions": {"raw_text": 1, "step_no": 2, "blob_payload": 1},
             "versions_seen": {},
             "updated_channels": ["step_no"],
         }
@@ -193,7 +214,7 @@ def test_real_postgres_saver_lifecycle_least_privileged_role_and_unicode(phase6_
         saver.put(
             cfg_a2,
             {
-                "v": 1,
+                "v": 4,
                 "id": f"cp-ns2-{uuid.uuid4().hex[:6]}",
                 "ts": datetime.now(UTC).isoformat(),
                 "channel_values": {"raw_text": "different-namespace"},
@@ -207,7 +228,7 @@ def test_real_postgres_saver_lifecycle_least_privileged_role_and_unicode(phase6_
         saver.put(
             cfg_b,
             {
-                "v": 1,
+                "v": 4,
                 "id": f"cp-b-{uuid.uuid4().hex[:6]}",
                 "ts": datetime.now(UTC).isoformat(),
                 "channel_values": {"raw_text": "other-thread"},
@@ -219,11 +240,12 @@ def test_real_postgres_saver_lifecycle_least_privileged_role_and_unicode(phase6_
             {"raw_text": 1},
         )
 
-        # Verify listing, pending writes, thread & namespace isolation before pool closure
+        # Verify listing, pending writes, blob roundtrip, thread & namespace isolation before pool closure
         listed = list(saver.list({"configurable": {"thread_id": thread_a, "checkpoint_ns": "intake"}}))
         assert len(listed) == 2
         tup_first = saver.get_tuple(saved_cfg_1)
         assert tup_first is not None
+        assert tup_first.checkpoint["channel_values"]["blob_payload"] == {"locale_note": unicode_text}
         assert tup_first.pending_writes and tup_first.pending_writes[0][1] == "draft_flag"
 
         # Pool closure and recreation
@@ -329,7 +351,16 @@ def test_langgraph_interrupt_resume_concurrency_replay_and_no_fallback(phase6_pg
                     payload=AIIntakeConfirmRequest(confirmed=True),
                 )
 
-            # Multi-turn Hindi clarification preserves corrected description and survival-risk conflict across pool close!
+            # Multi-turn Hindi clarification (missing taluka initially) preserves corrected description & risk conflict across pool close!
+            svc_hi = AIOrchestrationService(
+                master_port=RepositoryPolicyMasterAdapter(
+                    CategoryRepository(session),
+                    DepartmentRepository(session),
+                    TalukaRepository(session),
+                ),
+                llm_client=_DeterministicStubLLM(taluka_name=None, language="hi"),
+                checkpointer=saver_2,
+            )
             c2 = AuthenticatedUserContext(
                 user_id=uuid.UUID("60000000-0000-4000-8000-000000000102"),
                 display_name="Citizen 2",
@@ -338,7 +369,7 @@ def test_langgraph_interrupt_resume_concurrency_replay_and_no_fallback(phase6_pg
                 taluka_name="Hadgaon",
                 is_active=True,
             )
-            r0 = svc2.analyze_citizen_intake(
+            r0 = svc_hi.analyze_citizen_intake(
                 c2,
                 AIIntakeAnalyzeRequest(
                     raw_text="हमारे गांव में पुरानी पाइप टूटी है।",
@@ -348,7 +379,8 @@ def test_langgraph_interrupt_resume_concurrency_replay_and_no_fallback(phase6_pg
                     survival_risk_hint=True,
                 ),
             )
-            r1 = svc2.confirm_citizen_intake(
+            assert r0.status == "CLARIFICATION_REQUIRED"
+            r1 = svc_hi.confirm_citizen_intake(
                 c2,
                 thread_id=r0.thread_id,
                 payload=AIIntakeConfirmRequest(
@@ -359,6 +391,7 @@ def test_langgraph_interrupt_resume_concurrency_replay_and_no_fallback(phase6_pg
                     },
                 ),
             )
+            assert r1.status == "CLARIFICATION_REQUIRED"
             assert r1.a01 is not None and r1.a01.survival_risk_signal is True
             assert "R3_RISK_SIGNAL_CONFLICT" in r1.a02.rules  # type: ignore[union-attr]
 
@@ -538,7 +571,9 @@ def test_six_agent_regression_raj_handoff_deven_ports_and_session_release(phase6
 
         # 1. Verify DB sessions are released cleanly BEFORE Ollama HTTP inference runs!
         class _AssertZeroCheckedOutLLM:
-            model = "qwen3:8b"
+            @property
+            def model_name(self) -> str:
+                return "qwen3:8b"
 
             def extract_structured(self, *, system_prompt: str, user_prompt: str, schema: Any):
                 assert rt_engine.pool.checkedout() == 0

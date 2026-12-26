@@ -267,7 +267,9 @@ def test_fault_corrupted_checkpoint_ownership_and_replayed_confirmation():
             conn.execute(
                 text(
                     "INSERT INTO app.checkpoints (thread_id, checkpoint_ns, checkpoint_id, type, checkpoint, metadata) "
-                    "VALUES (:tid, '', 'cp-bad', 'msgpack', '{}'::jsonb, '{\"invalid\": true}'::jsonb)"
+                    "VALUES (:tid, '', 'cp-bad', 'msgpack', "
+                    "'{\"v\": 4, \"id\": \"cp-bad\", \"channel_versions\": {\"__start__\": \"0001\"}}'::jsonb, "
+                    "'{\"invalid\": true}'::jsonb)"
                 ),
                 {"tid": corrupt_thread},
             )
