@@ -463,6 +463,79 @@
         "title": "AIOrchestrationResponse",
         "type": "object"
       },
+      "AISpeechTranscribeResponse": {
+        "additionalProperties": false,
+        "description": "Editable citizen voice-to-draft transcription envelope (never auto-submits).",
+        "properties": {
+          "complaint_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complaint Text"
+          },
+          "editable": {
+            "default": true,
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "language_fallback_used": {
+            "default": false,
+            "title": "Language Fallback Used",
+            "type": "boolean"
+          },
+          "needs_review": {
+            "default": true,
+            "title": "Needs Review",
+            "type": "boolean"
+          },
+          "source": {
+            "const": "voice",
+            "default": "voice",
+            "title": "Source",
+            "type": "string"
+          },
+          "uncertainty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncertainty"
+          }
+        },
+        "title": "AISpeechTranscribeResponse",
+        "type": "object"
+      },
       "Agent01Extraction": {
         "additionalProperties": false,
         "description": "Structured multilingual intake slots produced by Agent A01.",
@@ -1142,6 +1215,31 @@
           "message"
         ],
         "title": "ApiFieldError",
+        "type": "object"
+      },
+      "Body_transcribeCitizenSpeech": {
+        "properties": {
+          "consent": {
+            "default": false,
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          },
+          "locale": {
+            "default": "mr-IN",
+            "title": "Locale",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_transcribeCitizenSpeech",
         "type": "object"
       },
       "CitizenFeedbackAction": {
@@ -4820,6 +4918,72 @@
           }
         ],
         "summary": "Resume checkpointed LangGraph citizen intake confirmation gate",
+        "tags": [
+          "AI Orchestration"
+        ]
+      }
+    },
+    "/api/v1/ai/speech/transcribe": {
+      "post": {
+        "operationId": "transcribeCitizenSpeech",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_transcribeCitizenSpeech"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AISpeechTranscribeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Transcribe consented citizen WAV audio via Sarvam into an editable draft (no auto-submission)",
         "tags": [
           "AI Orchestration"
         ]

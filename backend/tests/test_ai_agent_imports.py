@@ -101,6 +101,7 @@ def test_agent_package_exports_graph_nodes_and_deven_agents():
     schema = app.openapi()
     paths = schema.get("paths") or {}
     for expected_path in (
+        "/api/v1/ai/speech/transcribe",
         "/api/v1/ai/intake/analyze",
         "/api/v1/ai/intake/{thread_id}/confirm",
         "/api/v1/ai/copilot/analyze",
