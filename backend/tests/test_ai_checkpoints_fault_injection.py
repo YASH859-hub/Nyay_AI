@@ -115,6 +115,7 @@ def test_fault_missing_pk_index_column_type_or_migration_metadata():
             conn.execute(
                 text("ALTER TABLE app.checkpoint_blobs ADD CONSTRAINT checkpoint_blobs_pkey PRIMARY KEY (thread_id, checkpoint_ns, channel, version)")
             )
+            conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN metadata DROP DEFAULT"))
             conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN metadata TYPE text USING metadata::text"))
         close_postgres_checkpointer()
         with pytest.raises(ServiceUnavailableError):
@@ -212,10 +213,12 @@ def test_fault_wrong_search_path_bad_connection_and_pool_exhaustion():
             ai_checkpoint_pool_max_size=1,
             ai_checkpoint_pool_timeout_seconds=0.3,
         )
+        from psycopg_pool import PoolTimeout
+
         saver = get_postgres_checkpointer(tiny_settings)
-        with saver._pool.connection():
-            with pytest.raises(Exception):
-                with saver._pool.connection(timeout=0.2):
+        with saver.conn.connection():
+            with pytest.raises(PoolTimeout):
+                with saver.conn.connection(timeout=0.2):
                     pass
     finally:
         close_postgres_checkpointer()
