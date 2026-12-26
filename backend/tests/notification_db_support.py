@@ -18,6 +18,7 @@ from backend.tests.ai_checkpoint_db_support import (
     cleanup_isolated_grievance_database,
     collect_phase6_table_fingerprints,
     provision_isolated_grievance_database,
+    provision_isolated_phase6_database,
     validate_disposable_grievance_bootstrap,
 )
 from backend.tests.grievance_db_support import _quote_ident
@@ -169,6 +170,31 @@ def ensure_notification_runtime_role(
                 conn.exec_driver_sql(
                     f"GRANT SELECT ON TABLE app.{ro_tbl} TO {role_ident}"
                 )
+                rls_on = bool(
+                    conn.execute(
+                        text(
+                            "SELECT COALESCE(c.relrowsecurity, false) "
+                            "FROM pg_catalog.pg_class c "
+                            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                            "WHERE n.nspname = 'app' AND c.relname = :t"
+                        ),
+                        {"t": ro_tbl},
+                    ).scalar_one_or_none()
+                )
+                if rls_on:
+                    ro_policy = f"notify_runtime_ro_{ro_tbl}"
+                    ro_pol_exists = conn.execute(
+                        text(
+                            "SELECT 1 FROM pg_catalog.pg_policies "
+                            "WHERE schemaname = 'app' AND tablename = :t AND policyname = :p"
+                        ),
+                        {"t": ro_tbl, "p": ro_policy},
+                    ).scalar_one_or_none()
+                    if ro_pol_exists is None:
+                        conn.exec_driver_sql(
+                            f"CREATE POLICY {ro_policy} ON app.{ro_tbl} "
+                            f"FOR SELECT TO {role_ident} USING (true)"
+                        )
 
 
 def provision_isolated_phase6_2_database(
@@ -177,17 +203,21 @@ def provision_isolated_phase6_2_database(
     apply_migration_010_flag: bool = True,
     create_runtime_role: bool = True,
 ) -> IsolatedGrievanceDatabase:
-    isolated = provision_isolated_grievance_database(bootstrap, apply_migration_008=True)
-    if apply_migration_005:
-        try:
-            apply_migration_005(isolated.engine)
-        except Exception:
-            pass
-    apply_migration_009(isolated.engine)
-    if apply_migration_010_flag:
-        apply_migration_010(isolated.engine)
-        if create_runtime_role:
-            ensure_notification_runtime_role(isolated.engine)
+    """Provision isolated PG17 DB with 004..009 and optionally Migration 010 + runtime role."""
+    isolated = provision_isolated_phase6_database(
+        bootstrap,
+        apply_migration_005_flag=True,
+        apply_migration_009_flag=True,
+        create_runtime_role=create_runtime_role,
+    )
+    try:
+        if apply_migration_010_flag:
+            apply_migration_010(isolated.engine)
+            if create_runtime_role:
+                ensure_notification_runtime_role(isolated.engine)
+    except BaseException:
+        cleanup_isolated_grievance_database(bootstrap, isolated)
+        raise
     return isolated
 
 

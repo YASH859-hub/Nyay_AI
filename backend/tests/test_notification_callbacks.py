@@ -233,3 +233,85 @@ def test_callback_failed_to_delivered_upgrade_and_delayed_failure_suppression() 
     assert dlv.status == "DELIVERED"
     assert dlv.delivered_at == now
     assert list(repo.receipts.values())[-1].processing_outcome == "UPGRADED_TO_DELIVERED"
+
+
+def test_callback_undispatched_409_stale_failure_and_streaming_body_limit_no_db_session() -> None:
+    from contextlib import contextmanager
+    from datetime import timedelta
+
+    from backend.app.api.dependencies import get_writable_session_opener
+    from backend.app.api.v1.callbacks import get_callback_max_bytes
+    from backend.app.services.exceptions import InvalidStatusTransitionError
+
+    now = datetime.fromtimestamp(1780000200, tz=UTC)
+    pending_dlv = _delivery("dlv-pending-0", status="PENDING", attempt_count=0)
+    att2_dlv = _delivery("dlv-att2-0", status="AWAITING_CALLBACK", attempt_count=2, max_attempts=5)
+    repo = _MemoryCallbackRepo(
+        {
+            pending_dlv.delivery_id: pending_dlv,
+            att2_dlv.delivery_id: att2_dlv,
+        }
+    )
+    repo.attempts[att2_dlv.delivery_id] = [
+        NotificationDeliveryAttempt(
+            id=uuid.uuid4(),
+            delivery_id=att2_dlv.delivery_id,
+            attempt_number=2,
+            started_at=now - timedelta(seconds=10),
+            result_status="AWAITING_CALLBACK",
+            created_at=now - timedelta(seconds=10),
+        )
+    ]
+    svc = NotificationCallbackService(repo, settings=_settings(), clock=lambda: now, rng=lambda: 0.5)  # type: ignore[arg-type]
+
+    # 1. Undispatched PENDING delivery -> 409 Conflict, 0 receipts, no DELIVERED mutation
+    try:
+        svc.process_raw_callback(
+            _signed_body(delivery_id="dlv-pending-0", status="delivered", timestamp=int(now.timestamp()))
+        )
+        raise AssertionError("Expected InvalidStatusTransitionError for PENDING delivery")
+    except InvalidStatusTransitionError as exc:
+        assert exc.status_code == 409
+    assert pending_dlv.status == "PENDING"
+    assert len(repo.receipts) == 0
+
+    # 2. 40s-old stale failed callback preceding Attempt 2 started_at -> IGNORED_STALE
+    stale_ack = svc.process_raw_callback(
+        _signed_body(
+            delivery_id="dlv-att2-0",
+            status="failed",
+            timestamp=int((now - timedelta(seconds=50)).timestamp()),
+        )
+    )
+    assert stale_ack.status == "failed"
+    assert att2_dlv.status == "AWAITING_CALLBACK"
+    assert att2_dlv.attempt_count == 2
+    assert list(repo.receipts.values())[-1].processing_outcome == "IGNORED_STALE"
+
+    # 3. Bounded streaming size limit rejects BEFORE opening any database session
+    session_opens = 0
+
+    @contextmanager
+    def _counting_opener():
+        nonlocal session_opens
+        session_opens += 1
+        yield SimpleNamespace()
+
+    app.dependency_overrides[get_writable_session_opener] = lambda: _counting_opener
+    app.dependency_overrides[get_callback_service_builder] = lambda: (lambda _s: svc)
+    app.dependency_overrides[get_callback_max_bytes] = lambda: 256
+    try:
+        with TestClient(app) as client:
+            resp = client.post("/api/v1/callbacks/n8n", content=b"{" + b"x" * 300)
+            assert resp.status_code == 413
+            assert session_opens == 0
+
+            bad_len = client.post(
+                "/api/v1/callbacks/n8n",
+                content=b"{}",
+                headers={"Content-Length": "999999"},
+            )
+            assert bad_len.status_code == 413
+            assert session_opens == 0
+    finally:
+        app.dependency_overrides.clear()

@@ -322,3 +322,80 @@ def test_dispatcher_retries_timeout_429_5xx_4xx_lease_expiry_and_byte_preservati
     s3 = dispatcher.run_once()
     assert s3.dead_lettered >= 1
     assert dlv_429.status == "DEAD_LETTER"
+
+
+def test_dispatcher_per_item_lease_renewal_and_stale_worker_fencing(monkeypatch: Any) -> None:
+    t0 = datetime(2026, 4, 20, 10, 0, tzinfo=UTC)
+    clock = [t0]
+    o1, dlv1 = _make_item(channel="email", max_attempts=3)
+    o2, dlv2 = _make_item(channel="sms", max_attempts=3)
+    store = {
+        "outbox": {o1.id: o1, o2.id: o2},
+        "deliveries": {dlv1.delivery_id: dlv1, dlv2.delivery_id: dlv2},
+        "attempts": {},
+    }
+    _install_fake_repo(monkeypatch, store)
+    seen_lease_expiries: list[datetime | None] = []
+    dispatched: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        inner = json.loads(json.loads(request.content.decode("utf-8"))["payload"])
+        did = inner["delivery_id"]
+        dispatched.append(did)
+        seen_lease_expiries.append(store["deliveries"][did].lease_expires_at)
+        # Advance clock while dispatching item 1
+        clock[0] = clock[0] + timedelta(seconds=10)
+        return httpx.Response(200, json={"accepted": True})
+
+    dispatcher_a = NotificationDispatcher(
+        lambda: _FakeDispatcherSession(store),  # type: ignore[return-value]
+        settings=_settings(notification_lease_seconds=20),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        worker_id="worker-a",
+        clock=lambda: clock[0],
+        rng=lambda: 0.5,
+    )
+    summary = dispatcher_a.run_once()
+    assert summary.claimed == 2
+    assert summary.awaiting_callback == 2
+    assert len(dispatched) == 2
+    # Item 2 lease was renewed before dispatch at t0+10 -> expires at t0+30 > t0+20
+    assert seen_lease_expiries[1] == t0 + timedelta(seconds=30)
+
+    # Simulate stale Worker A after Worker B recovered expired lease & started Attempt 2
+    o3, dlv3 = _make_item(channel="whatsapp", max_attempts=3)
+    store["outbox"][o3.id] = o3
+    store["deliveries"][dlv3.delivery_id] = dlv3
+    dlv3.status = "PROCESSING"
+    dlv3.attempt_count = 2
+    dlv3.lease_owner = "worker-b"
+    dlv3.lease_expires_at = t0 + timedelta(seconds=60)
+    att2 = NotificationDeliveryAttempt(
+        id=uuid.uuid4(),
+        delivery_id=dlv3.delivery_id,
+        attempt_number=2,
+        started_at=t0 + timedelta(seconds=40),
+        result_status="DISPATCHING",
+        created_at=t0 + timedelta(seconds=40),
+    )
+    store["attempts"][dlv3.delivery_id] = [att2]
+
+    from backend.app.repositories.notification import ClaimedDelivery
+
+    stale_item = ClaimedDelivery(
+        delivery_id=dlv3.delivery_id,
+        outbox_id=o3.id,
+        attempt_number=1,
+        channel="whatsapp",
+        recipient_alias="citizen-demo",
+        preferred_language="mr",
+        template="grievance_registered",
+        canonical_payload=dlv3.canonical_payload,
+        payload_hash=dlv3.payload_hash,
+        max_attempts=3,
+    )
+    assert dispatcher_a._verify_and_renew_item_lease(stale_item) == "SKIP_STALE"
+    assert dispatcher_a._finalize_item(stale_item, "AWAITING_CALLBACK", 200, None) is None
+    assert dlv3.status == "PROCESSING"
+    assert dlv3.lease_owner == "worker-b"
+    assert att2.result_status == "DISPATCHING"

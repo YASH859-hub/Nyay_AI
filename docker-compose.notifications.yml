@@ -1,31 +1,63 @@
 name: nyay-saathi-notifications-local
 
-# Isolated local integration stack connecting:
+# Isolated disposable local integration stack connecting:
 #   - postgres (disposable pgvector/pg17, loopback-only host port)
+#   - db-init (idempotent test bootstrap + Migrations 004-010 before app services start)
 #   - backend (http://backend:8000 inside Compose network)
 #   - notification-dispatcher (polling outbox -> n8n)
 #   - sla-monitor (deterministic SLA evaluation -> transactional outbox)
 #   - notification-simulator (http://notification-simulator:8000 inside Compose network)
-#   - n8n (http://n8n:5678 inside Compose network, preserves external persistent data volume)
+#   - n8n (http://n8n:5678 inside Compose network, preserves local workflow volume)
 #
-# Supply secrets via an ignored local .env file (never commit real secrets).
+# Supply disposable secrets via environment variables or a dedicated Compose .env
+# outside Git (never load host backend/.env or hosted Supabase credentials).
 
 services:
   postgres:
     image: pgvector/pgvector:pg17
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-nyay_grievance_test}
-      POSTGRES_USER: ${POSTGRES_USER:-nyay_test}
+      POSTGRES_USER: ${POSTGRES_USER:-nyay_grievance_test}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nyay_local_disposable_password}
     ports:
       - "127.0.0.1:54333:5432"
     volumes:
       - nyay_notifications_pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nyay_test} -d ${POSTGRES_DB:-nyay_grievance_test}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nyay_grievance_test} -d ${POSTGRES_DB:-nyay_grievance_test}"]
       interval: 5s
       timeout: 3s
       retries: 20
+
+  db-init:
+    image: pgvector/pgvector:pg17
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-nyay_local_disposable_password}
+      POSTGRES_DB: ${POSTGRES_DB:-nyay_grievance_test}
+      POSTGRES_USER: ${POSTGRES_USER:-nyay_grievance_test}
+    volumes:
+      - ./scripts/sql:/sql:ro
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        for f in \
+          /sql/test/init_grievance_test.sql \
+          /sql/test/init_phase_6_test.sql \
+          /sql/migrations/004_identity_schema.sql \
+          /sql/migrations/005_history_embeddings.sql \
+          /sql/migrations/006_grievance_foundation.sql \
+          /sql/migrations/007_grievance_workflow.sql \
+          /sql/migrations/008_grievance_feedback.sql \
+          /sql/migrations/009_ai_checkpoints.sql \
+          /sql/migrations/010_notification_outbox.sql; do
+          psql -h postgres -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 --no-psqlrc -f "$f"
+        done
 
   backend:
     image: python:3.12-slim
@@ -37,7 +69,9 @@ services:
       python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000"
     environment:
       APP_ENV: development
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_grievance_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}
+      TEST_DISPOSABLE_MUTATION: "true"
+      TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
       NOTIFICATIONS_ENABLED: "true"
       NOTIFICATION_DISPATCHER_ENABLED: "true"
       SLA_MONITOR_ENABLED: "true"
@@ -51,6 +85,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
 
   notification-dispatcher:
     image: python:3.12-slim
@@ -62,7 +98,9 @@ services:
       python -m scripts.run_notification_dispatcher --worker --poll-interval 5"
     environment:
       APP_ENV: development
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_grievance_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}
+      TEST_DISPOSABLE_MUTATION: "true"
+      TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
       NOTIFICATIONS_ENABLED: "true"
       NOTIFICATION_DISPATCHER_ENABLED: "true"
       N8N_BASE_URL: http://n8n:5678
@@ -73,6 +111,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       n8n:
         condition: service_started
 
@@ -86,12 +126,14 @@ services:
       python -m scripts.run_sla_monitor --worker --interval 60"
     environment:
       APP_ENV: development
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_grievance_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}
       NOTIFICATIONS_ENABLED: "true"
       SLA_MONITOR_ENABLED: "true"
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
 
   notification-simulator:
     image: python:3.12-slim
@@ -109,7 +151,7 @@ services:
       SIMULATE_SMS_FAILURE: ${SIMULATE_SMS_FAILURE:-0}
 
   n8n:
-    image: n8nio/n8n:latest
+    image: n8nio/n8n:1.90.2
     environment:
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set persistent N8N_ENCRYPTION_KEY}
       WEBHOOK_URL: http://n8n:5678/

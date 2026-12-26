@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import json
 import os
 from typing import Any
 import uuid
 
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from backend.app.api import auth_dependencies, dependencies
 from backend.app.core.config import Settings
+from backend.app.core.exceptions import AuthorizationError
+from backend.app.database.connection import normalize_database_url
 from backend.app.intelligence.llm import DisabledLLMClient
 from backend.app.intelligence.orchestration import (
     CatalogPolicyMasterAdapter,
@@ -36,7 +40,12 @@ from backend.app.repositories import (
     TalukaRepository,
 )
 from backend.app.repositories.embedding import HistoricalEmbeddingRepository
-from backend.app.schemas.ai import AICopilotAnalyzeRequest, AIIntakeAnalyzeRequest
+from backend.app.schemas.ai import (
+    AIConfirmationClarifications,
+    AICopilotAnalyzeRequest,
+    AIIntakeAnalyzeRequest,
+    AIIntakeConfirmRequest,
+)
 from backend.app.schemas.auth import AuthenticatedUserContext, DepartmentMembershipSummary
 from backend.app.schemas.embedding import DEFAULT_EMBEDDING_DIMENSION
 from backend.app.schemas.identity import DepartmentRole, PlatformRole, PreferredLanguage
@@ -122,6 +131,64 @@ def _runtime_settings(isolated) -> Settings:
     )
 
 
+def _runtime_engine(rt_settings: Settings):
+    if rt_settings.database_url is None:
+        raise RuntimeError("Runtime database_url is required")
+    return create_engine(normalize_database_url(rt_settings.database_url), pool_pre_ping=True)
+
+
+def _assert_no_canary_in_pg_checkpoint(isolated, checkpointer, thread_id: str) -> None:
+    """Inspect raw PG17 tables AND deserialized PostgresSaver blobs/writes/tuple state for canaries."""
+    with isolated.engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT c.checkpoint::text AS cp, c.metadata::text AS md "
+                "FROM app.checkpoints AS c WHERE c.thread_id = :tid"
+            ),
+            {"tid": thread_id},
+        ).mappings().all()
+        blobs = conn.execute(
+            text(
+                "SELECT b.type AS codec, b.blob AS raw_blob, "
+                "pg_catalog.encode(b.blob, 'escape') AS blob_txt "
+                "FROM app.checkpoint_blobs AS b WHERE b.thread_id = :tid"
+            ),
+            {"tid": thread_id},
+        ).mappings().all()
+        writes = conn.execute(
+            text(
+                "SELECT w.type AS codec, w.blob AS raw_blob, "
+                "pg_catalog.encode(w.blob, 'escape') AS write_txt "
+                "FROM app.checkpoint_writes AS w WHERE w.thread_id = :tid"
+            ),
+            {"tid": thread_id},
+        ).mappings().all()
+
+    decoded_chunks: list[str] = []
+    for row in blobs:
+        decoded_chunks.append(str(row["blob_txt"]))
+        if row["codec"] and row["raw_blob"] is not None:
+            decoded_val = checkpointer.serde.loads_typed((str(row["codec"]), bytes(row["raw_blob"])))
+            decoded_chunks.append(json.dumps(decoded_val, default=str, ensure_ascii=False))
+    for row in writes:
+        decoded_chunks.append(str(row["write_txt"]))
+        if row["codec"] and row["raw_blob"] is not None:
+            decoded_val = checkpointer.serde.loads_typed((str(row["codec"]), bytes(row["raw_blob"])))
+            decoded_chunks.append(json.dumps(decoded_val, default=str, ensure_ascii=False))
+    for row in rows:
+        decoded_chunks.append(str(row["cp"]) + str(row["md"]))
+
+    tup = checkpointer.get_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+    assert tup is not None
+    decoded_chunks.append(json.dumps(tup.checkpoint, default=str, ensure_ascii=False))
+    decoded_chunks.append(json.dumps(tup.metadata, default=str, ensure_ascii=False))
+
+    combined = "\n".join(decoded_chunks)
+    for canary in PII_SECRET_CANARIES:
+        assert canary not in combined, f"Canary {canary!r} persisted into PG17 checkpoint!"
+    assert "नांदेड" in combined or "Nanded" in combined
+
+
 def _delete_threads(engine, thread_ids: list[str]) -> None:
     if not thread_ids:
         return
@@ -130,6 +197,20 @@ def _delete_threads(engine, thread_ids: list[str]) -> None:
             conn.execute(text("DELETE FROM app.checkpoint_writes WHERE thread_id = :t"), {"t": tid})
             conn.execute(text("DELETE FROM app.checkpoint_blobs WHERE thread_id = :t"), {"t": tid})
             conn.execute(text("DELETE FROM app.checkpoints WHERE thread_id = :t"), {"t": tid})
+
+
+def _assert_cleanup_empty(engine, thread_ids: list[str], grievance_id: str | None = None) -> None:
+    with engine.connect() as conn:
+        for tid in thread_ids:
+            for tbl in ("app.checkpoints", "app.checkpoint_blobs", "app.checkpoint_writes"):
+                cnt = conn.execute(text(f"SELECT COUNT(*) FROM {tbl} WHERE thread_id = :t"), {"t": tid}).scalar_one()
+                assert cnt == 0, f"Thread {tid} leaked into {tbl}"
+        if grievance_id is not None:
+            cnt = conn.execute(
+                text("SELECT COUNT(*) FROM app.grievances WHERE id = :gid"),
+                {"gid": grievance_id},
+            ).scalar_one()
+            assert cnt == 0, f"Temporary grievance {grievance_id} was not cleaned up"
 
 
 def _citizen_user() -> AuthenticatedUserContext:
@@ -176,22 +257,42 @@ def _collect_keys(obj: Any) -> set[str]:
 def test_pg_checkpoint_redaction_and_citizen_privacy_isolation(phase6_1_pg_db) -> None:
     _, isolated = phase6_1_pg_db
     rt_settings = _runtime_settings(isolated)
+    assert isinstance(rt_settings.database_url, SecretStr)
     checkpointer = get_postgres_checkpointer(rt_settings)
-    rt_engine = create_engine(rt_settings.database_url)
+    rt_engine = _runtime_engine(rt_settings)
     SessionLocal = sessionmaker(bind=rt_engine, expire_on_commit=False)
     created_threads: list[str] = []
 
     try:
         citizen = _citizen_user()
+        other_citizen = AuthenticatedUserContext(
+            user_id=uuid.uuid4(),
+            platform_role=PlatformRole.CITIZEN,
+            preferred_language=PreferredLanguage.ENGLISH,
+            taluka_name="Hadgaon",
+            display_name="Other Citizen",
+            is_active=True,
+            department_memberships=(),
+        )
         with SessionLocal() as session:
             history_repo = HistoricalGrievanceRepository(session)
             grievance_repo = GrievanceRepository(session)
+            master_adapter = RepositoryPolicyMasterAdapter(
+                CategoryRepository(session),
+                DepartmentRepository(session),
+                TalukaRepository(session),
+            )
+            retrieval_adapter = PgVectorRetrievalSearchAdapter(
+                HistoricalEmbeddingService(HistoricalEmbeddingRepository(session)),
+                history_repository=history_repo,
+                embedder=_UnitEmbedder(),  # type: ignore[arg-type]
+                model_version=rt_settings.embedding_model_version,
+            )
+            incident_adapter = GrievanceIncidentSearchAdapter(grievance_repo)
+
+            # A. Valid-hint privacy flow -> AWAITING_CONFIRMATION -> confirm -> COMPLETED
             service = AIOrchestrationService(
-                master_port=RepositoryPolicyMasterAdapter(
-                    CategoryRepository(session),
-                    DepartmentRepository(session),
-                    TalukaRepository(session),
-                ),
+                master_port=master_adapter,
                 llm_client=_SpyLLM(
                     {
                         "title": "Water leak in Hadgaon pg.citizen.canary@example.org",
@@ -204,13 +305,8 @@ def test_pg_checkpoint_redaction_and_citizen_privacy_isolation(phase6_1_pg_db) -
                         "clarification_questions": [],
                     }
                 ),
-                retrieval_port=PgVectorRetrievalSearchAdapter(
-                    HistoricalEmbeddingService(HistoricalEmbeddingRepository(session)),
-                    history_repository=history_repo,
-                    embedder=_UnitEmbedder(),  # type: ignore[arg-type]
-                    model_version=rt_settings.embedding_model_version,
-                ),
-                incident_port=GrievanceIncidentSearchAdapter(grievance_repo),
+                retrieval_port=retrieval_adapter,
+                incident_port=incident_adapter,
                 grievance_repository=grievance_repo,
                 history_repository=history_repo,
                 checkpointer=checkpointer,
@@ -227,20 +323,21 @@ def test_pg_checkpoint_redaction_and_citizen_privacy_isolation(phase6_1_pg_db) -
             )
 
             client = TestClient(app)
+            raw_canary_text = (
+                "मी हदगाव येथे राहतो पण नांदेड मध्ये पाणी बंद आहे. "
+                "pg.citizen.canary@example.org 9876501234 1234 5678 9012 ABCDE1234F "
+                "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwZyJ9.sigPgCanary "
+                "Bearer pgCanaryBearerToken123456 "
+                "postgresql://pguser:PgSecretPass99@localhost:5432/nyay "
+                "sk-pgCanarySecretKey123456 password=PgCanaryPassword99"
+            )
             r1 = client.post(
                 "/api/v1/ai/intake/analyze",
                 json={
-                    "raw_text": (
-                        "मी हदगाव येथे राहतो पण नांदेड मध्ये पाणी बंद आहे. "
-                        "pg.citizen.canary@example.org 9876501234 1234 5678 9012 ABCDE1234F "
-                        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwZyJ9.sigPgCanary "
-                        "Bearer pgCanaryBearerToken123456 "
-                        "postgresql://pguser:PgSecretPass99@localhost:5432/nyay "
-                        "sk-pgCanarySecretKey123456 password=PgCanaryPassword99"
-                    ),
+                    "raw_text": raw_canary_text,
                     "locale": "mr",
-                    "category_id_hint": "INVALID-CAT-sk-pgCanarySecretKey123456",
-                    "taluka_hint": "InvalidTaluka-9876501234",
+                    "category_id_hint": "C003",
+                    "taluka_hint": "Nanded",
                 },
             )
             assert r1.status_code == 200
@@ -254,7 +351,13 @@ def test_pg_checkpoint_redaction_and_citizen_privacy_isolation(phase6_1_pg_db) -
             for forbidden in ("CI6HIST", "R1_ROUTINE", "SUPERVISOR_CLUSTER_REVIEW"):
                 assert forbidden not in r1.text
 
-            from backend.app.schemas.ai import AIConfirmationClarifications, AIIntakeConfirmRequest
+            # Wrong citizen caller must be denied before confirmation/resume
+            with pytest.raises(AuthorizationError):
+                service.confirm_citizen_intake(
+                    other_citizen,
+                    thread_id=tid,
+                    payload=AIIntakeConfirmRequest(confirmed=True),
+                )
 
             r2 = service.confirm_citizen_intake(
                 citizen,
@@ -269,29 +372,77 @@ def test_pg_checkpoint_redaction_and_citizen_privacy_isolation(phase6_1_pg_db) -
             assert r2.status == "COMPLETED"
             assert r2.submission_ready is True
 
-        # Raw PG17 checkpoint inspection must contain ZERO PII or secret canaries
-        with isolated.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    "SELECT c.checkpoint::text AS cp, c.metadata::text AS md "
-                    "FROM app.checkpoints AS c WHERE c.thread_id = :tid"
+            # B. Invalid-hint clarification flow -> CLARIFICATION_REQUIRED -> location-only stays CLARIFICATION_REQUIRED -> supply C003+Nanded -> COMPLETED
+            clarify_service = AIOrchestrationService(
+                master_port=master_adapter,
+                llm_client=_SpyLLM(
+                    {
+                        "title": "नांदेड पाणी पुरवठा बंद आहे",
+                        "category_id": None,
+                        "taluka_name": None,
+                        "preferred_language": "mr",
+                        "location_description": None,
+                        "survival_risk_signal": False,
+                        "confidence": 0.45,
+                        "clarification_questions": ["Please confirm category and taluka."],
+                    }
                 ),
-                {"tid": tid},
-            ).mappings().all()
-            blobs = conn.execute(
-                text(
-                    "SELECT pg_catalog.encode(b.blob, 'escape') AS blob_txt "
-                    "FROM app.checkpoint_blobs AS b WHERE b.thread_id = :tid"
+                retrieval_port=retrieval_adapter,
+                incident_port=incident_adapter,
+                grievance_repository=grievance_repo,
+                history_repository=history_repo,
+                checkpointer=checkpointer,
+            )
+            c1 = clarify_service.analyze_citizen_intake(
+                citizen,
+                AIIntakeAnalyzeRequest(
+                    raw_text=raw_canary_text,
+                    locale=PreferredLanguage.MARATHI,
+                    category_id_hint="INVALID-CAT-sk-pgCanarySecretKey123456",
+                    taluka_hint="InvalidTaluka-9876501234",
                 ),
-                {"tid": tid},
-            ).scalars().all()
-            combined = "\n".join([*(str(r["cp"]) + str(r["md"]) for r in rows), *(str(b) for b in blobs)])
-            for canary in PII_SECRET_CANARIES:
-                assert canary not in combined, f"Canary {canary!r} persisted into PG17 checkpoint!"
-            assert "नांदेड" in combined or "Nanded" in combined
+            )
+            clarify_tid = c1.thread_id
+            created_threads.append(clarify_tid)
+            assert c1.status == "CLARIFICATION_REQUIRED"
+            assert c1.draft is not None
+            assert c1.draft.category_id is None
+            assert c1.draft.taluka_name is None
+
+            c2 = clarify_service.confirm_citizen_intake(
+                citizen,
+                thread_id=clarify_tid,
+                payload=AIIntakeConfirmRequest(
+                    confirmed=True,
+                    clarifications=AIConfirmationClarifications(
+                        location_description="Near ward tank",
+                    ),
+                ),
+            )
+            assert c2.status == "CLARIFICATION_REQUIRED"
+            assert c2.submission_ready is False
+
+            c3 = clarify_service.confirm_citizen_intake(
+                citizen,
+                thread_id=clarify_tid,
+                payload=AIIntakeConfirmRequest(
+                    confirmed=True,
+                    clarifications=AIConfirmationClarifications(
+                        category_id="C003",
+                        taluka_name="Nanded",
+                    ),
+                ),
+            )
+            assert c3.status == "COMPLETED"
+            assert c3.submission_ready is True
+
+        # Both raw AND deserialized PG17 checkpoint inspection must contain ZERO PII or secret canaries
+        for inspected_tid in (tid, clarify_tid):
+            _assert_no_canary_in_pg_checkpoint(isolated, checkpointer, inspected_tid)
     finally:
         app.dependency_overrides.clear()
         _delete_threads(isolated.engine, created_threads)
+        _assert_cleanup_empty(isolated.engine, created_threads)
         rt_engine.dispose()
 
 
@@ -301,11 +452,12 @@ def test_pg_survival_risk_incident_metadata_retrieval_scores_prediction_and_sess
     _, isolated = phase6_1_pg_db
     rt_settings = _runtime_settings(isolated)
     checkpointer = get_postgres_checkpointer(rt_settings)
-    rt_engine = create_engine(rt_settings.database_url)
+    rt_engine = _runtime_engine(rt_settings)
     SessionLocal = sessionmaker(bind=rt_engine, expire_on_commit=False)
     created_threads: list[str] = []
     temp_grievance_id = str(uuid.uuid4())
-    now = datetime.now(UTC)
+    submitted_at = datetime(2026, 4, 15, 10, 5, tzinfo=UTC)
+    sla_due_at = submitted_at + timedelta(days=3)
 
     # Seed one temporary REOPENED MEDIUM-priority grievance to verify DB priority immutability,
     # REOPENED incident matching, pgvector rrf_rank_score/cosine_similarity, and cohort prediction.
@@ -326,10 +478,10 @@ def test_pg_survival_risk_incident_metadata_retrieval_scores_prediction_and_sess
             ),
             {
                 "gid": temp_grievance_id,
-                "trk": f"NYAY-2026-PG61{uuid.uuid4().hex[:6].upper()}",
+                "trk": f"NYAY-2026-PG61{uuid.uuid4().hex[:8].upper()}",
                 "cid": CI_CITIZEN_ID,
-                "due": now + timedelta(days=2),
-                "ts": datetime(2026, 4, 15, 10, 5, tzinfo=UTC),
+                "due": sla_due_at,
+                "ts": submitted_at,
             },
         )
 
@@ -428,4 +580,5 @@ def test_pg_survival_risk_incident_metadata_retrieval_scores_prediction_and_sess
         _delete_threads(isolated.engine, created_threads)
         with isolated.engine.begin() as conn:
             conn.execute(text("DELETE FROM app.grievances WHERE id = :gid"), {"gid": temp_grievance_id})
+        _assert_cleanup_empty(isolated.engine, created_threads, temp_grievance_id)
         rt_engine.dispose()

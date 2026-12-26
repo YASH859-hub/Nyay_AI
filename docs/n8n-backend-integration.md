@@ -9,8 +9,8 @@ This guide enables independent local verification of all three n8n notification 
    - `citizen-demo` → `/webhook/nyay-citizen` (forwards to simulator `/internal/n8n/citizen`)
    - `supervisor-demo` → `/webhook/nyay-supervisor` (forwards to simulator `/internal/n8n/supervisor`)
    - `department-demo` → `/webhook/nyay-department` (forwards to simulator `/internal/n8n/department`)
-3. **Required Services:** `postgres` (`pg17`), `backend` (`uvicorn`), `notification-dispatcher`, `sla-monitor`, `notification-simulator`, `n8n` (defined in `docker-compose.notifications.yml`).
-4. **Docker vs Two-Laptop Networking:** Inside `docker-compose.notifications.yml`, `http://backend:8000`, `http://notification-simulator:8000`, and `http://n8n:5678` resolve automatically on the Compose bridge network. Across two separate laptops, replace service hostnames with HTTPS tunnel URLs (or private LAN IPs in non-prod testing only) and set `WEBHOOK_URL` accordingly—never expose PostgreSQL publicly.
+3. **Required Services:** `postgres` (`pgvector/pgvector:pg17`), `db-init` (automatically runs idempotent test bootstrap + Migrations `004`–`010` before backend workers start), `backend` (`uvicorn`), `notification-dispatcher`, `sla-monitor`, `notification-simulator`, `n8n` (pinned `n8nio/n8n:1.90.2` in `docker-compose.notifications.yml`).
+4. **Docker vs Two-Laptop Networking:** Inside `docker-compose.notifications.yml`, `http://backend:8000`, `http://notification-simulator:8000`, and `http://n8n:5678` resolve automatically on the Compose bridge network. Never point the Compose stack at host `backend/.env` or hosted Supabase. Across two separate laptops, replace service hostnames with HTTPS tunnel URLs (or private LAN IPs in non-prod testing only) and set `WEBHOOK_URL` accordingly—never expose PostgreSQL publicly.
 
 ## 5–7. Secrets & Header Authentication
 
@@ -25,8 +25,10 @@ Generate three distinct disposable secrets outside Git:
 # Start simulator (or use docker compose -f docker-compose.notifications.yml up -d)
 python -m uvicorn backend.app.automation.mock_api:app --host 0.0.0.0 --port 8000
 
-# Enqueue a safe synthetic outbox set (email + sms + whatsapp) in disposable DB
+# Enqueue a safe synthetic outbox set (email + sms + whatsapp) in a disposable DB only
+# (refuses execution unless TEST_DISPOSABLE_MUTATION=true and the disposable marker matches)
 $env:TEST_DISPOSABLE_MUTATION="true"
+$env:TEST_DATABASE_MARKER="nyay_grievance_test_v1"
 python -m scripts.run_notification_dispatcher --enqueue-synthetic --alias citizen-demo --locale mr --template grievance_registered
 
 # Dispatch once and run SLA monitor once

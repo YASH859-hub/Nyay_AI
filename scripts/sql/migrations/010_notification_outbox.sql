@@ -174,13 +174,21 @@ AS $mono$
 BEGIN
     IF OLD.status = 'DELIVERED' THEN
         IF NEW.status IS DISTINCT FROM 'DELIVERED' THEN
-            RAISE EXCEPTION 'Delivered notification state cannot regress (delivery_id=%)', OLD.delivery_id;
+            RAISE EXCEPTION 'Delivered notification state cannot regress (delivery_id=%)', OLD.delivery_id
+                USING ERRCODE = 'P0001';
         END IF;
-        NEW.delivered_at := COALESCE(NEW.delivered_at, OLD.delivered_at);
+        IF NEW.delivered_at IS DISTINCT FROM OLD.delivered_at THEN
+            RAISE EXCEPTION 'Immutable delivered_at cannot be modified after delivery (delivery_id=%)', OLD.delivery_id
+                USING ERRCODE = 'P0001';
+        END IF;
     END IF;
-    IF NEW.canonical_payload IS DISTINCT FROM OLD.canonical_payload
+    IF NEW.delivery_id IS DISTINCT FROM OLD.delivery_id
+       OR NEW.outbox_id IS DISTINCT FROM OLD.outbox_id
+       OR NEW.channel IS DISTINCT FROM OLD.channel
+       OR NEW.canonical_payload IS DISTINCT FROM OLD.canonical_payload
        OR NEW.payload_hash IS DISTINCT FROM OLD.payload_hash THEN
-        RAISE EXCEPTION 'Immutable notification payload cannot be modified after creation';
+        RAISE EXCEPTION 'Immutable notification payload cannot be modified after creation'
+            USING ERRCODE = 'P0001';
     END IF;
     RETURN NEW;
 END;
@@ -272,6 +280,7 @@ CREATE TABLE IF NOT EXISTS app.notification_callback_receipts (
                 'APPLIED',
                 'DUPLICATE',
                 'IGNORED_TERMINAL',
+                'IGNORED_STALE',
                 'UPGRADED_TO_DELIVERED',
                 'RETRY_SCHEDULED',
                 'DEAD_LETTERED'
@@ -366,5 +375,263 @@ BEGIN
     END IF;
 END;
 $grants$;
+
+DO $drift$
+DECLARE
+    tbl_name text;
+    missing_item text;
+    expected_col record;
+    expected_idx record;
+BEGIN
+    FOREACH tbl_name IN ARRAY ARRAY[
+        'notification_outbox',
+        'notification_deliveries',
+        'notification_delivery_attempts',
+        'notification_callback_receipts',
+        'sla_alert_claims'
+    ]
+    LOOP
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'app'
+              AND c.relname = tbl_name
+              AND c.relkind IN ('r', 'p')
+        ) THEN
+            RAISE EXCEPTION 'Notification schema drift: missing table app.%', tbl_name;
+        END IF;
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'app'
+              AND c.relname = tbl_name
+              AND c.relrowsecurity IS TRUE
+        ) THEN
+            RAISE EXCEPTION 'Notification schema drift: RLS disabled on app.%', tbl_name;
+        END IF;
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_constraint con
+            JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'app'
+              AND c.relname = tbl_name
+              AND con.contype = 'p'
+              AND con.convalidated
+        ) THEN
+            RAISE EXCEPTION 'Notification schema drift: missing validated PK on app.%', tbl_name;
+        END IF;
+
+        IF EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_policies pol
+            WHERE pol.schemaname = 'app'
+              AND pol.tablename = tbl_name
+              AND pol.roles && ARRAY['public', 'anon', 'authenticated']::name[]
+        ) THEN
+            RAISE EXCEPTION 'Notification schema drift: unexpected client RLS policy on app.%', tbl_name;
+        END IF;
+    END LOOP;
+
+    FOR expected_col IN
+        SELECT *
+        FROM (
+            VALUES
+                ('notification_outbox', 'id', 'uuid', true),
+                ('notification_outbox', 'event_id', 'text', true),
+                ('notification_outbox', 'action_key', 'text', true),
+                ('notification_outbox', 'grievance_id', 'uuid', false),
+                ('notification_outbox', 'source_event_id', 'uuid', false),
+                ('notification_outbox', 'event_type', 'text', true),
+                ('notification_outbox', 'recipient_alias', 'text', true),
+                ('notification_outbox', 'preferred_language', 'text', true),
+                ('notification_outbox', 'template', 'text', true),
+                ('notification_outbox', 'trace_id', 'text', true),
+                ('notification_outbox', 'is_sensitive_masked', 'boolean', true),
+                ('notification_outbox', 'created_at', 'timestamp with time zone', true),
+                ('notification_outbox', 'updated_at', 'timestamp with time zone', true),
+                ('notification_deliveries', 'id', 'uuid', true),
+                ('notification_deliveries', 'delivery_id', 'text', true),
+                ('notification_deliveries', 'outbox_id', 'uuid', true),
+                ('notification_deliveries', 'channel', 'text', true),
+                ('notification_deliveries', 'canonical_payload', 'text', true),
+                ('notification_deliveries', 'payload_hash', 'text', true),
+                ('notification_deliveries', 'status', 'text', true),
+                ('notification_deliveries', 'attempt_count', 'integer', true),
+                ('notification_deliveries', 'max_attempts', 'integer', true),
+                ('notification_deliveries', 'next_attempt_at', 'timestamp with time zone', false),
+                ('notification_deliveries', 'last_attempt_at', 'timestamp with time zone', false),
+                ('notification_deliveries', 'lease_owner', 'text', false),
+                ('notification_deliveries', 'lease_expires_at', 'timestamp with time zone', false),
+                ('notification_deliveries', 'delivered_at', 'timestamp with time zone', false),
+                ('notification_deliveries', 'last_error_code', 'text', false),
+                ('notification_deliveries', 'created_at', 'timestamp with time zone', true),
+                ('notification_deliveries', 'updated_at', 'timestamp with time zone', true),
+                ('notification_delivery_attempts', 'id', 'uuid', true),
+                ('notification_delivery_attempts', 'delivery_id', 'text', true),
+                ('notification_delivery_attempts', 'attempt_number', 'integer', true),
+                ('notification_delivery_attempts', 'started_at', 'timestamp with time zone', true),
+                ('notification_delivery_attempts', 'completed_at', 'timestamp with time zone', false),
+                ('notification_delivery_attempts', 'result_status', 'text', true),
+                ('notification_delivery_attempts', 'http_status', 'integer', false),
+                ('notification_delivery_attempts', 'error_code', 'text', false),
+                ('notification_delivery_attempts', 'callback_received_at', 'timestamp with time zone', false),
+                ('notification_delivery_attempts', 'created_at', 'timestamp with time zone', true),
+                ('notification_callback_receipts', 'id', 'uuid', true),
+                ('notification_callback_receipts', 'delivery_id', 'text', true),
+                ('notification_callback_receipts', 'receipt_fingerprint', 'text', true),
+                ('notification_callback_receipts', 'reported_status', 'text', true),
+                ('notification_callback_receipts', 'callback_timestamp', 'bigint', true),
+                ('notification_callback_receipts', 'replay_flag', 'boolean', true),
+                ('notification_callback_receipts', 'processing_outcome', 'text', true),
+                ('notification_callback_receipts', 'received_at', 'timestamp with time zone', true),
+                ('sla_alert_claims', 'id', 'uuid', true),
+                ('sla_alert_claims', 'grievance_id', 'uuid', true),
+                ('sla_alert_claims', 'deadline_at', 'timestamp with time zone', true),
+                ('sla_alert_claims', 'threshold', 'text', true),
+                ('sla_alert_claims', 'outbox_id', 'uuid', true),
+                ('sla_alert_claims', 'claimed_at', 'timestamp with time zone', true)
+        ) AS cols(table_name, column_name, data_type, is_notnull)
+    LOOP
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'app'
+              AND c.relname = expected_col.table_name
+              AND a.attname = expected_col.column_name
+              AND NOT a.attisdropped
+              AND pg_catalog.format_type(a.atttypid, a.atttypmod) = expected_col.data_type
+              AND a.attnotnull = expected_col.is_notnull
+        ) THEN
+            RAISE EXCEPTION 'Notification schema drift: column contract mismatch on app.%.%', expected_col.table_name, expected_col.column_name;
+        END IF;
+    END LOOP;
+
+    SELECT req.conname INTO missing_item
+    FROM (
+        VALUES
+            ('notification_outbox', 'notification_outbox_grievance_id_fkey', 'f'),
+            ('notification_outbox', 'notification_outbox_source_event_id_fkey', 'f'),
+            ('notification_deliveries', 'notification_deliveries_outbox_id_fkey', 'f'),
+            ('notification_delivery_attempts', 'notification_delivery_attempts_delivery_fkey', 'f'),
+            ('notification_callback_receipts', 'notification_callback_receipts_delivery_fkey', 'f'),
+            ('sla_alert_claims', 'sla_alert_claims_grievance_fkey', 'f'),
+            ('sla_alert_claims', 'sla_alert_claims_outbox_fkey', 'f'),
+            ('notification_outbox', 'notification_outbox_event_id_key', 'u'),
+            ('notification_outbox', 'notification_outbox_action_key_key', 'u'),
+            ('notification_deliveries', 'notification_deliveries_delivery_id_key', 'u'),
+            ('notification_deliveries', 'notification_deliveries_outbox_channel_key', 'u'),
+            ('notification_delivery_attempts', 'notification_delivery_attempts_seq_key', 'u'),
+            ('notification_callback_receipts', 'notification_callback_receipts_fingerprint_key', 'u'),
+            ('sla_alert_claims', 'sla_alert_claims_unique_key', 'u'),
+            ('notification_deliveries', 'notification_deliveries_delivered_consistency_check', 'c'),
+            ('notification_deliveries', 'notification_deliveries_attempt_count_check', 'c'),
+            ('notification_callback_receipts', 'notification_callback_receipts_outcome_check', 'c')
+    ) AS req(tbl, conname, contype)
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_constraint con
+        JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'app'
+          AND c.relname = req.tbl
+          AND con.conname = req.conname
+          AND con.contype = req.contype
+          AND con.convalidated
+          AND (req.contype <> 'f' OR con.confdeltype = 'r')
+    )
+    LIMIT 1;
+    IF missing_item IS NOT NULL THEN
+        RAISE EXCEPTION 'Notification schema drift: missing or invalid constraint %', missing_item;
+    END IF;
+
+    FOR expected_idx IN
+        SELECT *
+        FROM (
+            VALUES
+                ('notification_outbox', 'notification_outbox_grievance_created_idx'),
+                ('notification_deliveries', 'notification_deliveries_due_dispatch_idx'),
+                ('notification_deliveries', 'notification_deliveries_expired_lease_idx'),
+                ('notification_deliveries', 'notification_deliveries_awaiting_cb_idx'),
+                ('notification_deliveries', 'notification_deliveries_outbox_idx'),
+                ('notification_delivery_attempts', 'notification_delivery_attempts_delivery_idx'),
+                ('notification_callback_receipts', 'notification_callback_receipts_delivery_idx'),
+                ('sla_alert_claims', 'sla_alert_claims_outbox_idx')
+        ) AS idxs(tbl, idx_name)
+    LOOP
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_class idx
+            JOIN pg_catalog.pg_index i ON i.indexrelid = idx.oid
+            JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = idx.relnamespace
+            WHERE n.nspname = 'app'
+              AND tbl.relname = expected_idx.tbl
+              AND idx.relname = expected_idx.idx_name
+              AND i.indisvalid
+              AND i.indisready
+        ) THEN
+            RAISE EXCEPTION 'Notification schema drift: invalid or missing index app.% on %', expected_idx.idx_name, expected_idx.tbl;
+        END IF;
+    END LOOP;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_trigger tg
+        JOIN pg_catalog.pg_proc p ON p.oid = tg.tgfoid
+        JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
+        WHERE tg.tgrelid = 'app.notification_deliveries'::regclass
+          AND tg.tgname = 'trg_notification_delivery_monotonic'
+          AND NOT tg.tgisinternal
+          AND tg.tgenabled <> 'D'
+          AND pn.nspname = 'app'
+          AND p.proname = 'enforce_notification_delivery_monotonic'
+          AND NOT p.prosecdef
+          AND 'search_path=pg_catalog' = ANY (COALESCE(p.proconfig, ARRAY[]::text[]))
+    ) THEN
+        RAISE EXCEPTION 'Notification schema drift: monotonic trigger or hardened function contract missing';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM (
+            VALUES
+                ('notification_outbox'),
+                ('notification_deliveries'),
+                ('notification_delivery_attempts'),
+                ('notification_callback_receipts'),
+                ('sla_alert_claims')
+        ) AS t(tbl)
+        JOIN pg_catalog.pg_roles r ON r.rolname IN ('anon', 'authenticated')
+        WHERE pg_catalog.has_table_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE,DELETE')
+           OR pg_catalog.has_any_column_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE')
+    ) OR EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_roles r
+        WHERE r.rolname IN ('anon', 'authenticated')
+          AND pg_catalog.has_function_privilege(r.rolname, 'app.enforce_notification_delivery_monotonic()', 'EXECUTE')
+    ) OR EXISTS (
+        SELECT 1
+        FROM information_schema.table_privileges tp
+        WHERE tp.table_schema = 'app'
+          AND tp.table_name IN (
+              'notification_outbox',
+              'notification_deliveries',
+              'notification_delivery_attempts',
+              'notification_callback_receipts',
+              'sla_alert_claims'
+          )
+          AND tp.grantee IN ('PUBLIC', 'anon', 'authenticated')
+    ) THEN
+        RAISE EXCEPTION 'Notification schema drift: client role privileges detected on notification objects';
+    END IF;
+END;
+$drift$;
 
 COMMIT;

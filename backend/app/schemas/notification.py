@@ -40,7 +40,7 @@ ALLOWED_DELIVERY_STATUS_TRANSITIONS: dict[
     NotificationDeliveryStatus,
     frozenset[NotificationDeliveryStatus],
 ] = {
-    "PENDING": frozenset({"PROCESSING", "DELIVERED", "FAILED"}),
+    "PENDING": frozenset({"PROCESSING", "FAILED"}),
     "PROCESSING": frozenset(
         {
             "AWAITING_CALLBACK",
@@ -124,6 +124,7 @@ class N8NCallbackPayload(BaseModel):
     delivery_id: str = Field(min_length=1, max_length=100)
     status: Literal["delivered", "failed"]
     replay: StrictBool = False
+    attempt_number: StrictInt | None = Field(default=None, ge=1, le=20)
 
     @field_validator("delivery_id")
     @classmethod

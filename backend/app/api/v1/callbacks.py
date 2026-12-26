@@ -13,6 +13,7 @@ from ...core.config import get_settings
 from ...repositories.notification import NotificationRepository
 from ...schemas.api import ApiErrorResponse
 from ...schemas.notification import N8NCallbackAckResponse
+from ...services.exceptions import GrievanceApplicationError, ServiceValidationError
 from ...services.notification_callbacks import NotificationCallbackService
 from ..dependencies import get_writable_session_opener, reject_detail_query
 
@@ -30,6 +31,43 @@ def get_callback_service_builder() -> Callable[[Session], NotificationCallbackSe
     return _build_callback_service
 
 
+def get_callback_max_bytes() -> int:
+    return get_settings().notification_callback_max_bytes
+
+
+async def _read_bounded_callback_body(request: Request, max_bytes: int) -> bytes:
+    """Enforce bounded request body limits BEFORE opening a database session."""
+    raw_content_length = request.headers.get("content-length")
+    if raw_content_length is not None:
+        try:
+            declared_length = int(raw_content_length)
+        except ValueError:
+            raise ServiceValidationError("Invalid Content-Length header.") from None
+        if declared_length < 0:
+            raise ServiceValidationError("Invalid Content-Length header.")
+        if declared_length > max_bytes:
+            raise GrievanceApplicationError(
+                "Callback request exceeds maximum allowed size.",
+                status_code=413,
+                error_code="PAYLOAD_TOO_LARGE",
+            )
+
+    chunks: list[bytes] = []
+    total_bytes = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total_bytes += len(chunk)
+        if total_bytes > max_bytes:
+            raise GrievanceApplicationError(
+                "Callback request exceeds maximum allowed size.",
+                status_code=413,
+                error_code="PAYLOAD_TOO_LARGE",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.post(
     "/n8n",
     status_code=status.HTTP_200_OK,
@@ -37,6 +75,7 @@ def get_callback_service_builder() -> Callable[[Session], NotificationCallbackSe
     responses={
         401: {"model": ApiErrorResponse},
         404: {"model": ApiErrorResponse},
+        409: {"model": ApiErrorResponse},
         413: {"model": ApiErrorResponse},
         422: {"model": ApiErrorResponse},
         503: {"model": ApiErrorResponse},
@@ -61,10 +100,11 @@ async def receive_n8n_callback(
         Callable[[Session], NotificationCallbackService],
         Depends(get_callback_service_builder),
     ],
+    max_bytes: Annotated[int, Depends(get_callback_max_bytes)],
 ) -> N8NCallbackAckResponse:
     response.headers["Cache-Control"] = "no-store, private"
     response.headers["Pragma"] = "no-cache"
-    raw_body = await request.body()
+    raw_body = await _read_bounded_callback_body(request, max_bytes)
     with open_writable_session() as session:
         service = build_service(session)
         return service.process_raw_callback(raw_body)

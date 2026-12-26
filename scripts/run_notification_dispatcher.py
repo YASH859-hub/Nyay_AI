@@ -21,12 +21,22 @@ def _enqueue_synthetic_event(
     template: str,
 ) -> int:
     settings = get_settings()
-    if settings.app_env.strip().casefold() in {"production", "prod"}:
-        print("Refusing synthetic event generation in production environment.", file=sys.stderr)
+    if settings.app_env.strip().casefold() in {"production", "prod", "hosted", "staging"}:
+        print("Refusing synthetic event generation in non-disposable environment.", file=sys.stderr)
         return 2
-    if os.getenv("TEST_DISPOSABLE_MUTATION", "").lower() != "true" and settings.app_env.strip().casefold() == "hosted":
+    if os.getenv("TEST_DISPOSABLE_MUTATION", "").lower() != "true":
         print("Set TEST_DISPOSABLE_MUTATION=true in a non-production disposable environment.", file=sys.stderr)
         return 2
+    try:
+        from backend.tests.grievance_db_support import validate_disposable_grievance_bootstrap
+
+        bootstrap = validate_disposable_grievance_bootstrap()
+    except Exception as exc:
+        print(f"Refusing synthetic event generation: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        if "bootstrap" in locals():
+            bootstrap.engine.dispose()
 
     session_factory = get_session_factory()
     session = session_factory()

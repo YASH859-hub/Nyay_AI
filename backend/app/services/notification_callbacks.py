@@ -22,6 +22,7 @@ from ..schemas.notification import (
 )
 from .exceptions import (
     GrievanceApplicationError,
+    InvalidStatusTransitionError,
     ResourceNotFoundError,
     ServiceUnavailableError,
     ServiceValidationError,
@@ -133,8 +134,9 @@ class NotificationCallbackService:
             raise ServiceValidationError("Callback payload is invalid.") from None
 
         # Receipt fingerprint excludes raw signature / secrets.
+        attempt_marker = f":{payload.attempt_number}" if payload.attempt_number is not None else ""
         receipt_fingerprint = hashlib.sha256(
-            f"{payload.delivery_id}:{envelope.timestamp}:{payload.status}:{payload.replay}".encode(
+            f"{payload.delivery_id}:{envelope.timestamp}:{payload.status}:{payload.replay}{attempt_marker}".encode(
                 "utf-8"
             )
         ).hexdigest()
@@ -153,7 +155,26 @@ class NotificationCallbackService:
                 ack_status = "delivered" if delivery.status == "DELIVERED" else payload.status
                 return N8NCallbackAckResponse(accepted=True, status=ack_status)  # type: ignore[arg-type]
 
+            # Never accept callbacks for deliveries that have not been dispatched yet.
+            if delivery.attempt_count == 0 or delivery.status == "PENDING":
+                self._repo.rollback()
+                raise InvalidStatusTransitionError(
+                    "Notification delivery has not been dispatched yet."
+                )
+
             attempt = self._repo.get_latest_attempt(delivery.delivery_id)
+            is_stale_failure = False
+            if payload.status == "failed":
+                if (
+                    payload.attempt_number is not None
+                    and payload.attempt_number < delivery.attempt_count
+                ):
+                    is_stale_failure = True
+                elif attempt is not None:
+                    attempt_started_epoch = int(ensure_utc(attempt.started_at).timestamp())
+                    if envelope.timestamp < attempt_started_epoch - 5:
+                        is_stale_failure = True
+
             if delivery.status == "DELIVERED":
                 # 8a. Terminal DELIVERED cannot regress even on failed callback.
                 outcome = "IGNORED_TERMINAL"
@@ -178,8 +199,12 @@ class NotificationCallbackService:
                     attempt.completed_at = attempt.completed_at or now
                     attempt.result_status = "DELIVERED"
                 ack_status = "delivered"
+            elif is_stale_failure:
+                # 8c. Stale failure from an earlier attempt must never regress current attempt.
+                outcome = "IGNORED_STALE"
+                ack_status = "failed"
             else:
-                # 8c. Reported 'failed': handle in-flight vs delayed failure conservatively.
+                # 8d. Current-attempt 'failed': handle in-flight vs delayed failure conservatively.
                 ack_status = "failed"
                 if delivery.status in {"PROCESSING", "AWAITING_CALLBACK", "RECONCILIATION_REQUIRED"}:
                     delivery.lease_owner = None

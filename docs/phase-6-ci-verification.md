@@ -59,6 +59,14 @@ Runs on `ubuntu-24.04` with `pgvector/pgvector:pg17` (`nyay_grievance_test`), ve
 - Isolated disposable database fault injections (`backend/tests/test_ai_checkpoints_fault_injection.py` and `backend/tests/test_ai_phase_6_1_fault_injection.py`).
 - Repeated `python -m scripts.verify_ai_checkpoints --docker` passes, JUnit XML zero-skip enforcement, and Baseline B canonical row/digest preservation.
 
+### Dedicated GitHub Actions Workflow (`.github/workflows/phase-6-2-postgres.yml`)
+
+Runs on `ubuntu-24.04` with `pgvector/pgvector:pg17` on port `54331` (`nyay_grievance_test`), verifying:
+- Prerequisite Migrations `004`–`009` + pre-010 Baseline A fingerprint.
+- Migration `010` fresh install, idempotent reapplication (`DO $drift$` contract check), guarded empty rollback & reinstall, populated rollback refusal, and strictly read-only SQL verification (`scripts/sql/verification/phase_6_2_notifications.sql`).
+- Live PG17 integration & fault-injection suites (`test_notification_integration.py`, `test_notification_fault_injection.py`) plus unit/contract suites under `nyay_notify_runtime` (`NOBYPASSRLS`).
+- Repeated `python -m scripts.verify_notifications --docker` runs, JUnit XML zero-skip enforcement, and Baseline B preservation.
+
 ### Hosted Supabase Manual Verification (Read-Only Check)
 
 1. Run `scripts/sql/verification/phase_6_ai_checkpoints.sql` inside the Supabase SQL Editor (`BEGIN TRANSACTION READ ONLY;`) and confirm all 7 result sets pass.

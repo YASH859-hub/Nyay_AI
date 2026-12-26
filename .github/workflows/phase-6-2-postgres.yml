@@ -31,7 +31,7 @@ jobs:
           POSTGRES_USER: nyay_grievance_test
           POSTGRES_PASSWORD: nyay_ci_grievance_disposable_only
         ports:
-          - 54332:5432
+          - 54331:5432
         options: >-
           --health-cmd="pg_isready -U nyay_grievance_test -d nyay_grievance_test"
           --health-interval=5s
@@ -44,7 +44,7 @@ jobs:
       TRANSFORMERS_OFFLINE: "1"
       TEST_DISPOSABLE_MUTATION: "true"
       TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
-      TEST_DATABASE_URL: "postgresql+psycopg://nyay_grievance_test:nyay_ci_grievance_disposable_only@127.0.0.1:54332/nyay_grievance_test"
+      TEST_DATABASE_URL: "postgresql+psycopg://nyay_grievance_test:nyay_ci_grievance_disposable_only@127.0.0.1:54331/nyay_grievance_test"
       RUN_DB_INTEGRATION_TESTS: "true"
 
     steps:
@@ -66,71 +66,84 @@ jobs:
           python -m pip install -r backend/requirements.txt
           python -m pip check
 
-      - name: Verify PostgreSQL client tools
+      - name: Verify PostgreSQL client tools and pre-marker preflight
+        id: preflight
         run: |
+          mkdir -p "${{ runner.temp }}/phase62"
           if ! command -v psql >/dev/null 2>&1 || ! command -v pg_isready >/dev/null 2>&1; then
             sudo apt-get update
             sudo apt-get install -y postgresql-client
           fi
           psql --version
-          pg_isready -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test
-
-      - name: Pre-marker disposable PostgreSQL 17 preflight
-        run: |
-          mkdir -p "${{ runner.temp }}/phase62"
+          pg_isready -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test
           python -m scripts.ci.verify_phase_6_2_postgres preflight --stage pre-marker
 
       - name: Bootstrap disposable DB and apply prerequisite Migrations 004-009
+        id: bootstrap
         env:
           PGPASSWORD: nyay_ci_grievance_disposable_only
         run: |
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_grievance_test.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_grievance_test.sql
           python -m scripts.ci.verify_phase_6_2_postgres preflight --stage post-marker
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_phase_6_test.sql
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/004_identity_schema.sql
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/005_history_embeddings.sql
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/006_grievance_foundation.sql
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/007_grievance_workflow.sql
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/008_grievance_feedback.sql
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/009_ai_checkpoints.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_phase_6_test.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/004_identity_schema.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/005_history_embeddings.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/006_grievance_foundation.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/007_grievance_workflow.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/008_grievance_feedback.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/009_ai_checkpoints.sql
+          python -m scripts.ci.verify_phase_6_2_postgres preflight --stage phase6-ready
 
       - name: Capture pre-010 fingerprint BASELINE A
+        id: baseline_a
         run: |
           python -m scripts.ci.verify_phase_6_2_postgres capture-fingerprint --output "${{ runner.temp }}/phase62/baseline_a.json" --scope pre-010
 
-      - name: Apply Migration 010 twice, verify guarded rollback & reinstall, and capture BASELINE B
+      - name: Apply Migration 010 twice, verify empty rollback guard & reinstall, and run initial SQL audit
+        id: migration_010
         env:
           PGPASSWORD: nyay_ci_grievance_disposable_only
         run: |
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/010_notification_outbox.sql
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/010_notification_outbox.sql
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/010_notification_outbox.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/010_notification_outbox.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/010_notification_outbox.sql
           python -m scripts.ci.verify_phase_6_2_postgres rollback-reinstall
           python -m scripts.ci.verify_phase_6_2_postgres verify-sql --sql-file scripts/sql/verification/phase_6_2_notifications.sql --output "${{ runner.temp }}/phase62/sql_initial.json"
           python -m scripts.ci.verify_phase_6_2_postgres compare-fingerprint --baseline "${{ runner.temp }}/phase62/baseline_a.json" --label post-010-lifecycle --scope pre-010
+
+      - name: Seed Phase 6.2 preservation fixture, capture BASELINE B, and test populated 010 reapply & rollback refusal
+        id: baseline_b
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          python -m scripts.ci.verify_phase_6_2_postgres seed-preservation
           python -m scripts.ci.verify_phase_6_2_postgres capture-fingerprint --output "${{ runner.temp }}/phase62/baseline_b.json" --scope full
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/010_notification_outbox.sql
+          python -m scripts.ci.verify_phase_6_2_postgres rollback-populated-refusal
+          python -m scripts.ci.verify_phase_6_2_postgres compare-fingerprint --baseline "${{ runner.temp }}/phase62/baseline_b.json" --label post-populated-010-reapply --scope full
 
       - name: Run Phase 6.2 PostgreSQL 17 integration tests
+        id: pytest_integration
         run: |
           python -m pytest -vv -rs backend/tests/test_notification_integration.py --junitxml="${{ runner.temp }}/phase62/junit_integration.xml"
 
       - name: Run Phase 6.2 database fault-injection tests
+        id: pytest_fault
         run: |
           python -m pytest -vv -rs backend/tests/test_notification_fault_injection.py --junitxml="${{ runner.temp }}/phase62/junit_fault.xml"
 
       - name: Run Phase 6.2 notification unit & automation suites
+        id: pytest_unit
         run: |
           python -m pytest -vv -rs backend/tests/test_automation.py backend/tests/test_prediction.py backend/tests/test_notification_contracts.py backend/tests/test_notification_callbacks.py backend/tests/test_notification_dispatcher.py backend/tests/test_notification_outbox.py backend/tests/test_sla_monitor.py --junitxml="${{ runner.temp }}/phase62/junit_unit.xml"
 
-      - name: Reapply Migration 010 idempotently and run docker verifier twice
-        env:
-          PGPASSWORD: nyay_ci_grievance_disposable_only
+      - name: Run notification docker verifier twice
+        id: docker_verifier
         run: |
-          psql -h 127.0.0.1 -p 54332 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/010_notification_outbox.sql
           python -m scripts.verify_notifications --docker
           python -m scripts.verify_notifications --docker
 
       - name: Validate pytest JUnit XML test accounting and final preservation
+        id: junit_and_final
         run: |
           python -m scripts.ci.verify_phase_6_2_postgres check-junit \
             --suite "test_notification_integration=${{ runner.temp }}/phase62/junit_integration.xml" \
@@ -138,4 +151,38 @@ jobs:
             --suite "test_notification_unit=${{ runner.temp }}/phase62/junit_unit.xml" \
             --output "${{ runner.temp }}/phase62/junit_summary.json"
           python -m scripts.ci.verify_phase_6_2_postgres verify-sql --sql-file scripts/sql/verification/phase_6_2_notifications.sql --output "${{ runner.temp }}/phase62/sql_final.json"
-          python -m scripts.ci.verify_phase_6_2_postgres compare-fingerprint --baseline "${{ runner.temp }}/phase62/baseline_b.json" --label final-preservation --scope full
+          python -m scripts.ci.verify_phase_6_2_postgres compare-fingerprint \
+            --baseline "${{ runner.temp }}/phase62/baseline_b.json" \
+            --label final-preservation \
+            --scope full \
+            --result-file "${{ runner.temp }}/phase62/preservation.json"
+
+      - name: Publish sanitized verification summary
+        if: always()
+        run: |
+          python -m scripts.ci.verify_phase_6_2_postgres write-summary \
+            --suite "test_notification_integration=${{ runner.temp }}/phase62/junit_integration.xml" \
+            --suite "test_notification_fault_injection=${{ runner.temp }}/phase62/junit_fault.xml" \
+            --suite "test_notification_unit=${{ runner.temp }}/phase62/junit_unit.xml" \
+            --stage "PG Client & Preflight=${{ steps.preflight.outcome }}" \
+            --stage "Bootstrap & Migrations 004-009=${{ steps.bootstrap.outcome }}" \
+            --stage "Pre-010 Fingerprint=${{ steps.baseline_a.outcome }}" \
+            --stage "Migration 010 Lifecycle=${{ steps.migration_010.outcome }}" \
+            --stage "Populated 010 & Rollback Refusal=${{ steps.baseline_b.outcome }}" \
+            --stage "Pytest Integration=${{ steps.pytest_integration.outcome }}" \
+            --stage "Pytest Fault Injection=${{ steps.pytest_fault.outcome }}" \
+            --stage "Pytest Notification Unit=${{ steps.pytest_unit.outcome }}" \
+            --stage "verify_notifications --docker x2=${{ steps.docker_verifier.outcome }}" \
+            --stage "JUnit & Final Audit & Preservation=${{ steps.junit_and_final.outcome }}"
+
+      - name: Upload sanitized Phase 6.2 CI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase-6-2-postgres-evidence
+          path: |
+            ${{ runner.temp }}/phase62/sql_initial.json
+            ${{ runner.temp }}/phase62/sql_final.json
+            ${{ runner.temp }}/phase62/junit_summary.json
+            ${{ runner.temp }}/phase62/preservation.json
+          if-no-files-found: ignore

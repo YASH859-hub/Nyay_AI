@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 import json
 import os
+import threading
 import uuid
 
 from fastapi.testclient import TestClient
@@ -302,7 +303,7 @@ def test_pg_atomic_lifecycle_concurrent_dispatcher_callbacks_and_sla(phase6_2_pg
         finally:
             app.dependency_overrides.clear()
 
-        # 4. Concurrent SLA monitor runs on approaching deadline produce exactly 1 atomic claim + 1 outbox
+        # 4. Concurrent SLA monitor runs with Barrier(2) produce exactly 1 atomic claim + 1 outbox
         with isolated.engine.begin() as conn:
             conn.execute(
                 text(
@@ -315,13 +316,34 @@ def test_pg_atomic_lifecycle_concurrent_dispatcher_callbacks_and_sla(phase6_2_pg
                 },
             )
 
+        barrier = threading.Barrier(2)
+
         def run_sla():
             m = ScheduledSlaMonitor(RtSessionLocal, settings=settings, clock=lambda: now, enabled=True)
+            barrier.wait(timeout=10)
             return m.run_once()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            sla1, sla2 = pool.submit(run_sla).result(), pool.submit(run_sla).result()
-        assert (sla1.claims_created + sla2.claims_created) >= 1
+            f1 = pool.submit(run_sla)
+            f2 = pool.submit(run_sla)
+            sla1, sla2 = f1.result(), f2.result()
+        assert (sla1.claims_created + sla2.claims_created) == 1
+        assert (sla1.outbox_enqueued + sla2.outbox_enqueued) == 1
+        assert (sla1.skipped_duplicates + sla2.skipped_duplicates) >= 1
+        with isolated.engine.connect() as conn:
+            claim_cnt = conn.execute(
+                text("SELECT COUNT(*) FROM app.sla_alert_claims WHERE grievance_id = :gid"),
+                {"gid": created_grievance_id},
+            ).scalar_one()
+            sla_outbox_cnt = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM app.notification_outbox "
+                    "WHERE grievance_id = :gid AND event_type = 'SLA_WARNING'"
+                ),
+                {"gid": created_grievance_id},
+            ).scalar_one()
+            assert claim_cnt == 1
+            assert sla_outbox_cnt == 1
     finally:
         if created_grievance_id is not None:
             with isolated.engine.begin() as conn:
@@ -348,4 +370,172 @@ def test_pg_atomic_lifecycle_concurrent_dispatcher_callbacks_and_sla(phase6_2_pg
                 conn.execute(text("DELETE FROM app.grievance_assignments WHERE grievance_id=:gid"), {"gid": created_grievance_id})
                 conn.execute(text("DELETE FROM app.grievance_events WHERE grievance_id=:gid"), {"gid": created_grievance_id})
                 conn.execute(text("DELETE FROM app.grievances WHERE id=:gid"), {"gid": created_grievance_id})
+        rt_engine.dispose()
+
+
+def test_pg_lease_fencing_and_stale_callback_protection(phase6_2_pg_db) -> None:
+    """Verify Worker A slow lease-loss fencing and 40s-old stale failed callback protection in PG17."""
+    _, isolated = phase6_2_pg_db
+    rt_engine = _runtime_engine(isolated)
+    RtSessionLocal = sessionmaker(bind=rt_engine, expire_on_commit=False)
+    base_settings = _settings()
+    settings = base_settings.model_copy(
+        update={
+            "notification_channels": ["email"],
+            "notification_lease_seconds": 30,
+        }
+    )
+    t0 = datetime(2026, 4, 20, 12, 0, tzinfo=UTC)
+    created_outbox_id: uuid.UUID | None = None
+
+    try:
+        with RtSessionLocal() as sess:
+            ob = NotificationOutboxService(
+                sess, enabled=True, settings=settings, clock=lambda: t0
+            ).enqueue_intent(
+                action_key=f"pg62:fence:{uuid.uuid4().hex[:12]}",
+                grievance_id=None,
+                source_event_id=None,
+                event_type="GRIEVANCE_REGISTERED",
+                recipient_alias="citizen-demo",
+                preferred_language="mr",
+                template="grievance_registered",
+                is_sensitive_masked=False,
+            )
+            assert ob is not None
+            created_outbox_id = ob.id
+            dlv_id = sess.execute(
+                text("SELECT delivery_id FROM app.notification_deliveries WHERE outbox_id = :oid"),
+                {"oid": created_outbox_id},
+            ).scalar_one()
+            sess.commit()
+
+        # 1. Callback before dispatch (PENDING, attempt_count == 0) is rejected with 409
+        from backend.app.services.exceptions import InvalidStatusTransitionError
+
+        with RtSessionLocal() as sess:
+            cb_svc = NotificationCallbackService(
+                NotificationRepository(sess), settings=settings, clock=lambda: t0
+            )
+            with pytest.raises(InvalidStatusTransitionError):
+                cb_svc.process_raw_callback(_signed_cb_body(dlv_id, "delivered", int(t0.timestamp())))
+
+        # 2. Worker A claims Attempt 1, stalls past lease expiry, Worker B claims Attempt 2
+        clock_a = [t0]
+        worker_a = NotificationDispatcher(
+            RtSessionLocal,
+            settings=settings,
+            worker_id="worker-a",
+            clock=lambda: clock_a[0],
+            rng=lambda: 0.5,
+        )
+        worker_b = NotificationDispatcher(
+            RtSessionLocal,
+            settings=settings,
+            http_client=httpx.Client(
+                transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"ok": True}))
+            ),
+            worker_id="worker-b",
+            clock=lambda: t0 + timedelta(seconds=45),
+            rng=lambda: 0.5,
+        )
+
+        # Claim Attempt 1 as Worker A (bypass HTTP until after Worker B steals expired lease)
+        with RtSessionLocal() as sess_a:
+            claimed = NotificationRepository(sess_a).claim_due_deliveries(
+                worker_id="worker-a",
+                now=t0,
+                batch_size=10,
+                lease_seconds=30,
+            )
+            sess_a.commit()
+        assert len(claimed) == 1
+        item_a = claimed[0]
+        assert item_a.attempt_number == 1
+
+        # At t0 + 45s, Worker B recovers expired Attempt 1 lease and dispatches Attempt 2
+        b_summary = worker_b.run_once()
+        assert b_summary.recovered_leases == 1
+        assert b_summary.claimed == 1
+        assert b_summary.awaiting_callback == 1
+
+        # Worker A's delayed _verify_and_renew_item_lease and _finalize_item must NOT touch Attempt 2
+        clock_a[0] = t0 + timedelta(seconds=46)
+        assert worker_a._verify_and_renew_item_lease(item_a) == "SKIP_STALE"
+        assert worker_a._finalize_item(item_a, "AWAITING_CALLBACK", 200, None) is None
+
+        with RtSessionLocal() as sess:
+            row = sess.execute(
+                text(
+                    "SELECT status, attempt_count, lease_owner "
+                    "FROM app.notification_deliveries WHERE delivery_id = :did"
+                ),
+                {"did": dlv_id},
+            ).mappings().one()
+            assert row["status"] == "AWAITING_CALLBACK"
+            assert row["attempt_count"] == 2
+            assert row["lease_owner"] is None
+
+        # 3. Attempt 1's 40s-old failed callback arrives during Attempt 2 -> IGNORED_STALE
+        t_cb = t0 + timedelta(seconds=50)
+        stale_fail_ts = int((t0 + timedelta(seconds=5)).timestamp())
+        with RtSessionLocal() as sess:
+            ack_stale = NotificationCallbackService(
+                NotificationRepository(sess), settings=settings, clock=lambda: t_cb
+            ).process_raw_callback(_signed_cb_body(dlv_id, "failed", stale_fail_ts))
+            assert ack_stale.status == "failed"
+
+        with RtSessionLocal() as sess:
+            row_after_stale = sess.execute(
+                text(
+                    "SELECT status, attempt_count, next_attempt_at "
+                    "FROM app.notification_deliveries WHERE delivery_id = :did"
+                ),
+                {"did": dlv_id},
+            ).mappings().one()
+            outcome = sess.execute(
+                text(
+                    "SELECT processing_outcome FROM app.notification_callback_receipts "
+                    "WHERE delivery_id = :did ORDER BY received_at DESC LIMIT 1"
+                ),
+                {"did": dlv_id},
+            ).scalar_one()
+            assert row_after_stale["status"] == "AWAITING_CALLBACK"
+            assert row_after_stale["attempt_count"] == 2
+            assert row_after_stale["next_attempt_at"] is None
+            assert outcome == "IGNORED_STALE"
+
+        # 4. Current Attempt 2 delivered callback succeeds monotonically
+        with RtSessionLocal() as sess:
+            ack_ok = NotificationCallbackService(
+                NotificationRepository(sess), settings=settings, clock=lambda: t_cb + timedelta(seconds=1)
+            ).process_raw_callback(
+                _signed_cb_body(dlv_id, "delivered", int((t0 + timedelta(seconds=48)).timestamp()))
+            )
+            assert ack_ok.status == "delivered"
+    finally:
+        if created_outbox_id is not None:
+            with isolated.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "DELETE FROM app.notification_callback_receipts "
+                        "WHERE delivery_id IN (SELECT delivery_id FROM app.notification_deliveries WHERE outbox_id = :oid)"
+                    ),
+                    {"oid": created_outbox_id},
+                )
+                conn.execute(
+                    text(
+                        "DELETE FROM app.notification_delivery_attempts "
+                        "WHERE delivery_id IN (SELECT delivery_id FROM app.notification_deliveries WHERE outbox_id = :oid)"
+                    ),
+                    {"oid": created_outbox_id},
+                )
+                conn.execute(
+                    text("DELETE FROM app.notification_deliveries WHERE outbox_id = :oid"),
+                    {"oid": created_outbox_id},
+                )
+                conn.execute(
+                    text("DELETE FROM app.notification_outbox WHERE id = :oid"),
+                    {"oid": created_outbox_id},
+                )
         rt_engine.dispose()

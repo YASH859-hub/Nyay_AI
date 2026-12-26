@@ -166,8 +166,207 @@ class NotificationDispatcher:
             return "RETRY", code, f"HTTP_{code}_UPSTREAM"
         return "CONFIG_ERROR", code, f"HTTP_{code}_CONFIG"
 
+    def _verify_and_renew_item_lease(self, item: ClaimedDelivery) -> str:
+        """Short transaction before each HTTP POST verifying and extending this worker's lease.
+
+        Returns 'DISPATCH' if still leased to this worker/attempt, 'DELIVERED_RACE' if already
+        completed via callback, or 'SKIP_STALE' if lease expired or was superseded.
+        """
+        check_now = ensure_utc(self._clock())
+        session = self._session_factory()
+        try:
+            repo = NotificationRepository(session)
+            delivery = repo.lock_delivery_by_delivery_id(item.delivery_id)
+            if delivery is None:
+                session.rollback()
+                return "SKIP_STALE"
+            if delivery.status == "DELIVERED":
+                attempt = (
+                    repo.get_attempt_by_number(item.delivery_id, item.attempt_number)
+                    if hasattr(repo, "get_attempt_by_number")
+                    else repo.get_latest_attempt(item.delivery_id)
+                )
+                if (
+                    attempt is not None
+                    and attempt.attempt_number == item.attempt_number
+                    and attempt.completed_at is None
+                ):
+                    attempt.completed_at = check_now
+                    attempt.result_status = "DELIVERED"
+                    session.commit()
+                else:
+                    session.rollback()
+                return "DELIVERED_RACE"
+            lease_expired = (
+                delivery.lease_expires_at is not None
+                and ensure_utc(delivery.lease_expires_at) <= check_now
+            )
+            if (
+                delivery.status != "PROCESSING"
+                or delivery.lease_owner != self._worker_id
+                or delivery.attempt_count != item.attempt_number
+                or lease_expired
+            ):
+                session.rollback()
+                return "SKIP_STALE"
+
+            delivery.lease_expires_at = check_now + timedelta(
+                seconds=self._settings.notification_lease_seconds
+            )
+            delivery.updated_at = check_now
+            session.commit()
+            return "DISPATCH"
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def _finalize_item(
+        self,
+        item: ClaimedDelivery,
+        outcome: str,
+        http_code: int | None,
+        err_code: str | None,
+    ) -> str | None:
+        """Short attempt-and-lease-fenced transaction finalizing a single HTTP dispatch result."""
+        fin_now = ensure_utc(self._clock())
+        fin_session = self._session_factory()
+        try:
+            fin_repo = NotificationRepository(fin_session)
+            delivery = fin_repo.lock_delivery_by_delivery_id(item.delivery_id)
+            if delivery is None:
+                fin_session.rollback()
+                return None
+            attempt = (
+                fin_repo.get_attempt_by_number(item.delivery_id, item.attempt_number)
+                if hasattr(fin_repo, "get_attempt_by_number")
+                else fin_repo.get_latest_attempt(item.delivery_id)
+            )
+            if attempt is not None and attempt.attempt_number != item.attempt_number:
+                attempt = None
+
+            if delivery.status == "DELIVERED":
+                if attempt is not None and attempt.completed_at is None:
+                    attempt.completed_at = fin_now
+                    attempt.http_status = http_code
+                    attempt.result_status = "DELIVERED"
+                fin_session.commit()
+                return "delivered_via_race"
+
+            if (
+                delivery.status != "PROCESSING"
+                or delivery.lease_owner != self._worker_id
+                or delivery.attempt_count != item.attempt_number
+            ):
+                fin_session.rollback()
+                return None
+
+            delivery.lease_owner = None
+            delivery.lease_expires_at = None
+            delivery.updated_at = fin_now
+
+            if outcome == "AWAITING_CALLBACK":
+                delivery.status = "AWAITING_CALLBACK"
+                delivery.last_error_code = None
+                if attempt is not None:
+                    attempt.completed_at = fin_now
+                    attempt.http_status = http_code
+                    attempt.result_status = "AWAITING_CALLBACK"
+                fin_session.commit()
+                return "awaiting_callback"
+
+            if outcome == "RECONCILIATION_REQUIRED":
+                delivery.status = "RECONCILIATION_REQUIRED"
+                delivery.last_error_code = err_code or "HTTP_TIMEOUT"
+                if attempt is not None:
+                    attempt.completed_at = fin_now
+                    attempt.http_status = http_code
+                    attempt.result_status = "RECONCILIATION_REQUIRED"
+                    attempt.error_code = delivery.last_error_code
+                fin_session.commit()
+                return "reconciliation_required"
+
+            if outcome == "CONFIG_ERROR":
+                delivery.status = "FAILED"
+                delivery.next_attempt_at = None
+                delivery.last_error_code = err_code or "WEBHOOK_CONFIG_INVALID"
+                if attempt is not None:
+                    attempt.completed_at = fin_now
+                    attempt.http_status = http_code
+                    attempt.result_status = "CONFIG_ERROR"
+                    attempt.error_code = delivery.last_error_code
+                fin_session.commit()
+                return "failed_config"
+
+            delivery.last_error_code = err_code or "DISPATCH_FAILED"
+            if delivery.attempt_count >= delivery.max_attempts:
+                delivery.status = "DEAD_LETTER"
+                delivery.next_attempt_at = None
+                if attempt is not None:
+                    attempt.completed_at = fin_now
+                    attempt.http_status = http_code
+                    attempt.result_status = "DEAD_LETTER"
+                    attempt.error_code = delivery.last_error_code
+                fin_session.commit()
+                return "dead_lettered"
+
+            delay = compute_retry_delay_seconds(
+                item.attempt_number,
+                base_seconds=self._settings.notification_retry_base_seconds,
+                max_seconds=self._settings.notification_retry_max_seconds,
+                rng=self._rng,
+            )
+            delivery.status = "RETRY_PENDING"
+            delivery.next_attempt_at = fin_now + timedelta(seconds=delay)
+            if attempt is not None:
+                attempt.completed_at = fin_now
+                attempt.http_status = http_code
+                attempt.result_status = "RETRY_SCHEDULED"
+                attempt.error_code = delivery.last_error_code
+            fin_session.commit()
+            return "retried"
+        except Exception:
+            fin_session.rollback()
+            raise
+        finally:
+            fin_session.close()
+
+    def _dispatch_items_with_client(
+        self,
+        client: httpx.Client,
+        claimed_items: list[ClaimedDelivery],
+        *,
+        event_secret: str,
+    ) -> dict[str, int]:
+        counts = {
+            "awaiting_callback": 0,
+            "delivered_via_race": 0,
+            "retried": 0,
+            "reconciliation_required": 0,
+            "failed_config": 0,
+            "dead_lettered": 0,
+        }
+        for item in claimed_items:
+            lease_state = self._verify_and_renew_item_lease(item)
+            if lease_state == "DELIVERED_RACE":
+                counts["delivered_via_race"] += 1
+                continue
+            if lease_state != "DISPATCH":
+                continue
+
+            outcome, http_code, err_code = self._post_to_n8n(
+                client,
+                item,
+                event_secret=event_secret,
+            )
+            finalized = self._finalize_item(item, outcome, http_code, err_code)
+            if finalized is not None:
+                counts[finalized] += 1
+        return counts
+
     def run_once(self) -> DispatchBatchSummary:
-        """Execute one claim -> HTTP dispatch -> lease-fenced finalize cycle."""
+        """Execute one claim -> per-item lease-renew + HTTP -> lease-fenced finalize cycle."""
         event_secret = self._validate_runtime_secrets()
         now = ensure_utc(self._clock())
 
@@ -206,133 +405,31 @@ class NotificationDispatcher:
                 dead_lettered=0,
             )
 
-        # HTTP Phase: zero database sessions open!
-        dispatched_outcomes: list[tuple[ClaimedDelivery, str, int | None, str | None]] = []
         if self._http_client is not None:
-            for item in claimed_items:
-                outcome, http_code, err_code = self._post_to_n8n(
-                    self._http_client,
-                    item,
-                    event_secret=event_secret,
-                )
-                dispatched_outcomes.append((item, outcome, http_code, err_code))
+            counts = self._dispatch_items_with_client(
+                self._http_client,
+                claimed_items,
+                event_secret=event_secret,
+            )
         else:
             with httpx.Client(
                 timeout=self._settings.notification_http_timeout_seconds,
                 follow_redirects=False,
             ) as client:
-                for item in claimed_items:
-                    outcome, http_code, err_code = self._post_to_n8n(
-                        client,
-                        item,
-                        event_secret=event_secret,
-                    )
-                    dispatched_outcomes.append((item, outcome, http_code, err_code))
-
-        # Transaction 2: Finalize each claimed item monotonically & lease-fenced.
-        fin_now = ensure_utc(self._clock())
-        awaiting_cb = 0
-        delivered_race = 0
-        retried = 0
-        reconcil_req = 0
-        failed_cfg = 0
-        dead_ltr = 0
-
-        fin_session = self._session_factory()
-        try:
-            fin_repo = NotificationRepository(fin_session)
-            for item, outcome, http_code, err_code in dispatched_outcomes:
-                delivery = fin_repo.lock_delivery_by_delivery_id(item.delivery_id)
-                if delivery is None:
-                    continue
-                attempt = fin_repo.get_latest_attempt(item.delivery_id)
-
-                if delivery.status == "DELIVERED":
-                    # Callback won the race while HTTP request was in flight; preserve DELIVERED.
-                    if attempt is not None and attempt.completed_at is None:
-                        attempt.completed_at = fin_now
-                        attempt.http_status = http_code
-                        attempt.result_status = "DELIVERED"
-                    delivered_race += 1
-                    continue
-
-                if delivery.status != "PROCESSING" or delivery.lease_owner != self._worker_id:
-                    # A newer callback or lease-recovery superseded this worker.
-                    continue
-
-                delivery.lease_owner = None
-                delivery.lease_expires_at = None
-                delivery.updated_at = fin_now
-
-                if outcome == "AWAITING_CALLBACK":
-                    delivery.status = "AWAITING_CALLBACK"
-                    delivery.last_error_code = None
-                    if attempt is not None:
-                        attempt.completed_at = fin_now
-                        attempt.http_status = http_code
-                        attempt.result_status = "AWAITING_CALLBACK"
-                    awaiting_cb += 1
-                elif outcome == "RECONCILIATION_REQUIRED":
-                    delivery.status = "RECONCILIATION_REQUIRED"
-                    delivery.last_error_code = err_code or "HTTP_TIMEOUT"
-                    if attempt is not None:
-                        attempt.completed_at = fin_now
-                        attempt.http_status = http_code
-                        attempt.result_status = "RECONCILIATION_REQUIRED"
-                        attempt.error_code = delivery.last_error_code
-                    reconcil_req += 1
-                elif outcome == "CONFIG_ERROR":
-                    delivery.status = "FAILED"
-                    delivery.next_attempt_at = None
-                    delivery.last_error_code = err_code or "WEBHOOK_CONFIG_INVALID"
-                    if attempt is not None:
-                        attempt.completed_at = fin_now
-                        attempt.http_status = http_code
-                        attempt.result_status = "CONFIG_ERROR"
-                        attempt.error_code = delivery.last_error_code
-                    failed_cfg += 1
-                else:
-                    # Retriable failure (connection error / 429 / 5xx)
-                    delivery.last_error_code = err_code or "DISPATCH_FAILED"
-                    if delivery.attempt_count >= delivery.max_attempts:
-                        delivery.status = "DEAD_LETTER"
-                        delivery.next_attempt_at = None
-                        if attempt is not None:
-                            attempt.completed_at = fin_now
-                            attempt.http_status = http_code
-                            attempt.result_status = "DEAD_LETTER"
-                            attempt.error_code = delivery.last_error_code
-                        dead_ltr += 1
-                    else:
-                        delay = compute_retry_delay_seconds(
-                            item.attempt_number,
-                            base_seconds=self._settings.notification_retry_base_seconds,
-                            max_seconds=self._settings.notification_retry_max_seconds,
-                            rng=self._rng,
-                        )
-                        delivery.status = "RETRY_PENDING"
-                        delivery.next_attempt_at = fin_now + timedelta(seconds=delay)
-                        if attempt is not None:
-                            attempt.completed_at = fin_now
-                            attempt.http_status = http_code
-                            attempt.result_status = "RETRY_SCHEDULED"
-                            attempt.error_code = delivery.last_error_code
-                        retried += 1
-            fin_session.commit()
-        except Exception:
-            fin_session.rollback()
-            raise
-        finally:
-            fin_session.close()
+                counts = self._dispatch_items_with_client(
+                    client,
+                    claimed_items,
+                    event_secret=event_secret,
+                )
 
         return DispatchBatchSummary(
             recovered_leases=recovered,
             reconciled_timeouts=reconciled,
             claimed=len(claimed_items),
-            awaiting_callback=awaiting_cb,
-            delivered_via_race=delivered_race,
-            retried=retried,
-            reconciliation_required=reconcil_req,
-            failed_config=failed_cfg,
-            dead_lettered=dead_ltr,
+            awaiting_callback=counts["awaiting_callback"],
+            delivered_via_race=counts["delivered_via_race"],
+            retried=counts["retried"],
+            reconciliation_required=counts["reconciliation_required"],
+            failed_config=counts["failed_config"],
+            dead_lettered=counts["dead_lettered"],
         )

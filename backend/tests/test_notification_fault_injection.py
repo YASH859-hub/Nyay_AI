@@ -7,17 +7,21 @@ import uuid
 
 import pytest
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from backend.tests.notification_db_support import (
     NOTIFY_RUNTIME_PASSWORD,
     NOTIFY_RUNTIME_ROLE,
     ROLLBACK_010_PATH,
+    VERIFICATION_6_2_SQL_PATH,
+    apply_migration_010,
     build_role_database_url,
     cleanup_isolated_grievance_database,
+    ensure_notification_runtime_role,
     provision_isolated_phase6_2_database,
     validate_disposable_grievance_bootstrap,
 )
+from scripts.ci.verify_phase_6_2_postgres import evaluate_notification_sql_file
 from scripts.verify_notifications import verify_notification_db_contract
 
 pytestmark = pytest.mark.integration
@@ -31,31 +35,78 @@ def _open_isolated_db():
     return bootstrap, isolated
 
 
+def _sqlstate(exc: Exception) -> str | None:
+    orig = getattr(exc, "orig", exc)
+    return getattr(orig, "sqlstate", None)
+
+
 def test_fault_missing_table_public_shadow_and_client_privileges_rejected() -> None:
     bootstrap, isolated = _open_isolated_db()
     try:
-        # 1. Unexpected table in public schema fails placement check
+        # Healthy baseline must pass both contract verifier & read-only audit SQL
+        baseline = verify_notification_db_contract(isolated.engine)
+        assert baseline["notification_schema_in_app_only"] == "PASS"
+        assert baseline["security_rls_and_revoked_client_privileges"] == "PASS"
+        assert evaluate_notification_sql_file(isolated.engine, VERIFICATION_6_2_SQL_PATH)["overall_ready"] is True
+
+        # 1. Unexpected table in public schema fails placement check (restored afterward)
         with isolated.engine.begin() as conn:
             conn.execute(text("CREATE TABLE public.notification_outbox (id uuid PRIMARY KEY)"))
-        assert verify_notification_db_contract(isolated.engine)["notification_schema_in_app_only"] == "FAIL"
+        try:
+            assert verify_notification_db_contract(isolated.engine)["notification_schema_in_app_only"] == "FAIL"
+            assert evaluate_notification_sql_file(isolated.engine, VERIFICATION_6_2_SQL_PATH)["overall_ready"] is False
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("DROP TABLE IF EXISTS public.notification_outbox"))
+        assert verify_notification_db_contract(isolated.engine)["notification_schema_in_app_only"] == "PASS"
 
-        # 2. Missing table in app schema fails placement check
+        # 2. Missing table in app schema fails placement check (restored via Migration 010)
         with isolated.engine.begin() as conn:
-            conn.execute(text("DROP TABLE public.notification_outbox"))
             conn.execute(text("DROP TABLE app.sla_alert_claims"))
-        assert verify_notification_db_contract(isolated.engine)["notification_schema_in_app_only"] == "FAIL"
+        try:
+            assert verify_notification_db_contract(isolated.engine)["notification_schema_in_app_only"] == "FAIL"
+            assert evaluate_notification_sql_file(isolated.engine, VERIFICATION_6_2_SQL_PATH)["overall_ready"] is False
+        finally:
+            apply_migration_010(isolated.engine)
+            ensure_notification_runtime_role(isolated.engine)
+        assert verify_notification_db_contract(isolated.engine)["notification_schema_in_app_only"] == "PASS"
 
-        # 3. Disabled RLS fails security check
+        # 3. Disabled RLS fails security check independently (restored afterward)
         with isolated.engine.begin() as conn:
             conn.execute(text("ALTER TABLE app.notification_outbox DISABLE ROW LEVEL SECURITY"))
-        assert verify_notification_db_contract(isolated.engine)["security_rls_and_revoked_client_privileges"] == "FAIL"
+        try:
+            assert verify_notification_db_contract(isolated.engine)["security_rls_and_revoked_client_privileges"] == "FAIL"
+            assert evaluate_notification_sql_file(isolated.engine, VERIFICATION_6_2_SQL_PATH)["overall_ready"] is False
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.notification_outbox ENABLE ROW LEVEL SECURITY"))
+        assert verify_notification_db_contract(isolated.engine)["security_rls_and_revoked_client_privileges"] == "PASS"
 
-        # 4. Unauthorized column grant to authenticated fails security check
+        # 4. Unauthorized column grant to authenticated fails security check independently (restored afterward)
         with isolated.engine.begin() as conn:
-            conn.execute(text("ALTER TABLE app.notification_outbox ENABLE ROW LEVEL SECURITY"))
             conn.execute(text("GRANT USAGE ON SCHEMA app TO authenticated"))
             conn.execute(text("GRANT SELECT (event_id) ON TABLE app.notification_outbox TO authenticated"))
-        assert verify_notification_db_contract(isolated.engine)["security_rls_and_revoked_client_privileges"] == "FAIL"
+        try:
+            assert verify_notification_db_contract(isolated.engine)["security_rls_and_revoked_client_privileges"] == "FAIL"
+            assert evaluate_notification_sql_file(isolated.engine, VERIFICATION_6_2_SQL_PATH)["overall_ready"] is False
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("REVOKE ALL ON TABLE app.notification_outbox FROM authenticated"))
+                conn.execute(text("REVOKE USAGE ON SCHEMA app FROM authenticated"))
+        assert evaluate_notification_sql_file(isolated.engine, VERIFICATION_6_2_SQL_PATH)["overall_ready"] is True
+
+        # 5. Unauthorized EXECUTE grant on monotonic function fails SQL audit independently (restored afterward)
+        with isolated.engine.begin() as conn:
+            conn.execute(text("GRANT EXECUTE ON FUNCTION app.enforce_notification_delivery_monotonic() TO PUBLIC"))
+        try:
+            assert verify_notification_db_contract(isolated.engine)["security_rls_and_revoked_client_privileges"] == "FAIL"
+            assert evaluate_notification_sql_file(isolated.engine, VERIFICATION_6_2_SQL_PATH)["overall_ready"] is False
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("REVOKE ALL ON FUNCTION app.enforce_notification_delivery_monotonic() FROM PUBLIC"))
+                conn.execute(text("REVOKE ALL ON FUNCTION app.enforce_notification_delivery_monotonic() FROM anon"))
+                conn.execute(text("REVOKE ALL ON FUNCTION app.enforce_notification_delivery_monotonic() FROM authenticated"))
+        assert evaluate_notification_sql_file(isolated.engine, VERIFICATION_6_2_SQL_PATH)["overall_ready"] is True
     finally:
         cleanup_isolated_grievance_database(bootstrap, isolated)
         bootstrap.engine.dispose()
@@ -65,7 +116,6 @@ def test_fault_monotonic_trigger_payload_immutability_and_guarded_rollback() -> 
     bootstrap, isolated = _open_isolated_db()
     tmp_unauth = f"nyay_unauth_{uuid.uuid4().hex[:8]}"
     try:
-        # 1. Direct SQL monotonic regression and payload mutation blocked by trigger
         rt_engine = create_engine(
             build_role_database_url(
                 isolated.url, username=NOTIFY_RUNTIME_ROLE, password=NOTIFY_RUNTIME_PASSWORD
@@ -91,22 +141,36 @@ def test_fault_monotonic_trigger_payload_immutability_and_guarded_rollback() -> 
                     ),
                     {"did": did, "oid": oid, "ph": "a" * 64},
                 )
-                with pytest.raises(SQLAlchemyError):
+                # 1a. Status regression must raise SQLSTATE P0001
+                with pytest.raises(DBAPIError) as exc_regress:
                     with conn.begin_nested():
                         conn.execute(
                             text("UPDATE app.notification_deliveries SET status='FAILED', delivered_at=NULL WHERE delivery_id=:did"),
                             {"did": did},
                         )
-                with pytest.raises(SQLAlchemyError):
+                assert _sqlstate(exc_regress.value) == "P0001"
+
+                # 1b. Modifying delivered_at while keeping status=DELIVERED must raise SQLSTATE P0001
+                with pytest.raises(DBAPIError) as exc_del_at:
+                    with conn.begin_nested():
+                        conn.execute(
+                            text("UPDATE app.notification_deliveries SET delivered_at = delivered_at - interval '10 minutes' WHERE delivery_id=:did"),
+                            {"did": did},
+                        )
+                assert _sqlstate(exc_del_at.value) == "P0001"
+
+                # 1c. Tampering canonical_payload must raise SQLSTATE P0001
+                with pytest.raises(DBAPIError) as exc_payload:
                     with conn.begin_nested():
                         conn.execute(
                             text("UPDATE app.notification_deliveries SET canonical_payload='{\"tampered\":1}' WHERE delivery_id=:did"),
                             {"did": did},
                         )
+                assert _sqlstate(exc_payload.value) == "P0001"
         finally:
             rt_engine.dispose()
 
-        # 2. Populated notification tables refuse guarded rollback
+        # 2. Populated notification tables refuse guarded rollback and preserve rows
         rb_sql = ROLLBACK_010_PATH.read_text(encoding="utf-8").replace(
             "SET LOCAL statement_timeout = '60s';",
             "SET LOCAL statement_timeout = '60s';\nSET LOCAL app.allow_notification_rollback = 'true';",
@@ -114,6 +178,8 @@ def test_fault_monotonic_trigger_payload_immutability_and_guarded_rollback() -> 
         with pytest.raises(SQLAlchemyError):
             with isolated.engine.connect().execution_options(isolation_level="AUTOCOMMIT", no_parameters=True) as conn:
                 conn.exec_driver_sql(rb_sql)
+        with isolated.engine.connect() as conn:
+            assert int(conn.execute(text("SELECT COUNT(*) FROM app.notification_outbox")).scalar_one()) >= 1
 
         # 3. Unauthorized NOBYPASSRLS role without grants/policy cannot read outbox
         with isolated.engine.begin() as conn:

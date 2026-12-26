@@ -130,6 +130,17 @@ class NotificationRepository:
         )
         return self._session.scalars(stmt).first()
 
+    def get_attempt_by_number(
+        self, delivery_id: str, attempt_number: int
+    ) -> NotificationDeliveryAttempt | None:
+        stmt = select(NotificationDeliveryAttempt).where(
+            and_(
+                NotificationDeliveryAttempt.delivery_id == delivery_id,
+                NotificationDeliveryAttempt.attempt_number == attempt_number,
+            )
+        )
+        return self._session.scalars(stmt).first()
+
     def get_receipt_by_fingerprint(
         self, receipt_fingerprint: str
     ) -> NotificationCallbackReceipt | None:
