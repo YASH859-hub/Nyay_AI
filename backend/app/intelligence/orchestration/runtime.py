@@ -178,7 +178,7 @@ class NyaySaathiOrchestrator:
         config = {"configurable": {"thread_id": resolved_thread_id}}
         initial_state: dict[str, Any] = {
             "trace_id": caller_scope.trace_id,
-            "track": track,
+            "track": WorkflowTrack(track).value,
             "caller_scope": caller_scope.model_dump(mode="json"),
             "raw_text": raw_text_redacted,
             "locale": locale,
@@ -241,7 +241,7 @@ class NyaySaathiOrchestrator:
             vc["public_resolution_summary"] = redact_text(vc["public_resolution_summary"])
         initial_state: dict[str, Any] = {
             "trace_id": caller_scope.trace_id,
-            "track": track,
+            "track": WorkflowTrack(track).value,
             "caller_scope": caller_scope.model_dump(mode="json"),
             "raw_text": raw_text_redacted,
             "locale": locale,

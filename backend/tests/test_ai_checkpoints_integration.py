@@ -184,7 +184,7 @@ def test_real_postgres_saver_lifecycle_least_privileged_role_and_unicode(phase6_
                 "step_no": 1,
                 "blob_payload": {"locale_note": unicode_text},
             },
-            "channel_versions": {"raw_text": 1, "step_no": 1, "blob_payload": 1},
+            "channel_versions": {"raw_text": "1", "step_no": "1", "blob_payload": "1"},
             "versions_seen": {},
             "updated_channels": ["raw_text", "step_no", "blob_payload"],
         }
@@ -192,7 +192,7 @@ def test_real_postgres_saver_lifecycle_least_privileged_role_and_unicode(phase6_
             cfg_a1,
             cp1,
             {"source": "input", "step": 0, "writes": {}},
-            {"raw_text": 1, "step_no": 1, "blob_payload": 1},
+            {"raw_text": "1", "step_no": "1", "blob_payload": "1"},
         )
         saver.put_writes(saved_cfg_1, [("draft_flag", {"pending": True})], task_id="task-1")
 
@@ -205,11 +205,11 @@ def test_real_postgres_saver_lifecycle_least_privileged_role_and_unicode(phase6_
                 "step_no": 2,
                 "blob_payload": {"locale_note": unicode_text},
             },
-            "channel_versions": {"raw_text": 1, "step_no": 2, "blob_payload": 1},
+            "channel_versions": {"raw_text": "1", "step_no": "2", "blob_payload": "1"},
             "versions_seen": {},
             "updated_channels": ["step_no"],
         }
-        saved_cfg_2 = saver.put(saved_cfg_1, cp2, {"source": "loop", "step": 1, "writes": {}}, {"step_no": 2})
+        saved_cfg_2 = saver.put(saved_cfg_1, cp2, {"source": "loop", "step": 1, "writes": {}}, {"step_no": "2"})
 
         saver.put(
             cfg_a2,
@@ -218,12 +218,12 @@ def test_real_postgres_saver_lifecycle_least_privileged_role_and_unicode(phase6_
                 "id": f"cp-ns2-{uuid.uuid4().hex[:6]}",
                 "ts": datetime.now(UTC).isoformat(),
                 "channel_values": {"raw_text": "different-namespace"},
-                "channel_versions": {"raw_text": 1},
+                "channel_versions": {"raw_text": "1"},
                 "versions_seen": {},
                 "updated_channels": ["raw_text"],
             },
             {"source": "loop", "step": 0, "writes": {}},
-            {"raw_text": 1},
+            {"raw_text": "1"},
         )
         saver.put(
             cfg_b,
@@ -232,12 +232,12 @@ def test_real_postgres_saver_lifecycle_least_privileged_role_and_unicode(phase6_
                 "id": f"cp-b-{uuid.uuid4().hex[:6]}",
                 "ts": datetime.now(UTC).isoformat(),
                 "channel_values": {"raw_text": "other-thread"},
-                "channel_versions": {"raw_text": 1},
+                "channel_versions": {"raw_text": "1"},
                 "versions_seen": {},
                 "updated_channels": ["raw_text"],
             },
             {"source": "loop", "step": 0, "writes": {}},
-            {"raw_text": 1},
+            {"raw_text": "1"},
         )
 
         # Verify listing, pending writes, blob roundtrip, thread & namespace isolation before pool closure
@@ -624,6 +624,7 @@ def test_six_agent_regression_raj_handoff_deven_ports_and_session_release(phase6
             llm_client=_AssertZeroCheckedOutLLM(),
             session_factory=SessionLocal,
             embedding_model_version=settings.embedding_model_version,
+            embedder=_DeterministicUnitEmbedder(),
             checkpointer=saver,
         )
         assert released_resp.status == "AWAITING_CONFIRMATION"

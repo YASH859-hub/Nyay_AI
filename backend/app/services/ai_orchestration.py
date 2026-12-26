@@ -426,6 +426,7 @@ def execute_citizen_intake_released(
     llm_client: StructuredLLMClient,
     session_factory: Callable[[], Session] | None = None,
     embedding_model_version: str | None = None,
+    embedder: object | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
 ) -> AIOrchestrationResponse:
     """Execute intake with DB sessions closed before Ollama inference (`5D`) and live ports attached."""
@@ -446,7 +447,7 @@ def execute_citizen_intake_released(
     loc_redacted = redact_text(payload.location_description) or None if payload.location_description else None
     a01_state = {
         "trace_id": scope.trace_id,
-        "track": WorkflowTrack.INTAKE_DRAFT,
+        "track": WorkflowTrack.INTAKE_DRAFT.value,
         "caller_scope": scope.model_dump(mode="json"),
         "raw_text": raw_text_redacted,
         "locale": payload.locale.value if payload.locale is not None else None,
@@ -480,7 +481,7 @@ def execute_citizen_intake_released(
         retrieval_port = PgVectorRetrievalSearchAdapter(
             HistoricalEmbeddingService(HistoricalEmbeddingRepository(live_session)),
             history_repository=HistoricalGrievanceRepository(live_session),
-            embedder=get_shared_e5_embedder(**embedder_kwargs),
+            embedder=embedder if embedder is not None else get_shared_e5_embedder(**embedder_kwargs),
             **embedder_kwargs,
         )
         incident_port = GrievanceIncidentSearchAdapter(

@@ -489,11 +489,11 @@ def _run_docker_checks() -> dict[str, str]:
                 "id": cp_id,
                 "ts": datetime.now(UTC).isoformat(),
                 "channel_values": {"status": "VERIFIED", "note": "मराठी तपासणी", "blob_meta": {"ok": True}},
-                "channel_versions": {"status": 1, "note": 1, "blob_meta": 1},
+                "channel_versions": {"status": "1", "note": "1", "blob_meta": "1"},
                 "versions_seen": {},
                 "updated_channels": ["status", "note", "blob_meta"],
             }
-            next_cfg = saver.put(cfg, checkpoint_payload, {"source": "loop", "step": 0, "writes": {}}, {"status": 1, "note": 1, "blob_meta": 1})
+            next_cfg = saver.put(cfg, checkpoint_payload, {"source": "loop", "step": 0, "writes": {}}, {"status": "1", "note": "1", "blob_meta": "1"})
             fetched = saver.get_tuple(next_cfg)
             wrong_ns = saver.get_tuple({"configurable": {"thread_id": sentinel_thread, "checkpoint_ns": "other"}})
 
