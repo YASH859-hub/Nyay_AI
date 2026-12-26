@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -70,3 +71,37 @@ def test_postgres_checkpointer_fails_closed_when_unconfigured_or_unmigrated():
             verify_checkpoint_schema(fake_saver)  # type: ignore[arg-type]
     finally:
         close_postgres_checkpointer()
+
+
+def test_verify_checkpoint_schema_audit_sql_avoids_pg_reserved_notnull_and_checks_nullable_blob():
+    captured: list[str] = []
+
+    class _ValidCaptureCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def execute(self, sql):
+            captured.append(sql)
+
+        def fetchone(self):
+            return {
+                "search_path_ok": True,
+                "tbl_cnt": 4,
+                "pk_cnt": 4,
+                "idx_cnt": 3,
+                "cols_valid": True,
+                "mig_cnt": 10,
+                "mig_min": 0,
+                "mig_max": 9,
+            }
+
+    verify_checkpoint_schema(SimpleNamespace(_cursor=lambda: _ValidCaptureCursor()))  # type: ignore[arg-type]
+    assert len(captured) == 1
+    audit_sql = captured[0]
+    # PostgreSQL treats unquoted `notnull` as a reserved postfix operator keyword.
+    assert re.search(r"\bnotnull\b", audit_sql, re.IGNORECASE) is None
+    assert "a.attnotnull AS is_not_null" in audit_sql
+    assert "tbl='checkpoint_blobs' AND col='blob' AND typ='bytea' AND NOT is_not_null" in audit_sql

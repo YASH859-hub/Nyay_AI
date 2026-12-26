@@ -121,11 +121,20 @@ def test_fault_missing_pk_index_column_type_or_migration_metadata():
             get_postgres_checkpointer(_runtime_settings(isolated))
         assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "FAIL"
 
-        # Restore column type, corrupt migration version metadata
+        # Restore column type, make nullable checkpoint_blobs.blob NOT NULL -> must FAIL
         with isolated.engine.begin() as conn:
             conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN metadata DROP DEFAULT"))
             conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN metadata TYPE jsonb USING metadata::jsonb"))
             conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN metadata SET DEFAULT '{}'::jsonb"))
+            conn.execute(text("ALTER TABLE app.checkpoint_blobs ALTER COLUMN blob SET NOT NULL"))
+        close_postgres_checkpointer()
+        with pytest.raises(ServiceUnavailableError):
+            get_postgres_checkpointer(_runtime_settings(isolated))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "FAIL"
+
+        # Restore nullable blob, corrupt migration version metadata
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.checkpoint_blobs ALTER COLUMN blob DROP NOT NULL"))
             conn.execute(text("DELETE FROM app.checkpoint_migrations WHERE v = 9"))
         close_postgres_checkpointer()
         with pytest.raises(ServiceUnavailableError):

@@ -80,33 +80,33 @@ def verify_checkpoint_schema(saver: PostgresSaver) -> None:
             rt.relname AS tbl,
             a.attname AS col,
             pg_catalog.format_type(a.atttypid, a.atttypmod) AS typ,
-            a.attnotnull AS notnull
+            a.attnotnull AS is_not_null
         FROM pg_catalog.pg_attribute AS a
         JOIN req_tables AS rt ON rt.oid = a.attrelid
         WHERE a.attnum > 0 AND NOT a.attisdropped
     ),
     col_checks AS (
         SELECT
-            EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_migrations' AND col='v' AND typ='integer' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoints' AND col='thread_id' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoints' AND col='checkpoint_ns' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoints' AND col='checkpoint_id' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoints' AND col='checkpoint' AND typ='jsonb' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoints' AND col='metadata' AND typ='jsonb' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='thread_id' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='checkpoint_ns' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='channel' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='version' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='type' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='blob' AND typ='bytea' AND NOT notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='thread_id' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='checkpoint_ns' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='checkpoint_id' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='task_id' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='idx' AND typ='integer' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='channel' AND typ='text' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='blob' AND typ='bytea' AND notnull)
-            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='task_path' AND typ='text' AND notnull)
+            EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_migrations' AND col='v' AND typ='integer' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoints' AND col='thread_id' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoints' AND col='checkpoint_ns' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoints' AND col='checkpoint_id' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoints' AND col='checkpoint' AND typ='jsonb' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoints' AND col='metadata' AND typ='jsonb' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='thread_id' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='checkpoint_ns' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='channel' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='version' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='type' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_blobs' AND col='blob' AND typ='bytea' AND NOT is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='thread_id' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='checkpoint_ns' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='checkpoint_id' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='task_id' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='idx' AND typ='integer' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='channel' AND typ='text' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='blob' AND typ='bytea' AND is_not_null)
+            AND EXISTS(SELECT 1 FROM col_contracts WHERE tbl='checkpoint_writes' AND col='task_path' AND typ='text' AND is_not_null)
             AS cols_valid
     ),
     mig_stats AS (
