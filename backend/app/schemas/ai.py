@@ -1,0 +1,201 @@
+"""Pydantic v2 request and response schemas for V9 LangGraph orchestration endpoints."""
+
+from __future__ import annotations
+
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
+
+from ..intelligence.orchestration.contracts import (
+    Agent01Extraction,
+    Agent02PolicyAssessment,
+    Agent03EvidencePackage,
+    Agent04IncidentCandidates,
+    Agent05QueueAssessment,
+    Agent06ResolutionVerification,
+    RedactedTraceEntry,
+    WorkflowTrack,
+)
+from ..schemas.identity import PreferredLanguage
+
+
+class AIIntakeAnalyzeRequest(BaseModel):
+    """Citizen intake analysis payload (never accepts client policy overrides)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    raw_text: str = Field(min_length=5, max_length=5000, repr=False)
+    locale: PreferredLanguage | None = None
+    title: str | None = Field(default=None, min_length=5, max_length=200, repr=False)
+    category_id_hint: str | None = Field(default=None, min_length=1, max_length=100)
+    taluka_hint: str | None = Field(default=None, min_length=1, max_length=200)
+    location_description: str | None = Field(default=None, max_length=500, repr=False)
+    survival_risk_hint: StrictBool | None = None
+    top_k: StrictInt = Field(default=3, ge=1, le=15)
+
+
+class AIConfirmationClarifications(BaseModel):
+    """Optional structured citizen clarifications supplied when resuming confirmation."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str | None = Field(default=None, min_length=5, max_length=200, repr=False)
+    description: str | None = Field(default=None, min_length=10, max_length=5000, repr=False)
+    category_id: str | None = Field(default=None, min_length=1, max_length=100)
+    taluka_name: str | None = Field(default=None, min_length=1, max_length=200)
+    location_description: str | None = Field(default=None, max_length=500, repr=False)
+    survival_risk: StrictBool | None = None
+    locale: PreferredLanguage | None = None
+
+
+class AIIntakeConfirmRequest(BaseModel):
+    """Explicit citizen confirmation or decline payload for a checkpointed intake thread."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    confirmed: StrictBool
+    clarifications: AIConfirmationClarifications | None = None
+
+
+class AICopilotAnalyzeRequest(BaseModel):
+    """Staff copilot analysis payload; existing cases load authoritative DB state."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    track: Literal[
+        WorkflowTrack.OFFICER_COPILOT,
+        WorkflowTrack.RESOLUTION_REVIEW,
+        WorkflowTrack.FULL_LIFECYCLE,
+    ] = WorkflowTrack.OFFICER_COPILOT
+    raw_text: str = Field(default="", max_length=5000, repr=False)
+    locale: PreferredLanguage | None = None
+    category_id: str | None = Field(default=None, min_length=1, max_length=100)
+    taluka_name: str | None = Field(default=None, min_length=1, max_length=200)
+    survival_risk_hint: StrictBool | None = None
+    existing_grievance_id: UUID | None = None
+    proposed_resolution_summary: str | None = Field(default=None, max_length=1000, repr=False)
+    top_k: StrictInt = Field(default=3, ge=1, le=15)
+    days_window: StrictInt = Field(default=14, ge=1, le=90)
+
+    @model_validator(mode="after")
+    def validate_reference_target(self) -> "AICopilotAnalyzeRequest":
+        if self.existing_grievance_id is None and not self.category_id:
+            raise ValueError("Either existing_grievance_id or category_id is required.")
+        return self
+
+
+class AIOrchestrationResponse(BaseModel):
+    """Sanitized response summarizing V9 multi-agent execution state."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    thread_id: str = Field(min_length=1)
+    trace_id: str = Field(min_length=1)
+    track: WorkflowTrack
+    status: Literal[
+        "AWAITING_CONFIRMATION",
+        "CLARIFICATION_REQUIRED",
+        "COMPLETED",
+        "DECLINED",
+        "HALTED",
+    ]
+    submission_ready: bool
+    human_review_required: bool
+    halted_reason: str | None = None
+    interrupt_payload: dict[str, object] | None = None
+    a01: Agent01Extraction | None = None
+    a02: Agent02PolicyAssessment | None = None
+    a03: Agent03EvidencePackage | None = None
+    a04: Agent04IncidentCandidates | None = None
+    a05: Agent05QueueAssessment | None = None
+    a06: Agent06ResolutionVerification | None = None
+    trace: tuple[RedactedTraceEntry, ...] = ()
+
+
+class CitizenAIConfirmationPreview(BaseModel):
+    """Explicitly allowlisted citizen draft fields shown in confirmation prompts."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: str | None = None
+    description_redacted: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    taluka_name: str | None = None
+    location_description_redacted: str | None = None
+    preferred_language: PreferredLanguage = PreferredLanguage.MARATHI
+    department_id: str | None = None
+    department_name: str | None = None
+    priority: str | None = None
+    sla_days: int | None = None
+
+
+class CitizenAIClarification(BaseModel):
+    """Privacy-safe citizen clarification and explicit confirmation envelope."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["EXPLICIT_CITIZEN_CONFIRMATION"] = "EXPLICIT_CITIZEN_CONFIRMATION"
+    requires_clarification: StrictBool = False
+    missing_fields: tuple[str, ...] = ()
+    clarification_questions: tuple[str, ...] = ()
+    draft_preview: CitizenAIConfirmationPreview
+
+
+class CitizenAIIntakeDraft(BaseModel):
+    """Approved citizen-visible intake summary (excludes internal policy/retrieval/incident data)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: str | None = None
+    description_redacted: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    taluka_name: str | None = None
+    location_description_redacted: str | None = None
+    preferred_language: PreferredLanguage = PreferredLanguage.MARATHI
+    department_id: str | None = None
+    department_name: str | None = None
+    priority: str | None = None
+    sla_days: int | None = None
+    missing_fields: tuple[str, ...] = ()
+    clarification_questions: tuple[str, ...] = ()
+    fallback_used: StrictBool = False
+
+
+class CitizenAIIntakeResponse(BaseModel):
+    """Dedicated allowlisted citizen API response excluding historical IDs, rules, scores, incidents & traces."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    thread_id: str = Field(min_length=1)
+    trace_id: str = Field(min_length=1)
+    status: Literal[
+        "AWAITING_CONFIRMATION",
+        "CLARIFICATION_REQUIRED",
+        "COMPLETED",
+        "DECLINED",
+        "HALTED",
+    ]
+    submission_ready: StrictBool = False
+    requires_clarification: StrictBool = False
+    requires_confirmation: StrictBool = True
+    human_review_required: StrictBool = True
+    draft: CitizenAIIntakeDraft | None = None
+    clarification: CitizenAIClarification | None = None
+
+
+class AISpeechTranscribeResponse(BaseModel):
+    """Editable citizen voice-to-draft transcription envelope (never auto-submits)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: Literal["voice"] = "voice"
+    complaint_text: str | None = Field(default=None, repr=False)
+    language: str | None = None
+    needs_review: StrictBool = True
+    fallback: str | None = None
+    language_fallback_used: StrictBool = False
+    uncertainty: str | None = None
+    editable: StrictBool = True

@@ -1,0 +1,779 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nyay Saathi — Reports &amp; Analytics (Nanded District)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#002046',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#1B365D',
+        'on-primary-container': '#D6E3FF',
+        'secondary': '#006A63',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#99EFE5',
+        'on-secondary-container': '#00201D',
+        'tertiary': '#321C00',
+        'on-tertiary': '#FFFFFF',
+        'tertiary-container': '#4F2F00',
+        'on-tertiary-container': '#FFDDB9',
+        'error': '#B91C1C',
+        'on-error': '#FFFFFF',
+        'error-container': '#FFDAD6',
+        'on-error-container': '#410002',
+        'warning': '#9B4500',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFDBCA',
+        'on-warning-container': '#331200',
+        'success': '#006D30',
+        'on-success': '#FFFFFF',
+        'success-container': '#95F8A7',
+        'on-success-container': '#00210A',
+        'surface': '#F8F9FF',
+        'surface-dim': '#CBDBF5',
+        'surface-bright': '#F8F9FF',
+        'surface-container-lowest': '#FFFFFF',
+        'surface-container-low': '#EFF4FF',
+        'surface-container': '#E5EEFF',
+        'surface-container-high': '#DCE9FF',
+        'surface-container-highest': '#D3E4FE',
+        'on-surface': '#0B1C30',
+        'surface-variant': '#E0E2EC',
+        'on-surface-variant': '#44474E',
+        'outline': '#74777F',
+        'outline-variant': '#C4C6CF',
+        'inverse-surface': '#213145',
+        'inverse-on-surface': '#EAF1FF',
+        'inverse-primary': '#AEC7F7',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Libre Franklin"', 'sans-serif'],
+        'headline': ['"Libre Franklin"', 'sans-serif'],
+        'title': ['"Source Sans 3"', 'sans-serif'],
+        'body': ['"Source Sans 3"', 'sans-serif'],
+        'label': ['"Source Sans 3"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-md-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Institutional Header (verbatim shell parity across Officer Portal) -->
+    <header class="sticky top-0 z-30 bg-primary text-on-primary border-b border-primary-container">
+      <div class="max-w-[1440px] mx-auto px-gutter-lg h-16 flex items-center justify-between gap-gutter-md">
+
+        <!-- Left: Nyay Saathi Branding + HackFusion Prototype Badge + Nanded District Indicator -->
+        <div class="flex items-center gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded bg-secondary flex items-center justify-center text-on-secondary shrink-0">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">balance</span>
+            </div>
+            <div class="flex flex-col">
+              <div class="flex items-center gap-gutter-sm">
+                <span data-design-text-token="headline-md" class="font-headline text-headline-md text-on-primary leading-none">Nyay Saathi</span>
+                <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm whitespace-nowrap">
+                  <span data-design-text-token="label-sm">HackFusion Prototype</span>
+                </span>
+              </div>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-primary-container">Officer Portal • District Grievance Management</span>
+            </div>
+          </div>
+
+          <div class="h-6 w-px bg-primary-container hidden lg:block" aria-hidden="true"></div>
+
+          <div class="hidden lg:inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-primary-container text-on-primary-container">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">location_on</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm whitespace-nowrap">Nanded District, Maharashtra</span>
+          </div>
+        </div>
+
+        <!-- Right: Demo Data Badge + Notification Bell + Officer Identity & Profile Menu -->
+        <div class="flex items-center gap-gutter-md">
+          <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="hidden xl:inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm whitespace-nowrap">
+            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">science</span>
+            <span data-design-text-token="label-sm">Demo Data Only</span>
+          </span>
+
+          <!-- Notification Bell -->
+          <div class="relative">
+            <button id="notif-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications, 3 unread alerts" aria-expanded="false" class="relative inline-flex items-center justify-center w-10 h-10 rounded-full text-on-primary-container hover:bg-primary-container hover:text-on-primary transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary-container">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">notifications</span>
+              <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute top-1 right-1 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-error text-on-error font-label text-label-sm tabular-nums">
+                <span data-design-text-token="label-sm">3</span>
+              </span>
+            </button>
+
+            <!-- Notifications Dropdown -->
+            <div id="notif-menu" hidden class="absolute right-0 mt-2 w-80 bg-surface-container-lowest text-on-surface border border-outline-variant rounded-md shadow-lg z-40 p-gutter-md flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between pb-gutter-xs border-b border-outline-variant">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Demo Alerts (3)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">Nanded District</span>
+              </div>
+              <div class="flex flex-col gap-gutter-sm">
+                <div class="p-gutter-sm rounded bg-error-container text-on-error-container">
+                  <p data-design-text-token="label-sm" class="font-label text-label-sm">NS-NND-2026-0412 • Overdue SLA</p>
+                  <p data-design-text-token="body-md" class="font-body text-body-md">Water main leak near Stadium Road requires immediate review.</p>
+                </div>
+                <div class="p-gutter-sm rounded bg-warning-container text-on-warning-container">
+                  <p data-design-text-token="label-sm" class="font-label text-label-sm">Monthly Summary Ready (Demo)</p>
+                  <p data-design-text-token="body-md" class="font-body text-body-md">Q4 2026 SLA compliance report generated from synthetic data.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="h-6 w-px bg-primary-container" aria-hidden="true"></div>
+
+          <!-- Officer Profile Menu -->
+          <div class="relative">
+            <button id="profile-btn" type="button" aria-expanded="false" class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded hover:bg-primary-container transition-colors duration-state-change ease-state-change text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-secondary-container">
+              <div class="w-8 h-8 rounded-full bg-secondary text-on-secondary flex items-center justify-center shrink-0">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg">AD</span>
+              </div>
+              <div class="hidden sm:flex flex-col">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-primary leading-tight">A. R. Deshmukh</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-primary-container leading-tight">District Grievance Officer • Civic Works</span>
+              </div>
+              <span class="material-symbols-outlined text-[18px] text-on-primary-container" aria-hidden="true">expand_more</span>
+            </button>
+
+            <div id="profile-menu" hidden class="absolute right-0 mt-2 w-64 bg-surface-container-lowest text-on-surface border border-outline-variant rounded-md shadow-lg z-40 p-gutter-md flex flex-col gap-gutter-sm">
+              <div class="pb-gutter-sm border-b border-outline-variant">
+                <p data-design-text-token="title-md" class="font-title text-title-md text-on-surface">A. R. Deshmukh</p>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">District Grievance Officer</p>
+                <p data-design-text-token="label-sm" class="font-label text-label-sm text-secondary mt-1">Public Works &amp; Civic Services (Demo)</p>
+              </div>
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+                Prototype profile — no live session or government credentials.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Application Shell: Left Sidebar + Workspace -->
+    <div class="flex-1 flex max-w-[1440px] w-full mx-auto">
+
+      <!-- Left Navigation Sidebar (verbatim shell parity, Reports active) -->
+      <aside class="w-48 shrink-0 bg-surface-container-lowest border-r border-outline-variant min-h-[1024px] flex flex-col justify-between p-gutter-sm" data-stitch-vh="min-h-[1024px]===min-h-screen">
+        <nav aria-label="Officer Portal Navigation" class="flex flex-col gap-gutter-xs">
+          <a href="../officer-dashboard/OfficerDashboard.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">dashboard</span>
+            <span data-design-text-token="label-lg">Dashboard</span>
+          </a>
+
+          <a href="../grievance-queue/GrievanceQueue.html" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">list_alt</span>
+              <span data-design-text-token="label-lg">Grievance Queue</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">42</span>
+          </a>
+
+          <a href="../assigned-to-me/AssignedToMe.html" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">assignment_ind</span>
+              <span data-design-text-token="label-lg">Assigned to Me</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">14</span>
+          </a>
+
+          <a href="../escalations/Escalations.html" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">priority_high</span>
+              <span data-design-text-token="label-lg">Escalations</span>
+            </span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" class="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-error-container text-on-error-container font-label text-label-sm tabular-nums">
+              <span data-design-text-token="label-sm">5</span>
+            </span>
+          </a>
+
+          <a href="#reports" aria-current="page" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-container text-primary border-l-2 border-secondary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px] text-secondary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">bar_chart</span>
+            <span data-design-text-token="label-lg">Reports</span>
+          </a>
+
+          <a href="#profile" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">account_circle</span>
+            <span data-design-text-token="label-lg">Profile</span>
+          </a>
+        </nav>
+
+        <!-- Prototype Safety Notice in Sidebar Footer -->
+        <div class="p-gutter-md rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-gutter-xs">
+          <div class="flex items-center gap-gutter-xs text-primary">
+            <span class="material-symbols-outlined text-[16px] text-secondary" aria-hidden="true">verified_user</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Prototype Safety</span>
+          </div>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+            HackFusion Prototype using synthetic demo data for Nanded District. Not connected to any live government system.
+          </p>
+        </div>
+      </aside>
+
+      <!-- Main Workspace -->
+      <main id="reports" class="flex-1 p-gutter-md flex flex-col gap-gutter-md min-w-0">
+
+        <!-- Page Heading + Synthetic Demo Data Indicator + Export Reports Button -->
+        <section aria-labelledby="page-heading" class="flex flex-wrap items-end justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <h1 id="page-heading" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">
+              Reports &amp; Analytics
+            </h1>
+            <p data-design-text-token="body-lg" class="font-body text-body-lg text-on-surface-variant">
+              Monitor grievance performance and departmental service delivery.
+            </p>
+          </div>
+
+          <div class="flex items-center gap-gutter-sm">
+            <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-surface-container border border-outline-variant text-primary font-label text-label-sm whitespace-nowrap">
+              <span class="material-symbols-outlined text-[15px] text-secondary" aria-hidden="true">info</span>
+              <span data-design-text-token="label-sm">Synthetic Demo Data • Prototype</span>
+            </span>
+
+            <button id="export-reports-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded border border-outline-variant bg-surface-container-lowest text-primary font-label text-label-sm transition-colors duration-state-change hover:bg-surface-container-low hover:border-secondary whitespace-nowrap">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">ios_share</span>
+              <span data-design-text-token="label-sm">Export Reports (Prototype)</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Four Compact Summary Cards -->
+        <section aria-label="Analytics Summary Metrics" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md items-stretch">
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs">
+              <h2 data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface-variant">Total Grievances</h2>
+              <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface tabular-nums">342</p>
+            </div>
+            <span class="w-9 h-9 rounded bg-surface-container flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">folder_open</span>
+            </span>
+          </article>
+
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs">
+              <h2 data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface-variant">Resolved</h2>
+              <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-success tabular-nums">284</p>
+            </div>
+            <span class="w-9 h-9 rounded bg-success-container flex items-center justify-center text-on-success-container shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">task_alt</span>
+            </span>
+          </article>
+
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs">
+              <h2 data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface-variant">Pending</h2>
+              <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-warning tabular-nums">58</p>
+            </div>
+            <span class="w-9 h-9 rounded bg-warning-container flex items-center justify-center text-on-warning-container shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">pending_actions</span>
+            </span>
+          </article>
+
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs">
+              <h2 data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface-variant">SLA Compliance</h2>
+              <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-secondary tabular-nums">86.4%</p>
+            </div>
+            <span class="w-9 h-9 rounded bg-secondary-container flex items-center justify-center text-on-secondary-container shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">verified</span>
+            </span>
+          </article>
+        </section>
+
+        <!-- Simplified Filters Bar -->
+        <section aria-label="Analytics Filters" class="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-gutter-sm items-end">
+            <div class="lg:col-span-5 flex flex-col gap-gutter-xs">
+              <label for="filter-range" data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Date Range</label>
+              <select id="filter-range" class="w-full px-2.5 py-1.5 rounded border border-outline-variant bg-surface-container-lowest font-body text-body-md text-on-surface focus:border-secondary focus:ring-1 focus:ring-secondary">
+                <option value="q4-2026">Current Quarter (Jul – Dec 2026)</option>
+                <option value="30d">Last 30 Days</option>
+                <option value="90d">Last 90 Days</option>
+                <option value="ytd">Year to Date (2026)</option>
+              </select>
+            </div>
+
+            <div class="lg:col-span-5 flex flex-col gap-gutter-xs">
+              <label for="filter-category" data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Category</label>
+              <select id="filter-category" class="w-full px-2.5 py-1.5 rounded border border-outline-variant bg-surface-container-lowest font-body text-body-md text-on-surface focus:border-secondary focus:ring-1 focus:ring-secondary">
+                <option value>All Categories</option>
+                <option value="Water &amp; Sanitation">Water &amp; Sanitation</option>
+                <option value="Roads &amp; Drainage">Roads &amp; Drainage</option>
+                <option value="Street Lighting">Street Lighting</option>
+                <option value="Solid Waste">Solid Waste</option>
+                <option value="Public Health">Public Health</option>
+              </select>
+            </div>
+
+            <div class="lg:col-span-2 flex justify-end">
+              <button id="clear-filters-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="w-full inline-flex items-center justify-center px-3 py-1.5 rounded border border-outline-variant bg-surface-container-low text-primary font-label text-label-lg transition-colors duration-state-change hover:bg-surface-container hover:border-primary whitespace-nowrap">
+                <span data-design-text-token="label-lg">Clear Filters</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Analytics Charts Grid (2 Visualizations Only) -->
+        <section aria-label="Grievance Analytics Charts" class="grid grid-cols-1 lg:grid-cols-2 gap-gutter-md items-stretch">
+
+          <!-- Chart 1: Grievance Status Distribution (Donut Chart) -->
+          <article class="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col justify-between gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Grievance Status Distribution</h2>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Synthetic Demo</span>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-center gap-gutter-xl py-gutter-sm">
+              <div class="relative w-40 h-40 shrink-0">
+                <svg viewBox="0 0 120 120" class="w-full h-full -rotate-90" role="img" aria-label="Donut chart showing 284 Resolved, 32 In Progress, 16 Pending, and 10 Overdue">
+                  <circle cx="60" cy="60" r="46" fill="none" stroke="currentColor" stroke-width="14" class="text-surface-container"></circle>
+                  <circle cx="60" cy="60" r="46" fill="none" stroke="currentColor" stroke-width="14" stroke-dasharray="239.9 289.03" stroke-dashoffset="0" class="text-success"></circle>
+                  <circle cx="60" cy="60" r="46" fill="none" stroke="currentColor" stroke-width="14" stroke-dasharray="27.1 289.03" stroke-dashoffset="-239.9" class="text-secondary"></circle>
+                  <circle cx="60" cy="60" r="46" fill="none" stroke="currentColor" stroke-width="14" stroke-dasharray="13.6 289.03" stroke-dashoffset="-267.0" class="text-warning"></circle>
+                  <circle cx="60" cy="60" r="46" fill="none" stroke="currentColor" stroke-width="14" stroke-dasharray="8.4 289.03" stroke-dashoffset="-280.6" class="text-error"></circle>
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center">
+                  <span data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface tabular-nums">342</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Total</span>
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-gutter-sm min-w-[180px]">
+                <div class="flex items-center justify-between gap-gutter-lg">
+                  <span class="flex items-center gap-gutter-xs">
+                    <span class="w-2.5 h-2.5 rounded-full bg-success shrink-0" aria-hidden="true"></span>
+                    <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">Resolved</span>
+                  </span>
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface tabular-nums">284</span>
+                </div>
+                <div class="flex items-center justify-between gap-gutter-lg">
+                  <span class="flex items-center gap-gutter-xs">
+                    <span class="w-2.5 h-2.5 rounded-full bg-secondary shrink-0" aria-hidden="true"></span>
+                    <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">In Progress</span>
+                  </span>
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface tabular-nums">32</span>
+                </div>
+                <div class="flex items-center justify-between gap-gutter-lg">
+                  <span class="flex items-center gap-gutter-xs">
+                    <span class="w-2.5 h-2.5 rounded-full bg-warning shrink-0" aria-hidden="true"></span>
+                    <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">Pending</span>
+                  </span>
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface tabular-nums">16</span>
+                </div>
+                <div class="flex items-center justify-between gap-gutter-lg">
+                  <span class="flex items-center gap-gutter-xs">
+                    <span class="w-2.5 h-2.5 rounded-full bg-error shrink-0" aria-hidden="true"></span>
+                    <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">Overdue</span>
+                  </span>
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface tabular-nums">10</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Chart 2: Monthly Grievance Trend (Simple Bar Chart of Submitted Grievances) -->
+          <article class="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-col justify-between gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Monthly Grievance Trend</h2>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Submitted Grievances</span>
+            </div>
+
+            <div class="w-full">
+              <svg viewBox="0 0 420 175" class="w-full h-44" role="img" aria-label="Bar chart showing monthly submitted grievances from July to December 2026">
+                <!-- Horizontal Gridlines -->
+                <line x1="32" y1="20" x2="405" y2="20" stroke="currentColor" stroke-dasharray="3 3" class="text-outline-variant"></line>
+                <line x1="32" y1="60" x2="405" y2="60" stroke="currentColor" stroke-dasharray="3 3" class="text-outline-variant"></line>
+                <line x1="32" y1="100" x2="405" y2="100" stroke="currentColor" stroke-dasharray="3 3" class="text-outline-variant"></line>
+                <line x1="32" y1="140" x2="405" y2="140" stroke="currentColor" class="text-outline-variant"></line>
+
+                <!-- Y-axis labels -->
+                <text x="24" y="24" text-anchor="end" fill="currentColor" class="text-on-surface-variant text-[10px]">75</text>
+                <text x="24" y="64" text-anchor="end" fill="currentColor" class="text-on-surface-variant text-[10px]">50</text>
+                <text x="24" y="104" text-anchor="end" fill="currentColor" class="text-on-surface-variant text-[10px]">25</text>
+                <text x="24" y="144" text-anchor="end" fill="currentColor" class="text-on-surface-variant text-[10px]">0</text>
+
+                <!-- Jul: 48 -->
+                <rect x="54" y="63" width="30" height="77" rx="3" fill="currentColor" class="text-primary"></rect>
+                <text x="69" y="57" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[10px]">48</text>
+                <text x="69" y="158" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[11px]">Jul</text>
+
+                <!-- Aug: 54 -->
+                <rect x="114" y="54" width="30" height="86" rx="3" fill="currentColor" class="text-primary"></rect>
+                <text x="129" y="48" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[10px]">54</text>
+                <text x="129" y="158" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[11px]">Aug</text>
+
+                <!-- Sep: 62 -->
+                <rect x="174" y="41" width="30" height="99" rx="3" fill="currentColor" class="text-primary"></rect>
+                <text x="189" y="35" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[10px]">62</text>
+                <text x="189" y="158" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[11px]">Sep</text>
+
+                <!-- Oct: 58 -->
+                <rect x="234" y="47" width="30" height="93" rx="3" fill="currentColor" class="text-primary"></rect>
+                <text x="249" y="41" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[10px]">58</text>
+                <text x="249" y="158" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[11px]">Oct</text>
+
+                <!-- Nov: 64 -->
+                <rect x="294" y="38" width="30" height="102" rx="3" fill="currentColor" class="text-secondary"></rect>
+                <text x="309" y="32" text-anchor="middle" fill="currentColor" class="text-secondary text-[10px]">64</text>
+                <text x="309" y="158" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[11px]">Nov</text>
+
+                <!-- Dec: 56 -->
+                <rect x="354" y="50" width="30" height="90" rx="3" fill="currentColor" class="text-primary"></rect>
+                <text x="369" y="44" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[10px]">56</text>
+                <text x="369" y="158" text-anchor="middle" fill="currentColor" class="text-on-surface-variant text-[11px]">Dec</text>
+              </svg>
+            </div>
+          </article>
+
+        </section>
+
+        <!-- Department Performance Table -->
+        <section aria-label="Department Performance Table" class="flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">
+              Department Performance
+            </h2>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+              Nanded District (Synthetic Demo Data)
+            </span>
+          </div>
+
+          <div data-component-id="table-standard" data-component-type="table" data-component-variant="standard" class="w-full overflow-x-auto bg-surface-container-lowest border border-outline-variant rounded-md">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-surface-container-low border-b border-outline-variant">
+                <tr>
+                  <th scope="col" class="pl-4 pr-3 py-2.5 font-label text-label-sm uppercase text-on-surface-variant">
+                    <span data-design-text-token="label-sm">Department</span>
+                  </th>
+                  <th scope="col" class="px-3 py-2.5 font-label text-label-sm uppercase text-on-surface-variant text-right whitespace-nowrap">
+                    <span data-design-text-token="label-sm">Total Assigned</span>
+                  </th>
+                  <th scope="col" class="px-3 py-2.5 font-label text-label-sm uppercase text-on-surface-variant text-right whitespace-nowrap">
+                    <span data-design-text-token="label-sm">Resolved</span>
+                  </th>
+                  <th scope="col" class="px-3 py-2.5 font-label text-label-sm uppercase text-on-surface-variant text-right whitespace-nowrap">
+                    <span data-design-text-token="label-sm">Pending</span>
+                  </th>
+                  <th scope="col" class="pl-3 pr-4 py-2.5 font-label text-label-sm uppercase text-on-surface-variant text-right whitespace-nowrap">
+                    <span data-design-text-token="label-sm">SLA Compliance</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="dept-tbody" class="divide-y divide-outline-variant">
+                <tr class="dept-row hover:bg-surface-container-low transition-colors duration-state-change" data-category="Water &amp; Sanitation">
+                  <td class="pl-4 pr-3 py-2.5 font-body text-body-md text-on-surface">
+                    <span data-design-text-token="body-md">Water Supply &amp; Sanitation Dept.</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-on-surface text-right tabular-nums">
+                    <span data-design-text-token="body-md">108</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-success text-right tabular-nums">
+                    <span data-design-text-token="body-md">89</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-warning text-right tabular-nums">
+                    <span data-design-text-token="body-md">19</span>
+                  </td>
+                  <td class="pl-3 pr-4 py-2.5 text-right whitespace-nowrap">
+                    <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" class="inline-flex items-center px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm tabular-nums">
+                      <span data-design-text-token="label-sm">85.2%</span>
+                    </span>
+                  </td>
+                </tr>
+
+                <tr class="dept-row hover:bg-surface-container-low transition-colors duration-state-change" data-category="Roads &amp; Drainage">
+                  <td class="pl-4 pr-3 py-2.5 font-body text-body-md text-on-surface">
+                    <span data-design-text-token="body-md">Roads &amp; Public Works (PWD)</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-on-surface text-right tabular-nums">
+                    <span data-design-text-token="body-md">94</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-success text-right tabular-nums">
+                    <span data-design-text-token="body-md">78</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-warning text-right tabular-nums">
+                    <span data-design-text-token="body-md">16</span>
+                  </td>
+                  <td class="pl-3 pr-4 py-2.5 text-right whitespace-nowrap">
+                    <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" class="inline-flex items-center px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm tabular-nums">
+                      <span data-design-text-token="label-sm">84.0%</span>
+                    </span>
+                  </td>
+                </tr>
+
+                <tr class="dept-row hover:bg-surface-container-low transition-colors duration-state-change" data-category="Street Lighting">
+                  <td class="pl-4 pr-3 py-2.5 font-body text-body-md text-on-surface">
+                    <span data-design-text-token="body-md">Street Lighting &amp; Electrical Cell</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-on-surface text-right tabular-nums">
+                    <span data-design-text-token="body-md">62</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-success text-right tabular-nums">
+                    <span data-design-text-token="body-md">54</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-warning text-right tabular-nums">
+                    <span data-design-text-token="body-md">8</span>
+                  </td>
+                  <td class="pl-3 pr-4 py-2.5 text-right whitespace-nowrap">
+                    <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" class="inline-flex items-center px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm tabular-nums">
+                      <span data-design-text-token="label-sm">90.3%</span>
+                    </span>
+                  </td>
+                </tr>
+
+                <tr class="dept-row hover:bg-surface-container-low transition-colors duration-state-change" data-category="Solid Waste">
+                  <td class="pl-4 pr-3 py-2.5 font-body text-body-md text-on-surface">
+                    <span data-design-text-token="body-md">Solid Waste Management</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-on-surface text-right tabular-nums">
+                    <span data-design-text-token="body-md">48</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-success text-right tabular-nums">
+                    <span data-design-text-token="body-md">40</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-warning text-right tabular-nums">
+                    <span data-design-text-token="body-md">8</span>
+                  </td>
+                  <td class="pl-3 pr-4 py-2.5 text-right whitespace-nowrap">
+                    <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" class="inline-flex items-center px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm tabular-nums">
+                      <span data-design-text-token="label-sm">87.5%</span>
+                    </span>
+                  </td>
+                </tr>
+
+                <tr class="dept-row hover:bg-surface-container-low transition-colors duration-state-change" data-category="Public Health">
+                  <td class="pl-4 pr-3 py-2.5 font-body text-body-md text-on-surface">
+                    <span data-design-text-token="body-md">Public Health &amp; Vector Control</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-on-surface text-right tabular-nums">
+                    <span data-design-text-token="body-md">30</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-success text-right tabular-nums">
+                    <span data-design-text-token="body-md">23</span>
+                  </td>
+                  <td class="px-3 py-2.5 font-body text-body-md text-warning text-right tabular-nums">
+                    <span data-design-text-token="body-md">7</span>
+                  </td>
+                  <td class="pl-3 pr-4 py-2.5 text-right whitespace-nowrap">
+                    <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" class="inline-flex items-center px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums">
+                      <span data-design-text-token="label-sm">83.3%</span>
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+      </main>
+    </div>
+
+    <!-- Prototype Footer (verbatim shell parity across Officer Portal) -->
+    <footer class="bg-surface-container-lowest border-t border-outline-variant py-gutter-sm px-gutter-lg">
+      <div class="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-gutter-sm">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+          Nyay Saathi — Officer Portal • Nanded District Scenario
+        </span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+          HackFusion Prototype • Synthetic Demo Data Only • No Real Government Connection or PII
+        </span>
+      </div>
+    </footer>
+
+  </div>
+
+  <!-- Export Prototype Notice Modal (Visual Prototype Only) -->
+  <div id="export-modal" hidden role="dialog" aria-modal="true" aria-labelledby="export-modal-title" class="fixed inset-0 z-50 bg-on-surface/50 flex items-center justify-center p-gutter-lg">
+    <div class="bg-surface-container-lowest border border-outline-variant rounded-md max-w-md w-full p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
+      <header class="flex items-start justify-between gap-gutter-md pb-gutter-sm border-b border-outline-variant">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="w-8 h-8 rounded bg-surface-container flex items-center justify-center text-primary shrink-0">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">science</span>
+          </span>
+          <h3 id="export-modal-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Prototype Export Preview</h3>
+        </div>
+        <button id="close-export-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Close export preview dialog" class="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-low hover:text-primary">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+        This HackFusion prototype displays synthetic Nanded District analytics. Live CSV/PDF report generation and external government database exports are disabled.
+      </p>
+
+      <footer class="flex justify-end">
+        <button id="done-export-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-container">
+          <span data-design-text-token="label-lg">Close Notice</span>
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const notifBtn = document.getElementById('notif-btn');
+      const notifMenu = document.getElementById('notif-menu');
+      const profileBtn = document.getElementById('profile-btn');
+      const profileMenu = document.getElementById('profile-menu');
+
+      if (notifBtn && notifMenu) {
+        notifBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          const isHidden = notifMenu.hasAttribute('hidden');
+          if (profileMenu) profileMenu.setAttribute('hidden', '');
+          if (isHidden) {
+            notifMenu.removeAttribute('hidden');
+            notifBtn.setAttribute('aria-expanded', 'true');
+          } else {
+            notifMenu.setAttribute('hidden', '');
+            notifBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      if (profileBtn && profileMenu) {
+        profileBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          const isHidden = profileMenu.hasAttribute('hidden');
+          if (notifMenu) notifMenu.setAttribute('hidden', '');
+          if (isHidden) {
+            profileMenu.removeAttribute('hidden');
+            profileBtn.setAttribute('aria-expanded', 'true');
+          } else {
+            profileMenu.setAttribute('hidden', '');
+            profileBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      document.addEventListener('click', function () {
+        if (notifMenu) notifMenu.setAttribute('hidden', '');
+        if (profileMenu) profileMenu.setAttribute('hidden', '');
+        if (notifBtn) notifBtn.setAttribute('aria-expanded', 'false');
+        if (profileBtn) profileBtn.setAttribute('aria-expanded', 'false');
+      });
+
+      const rangeSelect = document.getElementById('filter-range');
+      const categorySelect = document.getElementById('filter-category');
+      const clearBtn = document.getElementById('clear-filters-btn');
+      const deptRows = Array.from(document.querySelectorAll('.dept-row'));
+
+      function applyDeptFilter() {
+        const selectedCategory = categorySelect ? categorySelect.value : '';
+        deptRows.forEach(function (row) {
+          const rowCategory = row.getAttribute('data-category') || '';
+          if (!selectedCategory || rowCategory === selectedCategory) {
+            row.removeAttribute('hidden');
+          } else {
+            row.setAttribute('hidden', '');
+          }
+        });
+      }
+
+      if (categorySelect) categorySelect.addEventListener('change', applyDeptFilter);
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+          if (rangeSelect) rangeSelect.value = 'q4-2026';
+          if (categorySelect) categorySelect.value = '';
+          applyDeptFilter();
+        });
+      }
+
+      const exportBtn = document.getElementById('export-reports-btn');
+      const exportModal = document.getElementById('export-modal');
+      const closeExportBtn = document.getElementById('close-export-btn');
+      const doneExportBtn = document.getElementById('done-export-btn');
+
+      if (exportBtn && exportModal) {
+        exportBtn.addEventListener('click', function () {
+          exportModal.removeAttribute('hidden');
+        });
+      }
+
+      function closeExportModal() {
+        if (exportModal) exportModal.setAttribute('hidden', '');
+      }
+
+      if (closeExportBtn) closeExportBtn.addEventListener('click', closeExportModal);
+      if (doneExportBtn) doneExportBtn.addEventListener('click', closeExportModal);
+      if (exportModal) {
+        exportModal.addEventListener('click', function (e) {
+          if (e.target === exportModal) closeExportModal();
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

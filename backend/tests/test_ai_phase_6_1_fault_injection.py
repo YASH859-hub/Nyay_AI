@@ -1,0 +1,162 @@
+"""Isolated PostgreSQL 17 fault-injection tests for Phase 6.1 FIX-08 hardening."""
+
+from __future__ import annotations
+
+import os
+import uuid
+
+import pytest
+from sqlalchemy import text
+
+from backend.app.core.config import Settings
+from backend.app.intelligence.orchestration import (
+    close_postgres_checkpointer,
+    get_postgres_checkpointer,
+)
+from backend.app.services.exceptions import ServiceUnavailableError
+from backend.tests.ai_checkpoint_db_support import (
+    LEAST_PRIVILEGED_RUNTIME_PASSWORD,
+    LEAST_PRIVILEGED_RUNTIME_ROLE,
+    build_role_database_url,
+    cleanup_isolated_grievance_database,
+    ensure_least_privileged_runtime_role,
+    provision_isolated_phase6_database,
+    validate_disposable_grievance_bootstrap,
+)
+from scripts.verify_ai_checkpoints import verify_checkpoint_db_contract
+
+pytestmark = pytest.mark.integration
+
+
+def _open_isolated_db():
+    if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
+        pytest.skip("Set RUN_DB_INTEGRATION_TESTS=true to run PostgreSQL fault-injection tests.")
+    bootstrap = validate_disposable_grievance_bootstrap()
+    isolated = provision_isolated_phase6_database(
+        bootstrap,
+        apply_migration_005_flag=False,
+        apply_migration_009_flag=True,
+        create_runtime_role=True,
+    )
+    return bootstrap, isolated
+
+
+def _runtime_settings(isolated, *, role: str = LEAST_PRIVILEGED_RUNTIME_ROLE, pwd: str = LEAST_PRIVILEGED_RUNTIME_PASSWORD) -> Settings:
+    return Settings(
+        _env_file=None,
+        database_url=build_role_database_url(
+            isolated.url,
+            username=role,
+            password=pwd,
+        ),
+    )
+
+
+def test_fault_wrong_pk_order_wrong_index_target_and_corrupted_defaults_rejected() -> None:
+    bootstrap, isolated = _open_isolated_db()
+    try:
+        # 1. Wrong PK column order: (checkpoint_id, thread_id, checkpoint_ns)
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.checkpoints DROP CONSTRAINT checkpoints_pkey"))
+            conn.execute(
+                text(
+                    "ALTER TABLE app.checkpoints ADD CONSTRAINT checkpoints_pkey "
+                    "PRIMARY KEY (checkpoint_id, thread_id, checkpoint_ns)"
+                )
+            )
+        close_postgres_checkpointer()
+        with pytest.raises(ServiceUnavailableError):
+            get_postgres_checkpointer(_runtime_settings(isolated))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_primary_keys_and_indexes"] == "FAIL"
+
+        # Restore PK order, then corrupt index column with valid index name
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.checkpoints DROP CONSTRAINT checkpoints_pkey"))
+            conn.execute(
+                text(
+                    "ALTER TABLE app.checkpoints ADD CONSTRAINT checkpoints_pkey "
+                    "PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)"
+                )
+            )
+            conn.execute(text("DROP INDEX app.checkpoints_thread_id_idx"))
+            conn.execute(
+                text("CREATE INDEX checkpoints_thread_id_idx ON app.checkpoints (checkpoint_id)")
+            )
+        close_postgres_checkpointer()
+        with pytest.raises(ServiceUnavailableError):
+            get_postgres_checkpointer(_runtime_settings(isolated))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_primary_keys_and_indexes"] == "FAIL"
+
+        # Restore index, then drop default on checkpoint_ns
+        with isolated.engine.begin() as conn:
+            conn.execute(text("DROP INDEX app.checkpoints_thread_id_idx"))
+            conn.execute(text("CREATE INDEX checkpoints_thread_id_idx ON app.checkpoints (thread_id)"))
+            conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN checkpoint_ns DROP DEFAULT"))
+        close_postgres_checkpointer()
+        with pytest.raises(ServiceUnavailableError):
+            get_postgres_checkpointer(_runtime_settings(isolated))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "FAIL"
+    finally:
+        close_postgres_checkpointer()
+        cleanup_isolated_grievance_database(bootstrap, isolated)
+        bootstrap.engine.dispose()
+
+
+def test_fault_unexpected_migration_version_and_restricted_nobypassrls_role_rejected() -> None:
+    bootstrap, isolated = _open_isolated_db()
+    tmp_role = f"nyay_tmp_norls_{uuid.uuid4().hex[:8]}"
+    tmp_pwd = "nyay_tmp_norls_pwd"
+    try:
+        # 1. Extra unexpected migration row (v=10)
+        with isolated.engine.begin() as conn:
+            conn.execute(text("INSERT INTO app.checkpoint_migrations (v) VALUES (10)"))
+        close_postgres_checkpointer()
+        with pytest.raises(ServiceUnavailableError):
+            get_postgres_checkpointer(_runtime_settings(isolated))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_migration_version_metadata"] == "FAIL"
+
+        with isolated.engine.begin() as conn:
+            conn.execute(text("DELETE FROM app.checkpoint_migrations WHERE v = 10"))
+
+        # 2. NOBYPASSRLS runtime role with table grants must fail closed without RLS visibility
+        ensure_least_privileged_runtime_role(
+            isolated.engine,
+            role_name=tmp_role,
+            password=tmp_pwd,
+            grant_bypassrls=False,
+        )
+        close_postgres_checkpointer()
+        with pytest.raises(ServiceUnavailableError):
+            get_postgres_checkpointer(_runtime_settings(isolated, role=tmp_role, pwd=tmp_pwd))
+    finally:
+        close_postgres_checkpointer()
+        cleanup_isolated_grievance_database(bootstrap, isolated)
+        with bootstrap.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{tmp_role}"')
+        bootstrap.engine.dispose()
+
+
+def test_fault_transaction_pooler_port_and_client_column_grant_rejected() -> None:
+    bootstrap, isolated = _open_isolated_db()
+    try:
+        # 1. Transaction pooler port 6543 rejected pre-connect
+        pooler_url = build_role_database_url(
+            isolated.url,
+            username=LEAST_PRIVILEGED_RUNTIME_ROLE,
+            password=LEAST_PRIVILEGED_RUNTIME_PASSWORD,
+        ).replace(":5432/", ":6543/")
+        if ":6543/" not in pooler_url:
+            pooler_url = f"postgresql+psycopg://{LEAST_PRIVILEGED_RUNTIME_ROLE}:{LEAST_PRIVILEGED_RUNTIME_PASSWORD}@localhost:6543/nyay_test"
+        close_postgres_checkpointer()
+        with pytest.raises(ServiceUnavailableError):
+            get_postgres_checkpointer(Settings(_env_file=None, database_url=pooler_url))
+
+        # 2. Unexpected client-role column privilege triggers FAIL
+        with isolated.engine.begin() as conn:
+            conn.execute(text("GRANT USAGE ON SCHEMA app TO anon"))
+            conn.execute(text("GRANT INSERT (thread_id) ON TABLE app.checkpoints TO anon"))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_rls_and_client_privileges_restricted"] == "FAIL"
+    finally:
+        close_postgres_checkpointer()
+        cleanup_isolated_grievance_database(bootstrap, isolated)
+        bootstrap.engine.dispose()

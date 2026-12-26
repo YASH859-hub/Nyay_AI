@@ -1,0 +1,34 @@
+{
+  "completed": 496,
+  "excluded": 304,
+  "cutoff": "2026-04-08",
+  "training": 392,
+  "holdout": 100,
+  "experimental": true,
+  "label": "elapsed calendar days > configured SLA",
+  "features": [
+    "category_id"
+  ],
+  "threshold": 0.5,
+  "historical_rate": {
+    "tp": 57,
+    "fp": 26,
+    "fn": 10,
+    "tn": 7,
+    "missed_breaches": 10,
+    "precision": 0.6867469879518072,
+    "recall": 0.8507462686567164,
+    "f1": 0.7599999999999999
+  },
+  "sla_arithmetic_at_deadline": {
+    "tp": 67,
+    "fp": 33,
+    "fn": 0,
+    "tn": 0,
+    "missed_breaches": 0,
+    "precision": 0.67,
+    "recall": 1.0,
+    "f1": 0.8023952095808384
+  },
+  "note": "Deadline comparator flags every case at deadline; it is not an early prediction."
+}

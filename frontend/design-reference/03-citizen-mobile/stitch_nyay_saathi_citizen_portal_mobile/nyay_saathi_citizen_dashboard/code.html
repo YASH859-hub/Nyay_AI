@@ -1,0 +1,561 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nyay Saathi — Citizen Dashboard (Nanded District)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#002046',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1B365D',
+        'light-on-primary-container': '#FFFFFF',
+        'light-secondary': '#006A63',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#99EFE5',
+        'light-on-secondary-container': '#003733',
+        'light-tertiary': '#321C00',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#4F2F00',
+        'light-on-tertiary-container': '#FFEEDE',
+        'light-error': '#B91C1C',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000B',
+        'light-warning': '#9B4500',
+        'light-on-warning': '#FFFFFF',
+        'light-warning-container': '#FFDBCA',
+        'light-on-warning-container': '#331200',
+        'light-success': '#006D30',
+        'light-on-success': '#FFFFFF',
+        'light-success-container': '#95F8A7',
+        'light-on-success-container': '#00210A',
+        'light-background': '#F8F9FF',
+        'light-on-background': '#0D1C2E',
+        'light-surface': '#F8F9FF',
+        'light-surface-dim': '#CCDBF3',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#EFF4FF',
+        'light-surface-container': '#E6EEFF',
+        'light-surface-container-high': '#DCE9FF',
+        'light-surface-container-highest': '#D5E3FC',
+        'light-on-surface': '#0D1C2E',
+        'light-surface-variant': '#E0E2EC',
+        'light-on-surface-variant': '#44474E',
+        'light-outline': '#74777F',
+        'light-outline-variant': '#C4C6CF',
+        'light-inverse-surface': '#233144',
+        'light-inverse-on-surface': '#EAF1FF',
+        'light-inverse-primary': '#AEC7F7',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Atkinson Hyperlegible Next"', 'sans-serif'],
+        'title': ['"Open Sans"', 'sans-serif'],
+        'body': ['"Open Sans"', 'sans-serif'],
+        'label': ['"Open Sans"', 'sans-serif'],
+        'mono': ['"Sometype Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['26px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '700' }],
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Sometype+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body text-body-md antialiased overflow-x-hidden">
+  <div class="min-h-[884px] w-full max-w-[430px] mx-auto bg-light-surface flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- 1. Branding & Compact Mobile Header -->
+    <header class="sticky top-0 z-30 bg-light-primary text-light-on-primary border-b border-light-primary-container">
+      <div class="px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm min-w-0">
+          <!-- Hamburger Menu -->
+          <button id="menu-toggle-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open navigation menu" aria-expanded="false" class="min-h-[48px] min-w-[48px] -ml-gutter-sm rounded-md text-light-on-primary inline-flex items-center justify-center hover:bg-light-primary-container transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-on-primary">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">menu</span>
+          </button>
+
+          <!-- Nyay Saathi Emblem + Brand -->
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <div class="w-9 h-9 rounded-md bg-light-primary-container border border-light-secondary-container flex items-center justify-center shrink-0" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 3L4 6.5V11.5C4 16.55 7.41 21.26 12 22.5C16.59 21.26 20 16.55 20 11.5V6.5L12 3Z" stroke="#99EFE5" stroke-width="1.8" stroke-linejoin="round"></path>
+                <path d="M8.5 12L10.8 14.3L15.5 9.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-gutter-xs flex-wrap">
+                <span data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-primary leading-tight">Nyay Saathi</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-xs py-gutter-xs rounded-sm bg-light-secondary text-light-on-secondary">Citizen Portal</span>
+              </div>
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-inverse-primary">Nanded District, Maharashtra</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Notification Indicator -->
+        <button id="notif-btn" type="button" aria-label="Notifications, 3 unread updates" class="relative min-h-[48px] min-w-[48px] -mr-gutter-xs rounded-md text-light-on-primary inline-flex items-center justify-center hover:bg-light-primary-container transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-on-primary">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+          <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute top-2 right-2 inline-flex items-center justify-center min-w-[20px] h-[20px] px-1 rounded-full bg-light-error text-light-on-error">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm tabular-nums">3</span>
+          </span>
+        </button>
+      </div>
+
+      <!-- Compact Utility Bar: HackFusion Prototype Badge + Language Selector -->
+      <div class="px-page-margin py-gutter-sm bg-light-primary-container flex items-center justify-between gap-gutter-sm border-t border-light-primary">
+        <span data-component-id="badge-prototype" data-component-type="badge" data-component-variant="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-secondary-container text-light-on-secondary-container">
+          <span class="material-symbols-outlined text-title-sm" aria-hidden="true">verified_user</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">HackFusion Prototype</span>
+        </span>
+
+        <div class="flex items-center gap-gutter-xs">
+          <label for="language-select" class="sr-only">Select Language</label>
+          <span class="material-symbols-outlined text-title-md text-light-inverse-primary" aria-hidden="true">translate</span>
+          <select id="language-select" aria-label="Select Language" class="min-h-[36px] py-1 pl-gutter-sm pr-gutter-xl rounded-sm bg-light-primary text-light-on-primary border border-light-inverse-primary font-label text-label-sm focus:outline-none focus:ring-2 focus:ring-light-secondary-container">
+            <option value="en" selected>English</option>
+            <option value="mr">मराठी (Marathi)</option>
+            <option value="hi">हिंदी (Hindi)</option>
+          </select>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Single-Column Content -->
+    <main class="flex-1 px-page-margin py-gutter-xl pb-[112px] flex flex-col gap-section">
+
+      <!-- 2. Welcome Section -->
+      <section aria-labelledby="welcome-heading" class="flex flex-col gap-gutter-xs">
+        <h1 id="welcome-heading" data-component-id="typography-display" data-component-type="typography" data-component-variant="headline" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface text-balance">Namaskar! Welcome to Nyay Saathi</h1>
+        <p id="welcome-subtitle" data-component-id="typography-body" data-component-type="typography" data-component-variant="body" data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant text-pretty">Your district grievance assistance portal.</p>
+      </section>
+
+      <!-- 3. Primary Actions -->
+      <section aria-label="Primary actions" class="flex flex-col gap-gutter-md">
+        <button id="btn-submit-grievance" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="w-full min-h-[52px] px-gutter-lg py-gutter-md rounded-md bg-light-primary text-light-on-primary font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm transition-colors duration-state-change ease-state-change hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">add_circle</span>
+          <span data-design-text-token="label-lg">Submit New Grievance</span>
+        </button>
+
+        <button id="btn-track-grievance" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="w-full min-h-[52px] px-gutter-lg py-gutter-md rounded-md bg-light-surface-container-lowest text-light-primary border border-light-primary font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm transition-colors duration-state-change ease-state-change hover:bg-light-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">manage_search</span>
+          <span data-design-text-token="label-lg">Track Grievance</span>
+        </button>
+      </section>
+
+      <!-- 4. Grievance Summary (2x2 Grid) -->
+      <section aria-labelledby="summary-heading" class="flex flex-col gap-gutter-md">
+        <div class="flex items-baseline justify-between gap-gutter-sm flex-wrap">
+          <h2 id="summary-heading" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-light-on-surface">Grievance Summary</h2>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Synthetic demo figures</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-gutter-md items-stretch">
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="outlined" class="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <div class="flex items-center justify-between gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Total Grievances</span>
+              <span class="material-symbols-outlined text-title-lg text-light-primary" aria-hidden="true">assignment</span>
+            </div>
+            <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface tabular-nums">12</p>
+          </article>
+
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="outlined" class="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <div class="flex items-center justify-between gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Pending</span>
+              <span class="material-symbols-outlined text-title-lg text-light-warning" aria-hidden="true">schedule</span>
+            </div>
+            <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-warning tabular-nums">3</p>
+          </article>
+
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="outlined" class="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <div class="flex items-center justify-between gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">In Progress</span>
+              <span class="material-symbols-outlined text-title-lg text-light-secondary" aria-hidden="true">sync</span>
+            </div>
+            <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-secondary tabular-nums">4</p>
+          </article>
+
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="outlined" class="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <div class="flex items-center justify-between gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Resolved</span>
+              <span class="material-symbols-outlined text-title-lg text-light-success" aria-hidden="true">check_circle</span>
+            </div>
+            <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-success tabular-nums">5</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- 6. Grievance Tracking (Latest-Case Progress Indicator) -->
+      <section aria-labelledby="tracking-heading" class="flex flex-col gap-gutter-md">
+        <div class="flex items-baseline justify-between gap-gutter-sm">
+          <h2 id="tracking-heading" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-light-on-surface">Latest Case Progress</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-secondary tabular-nums">NS-NDD-2026-0418</span>
+        </div>
+
+        <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <p data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">Irregular Drinking Water Supply in Shivaji Nagar</p>
+
+          <ol aria-label="Grievance progress stages" class="grid grid-cols-4 gap-gutter-xs items-start">
+            <!-- Completed: Submitted -->
+            <li class="flex flex-col items-center text-center gap-gutter-xs">
+              <div class="w-8 h-8 rounded-full bg-light-secondary text-light-on-secondary flex items-center justify-center">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">check</span>
+              </div>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Submitted</span>
+            </li>
+
+            <!-- Completed: Under Review -->
+            <li class="flex flex-col items-center text-center gap-gutter-xs">
+              <div class="w-8 h-8 rounded-full bg-light-secondary text-light-on-secondary flex items-center justify-center">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">check</span>
+              </div>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Under Review</span>
+            </li>
+
+            <!-- Current: Assigned -->
+            <li aria-current="step" class="flex flex-col items-center text-center gap-gutter-xs">
+              <div class="w-8 h-8 rounded-full bg-light-primary text-light-on-primary ring-4 ring-light-secondary-container flex items-center justify-center">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">engineering</span>
+              </div>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-primary">Assigned</span>
+            </li>
+
+            <!-- Upcoming: Resolved -->
+            <li class="flex flex-col items-center text-center gap-gutter-xs">
+              <div class="w-8 h-8 rounded-full bg-light-surface-container-low border border-light-outline text-light-on-surface-variant flex items-center justify-center">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">task_alt</span>
+              </div>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Resolved</span>
+            </li>
+          </ol>
+
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">
+            Current stage: Assigned to Nanded Municipal Water Works Engineer.
+          </p>
+        </div>
+      </section>
+
+      <!-- 5. Recent Grievances (Latest 3 Records) -->
+      <section aria-labelledby="recent-heading" class="flex flex-col gap-gutter-md">
+        <div class="flex items-baseline justify-between gap-gutter-sm">
+          <h2 id="recent-heading" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-light-on-surface">Recent Grievances</h2>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Latest 3 (Demo)</span>
+        </div>
+
+        <div class="flex flex-col gap-gutter-md">
+          <!-- Record 1 -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <header class="flex items-start justify-between gap-gutter-sm">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">NS-NDD-2026-0418</span>
+              <span data-component-id="badge-status-teal" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-sm bg-light-secondary-container text-light-on-secondary-container shrink-0">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">In Progress</span>
+              </span>
+            </header>
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Irregular Drinking Water Supply in Shivaji Nagar</h3>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Water Supply • Submitted 21 Dec 2026</p>
+            <footer class="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-end">
+              <button type="button" data-grievance-id="NS-NDD-2026-0418" class="view-details-btn min-h-[48px] px-gutter-md rounded-md text-light-primary font-label text-label-lg inline-flex items-center gap-gutter-xs hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-lg">View Details</span>
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">chevron_right</span>
+              </button>
+            </footer>
+          </article>
+
+          <!-- Record 2 -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <header class="flex items-start justify-between gap-gutter-sm">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">NS-NDD-2026-0402</span>
+              <span data-component-id="badge-status-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-sm bg-light-warning-container text-light-on-warning-container shrink-0">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">Pending</span>
+              </span>
+            </header>
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Non-functional Streetlights near Vazirabad Chowk</h3>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Electricity &amp; Lighting • Submitted 16 Dec 2026</p>
+            <footer class="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-end">
+              <button type="button" data-grievance-id="NS-NDD-2026-0402" class="view-details-btn min-h-[48px] px-gutter-md rounded-md text-light-primary font-label text-label-lg inline-flex items-center gap-gutter-xs hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-lg">View Details</span>
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">chevron_right</span>
+              </button>
+            </footer>
+          </article>
+
+          <!-- Record 3 -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <header class="flex items-start justify-between gap-gutter-sm">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">NS-NDD-2026-0389</span>
+              <span data-component-id="badge-status-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-sm bg-light-success-container text-light-on-success-container shrink-0">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">Resolved</span>
+              </span>
+            </header>
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Drainage Line Desilting Request, Taroda Naka</h3>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Sanitation • Submitted 09 Dec 2026</p>
+            <footer class="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-end">
+              <button type="button" data-grievance-id="NS-NDD-2026-0389" class="view-details-btn min-h-[48px] px-gutter-md rounded-md text-light-primary font-label text-label-lg inline-flex items-center gap-gutter-xs hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-lg">View Details</span>
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">chevron_right</span>
+              </button>
+            </footer>
+          </article>
+        </div>
+      </section>
+
+      <!-- 7. AI Assistance -->
+      <section aria-labelledby="ai-heading" class="bg-light-surface-container-low border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex items-start gap-gutter-sm">
+          <div class="w-10 h-10 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">support_agent</span>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <h2 id="ai-heading" data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">Need help with your grievance?</h2>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">
+              Use the Nyay Saathi assistant to draft or translate your complaint before you review and submit it.
+            </p>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-gutter-sm">
+          <button id="btn-speak-complaint" data-component-id="button-teal" data-component-type="button" data-component-variant="secondary" type="button" class="w-full min-h-[48px] px-gutter-lg py-gutter-md rounded-md bg-light-secondary text-light-on-secondary font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-secondary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">mic</span>
+            <span data-design-text-token="label-lg">Speak Your Complaint</span>
+          </button>
+
+          <button id="btn-type-complaint" type="button" class="w-full min-h-[48px] px-gutter-lg py-gutter-md rounded-md bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm hover:bg-light-surface-container transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">keyboard</span>
+            <span data-design-text-token="label-lg">Type Your Complaint</span>
+          </button>
+        </div>
+
+        <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">
+          AI assistance only. It does not make final decisions or submit grievances automatically.
+        </p>
+      </section>
+
+      <!-- 9. Prototype Safety Notice -->
+      <section aria-label="Prototype safety notice" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex items-center gap-gutter-sm">
+        <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">info</span>
+        <p data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface text-balance">
+          HackFusion Prototype • Synthetic Demo Data Only
+        </p>
+      </section>
+
+    </main>
+
+    <!-- 8. Fixed Bottom Mobile Navigation -->
+    <nav aria-label="Primary mobile navigation" class="fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest border-t border-light-outline-variant">
+      <div class="max-w-[430px] mx-auto grid grid-cols-5 items-stretch">
+        <a href="#home" aria-current="page" class="min-h-[60px] py-gutter-xs px-1 flex flex-col items-center justify-center gap-gutter-xs text-light-primary">
+          <span class="material-symbols-outlined text-headline-sm" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">home</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-center leading-tight">Home</span>
+        </a>
+        <a href="#my-grievances" class="min-h-[60px] py-gutter-xs px-1 flex flex-col items-center justify-center gap-gutter-xs text-light-on-surface-variant hover:text-light-primary min-w-0">
+          <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">list_alt</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-center leading-tight min-w-0">My Grievances</span>
+        </a>
+        <a href="#track" class="min-h-[60px] py-gutter-xs px-1 flex flex-col items-center justify-center gap-gutter-xs text-light-on-surface-variant hover:text-light-primary">
+          <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">track_changes</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-center leading-tight">Track</span>
+        </a>
+        <a href="#profile" class="min-h-[60px] py-gutter-xs px-1 flex flex-col items-center justify-center gap-gutter-xs text-light-on-surface-variant hover:text-light-primary">
+          <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">person</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-center leading-tight">Profile</span>
+        </a>
+        <a href="#more" class="min-h-[60px] py-gutter-xs px-1 flex flex-col items-center justify-center gap-gutter-xs text-light-on-surface-variant hover:text-light-primary">
+          <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">more_horiz</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-center leading-tight">More</span>
+        </a>
+      </div>
+    </nav>
+
+    <!-- Slide-over Hamburger Navigation Drawer (Hidden by default) -->
+    <div id="nav-drawer" hidden class="fixed inset-0 z-40 bg-light-scrim/40 flex">
+      <div class="w-[290px] max-w-[85vw] bg-light-surface-container-lowest h-full p-gutter-xl flex flex-col justify-between border-r border-light-outline-variant">
+        <div class="flex flex-col gap-gutter-lg">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="title-lg" class="font-headline text-title-lg text-light-primary">Nyay Saathi Menu</span>
+            <button id="drawer-close-btn" type="button" aria-label="Close navigation menu" class="min-h-[48px] min-w-[48px] rounded-md text-light-on-surface inline-flex items-center justify-center hover:bg-light-surface-container-low">
+              <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">close</span>
+            </button>
+          </div>
+          <ul class="flex flex-col gap-gutter-xs">
+            <li><a href="#home" class="min-h-[48px] px-gutter-md rounded-md flex items-center gap-gutter-sm bg-light-surface-container-low text-light-primary font-label text-label-lg"><span class="material-symbols-outlined" aria-hidden="true">home</span>Dashboard</a></li>
+            <li><a href="#submit" class="min-h-[48px] px-gutter-md rounded-md flex items-center gap-gutter-sm text-light-on-surface font-label text-label-lg hover:bg-light-surface-container-low"><span class="material-symbols-outlined" aria-hidden="true">add_circle</span>Submit Grievance</a></li>
+            <li><a href="#track" class="min-h-[48px] px-gutter-md rounded-md flex items-center gap-gutter-sm text-light-on-surface font-label text-label-lg hover:bg-light-surface-container-low"><span class="material-symbols-outlined" aria-hidden="true">manage_search</span>Track Status</a></li>
+            <li><a href="#helpline" class="min-h-[48px] px-gutter-md rounded-md flex items-center gap-gutter-sm text-light-on-surface font-label text-label-lg hover:bg-light-surface-container-low"><span class="material-symbols-outlined" aria-hidden="true">call</span>Nanded District Helpline</a></li>
+          </ul>
+        </div>
+        <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">HackFusion Prototype • Synthetic Demo Data Only</p>
+      </div>
+      <div id="drawer-backdrop" class="flex-1"></div>
+    </div>
+
+    <!-- Lightweight Detail / Assistant Modal (Hidden by default) -->
+    <div id="info-modal" hidden class="fixed inset-0 z-50 bg-light-scrim/50 flex items-end justify-center p-gutter-md">
+      <div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="w-full max-w-[400px] bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-xl flex flex-col gap-gutter-md">
+        <div class="flex items-start justify-between gap-gutter-sm">
+          <h2 id="modal-title" data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">Demo Preview</h2>
+          <button id="modal-close-btn" type="button" aria-label="Close dialog" class="min-h-[48px] min-w-[48px] -mt-2 -mr-2 rounded-md text-light-on-surface inline-flex items-center justify-center hover:bg-light-surface-container-low">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          </button>
+        </div>
+        <p id="modal-body" data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant"></p>
+        <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">HackFusion Prototype • Synthetic Demo Data Only</p>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      var translations = {
+        en: {
+          heading: 'Namaskar! Welcome to Nyay Saathi',
+          subtitle: 'Your district grievance assistance portal.'
+        },
+        mr: {
+          heading: 'नमस्कार! न्याय साथीमध्ये आपले स्वागत आहे',
+          subtitle: 'नांदेड जिल्हा तक्रार निवारण सहाय्य पोर्टल.'
+        },
+        hi: {
+          heading: 'नमस्कार! न्याय साथी में आपका स्वागत है',
+          subtitle: 'आपका जिला शिकायत सहायता पोर्टल।'
+        }
+      };
+
+      var langSelect = document.getElementById('language-select');
+      var welcomeHeading = document.getElementById('welcome-heading');
+      var welcomeSubtitle = document.getElementById('welcome-subtitle');
+
+      if (langSelect) {
+        langSelect.addEventListener('change', function (e) {
+          var t = translations[e.target.value] || translations.en;
+          welcomeHeading.textContent = t.heading;
+          welcomeSubtitle.textContent = t.subtitle;
+        });
+      }
+
+      var menuBtn = document.getElementById('menu-toggle-btn');
+      var navDrawer = document.getElementById('nav-drawer');
+      var drawerCloseBtn = document.getElementById('drawer-close-btn');
+      var drawerBackdrop = document.getElementById('drawer-backdrop');
+
+      function openDrawer() {
+        navDrawer.hidden = false;
+        menuBtn.setAttribute('aria-expanded', 'true');
+      }
+      function closeDrawer() {
+        navDrawer.hidden = true;
+        menuBtn.setAttribute('aria-expanded', 'false');
+      }
+
+      if (menuBtn) menuBtn.addEventListener('click', openDrawer);
+      if (drawerCloseBtn) drawerCloseBtn.addEventListener('click', closeDrawer);
+      if (drawerBackdrop) drawerBackdrop.addEventListener('click', closeDrawer);
+
+      var modal = document.getElementById('info-modal');
+      var modalTitle = document.getElementById('modal-title');
+      var modalBody = document.getElementById('modal-body');
+      var modalCloseBtn = document.getElementById('modal-close-btn');
+
+      function showModal(title, body) {
+        modalTitle.textContent = title;
+        modalBody.textContent = body;
+        modal.hidden = false;
+      }
+
+      if (modalCloseBtn) {
+        modalCloseBtn.addEventListener('click', function () {
+          modal.hidden = true;
+        });
+      }
+
+      var detailBtns = document.querySelectorAll('.view-details-btn');
+      for (var i = 0; i < detailBtns.length; i++) {
+        detailBtns[i].addEventListener('click', function () {
+          var id = this.getAttribute('data-grievance-id');
+          showModal('Grievance ' + id, 'Synthetic demonstration record for ' + id + '. No real government grievance has been submitted or processed.');
+        });
+      }
+
+      var speakBtn = document.getElementById('btn-speak-complaint');
+      var typeBtn = document.getElementById('btn-type-complaint');
+      if (speakBtn) {
+        speakBtn.addEventListener('click', function () {
+          showModal('Voice Assistance (Demo)', 'Speak in Marathi, Hindi, or English to draft your complaint. AI only assists with drafting and never submits automatically.');
+        });
+      }
+      if (typeBtn) {
+        typeBtn.addEventListener('click', function () {
+          showModal('Text Assistance (Demo)', 'Type your issue in your preferred language to structure your grievance draft for review.');
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

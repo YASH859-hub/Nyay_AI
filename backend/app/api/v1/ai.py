@@ -1,0 +1,298 @@
+"""Authenticated V9 LangGraph multi-agent orchestration endpoints."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from typing import Annotated
+
+import anyio
+from fastapi import APIRouter, Depends, File, Form, Path, Response, UploadFile
+import httpx
+from sqlalchemy.orm import Session
+
+from ...core.config import get_settings
+from ...intelligence.llm import build_llm_client
+from ...intelligence.orchestration import (
+    GrievanceIncidentSearchAdapter,
+    PgVectorRetrievalSearchAdapter,
+    RepositoryPolicyMasterAdapter,
+    get_postgres_checkpointer,
+    get_shared_e5_embedder,
+)
+from ...intelligence.orchestration.redaction import redact_text
+from ...intelligence.speech.input_handler import prepare_input
+from ...intelligence.speech.sarvam_client import MAX_BYTES as SPEECH_MAX_BYTES
+from ...repositories import (
+    CategoryRepository,
+    DepartmentRepository,
+    GrievanceFeedbackRepository,
+    GrievanceRepository,
+    GrievanceWorkflowRepository,
+    HistoricalGrievanceRepository,
+    TalukaRepository,
+)
+from ...repositories.embedding import HistoricalEmbeddingRepository
+from ...schemas.ai import (
+    AICopilotAnalyzeRequest,
+    AIIntakeAnalyzeRequest,
+    AIIntakeConfirmRequest,
+    AIOrchestrationResponse,
+    AISpeechTranscribeResponse,
+    CitizenAIIntakeResponse,
+)
+from ...schemas.api import ApiErrorResponse
+from ...schemas.auth import AuthenticatedUserContext
+from ...schemas.identity import PlatformRole
+from ...services.ai_orchestration import (
+    AIOrchestrationService,
+    execute_citizen_intake_released,
+)
+from ...services.embedding import HistoricalEmbeddingService
+from ...services.exceptions import ServiceValidationError
+from ..auth_dependencies import require_citizen_released, require_staff
+from ..dependencies import (
+    get_reference_db,
+    reject_detail_query,
+    set_private_cache_headers,
+)
+
+router = APIRouter(prefix="/ai", tags=["AI Orchestration"])
+
+
+def get_ai_orchestration_service(
+    session: Annotated[Session, Depends(get_reference_db)],
+) -> AIOrchestrationService:
+    """Build live PostgreSQL + pgvector + PostgresSaver orchestration service."""
+    settings = get_settings()
+    master_port = RepositoryPolicyMasterAdapter(
+        CategoryRepository(session),
+        DepartmentRepository(session),
+        TalukaRepository(session),
+    )
+    history_repo = HistoricalGrievanceRepository(session)
+    retrieval_port = PgVectorRetrievalSearchAdapter(
+        HistoricalEmbeddingService(HistoricalEmbeddingRepository(session)),
+        history_repository=history_repo,
+        embedder=get_shared_e5_embedder(model_version=settings.embedding_model_version),
+        model_version=settings.embedding_model_version,
+    )
+    grievance_repo = GrievanceRepository(session)
+    incident_port = GrievanceIncidentSearchAdapter(grievance_repo)
+    llm_client = build_llm_client(settings)
+    checkpointer = get_postgres_checkpointer(settings)
+
+    return AIOrchestrationService(
+        master_port=master_port,
+        llm_client=llm_client,
+        retrieval_port=retrieval_port,
+        incident_port=incident_port,
+        grievance_repository=grievance_repo,
+        workflow_repository=GrievanceWorkflowRepository(session),
+        feedback_repository=GrievanceFeedbackRepository(session),
+        history_repository=history_repo,
+        checkpointer=checkpointer,
+    )
+
+
+def get_citizen_intake_runner() -> Callable[[AuthenticatedUserContext, AIIntakeAnalyzeRequest], CitizenAIIntakeResponse]:
+    """Dependency executing citizen intake while closing DB connections prior to Ollama calls."""
+
+    def _run(
+        current_user: AuthenticatedUserContext,
+        payload: AIIntakeAnalyzeRequest,
+    ) -> CitizenAIIntakeResponse:
+        if current_user.platform_role != PlatformRole.CITIZEN:
+            from ...core.exceptions import AuthorizationError
+
+            raise AuthorizationError("Only active citizens can start citizen intake drafts.")
+        settings = get_settings()
+        llm_client = build_llm_client(settings)
+        return execute_citizen_intake_released(
+            current_user,
+            payload,
+            llm_client=llm_client,
+            embedding_model_version=settings.embedding_model_version,
+            checkpointer=get_postgres_checkpointer(settings),
+        )
+
+    return _run
+
+
+_SPEECH_LOCALE_ALIASES = {
+    "mr": "mr-IN",
+    "mr-in": "mr-IN",
+    "hi": "hi-IN",
+    "hi-in": "hi-IN",
+    "en": "en-IN",
+    "en-in": "en-IN",
+}
+_ALLOWED_WAV_MIMES = frozenset({"audio/wav", "audio/x-wav"})
+
+
+def get_speech_httpx_client() -> Iterator[httpx.Client]:
+    """Provide a bounded, disposable HTTP client for Sarvam speech transcription."""
+    with httpx.Client(timeout=15.0) as client:
+        yield client
+
+
+@router.post(
+    "/speech/transcribe",
+    response_model=AISpeechTranscribeResponse,
+    responses={
+        401: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        422: {"model": ApiErrorResponse},
+    },
+    summary="Transcribe consented citizen WAV audio via Sarvam into an editable draft (no auto-submission)",
+    operation_id="transcribeCitizenSpeech",
+)
+async def transcribe_citizen_speech(
+    response: Response,
+    _: Annotated[None, Depends(reject_detail_query)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen_released)],
+    client: Annotated[httpx.Client, Depends(get_speech_httpx_client)],
+    file: UploadFile = File(...),
+    locale: str = Form(default="mr-IN"),
+    consent: bool = Form(default=False),
+) -> AISpeechTranscribeResponse:
+    set_private_cache_headers(response)
+    if current_user.platform_role != PlatformRole.CITIZEN:
+        from ...core.exceptions import AuthorizationError
+
+        raise AuthorizationError("Only active citizens can transcribe voice intake drafts.")
+
+    if consent is not True:
+        await file.close()
+        raise ServiceValidationError("Explicit citizen voice consent is required.")
+
+    normalized_locale = _SPEECH_LOCALE_ALIASES.get(locale.strip().casefold())
+    if normalized_locale is None:
+        await file.close()
+        raise ServiceValidationError("Unsupported speech locale.")
+
+    mime = (file.content_type or "").split(";", 1)[0].strip().casefold()
+    if mime not in _ALLOWED_WAV_MIMES:
+        await file.close()
+        raise ServiceValidationError("Unsupported audio MIME type; PCM WAV required.")
+
+    try:
+        audio_bytes = await file.read(SPEECH_MAX_BYTES + 1)
+    finally:
+        await file.close()
+
+    if not audio_bytes or len(audio_bytes) > SPEECH_MAX_BYTES:
+        raise ServiceValidationError("Audio size must be between 1 byte and 2 MiB.")
+
+    settings = get_settings()
+    raw_key = settings.sarvam_api_key.get_secret_value() if settings.sarvam_api_key is not None else ""
+    api_key = raw_key.strip() or None
+
+    try:
+        result = await anyio.to_thread.run_sync(
+            lambda: prepare_input(
+                audio=audio_bytes,
+                mime=mime,
+                locale=normalized_locale,
+                consent=consent,
+                api_key=api_key,
+                client=client,
+            )
+        )
+    except ValueError as exc:
+        raise ServiceValidationError("Audio clip failed WAV or consent validation.") from exc
+
+    raw_transcript = result.get("complaint_text")
+    safe_transcript = (
+        redact_text(raw_transcript) or None
+        if isinstance(raw_transcript, str) and raw_transcript.strip()
+        else None
+    )
+    return AISpeechTranscribeResponse(
+        source="voice",
+        complaint_text=safe_transcript,
+        language=result.get("language"),
+        needs_review=bool(result.get("needs_review", True)),
+        fallback=result.get("fallback"),
+        language_fallback_used=bool(result.get("language_fallback_used", False)),
+        uncertainty=result.get("uncertainty"),
+        editable=bool(result.get("editable", True)),
+    )
+
+
+@router.post(
+    "/intake/analyze",
+    response_model=CitizenAIIntakeResponse,
+    responses={
+        401: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        422: {"model": ApiErrorResponse},
+        503: {"model": ApiErrorResponse},
+    },
+    summary="Run LangGraph citizen intake pipeline (A01-A04) up to confirmation interrupt",
+    operation_id="analyzeCitizenIntake",
+)
+def analyze_citizen_intake(
+    payload: AIIntakeAnalyzeRequest,
+    response: Response,
+    _: Annotated[None, Depends(reject_detail_query)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen_released)],
+    runner: Annotated[
+        Callable[[AuthenticatedUserContext, AIIntakeAnalyzeRequest], CitizenAIIntakeResponse],
+        Depends(get_citizen_intake_runner),
+    ],
+) -> CitizenAIIntakeResponse:
+    set_private_cache_headers(response)
+    return runner(current_user, payload)
+
+
+@router.post(
+    "/intake/{thread_id}/confirm",
+    response_model=CitizenAIIntakeResponse,
+    responses={
+        401: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        404: {"model": ApiErrorResponse},
+        422: {"model": ApiErrorResponse},
+        503: {"model": ApiErrorResponse},
+    },
+    summary="Resume checkpointed LangGraph citizen intake confirmation gate",
+    operation_id="confirmCitizenIntake",
+)
+def confirm_citizen_intake(
+    thread_id: Annotated[str, Path(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")],
+    payload: AIIntakeConfirmRequest,
+    response: Response,
+    _: Annotated[None, Depends(reject_detail_query)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen_released)],
+    service: Annotated[AIOrchestrationService, Depends(get_ai_orchestration_service)],
+) -> CitizenAIIntakeResponse:
+    set_private_cache_headers(response)
+    return service.confirm_citizen_intake(
+        current_user,
+        thread_id=thread_id,
+        payload=payload,
+    )
+
+
+@router.post(
+    "/copilot/analyze",
+    response_model=AIOrchestrationResponse,
+    responses={
+        401: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        404: {"model": ApiErrorResponse},
+        422: {"model": ApiErrorResponse},
+        503: {"model": ApiErrorResponse},
+    },
+    summary="Run staff/supervisor LangGraph copilot track (A02-A06)",
+    operation_id="analyzeStaffCopilot",
+)
+def analyze_staff_copilot(
+    payload: AICopilotAnalyzeRequest,
+    response: Response,
+    _: Annotated[None, Depends(reject_detail_query)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_staff)],
+    service: Annotated[AIOrchestrationService, Depends(get_ai_orchestration_service)],
+) -> AIOrchestrationResponse:
+    set_private_cache_headers(response)
+    return service.analyze_staff_copilot(current_user, payload)

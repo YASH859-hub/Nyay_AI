@@ -1,0 +1,652 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nyay Saathi — Supervisor Profile (Nanded District)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'nav-surface': '#0B1528',
+        'nav-surface-elevated': '#13203B',
+        'nav-on-surface': '#F8FAFC',
+        'nav-on-surface-muted': '#94A3B8',
+        'nav-border': '#1E2D4A',
+        'nav-active': '#1D4ED8',
+        'on-nav-active': '#FFFFFF',
+        'success': '#0F766E',
+        'on-success': '#FFFFFF',
+        'success-container': '#CCFBF1',
+        'on-success-container': '#115E59',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'light-primary': '#1D4ED8',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#DBEAFE',
+        'light-on-primary-container': '#1E3A8A',
+        'light-secondary': '#006A61',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#CCFBF1',
+        'light-on-secondary-container': '#005049',
+        'light-tertiary': '#7F2500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFDBCF',
+        'light-on-tertiary-container': '#5C1900',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#F4F6FA',
+        'light-on-background': '#0F172A',
+        'light-surface': '#F4F6FA',
+        'light-surface-dim': '#E2E8F0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F8FAFC',
+        'light-surface-container': '#EFF2F7',
+        'light-surface-container-high': '#E2E8F0',
+        'light-surface-container-highest': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-surface-variant': '#E2E8F0',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#64748B',
+        'light-outline-variant': '#CBD5E1',
+        'light-inverse-surface': '#0F172A',
+        'light-inverse-on-surface': '#F8FAFC',
+        'light-inverse-primary': '#93C5FD',
+        'light-shadow': '#0B1528',
+        'light-scrim': '#000000',
+        'dark-primary': '#93C5FD',
+        'dark-on-primary': '#002682',
+        'dark-primary-container': '#1E3A8A',
+        'dark-on-primary-container': '#DBEAFE',
+        'dark-secondary': '#5EEAD4',
+        'dark-on-secondary': '#003732',
+        'dark-secondary-container': '#0F766E',
+        'dark-on-secondary-container': '#CCFBF1',
+        'dark-tertiary': '#FFB59C',
+        'dark-on-tertiary': '#5C1900',
+        'dark-tertiary-container': '#A73400',
+        'dark-on-tertiary-container': '#FFDBCF',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0B1326',
+        'dark-on-background': '#E2E8F0',
+        'dark-surface': '#0B1326',
+        'dark-surface-dim': '#060E20',
+        'dark-surface-bright': '#1E293B',
+        'dark-surface-container-lowest': '#060E20',
+        'dark-surface-container-low': '#131B2E',
+        'dark-surface-container': '#171F33',
+        'dark-surface-container-high': '#222A3D',
+        'dark-surface-container-highest': '#2D3449',
+        'dark-on-surface': '#E2E8F0',
+        'dark-surface-variant': '#334155',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#94A3B8',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#F8FAFC',
+        'dark-inverse-on-surface': '#0F172A',
+        'dark-inverse-primary': '#1D4ED8',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '24px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['34px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.3px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+
+  <div class="min-h-[1024px] flex flex-col lg:flex-row" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Persistent Midnight Navy Sidebar -->
+    <aside id="sidebar-nav" class="bg-nav-surface text-nav-on-surface w-full lg:w-64 lg:min-h-[1024px] shrink-0 border-b lg:border-b-0 lg:border-r border-nav-border flex flex-col justify-between" data-stitch-vh="lg:min-h-[1024px]===lg:min-h-screen">
+      <div>
+        <!-- Brand Header inside Sidebar -->
+        <div class="h-16 px-gutter-lg flex items-center justify-between border-b border-nav-border">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded bg-nav-active flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-on-nav-active text-headline-md" aria-hidden="true">balance</span>
+            </div>
+            <div>
+              <p class="font-headline text-title-md text-nav-on-surface leading-tight">Nyay Saathi</p>
+              <p class="font-label text-label-sm text-nav-on-surface-muted">Supervisor Portal</p>
+            </div>
+          </div>
+          <button id="mobile-menu-toggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded bg-nav-surface-elevated text-nav-on-surface border border-nav-border">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">menu</span>
+          </button>
+        </div>
+
+        <!-- Primary Navigation -->
+        <nav id="sidebar-links" aria-label="Supervisor Navigation" class="hidden lg:flex flex-col gap-gutter-xs p-gutter-md">
+          <a href="#dashboard" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">dashboard</span>
+            <span>Dashboard</span>
+          </a>
+          <a href="#grievance-overview" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">assignment</span>
+            <span>Grievance Overview</span>
+          </a>
+          <a href="#escalation-management" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">priority_high</span>
+              <span>Escalation Management</span>
+            </span>
+            <span class="px-gutter-sm py-0.5 rounded-full bg-light-error text-light-on-error font-label text-label-sm tabular-nums">4</span>
+          </a>
+          <a href="#officer-management" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">badge</span>
+            <span>Officer Management</span>
+          </a>
+          <a href="#reports-analytics" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">analytics</span>
+            <span>Reports &amp; Analytics</span>
+          </a>
+          <a href="#notifications" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+              <span>Notifications</span>
+            </span>
+            <span class="px-gutter-sm py-0.5 rounded-full bg-nav-surface-elevated text-nav-on-surface font-label text-label-sm tabular-nums">6</span>
+          </a>
+          <a href="#profile" aria-current="page" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-nav-active text-on-nav-active font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">account_circle</span>
+            <span>Profile</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Scope & Audit Assurance Block -->
+      <div class="hidden lg:block p-gutter-md border-t border-nav-border">
+        <div class="rounded bg-nav-surface-elevated border border-nav-border p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center gap-gutter-xs text-nav-on-surface">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">verified_user</span>
+            <span class="font-label text-label-sm">Authorized Scope</span>
+          </div>
+          <p class="font-body text-body-sm text-nav-on-surface-muted">
+            Nanded District only. Citizen PII masked; all actions logged.
+          </p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Operational Workspace -->
+    <div class="flex-1 flex flex-col min-w-0">
+
+      <!-- Top Midnight Navy Command Header -->
+      <header class="bg-nav-surface text-nav-on-surface border-b border-nav-border h-auto min-h-16 px-gutter-lg py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-nav-surface-elevated border border-nav-border font-label text-label-sm text-nav-on-surface">
+            <span class="material-symbols-outlined text-body-md" aria-hidden="true">location_on</span>
+            <span>Nanded District, Maharashtra</span>
+          </span>
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-nav-active text-on-nav-active font-label text-label-sm">
+            <span>HackFusion Prototype</span>
+          </span>
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">
+            <span class="material-symbols-outlined text-body-sm" aria-hidden="true">science</span>
+            <span>Demo Data Only</span>
+          </span>
+        </div>
+
+        <div class="flex items-center gap-gutter-md">
+          <!-- Notifications Icon Button -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications: 6 unread alerts" class="relative inline-flex items-center justify-center w-9 h-9 rounded bg-nav-surface-elevated text-nav-on-surface border border-nav-border hover:bg-nav-active focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+            <span class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-light-error" aria-hidden="true"></span>
+          </button>
+
+          <!-- Supervisor Account & Role -->
+          <div class="flex items-center gap-gutter-sm pl-gutter-md border-l border-nav-border">
+            <div class="w-9 h-9 rounded-full bg-nav-active text-on-nav-active flex items-center justify-center font-label text-label-lg shrink-0">
+              SD
+            </div>
+            <div class="text-left">
+              <p class="font-label text-label-lg text-nav-on-surface leading-tight">S. Deshmukh</p>
+              <p class="font-body text-body-sm text-nav-on-surface-muted leading-tight">District Supervisor • Nanded</p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Supervisor Profile Content Area -->
+      <main id="profile" class="flex-1 p-gutter-lg flex flex-col gap-section max-w-7xl w-full mx-auto">
+
+        <!-- Prototype Safety Notice -->
+        <div role="note" class="bg-warning-container text-on-warning-container border border-light-outline-variant rounded px-gutter-lg py-gutter-sm flex items-start sm:items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">science</span>
+          <p class="font-body text-body-sm text-pretty">
+            <strong>HackFusion Prototype</strong> — All profile information is synthetic demonstration data. No real government identity, authentication credentials or personal records are connected.
+          </p>
+        </div>
+
+        <!-- Main Profile Header Card -->
+        <section aria-label="Supervisor Profile Overview" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-gutter-lg">
+          <div class="flex flex-col sm:flex-row sm:items-center gap-gutter-lg">
+            <div class="w-16 h-16 rounded-full bg-nav-active text-on-nav-active flex items-center justify-center font-headline text-headline-lg shrink-0">
+              SD
+            </div>
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex flex-wrap items-center gap-gutter-sm">
+                <h1 class="font-headline text-headline-lg text-light-on-surface">S. Deshmukh</h1>
+                <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">
+                  <span class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
+                  <span>Account Status: Active (Demo)</span>
+                </span>
+              </div>
+              <p class="font-body text-body-md text-light-on-surface-variant">
+                District Supervisor • Nanded District, Maharashtra
+              </p>
+              <div class="flex flex-wrap items-center gap-gutter-sm pt-gutter-xs">
+                <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded">
+                  Employee ID: DEMO-SUP-001
+                </span>
+                <span class="font-label text-label-sm text-light-on-surface-variant">
+                  District Administration
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-gutter-sm shrink-0">
+            <button id="edit-profile-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-sm hover:opacity-90 transition-opacity duration-state-change">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">edit</span>
+              <span>Edit Profile</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Prototype Action Feedback Banner -->
+        <div id="prototype-feedback" hidden role="status" class="bg-light-surface-container-lowest border border-light-primary rounded px-gutter-lg py-gutter-sm flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">info</span>
+            <p id="prototype-feedback-text" class="font-body text-body-sm text-light-on-surface"></p>
+          </div>
+          <button id="dismiss-feedback-btn" type="button" aria-label="Dismiss notice" class="p-1 rounded text-light-on-surface-variant hover:bg-light-surface-container">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <!-- Two-Column Workspace: Profile Information + Authorised Access & Responsibilities -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch">
+
+          <!-- Profile Information (6 cols) -->
+          <section aria-label="Profile Information" class="lg:col-span-6 bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col gap-gutter-md h-full">
+            <header class="flex items-center justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">person</span>
+                <h2 class="font-headline text-headline-md text-light-on-surface">Profile Information</h2>
+              </div>
+              <span class="font-label text-label-sm text-light-on-surface-variant">Synthetic Record</span>
+            </header>
+
+            <dl class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+              <div class="flex flex-col gap-gutter-xs">
+                <dt class="font-label text-label-sm text-light-on-surface-variant">Full Name</dt>
+                <dd class="font-body text-body-md text-light-on-surface font-medium">S. Deshmukh</dd>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <dt class="font-label text-label-sm text-light-on-surface-variant">Designation</dt>
+                <dd class="font-body text-body-md text-light-on-surface font-medium">District Supervisor</dd>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <dt class="font-label text-label-sm text-light-on-surface-variant">Department</dt>
+                <dd class="font-body text-body-md text-light-on-surface font-medium">District Administration</dd>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <dt class="font-label text-label-sm text-light-on-surface-variant">Assigned District</dt>
+                <dd class="font-body text-body-md text-light-on-surface font-medium">Nanded</dd>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <dt class="font-label text-label-sm text-light-on-surface-variant">Official Email</dt>
+                <dd class="font-mono text-mono-sm text-light-on-surface">s.deshmukh@nanded.demo</dd>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <dt class="font-label text-label-sm text-light-on-surface-variant">Contact Number</dt>
+                <dd class="font-mono text-mono-sm text-light-on-surface tabular-nums">+91 ••••• ••418</dd>
+              </div>
+              <div class="sm:col-span-2 flex flex-col gap-gutter-xs">
+                <dt class="font-label text-label-sm text-light-on-surface-variant">Office Location</dt>
+                <dd class="font-body text-body-md text-light-on-surface font-medium">District Collectorate, Nanded (Demo)</dd>
+              </div>
+            </dl>
+          </section>
+
+          <!-- Authorised Access & Responsibilities (6 cols, visually prominent) -->
+          <section aria-label="Authorised Access and Responsibilities" class="lg:col-span-6 bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md h-full">
+            <div class="flex flex-col gap-gutter-md">
+              <header class="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-sm">
+                <div class="flex items-center gap-gutter-sm">
+                  <span class="material-symbols-outlined text-light-secondary text-headline-md" aria-hidden="true">verified_user</span>
+                  <h2 class="font-headline text-headline-md text-light-on-surface">Authorised Access &amp; Responsibilities</h2>
+                </div>
+                <span class="px-gutter-sm py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">
+                  District Scope Enforced
+                </span>
+              </header>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                <div class="p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-xs">
+                  <span class="font-label text-label-sm text-light-on-surface-variant">District Scope</span>
+                  <span class="font-label text-label-lg text-light-on-surface">Nanded District Only</span>
+                </div>
+                <div class="p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-xs">
+                  <span class="font-label text-label-sm text-light-on-surface-variant">Department Access</span>
+                  <span class="font-label text-label-lg text-light-on-surface">6 Authorised Departments</span>
+                </div>
+                <div class="p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-xs">
+                  <span class="font-label text-label-sm text-light-on-surface-variant">Grievance Monitoring</span>
+                  <span class="font-label text-label-lg text-light-on-surface">District-wide</span>
+                </div>
+                <div class="p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-xs">
+                  <span class="font-label text-label-sm text-light-on-surface-variant">Escalation Review</span>
+                  <span class="font-label text-label-lg text-warning">Human Authorisation Required</span>
+                </div>
+                <div class="p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-xs">
+                  <span class="font-label text-label-sm text-light-on-surface-variant">Officer Workload Monitoring</span>
+                  <span class="font-label text-label-lg text-success">Enabled</span>
+                </div>
+                <div class="p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-xs">
+                  <span class="font-label text-label-sm text-light-on-surface-variant">Citizen Personal Information</span>
+                  <span class="font-label text-label-lg text-light-secondary">Masked</span>
+                </div>
+              </div>
+            </div>
+
+            <p class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+              Access is strictly restricted to authorised Nanded District supervisory operations. Citizen Aadhaar and unmasked PII are never exposed, and no automatic administrative actions are permitted.
+            </p>
+          </section>
+        </div>
+
+        <!-- Two-Column Workspace: Account Preferences + Security & Account -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch">
+
+          <!-- Account Preferences (6 cols) -->
+          <section aria-label="Account Preferences" class="lg:col-span-6 bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md h-full">
+            <div class="flex flex-col gap-gutter-md">
+              <header class="flex items-center justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-sm">
+                <div class="flex items-center gap-gutter-sm">
+                  <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">tune</span>
+                  <h2 class="font-headline text-headline-md text-light-on-surface">Account Preferences</h2>
+                </div>
+                <span class="font-label text-label-sm text-light-on-surface-variant">Demo Session</span>
+              </header>
+
+              <div class="flex flex-col gap-gutter-sm">
+                <!-- Toggle 1: Email Notifications -->
+                <div class="flex items-center justify-between gap-gutter-md p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant">
+                  <div>
+                    <p class="font-label text-label-lg text-light-on-surface">Email Notifications</p>
+                    <p class="font-body text-body-sm text-light-on-surface-variant">Daily supervisory digest for Nanded District</p>
+                  </div>
+                  <button type="button" role="switch" aria-checked="true" aria-label="Toggle Email Notifications" class="pref-toggle relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-success transition-colors duration-state-change p-0.5">
+                    <span class="toggle-knob pointer-events-none inline-block h-5 w-5 rounded-full bg-light-surface-container-lowest shadow-sm translate-x-5 transition-transform duration-state-change"></span>
+                  </button>
+                </div>
+
+                <!-- Toggle 2: In-Portal Notifications -->
+                <div class="flex items-center justify-between gap-gutter-md p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant">
+                  <div>
+                    <p class="font-label text-label-lg text-light-on-surface">In-Portal Notifications</p>
+                    <p class="font-body text-body-sm text-light-on-surface-variant">Real-time badge alerts in Supervisor Portal</p>
+                  </div>
+                  <button type="button" role="switch" aria-checked="true" aria-label="Toggle In-Portal Notifications" class="pref-toggle relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-success transition-colors duration-state-change p-0.5">
+                    <span class="toggle-knob pointer-events-none inline-block h-5 w-5 rounded-full bg-light-surface-container-lowest shadow-sm translate-x-5 transition-transform duration-state-change"></span>
+                  </button>
+                </div>
+
+                <!-- Toggle 3: Critical SLA Alerts -->
+                <div class="flex items-center justify-between gap-gutter-md p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant">
+                  <div>
+                    <p class="font-label text-label-lg text-light-on-surface">Critical SLA Alerts</p>
+                    <p class="font-body text-body-sm text-light-on-surface-variant">Immediate highlight for +72h SLA breaches</p>
+                  </div>
+                  <button type="button" role="switch" aria-checked="true" aria-label="Toggle Critical SLA Alerts" class="pref-toggle relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-success transition-colors duration-state-change p-0.5">
+                    <span class="toggle-knob pointer-events-none inline-block h-5 w-5 rounded-full bg-light-surface-container-lowest shadow-sm translate-x-5 transition-transform duration-state-change"></span>
+                  </button>
+                </div>
+
+                <!-- Language Preference -->
+                <div class="flex flex-col gap-gutter-xs pt-gutter-xs">
+                  <label for="language-select" class="font-label text-label-sm text-light-on-surface-variant">Language Preference</label>
+                  <select id="language-select" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                    <option value="English" selected>English</option>
+                    <option value="Marathi">Marathi (मराठी)</option>
+                    <option value="Hindi">Hindi (हिन्दी)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex justify-end pt-gutter-xs">
+              <button id="save-prefs-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-sm hover:opacity-90 transition-opacity duration-state-change">
+                <span class="material-symbols-outlined text-body-md" aria-hidden="true">save</span>
+                <span>Save Preferences</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Security & Account (6 cols) -->
+          <section aria-label="Security and Account" class="lg:col-span-6 bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md h-full">
+            <div class="flex flex-col gap-gutter-md">
+              <header class="flex items-center justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-sm">
+                <div class="flex items-center gap-gutter-sm">
+                  <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">security</span>
+                  <h2 class="font-headline text-headline-md text-light-on-surface">Security &amp; Account</h2>
+                </div>
+                <span class="px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">
+                  Prototype Mode
+                </span>
+              </header>
+
+              <dl class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+                <div class="flex flex-col gap-gutter-xs">
+                  <dt class="font-label text-label-sm text-light-on-surface-variant">Last Login (Synthetic)</dt>
+                  <dd class="font-mono text-mono-sm text-light-on-surface tabular-nums">23 Dec 2026, 09:15 AM IST</dd>
+                </div>
+                <div class="flex flex-col gap-gutter-xs">
+                  <dt class="font-label text-label-sm text-light-on-surface-variant">Account Mode</dt>
+                  <dd class="font-body text-body-md text-light-on-surface font-medium">Prototype</dd>
+                </div>
+                <div class="flex flex-col gap-gutter-xs">
+                  <dt class="font-label text-label-sm text-light-on-surface-variant">Authentication</dt>
+                  <dd class="font-body text-body-md text-light-on-surface font-medium">Demo Environment</dd>
+                </div>
+                <div class="flex flex-col gap-gutter-xs">
+                  <dt class="font-label text-label-sm text-light-on-surface-variant">Audit Logging</dt>
+                  <dd class="font-body text-body-md text-success font-medium">Active (Demo Trail)</dd>
+                </div>
+              </dl>
+
+              <!-- Active Session Information -->
+              <div class="p-gutter-md rounded bg-light-surface-container-low border border-light-outline-variant flex items-start gap-gutter-sm">
+                <span class="material-symbols-outlined text-light-secondary text-headline-md shrink-0" aria-hidden="true">devices</span>
+                <div class="flex flex-col gap-gutter-xs">
+                  <p class="font-label text-label-lg text-light-on-surface">Active Session (Synthetic)</p>
+                  <p class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+                    Nanded Supervisor Workspace • Desktop Browser • Authorised District Session (No live government SSO token)
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-xs">
+              <span class="font-body text-body-sm text-light-on-surface-variant">Visual prototype control only</span>
+              <button id="change-password-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-surface-container text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-high transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-body-md" aria-hidden="true">lock_reset</span>
+                <span>Change Password</span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <!-- Governance & Prototype Disclaimer Footer -->
+        <footer class="pt-gutter-md border-t border-light-outline-variant flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-sm text-light-on-surface-variant">
+          <p class="font-body text-body-sm text-pretty">
+            <strong>HackFusion Prototype • Synthetic Demonstration Data Only.</strong> Not an official government portal; no live backend connection.
+          </p>
+          <p class="font-label text-label-sm text-balance">
+            Authorised District Scope • Human Authorization Required • Actions Auditable
+          </p>
+        </footer>
+
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var menuToggle = document.getElementById('mobile-menu-toggle');
+      var sidebarLinks = document.getElementById('sidebar-links');
+
+      if (menuToggle && sidebarLinks) {
+        menuToggle.addEventListener('click', function () {
+          var isHidden = sidebarLinks.classList.contains('hidden');
+          if (isHidden) {
+            sidebarLinks.classList.remove('hidden');
+            sidebarLinks.classList.add('flex');
+            menuToggle.setAttribute('aria-expanded', 'true');
+          } else {
+            sidebarLinks.classList.add('hidden');
+            sidebarLinks.classList.remove('flex');
+            menuToggle.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      var feedback = document.getElementById('prototype-feedback');
+      var feedbackText = document.getElementById('prototype-feedback-text');
+      var dismissBtn = document.getElementById('dismiss-feedback-btn');
+
+      function showFeedback(msg) {
+        feedbackText.textContent = msg;
+        feedback.hidden = false;
+      }
+
+      if (dismissBtn) {
+        dismissBtn.addEventListener('click', function () {
+          feedback.hidden = true;
+        });
+      }
+
+      document.getElementById('edit-profile-btn').addEventListener('click', function () {
+        showFeedback('Prototype Preview Only: Supervisor profile fields are synthetic demonstration data and cannot be modified against a live government directory.');
+      });
+
+      document.getElementById('save-prefs-btn').addEventListener('click', function () {
+        var lang = document.getElementById('language-select').value;
+        showFeedback('Prototype Preferences Updated: Notification toggles and language (' + lang + ') updated for this local demo session only.');
+      });
+
+      document.getElementById('change-password-btn').addEventListener('click', function () {
+        showFeedback('Prototype Security Notice: No real authentication credentials are connected in this HackFusion prototype.');
+      });
+
+      document.querySelectorAll('.pref-toggle').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var checked = btn.getAttribute('aria-checked') === 'true';
+          var next = !checked;
+          btn.setAttribute('aria-checked', String(next));
+          var knob = btn.querySelector('.toggle-knob');
+          if (next) {
+            btn.classList.remove('bg-light-outline');
+            btn.classList.add('bg-success');
+            if (knob) {
+              knob.classList.remove('translate-x-0');
+              knob.classList.add('translate-x-5');
+            }
+          } else {
+            btn.classList.remove('bg-success');
+            btn.classList.add('bg-light-outline');
+            if (knob) {
+              knob.classList.remove('translate-x-5');
+              knob.classList.add('translate-x-0');
+            }
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>
