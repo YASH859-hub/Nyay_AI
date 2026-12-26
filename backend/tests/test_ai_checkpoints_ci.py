@@ -25,6 +25,7 @@ from scripts.ci.verify_phase_6_postgres import (
     evaluate_junit_reports,
     evaluate_phase6_sql_file,
     main as phase6_ci_main,
+    seed_phase6_preservation_fixture,
 )
 from scripts.verify_ai_checkpoints import (
     DOCKER_MANDATORY_CHECKS,
@@ -214,3 +215,43 @@ def test_evaluate_phase6_sql_file_validates_all_seven_result_sets(tmp_path: Path
     assert bad_res["schema_and_security_ready"] is True
     assert bad_res["version_metadata_ok"] is False
     assert bad_res["overall_ready"] is False
+
+
+def test_seed_phase6_preservation_fixture_satisfies_exact_sla_deadline(monkeypatch):
+    import scripts.ci.verify_phase_6_postgres as p6_mod
+    from datetime import timedelta
+
+    recorded_grievance_params: list[dict[str, object]] = []
+
+    class _ScalarResult:
+        def __init__(self, val):
+            self._val = val
+
+        def scalar_one_or_none(self):
+            return self._val
+
+        def mappings(self):
+            return SimpleNamespace(all=lambda: [])
+
+    class _FakeConn:
+        def execute(self, stmt, params=None):
+            sql = str(stmt)
+            if "INSERT INTO app.grievances" in sql and params:
+                recorded_grievance_params.append(dict(params))
+            return _ScalarResult(None)
+
+    class _FakeBegin:
+        def __enter__(self):
+            return _FakeConn()
+
+        def __exit__(self, *_a):
+            return False
+
+    fake_engine = SimpleNamespace(begin=lambda: _FakeBegin())
+    monkeypatch.setattr(p6_mod, "seed_feedback_preservation_fixture", lambda _eng: {})
+    monkeypatch.setattr(p6_mod, "ensure_least_privileged_runtime_role", lambda _eng: None)
+
+    seed_phase6_preservation_fixture(fake_engine)  # type: ignore[arg-type]
+    assert len(recorded_grievance_params) == 2
+    for params in recorded_grievance_params:
+        assert params["due"] == params["ts"] + timedelta(hours=24 * 3)  # type: ignore[operator]

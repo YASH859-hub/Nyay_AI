@@ -161,7 +161,6 @@ def seed_phase6_preservation_fixture(engine: Engine) -> dict[str, Any]:
 
     with engine.begin() as conn:
         # 1. Synthetic active grievances in D002 (C003 Water Supply) for A04 matching tests.
-        due_dt = t0 + timedelta(days=3)
         for idx, (gid, trk, desc) in enumerate(
             (
                 (
@@ -177,6 +176,8 @@ def seed_phase6_preservation_fixture(engine: Engine) -> dict[str, Any]:
             ),
             start=1,
         ):
+            row_ts = t0 + timedelta(minutes=idx)
+            row_due = row_ts + timedelta(hours=24 * 3)
             exists = conn.execute(
                 text("SELECT 1 FROM app.grievances WHERE id = :gid"),
                 {"gid": gid},
@@ -200,8 +201,8 @@ def seed_phase6_preservation_fixture(engine: Engine) -> dict[str, Any]:
                         "trk": trk,
                         "cid": CI_CITIZEN_ID,
                         "desc": desc,
-                        "due": due_dt,
-                        "ts": t0 + timedelta(minutes=idx),
+                        "due": row_due,
+                        "ts": row_ts,
                     },
                 )
                 conn.execute(
@@ -210,7 +211,7 @@ def seed_phase6_preservation_fixture(engine: Engine) -> dict[str, Any]:
                         "grievance_id, event_type, previous_status, new_status, actor_type, actor_user_id, occurred_at, event_sequence, citizen_visible, metadata"
                         ") VALUES (:gid, 'SUBMITTED', NULL, 'SUBMITTED', 'CITIZEN', :cid, :ts, 1, true, '{}'::jsonb)"
                     ),
-                    {"gid": gid, "cid": CI_CITIZEN_ID, "ts": t0 + timedelta(minutes=idx)},
+                    {"gid": gid, "cid": CI_CITIZEN_ID, "ts": row_ts},
                 )
 
         # 2. Seed synthetic deterministic pgvector embeddings for eligible D002 historical records.
@@ -278,10 +279,10 @@ def seed_phase6_preservation_fixture(engine: Engine) -> dict[str, Any]:
             conn.execute(
                 text(
                     "INSERT INTO app.checkpoint_blobs (thread_id, checkpoint_ns, channel, version, type, blob) "
-                    "VALUES (:tid, '', 'status', '0001', 'json', convert_to('\"PRESERVED\"', 'UTF8')) "
+                    "VALUES (:tid, '', 'status', '0001', 'json', CAST(:blob AS bytea)) "
                     "ON CONFLICT DO NOTHING"
                 ),
-                {"tid": CI_PHASE6_SENTINEL_THREAD_ID},
+                {"tid": CI_PHASE6_SENTINEL_THREAD_ID, "blob": b'"PRESERVED"'},
             )
 
     summary["phase6_runtime_role"] = LEAST_PRIVILEGED_RUNTIME_ROLE
