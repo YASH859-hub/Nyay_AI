@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Response
+import anyio
+from fastapi import APIRouter, Depends, File, Form, Path, Response, UploadFile
+import httpx
 from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
@@ -17,6 +19,9 @@ from ...intelligence.orchestration import (
     get_postgres_checkpointer,
     get_shared_e5_embedder,
 )
+from ...intelligence.orchestration.redaction import redact_text
+from ...intelligence.speech.input_handler import prepare_input
+from ...intelligence.speech.sarvam_client import MAX_BYTES as SPEECH_MAX_BYTES
 from ...repositories import (
     CategoryRepository,
     DepartmentRepository,
@@ -32,6 +37,7 @@ from ...schemas.ai import (
     AIIntakeAnalyzeRequest,
     AIIntakeConfirmRequest,
     AIOrchestrationResponse,
+    AISpeechTranscribeResponse,
 )
 from ...schemas.api import ApiErrorResponse
 from ...schemas.auth import AuthenticatedUserContext
@@ -41,6 +47,7 @@ from ...services.ai_orchestration import (
     execute_citizen_intake_released,
 )
 from ...services.embedding import HistoricalEmbeddingService
+from ...services.exceptions import ServiceValidationError
 from ..auth_dependencies import require_citizen, require_staff
 from ..dependencies import (
     get_reference_db,
@@ -106,6 +113,107 @@ def get_citizen_intake_runner() -> Callable[[AuthenticatedUserContext, AIIntakeA
         )
 
     return _run
+
+
+_SPEECH_LOCALE_ALIASES = {
+    "mr": "mr-IN",
+    "mr-in": "mr-IN",
+    "hi": "hi-IN",
+    "hi-in": "hi-IN",
+    "en": "en-IN",
+    "en-in": "en-IN",
+}
+_ALLOWED_WAV_MIMES = frozenset({"audio/wav", "audio/x-wav"})
+
+
+def get_speech_httpx_client() -> Iterator[httpx.Client]:
+    """Provide a bounded, disposable HTTP client for Sarvam speech transcription."""
+    with httpx.Client(timeout=15.0) as client:
+        yield client
+
+
+@router.post(
+    "/speech/transcribe",
+    response_model=AISpeechTranscribeResponse,
+    responses={
+        401: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        422: {"model": ApiErrorResponse},
+    },
+    summary="Transcribe consented citizen WAV audio via Sarvam into an editable draft (no auto-submission)",
+    operation_id="transcribeCitizenSpeech",
+)
+async def transcribe_citizen_speech(
+    response: Response,
+    _: Annotated[None, Depends(reject_detail_query)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen)],
+    client: Annotated[httpx.Client, Depends(get_speech_httpx_client)],
+    file: UploadFile = File(...),
+    locale: str = Form(default="mr-IN"),
+    consent: bool = Form(default=False),
+) -> AISpeechTranscribeResponse:
+    set_private_cache_headers(response)
+    if current_user.platform_role != PlatformRole.CITIZEN:
+        from ...core.exceptions import AuthorizationError
+
+        raise AuthorizationError("Only active citizens can transcribe voice intake drafts.")
+
+    if consent is not True:
+        await file.close()
+        raise ServiceValidationError("Explicit citizen voice consent is required.")
+
+    normalized_locale = _SPEECH_LOCALE_ALIASES.get(locale.strip().casefold())
+    if normalized_locale is None:
+        await file.close()
+        raise ServiceValidationError("Unsupported speech locale.")
+
+    mime = (file.content_type or "").split(";", 1)[0].strip().casefold()
+    if mime not in _ALLOWED_WAV_MIMES:
+        await file.close()
+        raise ServiceValidationError("Unsupported audio MIME type; PCM WAV required.")
+
+    try:
+        audio_bytes = await file.read(SPEECH_MAX_BYTES + 1)
+    finally:
+        await file.close()
+
+    if not audio_bytes or len(audio_bytes) > SPEECH_MAX_BYTES:
+        raise ServiceValidationError("Audio size must be between 1 byte and 2 MiB.")
+
+    settings = get_settings()
+    raw_key = settings.sarvam_api_key.get_secret_value() if settings.sarvam_api_key is not None else ""
+    api_key = raw_key.strip() or None
+
+    try:
+        result = await anyio.to_thread.run_sync(
+            lambda: prepare_input(
+                audio=audio_bytes,
+                mime=mime,
+                locale=normalized_locale,
+                consent=consent,
+                api_key=api_key,
+                client=client,
+            )
+        )
+    except ValueError as exc:
+        raise ServiceValidationError("Audio clip failed WAV or consent validation.") from exc
+
+    raw_transcript = result.get("complaint_text")
+    safe_transcript = (
+        redact_text(raw_transcript) or None
+        if isinstance(raw_transcript, str) and raw_transcript.strip()
+        else None
+    )
+    return AISpeechTranscribeResponse(
+        source="voice",
+        complaint_text=safe_transcript,
+        language=result.get("language"),
+        needs_review=bool(result.get("needs_review", True)),
+        fallback=result.get("fallback"),
+        language_fallback_used=bool(result.get("language_fallback_used", False)),
+        uncertainty=result.get("uncertainty"),
+        editable=bool(result.get("editable", True)),
+    )
 
 
 @router.post(

@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     ollama_base_url: str = Field(default="http://127.0.0.1:11434", repr=False)
     ollama_model: str = "qwen3:8b"
     ollama_timeout_seconds: float = Field(default=30.0, gt=0.0, le=120.0)
+    sarvam_api_key: SecretStr | None = Field(default=None, repr=False)
     embedding_model_version: str = Field(
         default="d128750597153bb5987e10b1c3493a34e5a4502a"
     )

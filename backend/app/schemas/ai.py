@@ -111,3 +111,18 @@ class AIOrchestrationResponse(BaseModel):
     a05: Agent05QueueAssessment | None = None
     a06: Agent06ResolutionVerification | None = None
     trace: tuple[RedactedTraceEntry, ...] = ()
+
+
+class AISpeechTranscribeResponse(BaseModel):
+    """Editable citizen voice-to-draft transcription envelope (never auto-submits)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: Literal["voice"] = "voice"
+    complaint_text: str | None = Field(default=None, repr=False)
+    language: str | None = None
+    needs_review: StrictBool = True
+    fallback: str | None = None
+    language_fallback_used: StrictBool = False
+    uncertainty: str | None = None
+    editable: StrictBool = True
