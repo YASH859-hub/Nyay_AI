@@ -98,6 +98,11 @@ class Settings(BaseSettings):
         ]
     )
 
+    llm_provider: Literal["disabled", "ollama"] = "ollama"
+    ollama_base_url: str = Field(default="http://127.0.0.1:11434", repr=False)
+    ollama_model: str = "qwen3:8b"
+    ollama_timeout_seconds: float = Field(default=30.0, gt=0.0, le=120.0)
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         env_file_encoding="utf-8",
@@ -181,6 +186,26 @@ class Settings(BaseSettings):
                 cleaned.append(value)
         if not cleaned:
             raise ValueError("CORS_ALLOWED_ORIGINS must not be empty.")
+        return cleaned
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def validate_ollama_base_url(cls, value: str) -> str:
+        normalized = _validate_http_url(
+            value,
+            field_name="OLLAMA_BASE_URL",
+            allow_loopback_http=True,
+        )
+        if normalized is None:
+            raise ValueError("OLLAMA_BASE_URL must not be blank.")
+        return normalized
+
+    @field_validator("ollama_model")
+    @classmethod
+    def validate_ollama_model(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("OLLAMA_MODEL must not be blank.")
         return cleaned
 
     @model_validator(mode="after")

@@ -1,0 +1,371 @@
+"""Typed V9 contracts, ports, and server-derived CallerScope for agents A01-A06."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Any, Literal, Protocol, runtime_checkable
+
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
+
+from ...database.catalog import Catalog, Category
+from ...repositories import CategoryRepository, DepartmentRepository, TalukaRepository
+from ...schemas.identity import PreferredLanguage
+
+
+class AgentId(StrEnum):
+    A01 = "A01"
+    A02 = "A02"
+    A03 = "A03"
+    A04 = "A04"
+    A05 = "A05"
+    A06 = "A06"
+
+
+class WorkflowTrack(StrEnum):
+    INTAKE_DRAFT = "INTAKE_DRAFT"
+    OFFICER_COPILOT = "OFFICER_COPILOT"
+    RESOLUTION_REVIEW = "RESOLUTION_REVIEW"
+    FULL_LIFECYCLE = "FULL_LIFECYCLE"
+
+
+class CallerScope(BaseModel):
+    """Server-derived caller authorization envelope matching docs/mcp-tools.md."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    caller_id: str = Field(min_length=1, repr=False)
+    role: Literal["CITIZEN", "OFFICER", "SUPERVISOR", "ADMIN", "SYSTEM_AGENT"]
+    agent_id: AgentId
+    allowed_departments: tuple[str, ...] = ()
+    allowed_talukas: tuple[str, ...] = ()
+    include_sensitive: StrictBool = False
+    case_id: str | None = Field(default=None, repr=False)
+    trace_id: str = Field(min_length=1)
+
+    def __repr__(self) -> str:
+        return (
+            "CallerScope(caller_id='<redacted>', "
+            f"role={self.role!r}, "
+            f"agent_id={self.agent_id.value!r}, "
+            f"include_sensitive={self.include_sensitive!r}, "
+            f"trace_id={self.trace_id!r})"
+        )
+
+    __str__ = __repr__
+
+    def with_agent(self, agent_id: AgentId) -> "CallerScope":
+        """Return a scoped view for a specific downstream agent without widening permissions."""
+        return self.model_copy(update={"agent_id": agent_id})
+
+
+class RedactedTraceEntry(BaseModel):
+    """Non-PII AI_SYSTEM execution trace record emitted by each LangGraph node."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    step_index: StrictInt = Field(ge=1)
+    agent_id: AgentId
+    action: str = Field(min_length=1, max_length=100)
+    outcome: Literal[
+        "OK",
+        "CLARIFICATION_REQUIRED",
+        "HUMAN_REVIEW",
+        "CONFIRMATION_REQUIRED",
+        "ABSTAINED",
+        "VETOED",
+        "FALLBACK",
+        "DENIED",
+    ]
+    abstained: StrictBool = False
+    policy_rules: tuple[str, ...] = ()
+    evidence_refs: tuple[str, ...] = ()
+    summary_redacted: str = Field(min_length=1, max_length=300)
+    trace_id: str = Field(min_length=1)
+    timestamp_utc: datetime
+
+
+class Agent01Extraction(BaseModel):
+    """Structured multilingual intake slots produced by Agent A01."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: str | None = None
+    description_redacted: str | None = None
+    category_id: str | None = None
+    taluka_name: str | None = None
+    preferred_language: PreferredLanguage = PreferredLanguage.MARATHI
+    location_description_redacted: str | None = None
+    survival_risk_signal: bool | None = None
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    missing_fields: tuple[str, ...] = ()
+    clarification_questions: tuple[str, ...] = ()
+    needs_clarification: StrictBool = False
+    model_name: str = Field(min_length=1)
+    fallback_used: StrictBool = False
+
+
+class Agent02PolicyAssessment(BaseModel):
+    """Deterministic master-table policy decision produced by Agent A02."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    decision: Literal["HUMAN_REVIEW", "REQUIRES_ACTION_VERIFICATION"]
+    rules: tuple[str, ...]
+    category_id: str | None = None
+    department_id: str | None = None
+    department_name: str | None = None
+    default_assignee: str | None = None
+    sla_days: int | None = None
+    priority: str | None = None
+    is_sensitive: StrictBool = True
+    identity_hiding: StrictBool = True
+    auto_resolution_allowed: StrictBool = False
+    hide_identity: StrictBool = True
+    can_close: StrictBool = False
+    policy_source: Literal["CURRENT_MASTER"] = "CURRENT_MASTER"
+
+
+class HistoricalEvidenceItem(BaseModel):
+    """Redacted historical precedent citation surfaced by Agent A03."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    grievance_id: str = Field(min_length=1)
+    evidence_reference: str = Field(min_length=1)
+    category_id: str = Field(min_length=1)
+    department_id: str = Field(min_length=1)
+    taluka: str = Field(min_length=1)
+    score_type: Literal["cosine_similarity", "lexical_score", "rerank_score"] = "cosine_similarity"
+    score: float
+    why_relevant_redacted: str = Field(min_length=1, max_length=300)
+
+
+class Agent03EvidencePackage(BaseModel):
+    """Bounded historical evidence package; abstains when below threshold."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    results: tuple[HistoricalEvidenceItem, ...] = ()
+    abstained: StrictBool = True
+    reason: str | None = "insufficient_evidence"
+    untrusted_data_notice: Literal["HISTORICAL_DATA_ONLY_NON_AUTHORITATIVE"] = (
+        "HISTORICAL_DATA_ONLY_NON_AUTHORITATIVE"
+    )
+
+    @field_validator("results")
+    @classmethod
+    def check_bounded_results(
+        cls, value: tuple[HistoricalEvidenceItem, ...]
+    ) -> tuple[HistoricalEvidenceItem, ...]:
+        if len(value) > 15:
+            raise ValueError("Agent A03 evidence results cannot exceed 15 items.")
+        return value
+
+
+class Agent04IncidentCandidates(BaseModel):
+    """Active-case recurrence candidates for review only (never auto-merged)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    candidate_incident_id: str | None = None
+    matching_factors: tuple[str, ...] = ()
+    differences: tuple[str, ...] = ()
+    days_window: StrictInt = Field(default=14, ge=1, le=90)
+    member_grievance_refs: tuple[str, ...] = ()
+    review_recommendation: Literal["NONE", "SUPERVISOR_CLUSTER_REVIEW"] = "NONE"
+    preserves_individual_rights: StrictBool = True
+    auto_merged: StrictBool = False
+
+
+class Agent05QueueAssessment(BaseModel):
+    """Department-scoped SLA & queue triage assessment produced by Agent A05."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    grievance_id: str | None = None
+    department_id: str | None = None
+    sla_days: int | None = None
+    is_overdue: StrictBool = False
+    remaining_seconds: StrictInt = Field(default=0, ge=0)
+    identity_hidden: StrictBool = True
+    escalation_recommended: StrictBool = False
+    requires_human_assignment: StrictBool = True
+    recommended_queue_lane: Literal[
+        "STANDARD",
+        "PRIORITY_ESCALATION",
+        "SENSITIVE_SUPERVISOR",
+    ] = "STANDARD"
+
+
+class Agent06ResolutionVerification(BaseModel):
+    """Resolution verification & citizen accountability guard produced by Agent A06."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    grievance_id: str | None = None
+    proposal_status: Literal[
+        "READY_FOR_CITIZEN_REVIEW",
+        "REQUIRES_HUMAN_REVIEW",
+        "BLOCKED_SENSITIVE_AUTO_CLOSE",
+        "INSUFFICIENT_EVIDENCE",
+    ]
+    proposed_action_redacted: str = Field(min_length=1, max_length=400)
+    evidence_refs: tuple[str, ...] = ()
+    requires_human_review: StrictBool = True
+    requires_citizen_confirmation: StrictBool = True
+    can_close: StrictBool = False
+    dispute_rights_preserved: StrictBool = True
+    veto_reasons: tuple[str, ...] = ()
+
+
+@runtime_checkable
+class PolicyMasterPort(Protocol):
+    """Read-only port for reading the current authoritative category/department/taluka master."""
+
+    def get_category(self, category_id: str) -> Category | None: ...
+
+    def get_department_name(self, department_id: str) -> str | None: ...
+
+    def list_category_summaries(self) -> tuple[dict[str, str], ...]: ...
+
+    def list_taluka_names(self) -> tuple[str, ...]: ...
+
+    def is_valid_taluka(self, taluka_name: str) -> bool: ...
+
+
+@runtime_checkable
+class RetrievalSearchPort(Protocol):
+    """Scoped historical retrieval port (Agent A03)."""
+
+    def search_historical_evidence(
+        self,
+        *,
+        query_redacted: str,
+        locale: str,
+        category_id: str | None,
+        taluka_name: str | None,
+        top_k: int,
+        scope: CallerScope,
+    ) -> Agent03EvidencePackage: ...
+
+
+@runtime_checkable
+class IncidentSearchPort(Protocol):
+    """Scoped active-case incident clustering port (Agent A04)."""
+
+    def find_active_candidates(
+        self,
+        *,
+        query_redacted: str,
+        category_id: str | None,
+        taluka_name: str | None,
+        days_window: int,
+        scope: CallerScope,
+    ) -> Agent04IncidentCandidates: ...
+
+
+class CatalogPolicyMasterAdapter:
+    """In-memory PolicyMasterPort backed by the validated synthetic catalog & talukas."""
+
+    DEFAULT_TALUKAS: tuple[str, ...] = (
+        "Ardhapur",
+        "Bhokar",
+        "Biloli",
+        "Degloor",
+        "Dharmabad",
+        "Hadgaon",
+        "Himayatnagar",
+        "Kandhar",
+        "Kinwat",
+        "Loha",
+        "Mahur",
+        "Mudkhed",
+        "Mukhed",
+        "Naigaon",
+        "Nanded",
+        "Umri",
+    )
+
+    def __init__(self, catalog: Catalog, talukas: tuple[str, ...] | None = None) -> None:
+        self._catalog = catalog
+        self._talukas = talukas or self.DEFAULT_TALUKAS
+        self._taluka_lookup = {name.casefold(): name for name in self._talukas}
+
+    def get_category(self, category_id: str) -> Category | None:
+        return self._catalog.categories.get(category_id.strip())
+
+    def get_department_name(self, department_id: str) -> str | None:
+        return self._catalog.departments.get(department_id.strip())
+
+    def list_category_summaries(self) -> tuple[dict[str, str], ...]:
+        return tuple(
+            {
+                "category_id": cat.category_id,
+                "category": cat.category,
+                "subcategory": cat.subcategory,
+            }
+            for cat in self._catalog.categories.values()
+        )
+
+    def list_taluka_names(self) -> tuple[str, ...]:
+        return self._talukas
+
+    def is_valid_taluka(self, taluka_name: str) -> bool:
+        return taluka_name.strip().casefold() in self._taluka_lookup
+
+    def normalize_taluka(self, taluka_name: str) -> str | None:
+        return self._taluka_lookup.get(taluka_name.strip().casefold())
+
+
+class RepositoryPolicyMasterAdapter:
+    """Database-backed PolicyMasterPort reading current live master tables."""
+
+    def __init__(
+        self,
+        category_repo: CategoryRepository,
+        department_repo: DepartmentRepository,
+        taluka_repo: TalukaRepository,
+    ) -> None:
+        self._category_repo = category_repo
+        self._department_repo = department_repo
+        self._taluka_repo = taluka_repo
+
+    def get_category(self, category_id: str) -> Category | None:
+        row = self._category_repo.get_by_id(category_id)
+        if row is None:
+            return None
+        return Category(
+            category_id=row.category_id,
+            category=row.category,
+            subcategory=row.subcategory,
+            responsible_department_id=row.responsible_department_id,
+            default_assignee=row.default_assignee,
+            sla_days=row.sla_days,
+            sensitive=bool(row.sensitive),
+            identity_hiding=bool(row.identity_hiding),
+            auto_resolution_allowed=bool(row.auto_resolution_allowed),
+            default_priority=row.default_priority,
+            policy_note=row.policy_note,
+        )
+
+    def get_department_name(self, department_id: str) -> str | None:
+        row = self._department_repo.get_by_id(department_id)
+        return row.department_name if row is not None else None
+
+    def list_category_summaries(self) -> tuple[dict[str, str], ...]:
+        result = self._category_repo.list_all()
+        return tuple(
+            {
+                "category_id": item.category_id,
+                "category": item.category,
+                "subcategory": item.subcategory,
+            }
+            for item in result.items
+        )
+
+    def list_taluka_names(self) -> tuple[str, ...]:
+        return tuple(item.name for item in self._taluka_repo.list_all().items)
+
+    def is_valid_taluka(self, taluka_name: str) -> bool:
+        return self._taluka_repo.exists(taluka_name.strip())

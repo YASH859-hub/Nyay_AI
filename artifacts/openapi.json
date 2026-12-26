@@ -1,6 +1,1023 @@
 {
   "components": {
     "schemas": {
+      "AIConfirmationClarifications": {
+        "additionalProperties": false,
+        "description": "Optional structured citizen clarifications supplied when resuming confirmation.",
+        "properties": {
+          "category_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "minLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreferredLanguage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "location_description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Description"
+          },
+          "survival_risk": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Survival Risk"
+          },
+          "taluka_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taluka Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 5,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "AIConfirmationClarifications",
+        "type": "object"
+      },
+      "AICopilotAnalyzeRequest": {
+        "additionalProperties": false,
+        "description": "Staff copilot analysis payload (department scope is derived strictly server-side).",
+        "properties": {
+          "category_id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Category Id",
+            "type": "string"
+          },
+          "days_window": {
+            "default": 14,
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Days Window",
+            "type": "integer"
+          },
+          "existing_grievance_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Grievance Id"
+          },
+          "existing_status": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Status"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreferredLanguage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposed_resolution_summary": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Resolution Summary"
+          },
+          "raw_text": {
+            "default": "",
+            "maxLength": 5000,
+            "title": "Raw Text",
+            "type": "string"
+          },
+          "sla_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Due At"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "survival_risk_hint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Survival Risk Hint"
+          },
+          "taluka_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taluka Name"
+          },
+          "top_k": {
+            "default": 3,
+            "maximum": 15.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          },
+          "track": {
+            "default": "OFFICER_COPILOT",
+            "enum": [
+              "OFFICER_COPILOT",
+              "RESOLUTION_REVIEW",
+              "FULL_LIFECYCLE"
+            ],
+            "title": "Track",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category_id"
+        ],
+        "title": "AICopilotAnalyzeRequest",
+        "type": "object"
+      },
+      "AIIntakeAnalyzeRequest": {
+        "additionalProperties": false,
+        "description": "Citizen intake analysis payload (never accepts client policy overrides).",
+        "properties": {
+          "category_id_hint": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id Hint"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreferredLanguage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "location_description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Description"
+          },
+          "raw_text": {
+            "maxLength": 5000,
+            "minLength": 5,
+            "title": "Raw Text",
+            "type": "string"
+          },
+          "survival_risk_hint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Survival Risk Hint"
+          },
+          "taluka_hint": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taluka Hint"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 5,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "top_k": {
+            "default": 3,
+            "maximum": 15.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "raw_text"
+        ],
+        "title": "AIIntakeAnalyzeRequest",
+        "type": "object"
+      },
+      "AIIntakeConfirmRequest": {
+        "additionalProperties": false,
+        "description": "Explicit citizen confirmation or decline payload for a checkpointed intake thread.",
+        "properties": {
+          "clarifications": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AIConfirmationClarifications"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "title": "AIIntakeConfirmRequest",
+        "type": "object"
+      },
+      "AIOrchestrationResponse": {
+        "additionalProperties": false,
+        "description": "Sanitized response summarizing V9 multi-agent execution state.",
+        "properties": {
+          "a01": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Agent01Extraction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "a02": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Agent02PolicyAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "a03": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Agent03EvidencePackage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "a04": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Agent04IncidentCandidates"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "a05": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Agent05QueueAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "a06": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Agent06ResolutionVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "halted_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Halted Reason"
+          },
+          "human_review_required": {
+            "title": "Human Review Required",
+            "type": "boolean"
+          },
+          "interrupt_payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupt Payload"
+          },
+          "status": {
+            "enum": [
+              "AWAITING_CONFIRMATION",
+              "CLARIFICATION_REQUIRED",
+              "COMPLETED",
+              "DECLINED",
+              "HALTED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submission_ready": {
+            "title": "Submission Ready",
+            "type": "boolean"
+          },
+          "thread_id": {
+            "minLength": 1,
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "trace": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RedactedTraceEntry"
+            },
+            "title": "Trace",
+            "type": "array"
+          },
+          "trace_id": {
+            "minLength": 1,
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "track": {
+            "$ref": "#/components/schemas/WorkflowTrack"
+          }
+        },
+        "required": [
+          "thread_id",
+          "trace_id",
+          "track",
+          "status",
+          "submission_ready",
+          "human_review_required"
+        ],
+        "title": "AIOrchestrationResponse",
+        "type": "object"
+      },
+      "Agent01Extraction": {
+        "additionalProperties": false,
+        "description": "Structured multilingual intake slots produced by Agent A01.",
+        "properties": {
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "clarification_questions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Clarification Questions",
+            "type": "array"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "description_redacted": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Redacted"
+          },
+          "fallback_used": {
+            "default": false,
+            "title": "Fallback Used",
+            "type": "boolean"
+          },
+          "location_description_redacted": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Description Redacted"
+          },
+          "missing_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "model_name": {
+            "minLength": 1,
+            "title": "Model Name",
+            "type": "string"
+          },
+          "needs_clarification": {
+            "default": false,
+            "title": "Needs Clarification",
+            "type": "boolean"
+          },
+          "preferred_language": {
+            "$ref": "#/components/schemas/PreferredLanguage",
+            "default": "mr"
+          },
+          "survival_risk_signal": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Survival Risk Signal"
+          },
+          "taluka_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taluka Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "model_name"
+        ],
+        "title": "Agent01Extraction",
+        "type": "object"
+      },
+      "Agent02PolicyAssessment": {
+        "additionalProperties": false,
+        "description": "Deterministic master-table policy decision produced by Agent A02.",
+        "properties": {
+          "auto_resolution_allowed": {
+            "default": false,
+            "title": "Auto Resolution Allowed",
+            "type": "boolean"
+          },
+          "can_close": {
+            "default": false,
+            "title": "Can Close",
+            "type": "boolean"
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "decision": {
+            "enum": [
+              "HUMAN_REVIEW",
+              "REQUIRES_ACTION_VERIFICATION"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "default_assignee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Assignee"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "department_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Name"
+          },
+          "hide_identity": {
+            "default": true,
+            "title": "Hide Identity",
+            "type": "boolean"
+          },
+          "identity_hiding": {
+            "default": true,
+            "title": "Identity Hiding",
+            "type": "boolean"
+          },
+          "is_sensitive": {
+            "default": true,
+            "title": "Is Sensitive",
+            "type": "boolean"
+          },
+          "policy_source": {
+            "const": "CURRENT_MASTER",
+            "default": "CURRENT_MASTER",
+            "title": "Policy Source",
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "rules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rules",
+            "type": "array"
+          },
+          "sla_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Days"
+          }
+        },
+        "required": [
+          "decision",
+          "rules"
+        ],
+        "title": "Agent02PolicyAssessment",
+        "type": "object"
+      },
+      "Agent03EvidencePackage": {
+        "additionalProperties": false,
+        "description": "Bounded historical evidence package; abstains when below threshold.",
+        "properties": {
+          "abstained": {
+            "default": true,
+            "title": "Abstained",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "insufficient_evidence",
+            "title": "Reason"
+          },
+          "results": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HistoricalEvidenceItem"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "untrusted_data_notice": {
+            "const": "HISTORICAL_DATA_ONLY_NON_AUTHORITATIVE",
+            "default": "HISTORICAL_DATA_ONLY_NON_AUTHORITATIVE",
+            "title": "Untrusted Data Notice",
+            "type": "string"
+          }
+        },
+        "title": "Agent03EvidencePackage",
+        "type": "object"
+      },
+      "Agent04IncidentCandidates": {
+        "additionalProperties": false,
+        "description": "Active-case recurrence candidates for review only (never auto-merged).",
+        "properties": {
+          "auto_merged": {
+            "default": false,
+            "title": "Auto Merged",
+            "type": "boolean"
+          },
+          "candidate_incident_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Incident Id"
+          },
+          "days_window": {
+            "default": 14,
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Days Window",
+            "type": "integer"
+          },
+          "differences": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Differences",
+            "type": "array"
+          },
+          "matching_factors": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Matching Factors",
+            "type": "array"
+          },
+          "member_grievance_refs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Member Grievance Refs",
+            "type": "array"
+          },
+          "preserves_individual_rights": {
+            "default": true,
+            "title": "Preserves Individual Rights",
+            "type": "boolean"
+          },
+          "review_recommendation": {
+            "default": "NONE",
+            "enum": [
+              "NONE",
+              "SUPERVISOR_CLUSTER_REVIEW"
+            ],
+            "title": "Review Recommendation",
+            "type": "string"
+          }
+        },
+        "title": "Agent04IncidentCandidates",
+        "type": "object"
+      },
+      "Agent05QueueAssessment": {
+        "additionalProperties": false,
+        "description": "Department-scoped SLA & queue triage assessment produced by Agent A05.",
+        "properties": {
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "escalation_recommended": {
+            "default": false,
+            "title": "Escalation Recommended",
+            "type": "boolean"
+          },
+          "grievance_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grievance Id"
+          },
+          "identity_hidden": {
+            "default": true,
+            "title": "Identity Hidden",
+            "type": "boolean"
+          },
+          "is_overdue": {
+            "default": false,
+            "title": "Is Overdue",
+            "type": "boolean"
+          },
+          "recommended_queue_lane": {
+            "default": "STANDARD",
+            "enum": [
+              "STANDARD",
+              "PRIORITY_ESCALATION",
+              "SENSITIVE_SUPERVISOR"
+            ],
+            "title": "Recommended Queue Lane",
+            "type": "string"
+          },
+          "remaining_seconds": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Remaining Seconds",
+            "type": "integer"
+          },
+          "requires_human_assignment": {
+            "default": true,
+            "title": "Requires Human Assignment",
+            "type": "boolean"
+          },
+          "sla_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Days"
+          }
+        },
+        "title": "Agent05QueueAssessment",
+        "type": "object"
+      },
+      "Agent06ResolutionVerification": {
+        "additionalProperties": false,
+        "description": "Resolution verification & citizen accountability guard produced by Agent A06.",
+        "properties": {
+          "can_close": {
+            "default": false,
+            "title": "Can Close",
+            "type": "boolean"
+          },
+          "dispute_rights_preserved": {
+            "default": true,
+            "title": "Dispute Rights Preserved",
+            "type": "boolean"
+          },
+          "evidence_refs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "grievance_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grievance Id"
+          },
+          "proposal_status": {
+            "enum": [
+              "READY_FOR_CITIZEN_REVIEW",
+              "REQUIRES_HUMAN_REVIEW",
+              "BLOCKED_SENSITIVE_AUTO_CLOSE",
+              "INSUFFICIENT_EVIDENCE"
+            ],
+            "title": "Proposal Status",
+            "type": "string"
+          },
+          "proposed_action_redacted": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Proposed Action Redacted",
+            "type": "string"
+          },
+          "requires_citizen_confirmation": {
+            "default": true,
+            "title": "Requires Citizen Confirmation",
+            "type": "boolean"
+          },
+          "requires_human_review": {
+            "default": true,
+            "title": "Requires Human Review",
+            "type": "boolean"
+          },
+          "veto_reasons": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Veto Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "proposal_status",
+          "proposed_action_redacted"
+        ],
+        "title": "Agent06ResolutionVerification",
+        "type": "object"
+      },
+      "AgentId": {
+        "enum": [
+          "A01",
+          "A02",
+          "A03",
+          "A04",
+          "A05",
+          "A06"
+        ],
+        "title": "AgentId",
+        "type": "string"
+      },
       "ApiErrorBody": {
         "additionalProperties": false,
         "properties": {
@@ -1696,6 +2713,68 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HistoricalEvidenceItem": {
+        "additionalProperties": false,
+        "description": "Redacted historical precedent citation surfaced by Agent A03.",
+        "properties": {
+          "category_id": {
+            "minLength": 1,
+            "title": "Category Id",
+            "type": "string"
+          },
+          "department_id": {
+            "minLength": 1,
+            "title": "Department Id",
+            "type": "string"
+          },
+          "evidence_reference": {
+            "minLength": 1,
+            "title": "Evidence Reference",
+            "type": "string"
+          },
+          "grievance_id": {
+            "minLength": 1,
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "score_type": {
+            "default": "cosine_similarity",
+            "enum": [
+              "cosine_similarity",
+              "lexical_score",
+              "rerank_score"
+            ],
+            "title": "Score Type",
+            "type": "string"
+          },
+          "taluka": {
+            "minLength": 1,
+            "title": "Taluka",
+            "type": "string"
+          },
+          "why_relevant_redacted": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Why Relevant Redacted",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "evidence_reference",
+          "category_id",
+          "department_id",
+          "taluka",
+          "score",
+          "why_relevant_redacted"
+        ],
+        "title": "HistoricalEvidenceItem",
+        "type": "object"
+      },
       "PaginatedApiResponse_CitizenGrievanceSummary_": {
         "additionalProperties": false,
         "properties": {
@@ -2224,6 +3303,88 @@
           "name"
         ],
         "title": "PublicTalukaSummary",
+        "type": "object"
+      },
+      "RedactedTraceEntry": {
+        "additionalProperties": false,
+        "description": "Non-PII AI_SYSTEM execution trace record emitted by each LangGraph node.",
+        "properties": {
+          "abstained": {
+            "default": false,
+            "title": "Abstained",
+            "type": "boolean"
+          },
+          "action": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Action",
+            "type": "string"
+          },
+          "agent_id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
+          "evidence_refs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "outcome": {
+            "enum": [
+              "OK",
+              "CLARIFICATION_REQUIRED",
+              "HUMAN_REVIEW",
+              "CONFIRMATION_REQUIRED",
+              "ABSTAINED",
+              "VETOED",
+              "FALLBACK",
+              "DENIED"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "policy_rules": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Policy Rules",
+            "type": "array"
+          },
+          "step_index": {
+            "minimum": 1.0,
+            "title": "Step Index",
+            "type": "integer"
+          },
+          "summary_redacted": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Summary Redacted",
+            "type": "string"
+          },
+          "timestamp_utc": {
+            "format": "date-time",
+            "title": "Timestamp Utc",
+            "type": "string"
+          },
+          "trace_id": {
+            "minLength": 1,
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_index",
+          "agent_id",
+          "action",
+          "outcome",
+          "summary_redacted",
+          "trace_id",
+          "timestamp_utc"
+        ],
+        "title": "RedactedTraceEntry",
         "type": "object"
       },
       "ReopeningSource": {
@@ -3318,6 +4479,16 @@
         ],
         "title": "WorkflowAction",
         "type": "string"
+      },
+      "WorkflowTrack": {
+        "enum": [
+          "INTAKE_DRAFT",
+          "OFFICER_COPILOT",
+          "RESOLUTION_REVIEW",
+          "FULL_LIFECYCLE"
+        ],
+        "title": "WorkflowTrack",
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -3335,6 +4506,258 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/ai/copilot/analyze": {
+      "post": {
+        "operationId": "analyzeStaffCopilot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AICopilotAnalyzeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIOrchestrationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run staff/supervisor LangGraph copilot track (A02-A06)",
+        "tags": [
+          "AI Orchestration"
+        ]
+      }
+    },
+    "/api/v1/ai/intake/analyze": {
+      "post": {
+        "operationId": "analyzeCitizenIntake",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIIntakeAnalyzeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIOrchestrationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run LangGraph citizen intake pipeline (A01-A04) up to confirmation interrupt",
+        "tags": [
+          "AI Orchestration"
+        ]
+      }
+    },
+    "/api/v1/ai/intake/{thread_id}/confirm": {
+      "post": {
+        "operationId": "confirmCitizenIntake",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIIntakeConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIOrchestrationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Resume checkpointed LangGraph citizen intake confirmation gate",
+        "tags": [
+          "AI Orchestration"
+        ]
+      }
+    },
     "/api/v1/auth/me": {
       "get": {
         "description": "Return the authenticated caller's sanitized application identity context.",
