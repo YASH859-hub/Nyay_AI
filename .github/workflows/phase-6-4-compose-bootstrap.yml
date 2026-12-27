@@ -1,0 +1,110 @@
+name: Phase 6.4 Local Compose Bootstrap & TLS Integration
+
+on:
+  push:
+    branches:
+      - dev/yash
+      - develop
+  pull_request:
+    branches:
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase-6-4-compose-bootstrap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose-bootstrap-integration:
+    name: Phase 6.4 - Docker Compose Bootstrap, TLS & Restart Preservation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      COMPOSE_TEST_PROJECT: nyay_ci_p64_${{ github.run_id }}_${{ github.run_attempt }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+          python -m pip check
+
+      - name: Validate rendered Docker Compose configuration
+        id: compose_config
+        env:
+          N8N_EVENT_SECRET: ci-p64-disposable-event-secret-01
+          N8N_CALLBACK_SECRET: ci-p64-disposable-callback-secret-02
+          N8N_WEBHOOK_HEADER_VALUE: ci-p64-disposable-webhook-key-03
+          N8N_ENCRYPTION_KEY: ci-p64-disposable-n8n-enc-key-04
+        run: |
+          docker --version
+          docker compose version
+          docker compose -f docker-compose.notifications.yml config -q
+
+      - name: Run Phase 6.4 offline Compose & bootstrap contract tests
+        id: pytest_offline
+        run: |
+          mkdir -p "${{ runner.temp }}/phase64"
+          python -m pytest -vv -rs backend/tests/test_compose_bootstrap_reliability.py --junitxml="${{ runner.temp }}/phase64/junit_offline.xml"
+
+      - name: Run live isolated Compose TEST-01 through TEST-10
+        id: live_compose
+        run: |
+          python -m scripts.ci.verify_phase_6_4_compose_bootstrap \
+            --project "${COMPOSE_TEST_PROJECT}" \
+            --pg-port 54343 \
+            --backend-port 18000 \
+            --n8n-port 15678 \
+            --output "${{ runner.temp }}/phase64/report.json"
+
+      - name: Cleanup isolated CI Compose resources
+        if: always()
+        env:
+          N8N_EVENT_SECRET: ci-p64-disposable-event-secret-01
+          N8N_CALLBACK_SECRET: ci-p64-disposable-callback-secret-02
+          N8N_WEBHOOK_HEADER_VALUE: ci-p64-disposable-webhook-key-03
+          N8N_ENCRYPTION_KEY: ci-p64-disposable-n8n-enc-key-04
+        run: |
+          docker compose -p "${COMPOSE_TEST_PROJECT}" -f docker-compose.notifications.yml down -v --remove-orphans || true
+
+      - name: Publish sanitized Phase 6.4 summary
+        if: always()
+        run: |
+          {
+            echo "## Phase 6.4 — Local Compose Bootstrap & TLS Integration Summary"
+            echo ""
+            echo "| Stage | Outcome |"
+            echo "| :--- | :--- |"
+            echo "| Compose Config Validation | ${{ steps.compose_config.outcome }} |"
+            echo "| Offline Contract Tests | ${{ steps.pytest_offline.outcome }} |"
+            echo "| Live Compose TEST-01..TEST-10 | ${{ steps.live_compose.outcome }} |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload sanitized Phase 6.4 CI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase-6-4-compose-bootstrap-evidence
+          path: |
+            ${{ runner.temp }}/phase64/report.json
+            ${{ runner.temp }}/phase64/junit_offline.xml
+          if-no-files-found: ignore
