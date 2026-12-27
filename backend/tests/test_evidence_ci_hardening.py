@@ -194,3 +194,93 @@ def test_evaluate_evidence_sql_file_handles_comments_with_semicolons(tmp_path: P
     assert "BEGIN TRANSACTION READ ONLY;" in fake_engine.raw_conn.cur.executed_sql[0]
     assert '"ok": true' in out_file.read_text(encoding="utf-8").lower()
     assert '"result_set_count": 7' in out_file.read_text(encoding="utf-8").lower()
+
+
+def test_collect_phase6_3_table_fingerprints_returns_int_counts_and_hex_digests() -> None:
+    from datetime import UTC, datetime
+    from backend.tests.evidence_db_support import (
+        PHASE_6_3_EVIDENCE_TABLES,
+        collect_phase6_3_table_fingerprints,
+    )
+
+    now = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
+    aid = uuid.uuid4()
+    gid = uuid.uuid4()
+    uid = uuid.uuid4()
+
+    sample_att_row = (
+        aid, gid, uid, "CITIZEN_INITIAL", None, None, None, None,
+        "grievance-evidence", f"v1/abcd/{aid}/image.webp", f"v1/abcd/{aid}/thumbnail.webp",
+        "image/jpeg", 1024, "1" * 64, "image/webp", 512, 200,
+        800, 600, 480, 360, "2" * 64, "3" * 64, None, "LINKED", None, "4" * 64,
+        None, True, True, now, now, now, now, None, None, 1,
+    )
+    sample_aud_row = (
+        uuid.uuid4(), aid, gid, "EVIDENCE_LINKED", uid, "CITIZEN", None, "SEED", now,
+    )
+    assert len(sample_att_row) == len(PHASE_6_3_EVIDENCE_TABLES["grievance_attachments"][1].split(","))
+    assert len(sample_aud_row) == len(PHASE_6_3_EVIDENCE_TABLES["grievance_attachment_audit"][1].split(","))
+
+    class _FakeResult:
+        def __init__(self, *, scalar=None, rows=None):
+            self._scalar = scalar
+            self._rows = rows or []
+
+        def scalar_one(self):
+            return self._scalar
+
+        def all(self):
+            return self._rows
+
+    class _FakeConn:
+        def __init__(self, att_rows):
+            self._att_rows = att_rows
+
+        def execute(self, stmt, params=None):
+            sql = str(stmt)
+            if "to_regclass" in sql:
+                return _FakeResult(scalar=True)
+            if "FROM app.grievance_attachments" in sql:
+                return _FakeResult(rows=self._att_rows)
+            if "FROM app.grievance_attachment_audit" in sql:
+                return _FakeResult(rows=[sample_aud_row])
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    c1, d1 = collect_phase6_3_table_fingerprints(_FakeConn([sample_att_row]))  # type: ignore[arg-type]
+    assert c1 == {"grievance_attachments": 1, "grievance_attachment_audit": 1}
+    assert all(isinstance(v, str) and len(v) == 64 for v in d1.values())
+
+    mutated_att_row = sample_att_row[:-1] + (2,)
+    c2, d2 = collect_phase6_3_table_fingerprints(_FakeConn([mutated_att_row]))  # type: ignore[arg-type]
+    assert c2["grievance_attachments"] == 1
+    assert d2["grievance_attachments"] != d1["grievance_attachments"]
+    assert d2["grievance_attachment_audit"] == d1["grievance_attachment_audit"]
+
+
+def test_phase63_ci_write_summary_and_check_junit_with_real_xml(tmp_path: Path, capsys) -> None:
+    from scripts.ci.verify_phase_6_3_postgres import main as ci_main
+
+    xml_path = tmp_path / "junit_integration.xml"
+    xml_path.write_text(
+        '<testsuite name="pytest" tests="2" failures="0" errors="0" skipped="0">'
+        '<testcase name="t1"/><testcase name="t2"/></testsuite>',
+        encoding="utf-8",
+    )
+    out_json = tmp_path / "junit_summary.json"
+    rc_chk = ci_main(["check-junit", "--suite", f"test_evidence_integration={xml_path}", "--output", str(out_json)])
+    assert rc_chk == 0
+    assert '"ok": true' in out_json.read_text(encoding="utf-8").lower()
+
+    rc_sum = ci_main(
+        [
+            "write-summary",
+            "--suite",
+            f"test_evidence_integration={xml_path}",
+            "--stage",
+            "Pytest Integration=success",
+        ]
+    )
+    assert rc_sum == 0
+    out_md = capsys.readouterr().out
+    assert "| test_evidence_integration | 2 | 2 | 0 | 0 | 0 |" in out_md
+    assert "| Pytest Integration | success |" in out_md

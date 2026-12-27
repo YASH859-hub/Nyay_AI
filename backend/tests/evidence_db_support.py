@@ -168,11 +168,13 @@ def collect_phase6_3_table_fingerprints(
         ):
             continue
         rows = conn.execute(text(sql)).all()
-        counts[table_name] = len(rows)
-        digests[table_name] = compute_canonical_rows_digest(
-            rows,
+        cnt, digest = compute_canonical_rows_digest(
+            table_name,
             tuple(cols_csv.split(",")),
+            rows,
         )
+        counts[table_name] = cnt
+        digests[table_name] = digest
     return counts, digests
 
 

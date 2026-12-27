@@ -189,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         for item in results:
             lines.append(
-                f"| {item.name} | {item.tests} | {item.passed} | {item.failures} | {item.errors} | {item.skipped} |"
+                f"| {item.label} | {item.tests} | {item.passed} | {item.failures} | {item.errors} | {item.skipped} |"
             )
         if problems:
             lines.extend(["", "### Problems", *[f"- {p}" for p in problems]])
@@ -259,59 +259,68 @@ def main(argv: list[str] | None = None) -> int:
             summary = seed_notification_preservation_fixture(engine)
             ensure_evidence_runtime_role(engine)
             now = datetime.now(UTC)
-            grv_id = uuid.uuid4()
-            att_id = uuid.uuid4()
-            img_k, thm_k = generate_opaque_object_keys(att_id)
             with engine.begin() as conn:
-                conn.execute(
-                    text(
-                        "INSERT INTO app.grievances ("
-                        "id, tracking_number, citizen_id, title, description, original_language, "
-                        "category_id, department_id, taluka_name, status, priority, sla_days, sla_due_at, "
-                        "is_sensitive, identity_hiding, auto_resolution_allowed, submission_channel, "
-                        "submitted_at, created_at, updated_at, version"
-                        ") VALUES ("
-                        ":gid, 'NYAY-2026-CI63PRES0001', :cid, 'Phase 6.3 Preservation Evidence Case', "
-                        "'Preservation grievance used for Migration 011 reapply and rollback guard.', "
-                        "'en', 'C001', 'D001', 'Hadgaon', 'SUBMITTED', 'HIGH', 5, :due, false, false, true, 'WEB', :sub, :sub, :sub, 1)"
-                    ),
-                    {"gid": grv_id, "cid": CI_CITIZEN_ID, "sub": now, "due": now + timedelta(days=5)},
-                )
-                conn.execute(
-                    text(
-                        "INSERT INTO app.grievance_attachments ("
-                        "id, grievance_id, uploaded_by, evidence_type, storage_bucket, storage_object_key, "
-                        "thumbnail_object_key, source_mime_type, source_size_bytes, source_sha256, "
-                        "mime_type, file_size_bytes, thumbnail_size_bytes, width, height, thumbnail_width, thumbnail_height, "
-                        "content_sha256, thumbnail_sha256, upload_status, request_fingerprint, "
-                        "storage_object_written, thumbnail_object_written, pending_expires_at, finalized_at, created_at, updated_at"
-                        ") VALUES ("
-                        ":aid, :gid, :uid, 'CITIZEN_INITIAL', 'grievance-evidence', :ik, :tk, "
-                        "'image/jpeg', 2000, :h1, 'image/webp', 1200, 350, 800, 600, 480, 360, :h2, :h3, "
-                        "'LINKED', :fp, true, true, :exp, :sub, :sub, :sub)"
-                    ),
-                    {
-                        "aid": att_id,
-                        "gid": grv_id,
-                        "uid": CI_CITIZEN_ID,
-                        "ik": img_k,
-                        "tk": thm_k,
-                        "h1": "1" * 64,
-                        "h2": "2" * 64,
-                        "h3": "3" * 64,
-                        "fp": "4" * 64,
-                        "exp": now + timedelta(minutes=30),
-                        "sub": now,
-                    },
-                )
-                conn.execute(
-                    text(
-                        "INSERT INTO app.grievance_attachment_audit ("
-                        "attachment_id, grievance_id, event_type, actor_user_id, actor_role, detail_code, occurred_at"
-                        ") VALUES (:aid, :gid, 'EVIDENCE_LINKED', :uid, 'CITIZEN', 'PRESERVATION_SEED', :sub)"
-                    ),
-                    {"aid": att_id, "gid": grv_id, "uid": CI_CITIZEN_ID, "sub": now},
-                )
+                existing_grv = conn.execute(
+                    text("SELECT id FROM app.grievances WHERE tracking_number = 'NYAY-2026-CI63PRES0001'")
+                ).scalar_one_or_none()
+                if existing_grv is None:
+                    grv_id = uuid.uuid4()
+                    att_id = uuid.uuid4()
+                    img_k, thm_k = generate_opaque_object_keys(att_id)
+                    conn.execute(
+                        text(
+                            "INSERT INTO app.grievances ("
+                            "id, tracking_number, citizen_id, title, description, original_language, "
+                            "category_id, department_id, taluka_name, status, priority, sla_days, sla_due_at, "
+                            "is_sensitive, identity_hiding, auto_resolution_allowed, submission_channel, "
+                            "submitted_at, created_at, updated_at, version"
+                            ") VALUES ("
+                            ":gid, 'NYAY-2026-CI63PRES0001', :cid, 'Phase 6.3 Preservation Evidence Case', "
+                            "'Preservation grievance used for Migration 011 reapply and rollback guard.', "
+                            "'en', 'C001', 'D001', 'Hadgaon', 'SUBMITTED', 'HIGH', 5, :due, false, false, true, 'WEB', :sub, :sub, :sub, 1)"
+                        ),
+                        {"gid": grv_id, "cid": CI_CITIZEN_ID, "sub": now, "due": now + timedelta(days=5)},
+                    )
+                    conn.execute(
+                        text(
+                            "INSERT INTO app.grievance_attachments ("
+                            "id, grievance_id, uploaded_by, evidence_type, storage_bucket, storage_object_key, "
+                            "thumbnail_object_key, source_mime_type, source_size_bytes, source_sha256, "
+                            "mime_type, file_size_bytes, thumbnail_size_bytes, width, height, thumbnail_width, thumbnail_height, "
+                            "content_sha256, thumbnail_sha256, upload_status, request_fingerprint, "
+                            "storage_object_written, thumbnail_object_written, pending_expires_at, finalized_at, created_at, updated_at"
+                            ") VALUES ("
+                            ":aid, :gid, :uid, 'CITIZEN_INITIAL', 'grievance-evidence', :ik, :tk, "
+                            "'image/jpeg', 2000, :h1, 'image/webp', 1200, 350, 800, 600, 480, 360, :h2, :h3, "
+                            "'LINKED', :fp, true, true, :exp, :sub, :sub, :sub)"
+                        ),
+                        {
+                            "aid": att_id,
+                            "gid": grv_id,
+                            "uid": CI_CITIZEN_ID,
+                            "ik": img_k,
+                            "tk": thm_k,
+                            "h1": "1" * 64,
+                            "h2": "2" * 64,
+                            "h3": "3" * 64,
+                            "fp": "4" * 64,
+                            "exp": now + timedelta(minutes=30),
+                            "sub": now,
+                        },
+                    )
+                    conn.execute(
+                        text(
+                            "INSERT INTO app.grievance_attachment_audit ("
+                            "attachment_id, grievance_id, event_type, actor_user_id, actor_role, detail_code, occurred_at"
+                            ") VALUES (:aid, :gid, 'EVIDENCE_LINKED', :uid, 'CITIZEN', 'PRESERVATION_SEED', :sub)"
+                        ),
+                        {"aid": att_id, "gid": grv_id, "uid": CI_CITIZEN_ID, "sub": now},
+                    )
+                else:
+                    att_id = conn.execute(
+                        text("SELECT id FROM app.grievance_attachments WHERE grievance_id = :gid ORDER BY created_at LIMIT 1"),
+                        {"gid": existing_grv},
+                    ).scalar_one()
             print(json.dumps({"ok": True, **summary, "phase6_3_sentinel": str(att_id)}, indent=2))
             return 0
 
