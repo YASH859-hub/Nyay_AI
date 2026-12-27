@@ -167,3 +167,90 @@ def test_verify_hosted_storage_contract_distinguishes_private_policy_and_failure
         EXPECTED_EVIDENCE_CHECK_CONSTRAINTS[("grievance_attachments", "grievance_attachments_file_size_check")]
     )
     assert parse_pg_bool_ast("CHECK (((a = 1 OR b = 2) AND c = 3))") != parse_pg_bool_ast("CHECK ((a = 1 OR (b = 2 AND c = 3)))")
+
+
+def test_fix05_ast_and_sql_verifiers_preserve_case_boolean_grouping_regex_and_bounds() -> None:
+    """FIX-05: Verifier AST, normalizer, and SQL audits preserve case-sensitive literals and boolean grouping."""
+    from scripts.verify_evidence import (
+        EXPECTED_EVIDENCE_CHECK_CONSTRAINTS,
+        _normalize_pg_expr,
+        parse_pg_bool_ast,
+    )
+
+    # 1. Weaker boolean grouping: (A OR B) AND C != A OR (B AND C)
+    ts_expected = EXPECTED_EVIDENCE_CHECK_CONSTRAINTS[("grievance_attachments", "grievance_attachments_timestamps_check")]
+    ts_weakened = (
+        "CHECK (((updated_at >= created_at) AND (pending_expires_at >= created_at) "
+        "AND (processing_lease_expires_at IS NULL) OR (processing_lease_expires_at >= created_at)))"
+    )
+    assert parse_pg_bool_ast(ts_weakened) != parse_pg_bool_ast(ts_expected)
+
+    wf_expected = EXPECTED_EVIDENCE_CHECK_CONSTRAINTS[("grievance_attachments", "grievance_attachments_workflow_scope_check")]
+    wf_weakened = (
+        "CHECK ((evidence_type <> 'OFFICER_RESOLUTION' OR assignment_id IS NOT NULL) "
+        "OR (evidence_type = 'OFFICER_RESOLUTION' AND assignment_id IS NULL))"
+    )
+    assert parse_pg_bool_ast(wf_weakened) != parse_pg_bool_ast(wf_expected)
+
+    # 2. Altered literal case inside quoted strings MUST be rejected
+    st_expected = EXPECTED_EVIDENCE_CHECK_CONSTRAINTS[("grievance_attachments", "grievance_attachments_status_check")]
+    st_lower = st_expected.replace("'LINKED'", "'linked'")
+    assert parse_pg_bool_ast(st_lower) != parse_pg_bool_ast(st_expected)
+    assert "'LINKED'" in _normalize_pg_expr(st_expected)
+    assert "'linked'" in _normalize_pg_expr(st_lower)
+
+    # 3. Modified regex pattern (case class or length) MUST be rejected
+    sha_expected = EXPECTED_EVIDENCE_CHECK_CONSTRAINTS[("grievance_attachments", "grievance_attachments_content_sha256_check")]
+    assert parse_pg_bool_ast("CHECK ((content_sha256 ~ '^[0-9A-F]{64}$'::text))") != parse_pg_bool_ast(sha_expected)
+    assert parse_pg_bool_ast("CHECK ((content_sha256 ~ '^[0-9a-f]{32}$'::text))") != parse_pg_bool_ast(sha_expected)
+
+    # 4. Additional permissive OR clause MUST be rejected
+    fs_expected = EXPECTED_EVIDENCE_CHECK_CONSTRAINTS[("grievance_attachments", "grievance_attachments_file_size_check")]
+    assert parse_pg_bool_ast("CHECK (((file_size_bytes > 0) AND (file_size_bytes <= 5242880)) OR (file_size_bytes = 99999999))") != parse_pg_bool_ast(fs_expected)
+
+    # 5. Weakened index predicate grouping and altered literal case MUST be rejected
+    ready_pred = "upload_status = 'READY'"
+    assert parse_pg_bool_ast("upload_status = 'ready'") != parse_pg_bool_ast(ready_pred)
+    assert parse_pg_bool_ast("upload_status = 'READY' OR upload_status = 'PENDING'") != parse_pg_bool_ast(ready_pred)
+    assert parse_pg_bool_ast("(upload_status = 'READY'::text)") == parse_pg_bool_ast(ready_pred)
+
+    # 6. Incorrect inclusive vs exclusive numeric boundaries MUST be rejected
+    assert parse_pg_bool_ast("CHECK (((file_size_bytes >= 0) AND (file_size_bytes <= 5242880)))") != parse_pg_bool_ast(fs_expected)
+    assert parse_pg_bool_ast("CHECK (((file_size_bytes > 0) AND (file_size_bytes < 5242880)))") != parse_pg_bool_ast(fs_expected)
+
+    # 7. Valid equivalent PostgreSQL formatting (casts, pg_catalog., whitespace, keyword case) MUST pass
+    cap_expected = EXPECTED_EVIDENCE_CHECK_CONSTRAINTS[("grievance_attachments", "grievance_attachments_caption_check")]
+    assert parse_pg_bool_ast(
+        "CHECK ((caption is null) or ((pg_catalog.length(pg_catalog.btrim(caption)) >= 1) "
+        "and (pg_catalog.length(pg_catalog.btrim(caption)) <= 300) "
+        "and (caption = pg_catalog.btrim(caption)) "
+        "and (pg_catalog.strpos(caption, '<'::text) = 0) and (pg_catalog.strpos(caption, '>'::text) = 0)))"
+    ) == parse_pg_bool_ast(cap_expected)
+    assert parse_pg_bool_ast(
+        "CHECK ((upload_status = ANY (ARRAY['PENDING'::text, 'READY'::text, 'LINKED'::text, 'FAILED'::text, 'DELETE_PENDING'::text, 'DELETED'::text, 'EXPIRED'::text]::text[])))"
+    ) == parse_pg_bool_ast(st_expected)
+
+    # 8. Valid redundant parentheses MUST pass
+    assert parse_pg_bool_ast("CHECK (((((file_size_bytes > 0) AND (file_size_bytes <= 5242880)))))") == parse_pg_bool_ast(fs_expected)
+    assert parse_pg_bool_ast(
+        "CHECK (((((updated_at >= created_at) AND (pending_expires_at >= created_at)) "
+        "AND ((processing_lease_expires_at IS NULL) OR (processing_lease_expires_at >= created_at)) "
+        "AND ((finalized_at IS NULL) OR (finalized_at >= created_at)) "
+        "AND ((deleted_at IS NULL) OR (deleted_at >= created_at)))))"
+    ) == parse_pg_bool_ast(ts_expected)
+
+    # 9. Unary NOT grouping is preserved
+    assert parse_pg_bool_ast("CHECK ((NOT (a = 1 OR b = 2)))") != parse_pg_bool_ast("CHECK (((NOT (a = 1)) OR (b = 2)))")
+    assert parse_pg_bool_ast("CHECK ((NOT (a = 'Foo')))") != parse_pg_bool_ast("CHECK ((NOT (a = 'foo')))")
+    assert parse_pg_bool_ast("CHECK ((not ((a = 'Foo'::text))))") == parse_pg_bool_ast("CHECK ((NOT (a = 'Foo')))")
+
+    # 10. SQL verification scripts no longer lowercase or strip parentheses from CHECK/index expressions
+    repo_root = Path(__file__).resolve().parents[2]
+    for rel in (
+        "scripts/sql/migrations/011_grievance_evidence.sql",
+        "scripts/sql/verification/phase_6_3_evidence.sql",
+    ):
+        sql_text = (repo_root / rel).read_text(encoding="utf-8")
+        assert "lower(pg_catalog.pg_get_constraintdef" not in sql_text
+        assert "lower(pg_catalog.pg_get_expr" not in sql_text
+        assert "[()]" not in sql_text

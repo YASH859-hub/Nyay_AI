@@ -775,3 +775,336 @@ def test_fix04_quarantine_ambiguous_timeout_reconciliation_and_cleanup_bounds() 
                 assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att.id, event_type=EvidenceAuditEventType.CLEANUP_COMPLETED.value).count() == 1
     finally:
         engine.dispose()
+
+
+def test_fix03_deletion_absence_verification_across_cleanup_delete_and_compensation() -> None:
+    """FIX-03: Every deletion path verifies object_exists()==False before marking cleared or DELETED."""
+    from backend.app.services.exceptions import EvidenceForbiddenError
+    from backend.app.storage.exceptions import StoragePermissionError
+
+    engine, SessionLocal, opener_factory, ids = _build_sqlite_env()
+    try:
+        settings = Settings(
+            _env_file=None,
+            evidence_enabled=True,
+            evidence_ready_retention_seconds=600,
+            evidence_pending_ttl_seconds=60,
+        )
+        now = datetime(2026, 7, 3, 10, 0, tzinfo=UTC)
+        c1, sup1, off1 = _ctxs(ids)
+
+        class _DeletionFaultStorage(InMemoryEvidenceStorageAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self.mode: str = "normal"
+                self.fail_key_suffix: str | None = None
+
+            def delete_object(self, *, bucket, object_key):
+                if self.fail_key_suffix is None or object_key.endswith(self.fail_key_suffix):
+                    if self.mode == "noop_true":
+                        return True  # Lies that delete succeeded while object stays present!
+                    if self.mode == "noop_false":
+                        return False  # Returns False while object stays present!
+                    if self.mode == "perm_error":
+                        raise StoragePermissionError("delete 403 denied")
+                    if self.mode == "unavail_error":
+                        raise StorageUnavailableError("delete 503 unavailable")
+                return super().delete_object(bucket=bucket, object_key=object_key)
+
+            def object_exists(self, *, bucket, object_key):
+                if self.fail_key_suffix is None or object_key.endswith(self.fail_key_suffix):
+                    if self.mode == "exists_timeout":
+                        raise StorageUnavailableError("HEAD/exists timed out")
+                return super().object_exists(bucket=bucket, object_key=object_key)
+
+        storage = _DeletionFaultStorage()
+        svc = EvidenceService(opener_factory(), storage=storage, settings=settings, clock=lambda: now)
+        later = EvidenceService(opener_factory(), storage=storage, settings=settings, clock=lambda: now + timedelta(seconds=700))
+
+        # Helper to create an abandoned READY officer attachment for cleanup tests
+        def _seed_abandoned_ready(color: tuple[int, int, int]) -> uuid.UUID:
+            gid = _new_grievance(SessionLocal, c1, now)
+            with SessionLocal() as s:
+                wf = GrievanceWorkflowService(
+                    GrievanceWorkflowRepository(s),
+                    GrievanceRepository(s),
+                    CategoryRepository(s),
+                    DepartmentRepository(s),
+                    clock=lambda: now,
+                )
+                wf.assign_grievance(sup1, gid, GrievanceAssignRequest(officer_membership_id=ids["off1_mem"], expected_version=1), idempotency_key=uuid.uuid4())
+                wf.start_work(off1, gid, GrievanceStartWorkRequest(expected_version=2), idempotency_key=uuid.uuid4())
+            up = svc.upload_officer_resolution_evidence(off1, gid, _img(color, settings=settings), expected_version=3, idempotency_key=uuid.uuid4())
+            return up.attachment.attachment_id
+
+        # Case 1: delete_object returns True while object_exists still returns True (cleanup + delete_attachment)
+        att1 = _seed_abandoned_ready((11, 22, 33))
+        storage.mode = "noop_true"
+        r1 = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert r1["candidates_found"] == 1 and r1["deleted_count"] == 0 and r1["storage_errors"] == 1
+        with SessionLocal() as s:
+            row1 = s.get(GrievanceAttachment, att1)
+            assert row1 is not None and row1.upload_status == AttachmentUploadStatus.DELETE_PENDING.value
+            assert row1.storage_object_written is True and row1.thumbnail_object_written is True
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att1, event_type=EvidenceAuditEventType.CLEANUP_COMPLETED.value).count() == 0
+
+        # Case 2: delete_object returns False while object_exists still returns True -> stays DELETE_PENDING
+        storage.mode = "noop_false"
+        r2 = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert r2["candidates_found"] == 1 and r2["deleted_count"] == 0 and r2["storage_errors"] == 1
+        with SessionLocal() as s:
+            row2 = s.get(GrievanceAttachment, att1)
+            assert row2 is not None and row2.upload_status == AttachmentUploadStatus.DELETE_PENDING.value
+
+        # Case 4: object_exists verification times out after delete -> stays DELETE_PENDING, recoverable
+        storage.mode = "exists_timeout"
+        r4 = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert r4["candidates_found"] == 1 and r4["deleted_count"] == 0 and r4["storage_errors"] == 1
+        with SessionLocal() as s:
+            row4 = s.get(GrievanceAttachment, att1)
+            assert row4 is not None and row4.upload_status == AttachmentUploadStatus.DELETE_PENDING.value
+
+        # Case 3: delete_object returns False while object_exists returns False (already removed) -> succeeds -> DELETED!
+        storage.mode = "normal"
+        r3 = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert r3["candidates_found"] == 1 and r3["deleted_count"] == 1 and r3["storage_errors"] == 0
+        with SessionLocal() as s:
+            row3 = s.get(GrievanceAttachment, att1)
+            assert row3 is not None and row3.upload_status == AttachmentUploadStatus.DELETED.value
+            assert row3.storage_object_written is False and row3.thumbnail_object_written is False
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att1, event_type=EvidenceAuditEventType.CLEANUP_COMPLETED.value).count() == 1
+
+        # Case 8: Repeated cleanup execution -> 0 candidates, still exactly 1 CLEANUP_COMPLETED audit
+        r8 = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert r8["candidates_found"] == 0 and r8["deleted_count"] == 0
+        with SessionLocal() as s:
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att1, event_type=EvidenceAuditEventType.CLEANUP_COMPLETED.value).count() == 1
+
+        # Cases 5 & 6: Full image deleted & confirmed absent, thumbnail deletion fails -> partial flags + retry succeeds
+        att5 = _seed_abandoned_ready((44, 55, 66))
+        storage.mode = "unavail_error"
+        storage.fail_key_suffix = "thumbnail.webp"
+        r5 = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert r5["candidates_found"] == 1 and r5["deleted_count"] == 0 and r5["storage_errors"] == 1
+        with SessionLocal() as s:
+            row5 = s.get(GrievanceAttachment, att5)
+            assert row5 is not None and row5.upload_status == AttachmentUploadStatus.DELETE_PENDING.value
+            assert row5.storage_object_written is False and row5.thumbnail_object_written is True
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att5, event_type=EvidenceAuditEventType.CLEANUP_COMPLETED.value).count() == 0
+
+        storage.mode = "normal"
+        storage.fail_key_suffix = None
+        r6 = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert r6["candidates_found"] == 1 and r6["deleted_count"] == 1 and r6["storage_errors"] == 0
+        with SessionLocal() as s:
+            row6 = s.get(GrievanceAttachment, att5)
+            assert row6 is not None and row6.upload_status == AttachmentUploadStatus.DELETED.value
+            assert row6.storage_object_written is False and row6.thumbnail_object_written is False
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att5, event_type=EvidenceAuditEventType.CLEANUP_COMPLETED.value).count() == 1
+
+        # Case 7: StoragePermissionError during delete_attachment -> stays DELETE_PENDING, recoverable on retry
+        gid7 = _new_grievance(SessionLocal, c1, now)
+        up7 = svc.upload_citizen_attachment(c1, gid7, _img((77, 88, 99), settings=settings), idempotency_key=uuid.uuid4())
+        att7 = up7.attachment.attachment_id
+
+        storage.mode = "perm_error"
+        with pytest.raises(EvidenceStorageUnavailableError):
+            svc.delete_attachment(c1, att7)
+        with SessionLocal() as s:
+            row7 = s.get(GrievanceAttachment, att7)
+            assert row7 is not None and row7.upload_status == AttachmentUploadStatus.DELETE_PENDING.value
+            assert row7.storage_object_written is True and row7.processing_lease_expires_at is None
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att7, event_type=EvidenceAuditEventType.EVIDENCE_DELETED.value).count() == 0
+
+        # Also test delete_attachment with noop_true -> refuses to mark DELETED!
+        storage.mode = "noop_true"
+        with pytest.raises(EvidenceStorageUnavailableError):
+            svc.delete_attachment(c1, att7)
+        with SessionLocal() as s:
+            row7b = s.get(GrievanceAttachment, att7)
+            assert row7b is not None and row7b.upload_status == AttachmentUploadStatus.DELETE_PENDING.value
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att7, event_type=EvidenceAuditEventType.EVIDENCE_DELETED.value).count() == 0
+
+        # Retry delete_attachment once storage recovers -> succeeds -> DELETED with 1 EVIDENCE_DELETED audit
+        storage.mode = "normal"
+        del_res = svc.delete_attachment(c1, att7)
+        assert del_res.upload_status == AttachmentUploadStatus.DELETED
+        with SessionLocal() as s:
+            row7c = s.get(GrievanceAttachment, att7)
+            assert row7c is not None and row7c.upload_status == AttachmentUploadStatus.DELETED.value
+            assert not storage.object_exists(bucket="grievance-evidence", object_key=row7c.storage_object_key)
+            assert not storage.object_exists(bucket="grievance-evidence", object_key=row7c.thumbnail_object_key)
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att7, event_type=EvidenceAuditEventType.EVIDENCE_DELETED.value).count() == 1
+
+        # Compensation cleanup (_best_effort_cleanup_objects) also verifies object_exists()==False
+        gid_comp = _new_grievance(SessionLocal, c1, now)
+        with SessionLocal() as s:
+            wf = GrievanceWorkflowService(
+                GrievanceWorkflowRepository(s),
+                GrievanceRepository(s),
+                CategoryRepository(s),
+                DepartmentRepository(s),
+                clock=lambda: now,
+            )
+            wf.assign_grievance(sup1, gid_comp, GrievanceAssignRequest(officer_membership_id=ids["off1_mem"], expected_version=1), idempotency_key=uuid.uuid4())
+            wf.start_work(off1, gid_comp, GrievanceStartWorkRequest(expected_version=2), idempotency_key=uuid.uuid4())
+
+        class _DeactivateThenNoopDeleteStorage(_DeletionFaultStorage):
+            def __init__(self) -> None:
+                super().__init__()
+                self.resolved = False
+                self.mode = "noop_true"
+
+            def upload_object(self, *, bucket, object_key, content, content_type, upsert=False):
+                res = super().upload_object(bucket=bucket, object_key=object_key, content=content, content_type=content_type, upsert=upsert)
+                if not self.resolved and object_key.endswith("thumbnail.webp"):
+                    self.resolved = True
+                    with SessionLocal() as s:
+                        GrievanceWorkflowService(
+                            GrievanceWorkflowRepository(s),
+                            GrievanceRepository(s),
+                            CategoryRepository(s),
+                            DepartmentRepository(s),
+                            clock=lambda: now,
+                        ).resolve_grievance(
+                            off1,
+                            gid_comp,
+                            GrievanceResolveRequest(
+                                expected_version=3,
+                                public_resolution_summary="Resolved mid-upload to trigger compensation.",
+                            ),
+                            idempotency_key=uuid.uuid4(),
+                        )
+                return res
+
+        comp_storage = _DeactivateThenNoopDeleteStorage()
+        comp_svc = EvidenceService(opener_factory(), storage=comp_storage, settings=settings, clock=lambda: now)
+        with pytest.raises(EvidenceForbiddenError):
+            comp_svc.upload_officer_resolution_evidence(off1, gid_comp, _img((123, 45, 67), settings=settings), expected_version=3, idempotency_key=uuid.uuid4())
+
+        with SessionLocal() as s:
+            comp_att = s.scalar(select(GrievanceAttachment).where(GrievanceAttachment.grievance_id == gid_comp))
+            assert comp_att is not None
+            # Because delete_object lied (noop_true), compensation MUST NOT mark DELETED!
+            assert comp_att.upload_status == AttachmentUploadStatus.DELETE_PENDING.value
+            assert comp_att.processing_lease_expires_at is None
+            assert comp_att.storage_object_written is True
+            assert comp_storage.object_exists(bucket="grievance-evidence", object_key=comp_att.storage_object_key)
+
+        # Once storage actually deletes, cleanup finishes the DELETE_PENDING row cleanly
+        comp_storage.mode = "normal"
+        comp_later = EvidenceService(opener_factory(), storage=comp_storage, settings=settings, clock=lambda: now + timedelta(seconds=700))
+        comp_done = comp_later.cleanup_expired_and_failed(confirm_delete=True)
+        assert comp_done["deleted_count"] == 1 and comp_done["storage_errors"] == 0
+    finally:
+        engine.dispose()
+
+
+def test_fix04_delayed_stale_delete_after_lease_expiry_cannot_destroy_replacement_evidence() -> None:
+    """FIX-04: Delayed HTTP DELETE initiated before lease expiry completing afterward never harms replacement evidence."""
+    import hashlib
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    engine, SessionLocal, opener_factory, ids = _build_sqlite_env()
+    try:
+        settings = Settings(
+            _env_file=None,
+            evidence_enabled=True,
+            evidence_processing_lease_seconds=120,
+            evidence_pending_ttl_seconds=60,
+        )
+        now = datetime(2026, 7, 3, 12, 0, tzinfo=UTC)
+        c1, _, _ = _ctxs(ids)
+        gid = _new_grievance(SessionLocal, c1, now)
+        p_img = _img((88, 144, 210), settings=settings)
+
+        # Fail initial upload so row A sits in FAILED with an existing object in Storage
+        delete_entered = threading.Event()
+        delete_release = threading.Event()
+
+        class _PauseFirstDeleteStorage(InMemoryEvidenceStorageAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self._paused = False
+                self._g = threading.Lock()
+                self.deleted_keys: list[str] = []
+
+            def delete_object(self, *, bucket, object_key):
+                do_pause = False
+                with self._g:
+                    if not self._paused and object_key.endswith("image.webp"):
+                        self._paused = True
+                        do_pause = True
+                if do_pause:
+                    delete_entered.set()
+                    if not delete_release.wait(timeout=15):
+                        raise RuntimeError("Stale delete pause timed out")
+                self.deleted_keys.append(object_key)
+                return super().delete_object(bucket=bucket, object_key=object_key)
+
+        storage = _PauseFirstDeleteStorage()
+        svc_t0 = EvidenceService(opener_factory(), storage=storage, settings=settings, clock=lambda: now)
+        key_a = uuid.uuid4()
+        storage.inject_failure("upload_object", StorageUnavailableError("transient upload outage"))
+        with pytest.raises(EvidenceStorageUnavailableError):
+            svc_t0.upload_citizen_attachment(c1, gid, p_img, idempotency_key=key_a)
+
+        # Simulate ambiguous partial object present for row A
+        with SessionLocal() as s:
+            att_a = s.scalar(select(GrievanceAttachment).where(GrievanceAttachment.grievance_id == gid))
+            assert att_a is not None
+            att_a.storage_object_written = True
+            att_a_id = att_a.id
+            att_a_img_key = att_a.storage_object_key
+            att_a_thm_key = att_a.thumbnail_object_key
+            s.commit()
+        storage._objects[("grievance-evidence", att_a_img_key)] = (p_img.image_bytes, "image/webp", "e1")
+
+        # Worker 1 (cleanup) claims DELETE_PENDING at t1 and stalls inside HTTP DELETE
+        t1 = now + timedelta(seconds=130)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut_cleanup = pool.submit(
+                lambda: EvidenceService(opener_factory(), storage=storage, settings=settings, clock=lambda: t1).cleanup_expired_and_failed(
+                    confirm_delete=True
+                )
+            )
+            try:
+                assert delete_entered.wait(timeout=10)
+
+                # Advance clock past Worker 1's cleanup lease expiry while its HTTP DELETE is STILL in flight!
+                t2 = t1 + timedelta(seconds=settings.evidence_processing_lease_seconds + 10)
+                svc_t2 = EvidenceService(opener_factory(), storage=storage, settings=settings, clock=lambda: t2)
+
+                # Same-key retry is permanently refused (DELETE_PENDING forbids key reuse even after lease expiry!)
+                with pytest.raises(IdempotencyConflictError):
+                    svc_t2.upload_citizen_attachment(c1, gid, p_img, idempotency_key=key_a)
+
+                # Replacement upload with fresh Idempotency-Key gets disjoint keys and finalizes LINKED
+                rep_b = svc_t2.upload_citizen_attachment(c1, gid, p_img, idempotency_key=uuid.uuid4())
+                assert rep_b.attachment.upload_status == AttachmentUploadStatus.LINKED
+            finally:
+                delete_release.set()
+
+            cleanup_res = fut_cleanup.result(timeout=10)
+            assert cleanup_res["deleted_count"] == 1 and cleanup_res["storage_errors"] == 0
+
+        # After Worker 1's delayed DELETE completes, replacement attachment B and both its objects are 100% intact!
+        with SessionLocal() as s:
+            row_a = s.get(GrievanceAttachment, att_a_id)
+            row_b = s.get(GrievanceAttachment, rep_b.attachment.attachment_id)
+            assert row_a is not None and row_a.upload_status == AttachmentUploadStatus.DELETED.value
+            assert row_a.processing_lease_expires_at is None
+            assert row_b is not None and row_b.upload_status == AttachmentUploadStatus.LINKED.value
+            assert row_a.storage_object_key != row_b.storage_object_key
+            assert row_a.thumbnail_object_key != row_b.thumbnail_object_key
+            assert not storage.object_exists(bucket="grievance-evidence", object_key=att_a_img_key)
+            assert not storage.object_exists(bucket="grievance-evidence", object_key=att_a_thm_key)
+            assert hashlib.sha256(storage.download_object(bucket="grievance-evidence", object_key=row_b.storage_object_key)).hexdigest() == row_b.content_sha256
+            assert hashlib.sha256(storage.download_object(bucket="grievance-evidence", object_key=row_b.thumbnail_object_key)).hexdigest() == row_b.thumbnail_sha256
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=row_b.id, event_type=EvidenceAuditEventType.UPLOAD_COMPLETED.value).count() == 1
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=row_b.id, event_type=EvidenceAuditEventType.EVIDENCE_LINKED.value).count() == 1
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=row_b.id, event_type=EvidenceAuditEventType.UPLOAD_FAILED.value).count() == 0
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=row_a.id, event_type=EvidenceAuditEventType.CLEANUP_COMPLETED.value).count() == 1
+    finally:
+        engine.dispose()

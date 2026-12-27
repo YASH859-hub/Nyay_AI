@@ -95,16 +95,151 @@ def test_fault_rls_disabled_client_grants_and_index_drift_detected() -> None:
                     )
                 )
 
-        # 4. Weakened same-named CHECK constraint (including one preserving expected number 5242880 via OR!)
+        # 4. Weakened same-named CHECK constraints & FIX-05 semantic mutations (grouping, literal case, regex, bounds, permissive OR, valid redundant parens)
+        from pathlib import Path
+        import tempfile
+        from scripts.ci.verify_phase_6_3_postgres import evaluate_evidence_sql_file
+
+        sql_audit_path = Path(__file__).resolve().parents[2] / "scripts" / "sql" / "verification" / "phase_6_3_evidence.sql"
+
+        def _assert_sql_audit_fails() -> None:
+            with tempfile.TemporaryDirectory() as td:
+                rc = evaluate_evidence_sql_file(isolated.engine, sql_audit_path, Path(td) / "audit.json")
+                assert rc != 0
+
+        def _assert_sql_audit_passes() -> None:
+            with tempfile.TemporaryDirectory() as td:
+                rc = evaluate_evidence_sql_file(isolated.engine, sql_audit_path, Path(td) / "audit.json")
+                assert rc == 0
+
+        # 4a. Permissive OR preserving numeric literal 5242880
         with isolated.engine.begin() as conn:
             conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_file_size_check"))
             conn.execute(text("ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK (file_size_bytes > 0 OR file_size_bytes <= 5242880)"))
         try:
             assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
+            _assert_sql_audit_fails()
         finally:
             with isolated.engine.begin() as conn:
                 conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_file_size_check"))
                 conn.execute(text("ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880)"))
+
+        # 4a-ii. Additional permissive OR clause & inclusive/exclusive boundary drift
+        for bad_fs_expr in (
+            "(file_size_bytes > 0 AND file_size_bytes <= 5242880) OR file_size_bytes = 99999999",
+            "file_size_bytes >= 0 AND file_size_bytes < 5242880",
+        ):
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_file_size_check"))
+                conn.execute(text(f"ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK ({bad_fs_expr})"))
+            try:
+                assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
+                _assert_sql_audit_fails()
+            finally:
+                with isolated.engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_file_size_check"))
+                    conn.execute(text("ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880)"))
+
+        # 4a-iii. Valid redundant parentheses MUST PASS both Python AST and SQL audit
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_file_size_check"))
+            conn.execute(text("ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK ((((file_size_bytes > 0) AND (file_size_bytes <= 5242880))))"))
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "PASS"
+            _assert_sql_audit_passes()
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_file_size_check"))
+                conn.execute(text("ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880)"))
+
+        # 4a-iv. FIX-05 weaker boolean grouping (dropped parens around OR inside AND) MUST FAIL
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_timestamps_check"))
+            conn.execute(
+                text(
+                    "ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_timestamps_check "
+                    "CHECK (updated_at >= created_at AND pending_expires_at >= created_at AND processing_lease_expires_at IS NULL OR processing_lease_expires_at >= created_at)"
+                )
+            )
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
+            _assert_sql_audit_fails()
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_timestamps_check"))
+                conn.execute(
+                    text(
+                        "ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_timestamps_check "
+                        "CHECK (updated_at >= created_at AND pending_expires_at >= created_at AND (processing_lease_expires_at IS NULL OR processing_lease_expires_at >= created_at))"
+                    )
+                )
+
+        # 4a-v. FIX-05 altered quoted literal case MUST FAIL
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_status_check"))
+            conn.execute(
+                text(
+                    "ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_status_check "
+                    "CHECK (upload_status IN ('PENDING', 'READY', 'linked', 'FAILED', 'EXPIRED', 'DELETE_PENDING', 'DELETED'))"
+                )
+            )
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
+            _assert_sql_audit_fails()
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_status_check"))
+                conn.execute(
+                    text(
+                        "ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_status_check "
+                        "CHECK (upload_status IN ('PENDING', 'READY', 'LINKED', 'FAILED', 'EXPIRED', 'DELETE_PENDING', 'DELETED'))"
+                    )
+                )
+
+        # 4a-vi. FIX-05 altered regex case class MUST FAIL
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_content_sha256_check"))
+            conn.execute(
+                text(
+                    "ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_content_sha256_check "
+                    "CHECK (content_sha256 ~ '^[0-9A-F]{64}$')"
+                )
+            )
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
+            _assert_sql_audit_fails()
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_content_sha256_check"))
+                conn.execute(
+                    text(
+                        "ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_content_sha256_check "
+                        "CHECK (content_sha256 ~ '^[0-9a-f]{64}$')"
+                    )
+                )
+
+        # 4a-vii. FIX-05 weakened index predicate grouping / lowercase literal MUST FAIL
+        for bad_pred in ("upload_status = 'ready'", "upload_status = 'READY' OR upload_status = 'PENDING'"):
+            with isolated.engine.begin() as conn:
+                conn.execute(text("DROP INDEX app.grievance_attachments_ready_cleanup_idx"))
+                conn.execute(
+                    text(
+                        f"CREATE INDEX grievance_attachments_ready_cleanup_idx "
+                        f"ON app.grievance_attachments (finalized_at, id) WHERE {bad_pred}"
+                    )
+                )
+            try:
+                assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
+                _assert_sql_audit_fails()
+            finally:
+                with isolated.engine.begin() as conn:
+                    conn.execute(text("DROP INDEX app.grievance_attachments_ready_cleanup_idx"))
+                    conn.execute(
+                        text(
+                            "CREATE INDEX grievance_attachments_ready_cleanup_idx "
+                            "ON app.grievance_attachments (finalized_at, id) WHERE upload_status = 'READY'"
+                        )
+                    )
 
         # 4b. Same-named FK pointing to wrong target table or wrong ON DELETE action detected
         with isolated.engine.begin() as conn:

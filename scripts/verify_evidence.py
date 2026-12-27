@@ -270,22 +270,62 @@ APPROVED_HOSTED_BUCKET_MIMES: frozenset[str] = frozenset(
 )
 
 
+_PG_CAST_RE = re.compile(r"::(?:text\[\]|(?:text|uuid)\b)", re.IGNORECASE)
+_PG_CATALOG_PREFIX_RE = re.compile(r"\bpg_catalog\.", re.IGNORECASE)
+
+
 def _normalize_pg_expr(expr: str) -> str:
-    cleaned = expr.replace("pg_catalog.", "").replace("::text[]", "").replace("::text", "").replace("::uuid", "")
-    return re.sub(r"\s+", " ", cleaned.strip().lower())
+    """Normalize harmless PostgreSQL formatting while preserving quoted string literals verbatim."""
+    parts: list[str] = []
+    i = 0
+    n = len(expr)
+    unquoted: list[str] = []
+
+    def _flush_unquoted() -> None:
+        if not unquoted:
+            return
+        seg = "".join(unquoted)
+        unquoted.clear()
+        seg = _PG_CATALOG_PREFIX_RE.sub("", seg)
+        seg = _PG_CAST_RE.sub("", seg)
+        seg = re.sub(r"\s+", " ", seg).lower()
+        parts.append(seg)
+
+    while i < n:
+        ch = expr[i]
+        if ch == "'":
+            _flush_unquoted()
+            j = i + 1
+            while j < n:
+                if expr[j] == "'" and j + 1 < n and expr[j + 1] == "'":
+                    j += 2
+                    continue
+                if expr[j] == "'":
+                    j += 1
+                    break
+                j += 1
+            # Preserve exact characters and case inside quoted SQL string literal
+            parts.append(expr[i:j])
+            i = j
+            continue
+        unquoted.append(ch)
+        i += 1
+    _flush_unquoted()
+    return "".join(parts).strip()
 
 
 def parse_pg_bool_ast(expr: str):
     """Parse a PostgreSQL CHECK/predicate expression into a normalized boolean AST.
 
-    Preserves exact AND/OR precedence and atom operators while remaining independent
-    of redundant PostgreSQL parentheses around simple comparison/null/boolean nodes.
+    Preserves exact AND/OR/NOT precedence, meaningful parentheses, case-sensitive
+    quoted string literals, regex classes, and numeric boundaries while ignoring
+    only semantically redundant PostgreSQL parentheses and casts.
     """
     text_in = expr.strip()
     if text_in.upper().startswith("CHECK"):
         text_in = text_in[5:].strip()
 
-    # Tokenize into '(', ')', top-level 'AND', 'OR', or raw atom spans (respecting quotes & func parens)
+    # Tokenize into '(', ')', 'AND', 'OR', prefix 'NOT', or raw atom spans (preserving quotes & func parens)
     tokens: list[tuple[str, str]] = []
     i = 0
     n = len(text_in)
@@ -356,8 +396,8 @@ def parse_pg_bool_ast(expr: str):
             tokens.append(("RPAREN", ")"))
             i += 1
             continue
-        # Match standalone AND / OR keywords outside identifiers
-        if (i == 0 or not (text_in[i - 1].isalnum() or text_in[i - 1] == "_")):
+        # Match standalone AND / OR / prefix NOT keywords outside identifiers
+        if i == 0 or not (text_in[i - 1].isalnum() or text_in[i - 1] == "_"):
             rem_upper = text_in[i : i + 4].upper()
             if rem_upper.startswith("AND") and (i + 3 == n or not (text_in[i + 3].isalnum() or text_in[i + 3] == "_")):
                 _flush_atom()
@@ -368,6 +408,15 @@ def parse_pg_bool_ast(expr: str):
                 _flush_atom()
                 tokens.append(("OR", "OR"))
                 i += 2
+                continue
+            if (
+                not "".join(atom_buf).strip()
+                and rem_upper.startswith("NOT")
+                and (i + 3 == n or not (text_in[i + 3].isalnum() or text_in[i + 3] == "_"))
+            ):
+                _flush_atom()
+                tokens.append(("NOT", "NOT"))
+                i += 3
                 continue
         atom_buf.append(ch)
         i += 1
@@ -391,10 +440,10 @@ def parse_pg_bool_ast(expr: str):
 
     def _parse_and():
         nonlocal pos
-        parts = [_parse_primary()]
+        parts = [_parse_not()]
         while pos < len(tokens) and tokens[pos][0] == "AND":
             pos += 1
-            parts.append(_parse_primary())
+            parts.append(_parse_not())
         flat: list[object] = []
         for p in parts:
             if isinstance(p, tuple) and p and p[0] == "AND":
@@ -402,6 +451,13 @@ def parse_pg_bool_ast(expr: str):
             else:
                 flat.append(p)
         return flat[0] if len(flat) == 1 else ("AND", tuple(flat))
+
+    def _parse_not():
+        nonlocal pos
+        if pos < len(tokens) and tokens[pos][0] == "NOT":
+            pos += 1
+            return ("NOT", _parse_not())
+        return _parse_primary()
 
     def _parse_primary():
         nonlocal pos

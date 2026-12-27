@@ -1027,6 +1027,28 @@ class EvidenceService:
             return "MISMATCH"
         return "OK"
 
+    @staticmethod
+    def _delete_and_confirm_absent(
+        storage: EvidenceStoragePort,
+        *,
+        bucket: str,
+        object_key: str,
+    ) -> bool:
+        """Attempt Storage deletion and independently confirm object absence.
+
+        Returns True ONLY when object_exists() confirms the object is absent.
+        Returns False on delete failure, permission error, verification timeout,
+        or if the object still exists after a True or False delete response.
+        """
+        try:
+            storage.delete_object(bucket=bucket, object_key=object_key)
+        except EvidenceStorageError:
+            return False
+        try:
+            return not storage.object_exists(bucket=bucket, object_key=object_key)
+        except EvidenceStorageError:
+            return False
+
     def _execute_storage_and_finalize(
         self,
         *,
@@ -1364,13 +1386,16 @@ class EvidenceService:
                     )
                     att.storage_object_written = bool(att.storage_object_written or full_written)
                     att.thumbnail_object_written = bool(att.thumbnail_object_written or thumb_written)
-                    att.upload_status = AttachmentUploadStatus.FAILED.value
                     if compensated_delete_needed:
+                        # FIX-04: Move atomically to DELETE_PENDING before any Storage DELETE so
+                        # neither a retry nor a stale delayed HTTP DELETE can ever race over reused keys.
+                        att.upload_status = AttachmentUploadStatus.DELETE_PENDING.value
                         cleanup_lease_expires_at = now_fin + timedelta(
                             seconds=self._settings.evidence_processing_lease_seconds
                         )
                         att.processing_lease_expires_at = cleanup_lease_expires_at
                     else:
+                        att.upload_status = AttachmentUploadStatus.FAILED.value
                         att.processing_lease_expires_at = None
                     att.failure_code = fail_detail
                     att.updated_at = now_fin
@@ -1492,21 +1517,36 @@ class EvidenceService:
         delete_full: bool,
         delete_thumb: bool,
     ) -> None:
-        """Delete only objects written by this attempt while holding an exclusive FAILED lease."""
-        img_deleted = False
-        thumb_deleted = False
+        """Delete objects strictly for a committed DELETE_PENDING row, confirming absence before DELETED.
+
+        Because the row is already committed as DELETE_PENDING (non-retriable and non-reusable),
+        even a delayed Storage DELETE completing after lease expiry can never touch any replacement
+        attachment's keys.
+        """
+        img_cleared = not delete_full
+        thumb_cleared = not delete_thumb
+
         if delete_full and ensure_utc(self._clock()) < lease_expires_at:
+            img_cleared = self._delete_and_confirm_absent(
+                storage, bucket=bucket, object_key=image_key
+            )
+        elif not delete_full:
             try:
-                storage.delete_object(bucket=bucket, object_key=image_key)
-                img_deleted = not storage.object_exists(bucket=bucket, object_key=image_key)
-            except Exception:
-                pass
+                img_cleared = not storage.object_exists(bucket=bucket, object_key=image_key)
+            except EvidenceStorageError:
+                img_cleared = False
+
         if delete_thumb and ensure_utc(self._clock()) < lease_expires_at:
+            thumb_cleared = self._delete_and_confirm_absent(
+                storage, bucket=bucket, object_key=thumb_key
+            )
+        elif not delete_thumb:
             try:
-                storage.delete_object(bucket=bucket, object_key=thumb_key)
-                thumb_deleted = not storage.object_exists(bucket=bucket, object_key=thumb_key)
-            except Exception:
-                pass
+                thumb_cleared = not storage.object_exists(bucket=bucket, object_key=thumb_key)
+            except EvidenceStorageError:
+                thumb_cleared = False
+
+        now_done = ensure_utc(self._clock())
         try:
             with self._open_session() as session:
                 ev_repo = EvidenceRepository(session)
@@ -1516,14 +1556,29 @@ class EvidenceService:
                     att is not None
                     and att.upload_attempt_id == attempt_id
                     and att.version == expected_version
-                    and att.upload_status == AttachmentUploadStatus.FAILED.value
+                    and att.upload_status == AttachmentUploadStatus.DELETE_PENDING.value
                 ):
-                    if img_deleted:
+                    if img_cleared:
                         att.storage_object_written = False
-                    if thumb_deleted:
+                    if thumb_cleared:
                         att.thumbnail_object_written = False
                     att.processing_lease_expires_at = None
-                    att.updated_at = ensure_utc(self._clock())
+                    att.updated_at = now_done
+                    if img_cleared and thumb_cleared:
+                        att.upload_status = AttachmentUploadStatus.DELETED.value
+                        att.deleted_at = now_done
+                        att.version += 1
+                        ev_repo.add_audit(
+                            GrievanceAttachmentAudit(
+                                attachment_id=att.id,
+                                grievance_id=grievance_id,
+                                event_type=EvidenceAuditEventType.CLEANUP_COMPLETED.value,
+                                actor_user_id=None,
+                                actor_role="SYSTEM",
+                                detail_code="COMPENSATION_CLEANUP",
+                                occurred_at=now_done,
+                            )
+                        )
                     ev_repo.commit()
                 else:
                     ev_repo.rollback()
@@ -1984,25 +2039,18 @@ class EvidenceService:
                 ev_repo.rollback()
                 raise self._translate_repo_error(exc) from None
 
-        # Phase 2: Delete Storage objects individually outside DB transaction under active delete lease
-        img_deleted = False
-        thumb_deleted = False
-        storage_failed = False
+        # Phase 2: Delete Storage objects individually and independently confirm absence (FIX-03)
+        img_cleared = False
+        thumb_cleared = False
         if ensure_utc(self._clock()) < delete_lease_expires_at:
-            try:
-                storage.delete_object(bucket=bucket, object_key=image_key)
-                img_deleted = True
-            except EvidenceStorageError:
-                storage_failed = True
-            try:
-                storage.delete_object(bucket=bucket, object_key=thumb_key)
-                thumb_deleted = True
-            except EvidenceStorageError:
-                storage_failed = True
-        else:
-            storage_failed = True
+            img_cleared = self._delete_and_confirm_absent(
+                storage, bucket=bucket, object_key=image_key
+            )
+            thumb_cleared = self._delete_and_confirm_absent(
+                storage, bucket=bucket, object_key=thumb_key
+            )
 
-        if storage_failed:
+        if not (img_cleared and thumb_cleared):
             try:
                 with self._open_session() as session:
                     ev_repo = EvidenceRepository(session)
@@ -2013,9 +2061,9 @@ class EvidenceService:
                         and att.upload_attempt_id == delete_attempt_id
                         and att.upload_status == AttachmentUploadStatus.DELETE_PENDING.value
                     ):
-                        if img_deleted:
+                        if img_cleared:
                             att.storage_object_written = False
-                        if thumb_deleted:
+                        if thumb_cleared:
                             att.thumbnail_object_written = False
                         att.processing_lease_expires_at = None
                         att.updated_at = now
@@ -2025,7 +2073,7 @@ class EvidenceService:
             except Exception:
                 pass
             raise EvidenceStorageUnavailableError(
-                "Private storage cleanup failed; deletion remains queued for recovery."
+                "Private storage cleanup failed or could not confirm object removal; deletion remains queued for recovery."
             ) from None
 
         # Phase 3: Finalize DELETED state + single audit row (global lock order: grievance -> attachment)
@@ -2325,10 +2373,11 @@ class EvidenceService:
                     img_cleared = True
                 elif img_state == "OK":
                     if ensure_utc(self._clock()) < cleanup_lease_expires_at:
-                        try:
-                            storage.delete_object(bucket=bucket, object_key=img_key)
+                        if self._delete_and_confirm_absent(
+                            storage, bucket=bucket, object_key=img_key
+                        ):
                             img_cleared = True
-                        except EvidenceStorageError:
+                        else:
                             row_error = True
                     else:
                         row_error = True
@@ -2348,10 +2397,11 @@ class EvidenceService:
                     thumb_cleared = True
                 elif thm_state == "OK":
                     if ensure_utc(self._clock()) < cleanup_lease_expires_at:
-                        try:
-                            storage.delete_object(bucket=bucket, object_key=thm_key)
+                        if self._delete_and_confirm_absent(
+                            storage, bucket=bucket, object_key=thm_key
+                        ):
                             thumb_cleared = True
-                        except EvidenceStorageError:
+                        else:
                             row_error = True
                     else:
                         row_error = True
