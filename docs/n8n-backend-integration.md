@@ -86,8 +86,12 @@ docker compose -f docker-compose.notifications.yml up -d
 
 ## 6. Independent Email/SMS/WhatsApp, Retry & Callback Verification
 
+`notification-dispatcher` sets `NYAY_NOTIFICATION_COMPOSE_LOCAL=true`, `TEST_DISPOSABLE_MUTATION=true`, and `TEST_DATABASE_MARKER=nyay_grievance_test_v1`. Before writing synthetic events, `--enqueue-synthetic` strictly validates that `DATABASE_URL` targets `postgres:5432`, uses an approved `nyay_grievance_test*` database and role, requires TLS (`sslmode=require` + `pg_stat_ssl.ssl = true`), has no hosted Supabase settings, and verifies `app.test_environment_marker = 'nyay_grievance_test_v1'` on the exact write transaction.
+
+`notification-simulator` mounts `./automation/n8n/templates:/workspace/automation/n8n/templates:ro` so `en.json`, `hi.json`, and `mr.json` render cleanly without exposing `backend/.env`.
+
 ```powershell
-# Enqueue a safe synthetic outbox set (email + sms + whatsapp) in the disposable DB
+# Enqueue a safe synthetic outbox set (email + sms + whatsapp) inside the Compose container
 docker compose -f docker-compose.notifications.yml exec -T notification-dispatcher `
   python -m scripts.run_notification_dispatcher --enqueue-synthetic `
   --alias citizen-demo --locale mr --template grievance_registered

@@ -56,6 +56,7 @@ jobs:
           N8N_WEBHOOK_HEADER_VALUE: ci-p64-disposable-webhook-key-03
           N8N_ENCRYPTION_KEY: ci-p64-disposable-n8n-enc-key-04
         run: |
+          unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES DOCKER_CONTEXT
           docker --version
           docker compose version
           docker compose -f docker-compose.notifications.yml config -q
@@ -74,9 +75,11 @@ jobs:
             --pg-port 54343 \
             --backend-port 18000 \
             --n8n-port 15678 \
-            --output "${{ runner.temp }}/phase64/report.json"
+            --output "${{ runner.temp }}/phase64/report.json" \
+            --ownership-file "${{ runner.temp }}/phase64/ownership.json"
 
-      - name: Cleanup isolated CI Compose resources
+      - name: Hardened cleanup of isolated CI Compose resources
+        id: ci_cleanup
         if: always()
         env:
           N8N_EVENT_SECRET: ci-p64-disposable-event-secret-01
@@ -84,20 +87,74 @@ jobs:
           N8N_WEBHOOK_HEADER_VALUE: ci-p64-disposable-webhook-key-03
           N8N_ENCRYPTION_KEY: ci-p64-disposable-n8n-enc-key-04
         run: |
-          docker compose -p "${COMPOSE_TEST_PROJECT}" -f docker-compose.notifications.yml down -v --remove-orphans || true
+          set -eu
+          unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES DOCKER_CONTEXT
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          from scripts.ci.verify_phase_6_4_compose_bootstrap import (
+              build_isolated_subprocess_env,
+              safe_destructive_compose_cleanup,
+              validate_disposable_compose_project,
+          )
+
+          project = os.environ["COMPOSE_TEST_PROJECT"]
+          ownership_path = Path(os.environ["RUNNER_TEMP"]) / "phase64" / "ownership.json"
+          if not ownership_path.is_file():
+              print("No ownership marker found; skipping destructive cleanup safely.")
+              sys.exit(0)
+          meta = json.loads(ownership_path.read_text(encoding="utf-8"))
+          if meta.get("project") != project or not meta.get("run_token"):
+              raise SystemExit("Ownership marker mismatch; refusing destructive cleanup.")
+          env = build_isolated_subprocess_env(dict(os.environ), {})
+          validate_disposable_compose_project(project, env=env)
+          safe_destructive_compose_cleanup(
+              project,
+              env,
+              ownership_verified=True,
+              run_token=str(meta["run_token"]),
+          )
+          print("Verified isolated CI Compose cleanup complete.")
+          PY
 
       - name: Publish sanitized Phase 6.4 summary
         if: always()
         run: |
-          {
-            echo "## Phase 6.4 — Local Compose Bootstrap & TLS Integration Summary"
-            echo ""
-            echo "| Stage | Outcome |"
-            echo "| :--- | :--- |"
-            echo "| Compose Config Validation | ${{ steps.compose_config.outcome }} |"
-            echo "| Offline Contract Tests | ${{ steps.pytest_offline.outcome }} |"
-            echo "| Live Compose TEST-01..TEST-10 | ${{ steps.live_compose.outcome }} |"
-          } >> "${GITHUB_STEP_SUMMARY}"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          report_path = Path(os.environ["RUNNER_TEMP"]) / "phase64" / "report.json"
+
+          lines = [
+              "## Phase 6.4 — Local Compose Bootstrap & TLS Integration Summary",
+              "",
+              "| Stage | Outcome |",
+              "| :--- | :--- |",
+              f"| Compose Config Validation | ${{ steps.compose_config.outcome }} |",
+              f"| Offline Contract Tests | ${{ steps.pytest_offline.outcome }} |",
+              f"| Live Compose TEST-01..TEST-10 | ${{ steps.live_compose.outcome }} |",
+              f"| Isolated CI Cleanup | ${{ steps.ci_cleanup.outcome }} |",
+              "",
+          ]
+          if report_path.is_file():
+              rep = json.loads(report_path.read_text(encoding="utf-8"))
+              lines.extend(["### Per-Test Results", "", "| Test | Status |", "| :--- | :--- |"])
+              for k, v in rep.get("tests", {}).items():
+                  lines.append(f"| `{k}` | **{v}** |")
+              if rep.get("failure"):
+                  f = rep["failure"]
+                  lines.extend(["", f"**Failure Stage**: `{f.get('stage')}` (`{f.get('error_type')}`)"])
+              if rep.get("cleanup_error"):
+                  c = rep["cleanup_error"]
+                  lines.extend(["", f"**Cleanup Error**: `{c.get('error_type')}`"])
+          with summary_path.open("a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
 
       - name: Upload sanitized Phase 6.4 CI evidence
         if: always()
@@ -106,5 +163,7 @@ jobs:
           name: phase-6-4-compose-bootstrap-evidence
           path: |
             ${{ runner.temp }}/phase64/report.json
+            ${{ runner.temp }}/phase64/preservation.json
+            ${{ runner.temp }}/phase64/tls.json
             ${{ runner.temp }}/phase64/junit_offline.xml
           if-no-files-found: ignore

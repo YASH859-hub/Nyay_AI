@@ -151,6 +151,7 @@ services:
       APP_ENV: development
       PYTHONDONTWRITEBYTECODE: "1"
       NYAY_IGNORE_ENV_FILE: "true"
+      NYAY_NOTIFICATION_COMPOSE_LOCAL: "true"
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_grievance_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}?sslmode=require
       TEST_DISPOSABLE_MUTATION: "true"
       TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
@@ -202,6 +203,7 @@ services:
       - ./backend/__init__.py:/workspace/backend/__init__.py:ro
       - ./backend/app:/workspace/backend/app:ro
       - ./backend/requirements.txt:/workspace/backend/requirements.txt:ro
+      - ./automation/n8n/templates:/workspace/automation/n8n/templates:ro
       - nyay_simulator_sqlite:/workspace/work
     command:
       - sh
