@@ -32,6 +32,7 @@ from ...schemas.identity import DepartmentRole
 from ...services.authorization import AuthorizationService
 from ...services.exceptions import BadRequestError
 from ...services.grievance_workflow import GrievanceWorkflowService
+from ...services.notification_outbox import NotificationOutboxService
 from ..auth_dependencies import require_active_user
 from ..dependencies import (
     get_reference_db,
@@ -58,6 +59,7 @@ def _build_workflow_service(session: Session) -> GrievanceWorkflowService:
         CategoryRepository(session),
         DepartmentRepository(session),
         feedback_repository=GrievanceFeedbackRepository(session),
+        notification_outbox=NotificationOutboxService(session),
     )
 
 

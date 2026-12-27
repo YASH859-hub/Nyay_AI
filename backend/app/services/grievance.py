@@ -78,6 +78,7 @@ from .exceptions import (
     ServiceUnavailableError,
     ServiceValidationError,
 )
+from .notification_outbox import NotificationOutboxService
 from .grievance_feedback_policy import compute_available_citizen_actions
 from .grievance_policy import (
     Clock,
@@ -120,6 +121,7 @@ class GrievanceService:
         clock: Clock = utc_now,
         workflow_repository: GrievanceWorkflowRepository | None = None,
         feedback_repository: GrievanceFeedbackRepository | None = None,
+        notification_outbox: NotificationOutboxService | None = None,
     ) -> None:
         self._grievances = grievance_repository
         self._events = event_repository
@@ -130,6 +132,7 @@ class GrievanceService:
         self._clock = clock
         self._workflow = workflow_repository
         self._feedback = feedback_repository
+        self._notifications = notification_outbox
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -665,7 +668,7 @@ class GrievanceService:
             },
         )
         try:
-            self._events.append_event(
+            created_event = self._events.append_event(
                 grievance_id=created_row.id,
                 event_type=GrievanceEventType.SUBMITTED.value,
                 previous_status=None,
@@ -677,6 +680,14 @@ class GrievanceService:
                 citizen_visible=True,
                 metadata=event_metadata,
             )
+            if self._notifications is not None:
+                self._notifications.enqueue_grievance_registered(
+                    grievance_id=created_row.id,
+                    source_event_id=created_event.id,
+                    preferred_language=payload.original_language.value,
+                    is_sensitive_masked=bool(derived.is_sensitive or derived.identity_hiding),
+                    occurred_at=submitted_at,
+                )
             self._grievances.commit()
         except (RepositoryValidationError, RepositoryDatabaseError, SQLAlchemyError) as exc:
             self._grievances.rollback()

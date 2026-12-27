@@ -79,6 +79,14 @@ EXPECTED_INDEXES = (
     "checkpoint_writes_thread_id_idx",
 )
 
+EXPECTED_COLUMN_DEFAULTS: dict[tuple[str, str], str] = {
+    ("checkpoints", "checkpoint_ns"): "''::text",
+    ("checkpoints", "metadata"): "'{}'::jsonb",
+    ("checkpoint_blobs", "checkpoint_ns"): "''::text",
+    ("checkpoint_writes", "checkpoint_ns"): "''::text",
+    ("checkpoint_writes", "task_path"): "''::text",
+}
+
 OFFLINE_MANDATORY_CHECKS = frozenset(
     {
         "migration_009_sql_contract",
@@ -290,56 +298,81 @@ def verify_checkpoint_db_contract(
         if prefix == "pg_":
             out["pg_migration_009_tables_in_app_only"] = "PASS" if tables_ok else "FAIL"
 
-        # Columns match exact types and nullability of PostgresSaver v0..9
+        # Columns match exact types, nullability, and server defaults of PostgresSaver v0..9
         col_rows = conn.execute(
             text(
-                "SELECT c.relname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull "
+                "SELECT c.relname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), "
+                "a.attnotnull, pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS def_expr "
                 "FROM pg_catalog.pg_attribute AS a "
                 "JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid "
                 "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
+                "LEFT JOIN pg_catalog.pg_attrdef AS ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum "
                 "WHERE n.nspname = 'app' "
                 "  AND c.relname IN ('checkpoint_migrations', 'checkpoints', 'checkpoint_blobs', 'checkpoint_writes') "
                 "  AND a.attnum > 0 AND NOT a.attisdropped"
             )
         ).all()
         actual_cols: dict[str, dict[str, tuple[str, bool]]] = {}
-        for r_tbl, r_col, r_typ, r_nn in col_rows:
-            actual_cols.setdefault(str(r_tbl), {})[str(r_col)] = (str(r_typ), bool(r_nn))
+        actual_defaults: dict[tuple[str, str], str] = {}
+        for r_tbl, r_col, r_typ, r_nn, r_def in col_rows:
+            tbl_s = str(r_tbl)
+            col_s = str(r_col)
+            actual_cols.setdefault(tbl_s, {})[col_s] = (str(r_typ), bool(r_nn))
+            if (tbl_s, col_s) in EXPECTED_COLUMN_DEFAULTS and r_def is not None:
+                actual_defaults[(tbl_s, col_s)] = str(r_def).strip()
 
-        cols_ok = actual_cols == EXPECTED_COLUMNS
+        cols_ok = actual_cols == EXPECTED_COLUMNS and actual_defaults == EXPECTED_COLUMN_DEFAULTS
         if prefix == "pg_":
             out["pg_columns_match_postgres_saver"] = "PASS" if cols_ok else "FAIL"
         else:
             out[tbl_key] = "PASS" if (tables_ok and cols_ok) else "FAIL"
 
-        # Primary keys and indexes
-        pk_tables = set(
-            conn.execute(
-                text(
-                    "SELECT c.relname "
-                    "FROM pg_catalog.pg_constraint AS con "
-                    "JOIN pg_catalog.pg_class AS c ON c.oid = con.conrelid "
-                    "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
-                    "WHERE n.nspname = 'app' "
-                    "  AND con.contype = 'p' AND con.convalidated "
-                    "  AND c.relname IN ('checkpoint_migrations', 'checkpoints', 'checkpoint_blobs', 'checkpoint_writes')"
-                )
-            ).scalars().all()
-        )
-        ready_indexes = set(
-            conn.execute(
-                text(
-                    "SELECT idx.relname "
-                    "FROM pg_catalog.pg_index AS i "
-                    "JOIN pg_catalog.pg_class AS idx ON idx.oid = i.indexrelid "
-                    "JOIN pg_catalog.pg_namespace AS n ON n.oid = idx.relnamespace "
-                    "WHERE n.nspname = 'app' "
-                    "  AND i.indisvalid AND i.indisready "
-                    "  AND idx.relname IN ('checkpoints_thread_id_idx', 'checkpoint_blobs_thread_id_idx', 'checkpoint_writes_thread_id_idx')"
-                )
-            ).scalars().all()
-        )
-        pk_idx_ok = pk_tables == set(EXPECTED_COLUMNS.keys()) and ready_indexes == set(EXPECTED_INDEXES)
+        # Primary keys (exact ordered columns) and indexes (exact parent table & column)
+        pk_rows = conn.execute(
+            text(
+                "SELECT c.relname, ARRAY_AGG(a.attname ORDER BY ord.n)::text[] AS cols "
+                "FROM pg_catalog.pg_constraint AS con "
+                "JOIN pg_catalog.pg_class AS c ON c.oid = con.conrelid "
+                "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
+                "JOIN LATERAL pg_catalog.unnest(con.conkey) WITH ORDINALITY AS ord(attnum, n) ON TRUE "
+                "JOIN pg_catalog.pg_attribute AS a "
+                "  ON a.attrelid = con.conrelid AND a.attnum = ord.attnum "
+                "WHERE n.nspname = 'app' "
+                "  AND con.contype = 'p' AND con.convalidated "
+                "  AND c.relname IN ('checkpoint_migrations', 'checkpoints', 'checkpoint_blobs', 'checkpoint_writes') "
+                "GROUP BY c.relname"
+            )
+        ).all()
+        actual_pks = {str(tbl): list(cols) for tbl, cols in pk_rows}
+        expected_pks = {
+            "checkpoint_migrations": ["v"],
+            "checkpoints": ["thread_id", "checkpoint_ns", "checkpoint_id"],
+            "checkpoint_blobs": ["thread_id", "checkpoint_ns", "channel", "version"],
+            "checkpoint_writes": ["thread_id", "checkpoint_ns", "checkpoint_id", "task_id", "idx"],
+        }
+        idx_rows = conn.execute(
+            text(
+                "SELECT idx.relname, c.relname AS parent_tbl, ARRAY_AGG(a.attname ORDER BY ord.n)::text[] AS cols "
+                "FROM pg_catalog.pg_index AS i "
+                "JOIN pg_catalog.pg_class AS idx ON idx.oid = i.indexrelid "
+                "JOIN pg_catalog.pg_namespace AS n ON n.oid = idx.relnamespace "
+                "JOIN pg_catalog.pg_class AS c ON c.oid = i.indrelid "
+                "JOIN LATERAL pg_catalog.unnest(i.indkey) WITH ORDINALITY AS ord(attnum, n) ON TRUE "
+                "JOIN pg_catalog.pg_attribute AS a "
+                "  ON a.attrelid = i.indrelid AND a.attnum = ord.attnum "
+                "WHERE n.nspname = 'app' "
+                "  AND i.indisvalid AND i.indisready "
+                "  AND idx.relname IN ('checkpoints_thread_id_idx', 'checkpoint_blobs_thread_id_idx', 'checkpoint_writes_thread_id_idx') "
+                "GROUP BY idx.relname, c.relname"
+            )
+        ).all()
+        actual_indexes = {str(idx): (str(parent), list(cols)) for idx, parent, cols in idx_rows}
+        expected_index_defs = {
+            "checkpoints_thread_id_idx": ("checkpoints", ["thread_id"]),
+            "checkpoint_blobs_thread_id_idx": ("checkpoint_blobs", ["thread_id"]),
+            "checkpoint_writes_thread_id_idx": ("checkpoint_writes", ["thread_id"]),
+        }
+        pk_idx_ok = actual_pks == expected_pks and actual_indexes == expected_index_defs
         out[f"{prefix}primary_keys_and_indexes"] = "PASS" if pk_idx_ok else "FAIL"
 
         # Migration version metadata

@@ -38,6 +38,7 @@ from ...schemas.ai import (
     AIIntakeConfirmRequest,
     AIOrchestrationResponse,
     AISpeechTranscribeResponse,
+    CitizenAIIntakeResponse,
 )
 from ...schemas.api import ApiErrorResponse
 from ...schemas.auth import AuthenticatedUserContext
@@ -48,7 +49,7 @@ from ...services.ai_orchestration import (
 )
 from ...services.embedding import HistoricalEmbeddingService
 from ...services.exceptions import ServiceValidationError
-from ..auth_dependencies import require_citizen, require_staff
+from ..auth_dependencies import require_citizen_released, require_staff
 from ..dependencies import (
     get_reference_db,
     reject_detail_query,
@@ -68,9 +69,10 @@ def get_ai_orchestration_service(
         DepartmentRepository(session),
         TalukaRepository(session),
     )
+    history_repo = HistoricalGrievanceRepository(session)
     retrieval_port = PgVectorRetrievalSearchAdapter(
         HistoricalEmbeddingService(HistoricalEmbeddingRepository(session)),
-        history_repository=HistoricalGrievanceRepository(session),
+        history_repository=history_repo,
         embedder=get_shared_e5_embedder(model_version=settings.embedding_model_version),
         model_version=settings.embedding_model_version,
     )
@@ -87,17 +89,18 @@ def get_ai_orchestration_service(
         grievance_repository=grievance_repo,
         workflow_repository=GrievanceWorkflowRepository(session),
         feedback_repository=GrievanceFeedbackRepository(session),
+        history_repository=history_repo,
         checkpointer=checkpointer,
     )
 
 
-def get_citizen_intake_runner() -> Callable[[AuthenticatedUserContext, AIIntakeAnalyzeRequest], AIOrchestrationResponse]:
+def get_citizen_intake_runner() -> Callable[[AuthenticatedUserContext, AIIntakeAnalyzeRequest], CitizenAIIntakeResponse]:
     """Dependency executing citizen intake while closing DB connections prior to Ollama calls."""
 
     def _run(
         current_user: AuthenticatedUserContext,
         payload: AIIntakeAnalyzeRequest,
-    ) -> AIOrchestrationResponse:
+    ) -> CitizenAIIntakeResponse:
         if current_user.platform_role != PlatformRole.CITIZEN:
             from ...core.exceptions import AuthorizationError
 
@@ -146,7 +149,7 @@ def get_speech_httpx_client() -> Iterator[httpx.Client]:
 async def transcribe_citizen_speech(
     response: Response,
     _: Annotated[None, Depends(reject_detail_query)],
-    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen_released)],
     client: Annotated[httpx.Client, Depends(get_speech_httpx_client)],
     file: UploadFile = File(...),
     locale: str = Form(default="mr-IN"),
@@ -218,7 +221,7 @@ async def transcribe_citizen_speech(
 
 @router.post(
     "/intake/analyze",
-    response_model=AIOrchestrationResponse,
+    response_model=CitizenAIIntakeResponse,
     responses={
         401: {"model": ApiErrorResponse},
         403: {"model": ApiErrorResponse},
@@ -232,19 +235,19 @@ def analyze_citizen_intake(
     payload: AIIntakeAnalyzeRequest,
     response: Response,
     _: Annotated[None, Depends(reject_detail_query)],
-    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen_released)],
     runner: Annotated[
-        Callable[[AuthenticatedUserContext, AIIntakeAnalyzeRequest], AIOrchestrationResponse],
+        Callable[[AuthenticatedUserContext, AIIntakeAnalyzeRequest], CitizenAIIntakeResponse],
         Depends(get_citizen_intake_runner),
     ],
-) -> AIOrchestrationResponse:
+) -> CitizenAIIntakeResponse:
     set_private_cache_headers(response)
     return runner(current_user, payload)
 
 
 @router.post(
     "/intake/{thread_id}/confirm",
-    response_model=AIOrchestrationResponse,
+    response_model=CitizenAIIntakeResponse,
     responses={
         401: {"model": ApiErrorResponse},
         403: {"model": ApiErrorResponse},
@@ -260,9 +263,9 @@ def confirm_citizen_intake(
     payload: AIIntakeConfirmRequest,
     response: Response,
     _: Annotated[None, Depends(reject_detail_query)],
-    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen_released)],
     service: Annotated[AIOrchestrationService, Depends(get_ai_orchestration_service)],
-) -> AIOrchestrationResponse:
+) -> CitizenAIIntakeResponse:
     set_private_cache_headers(response)
     return service.confirm_citizen_intake(
         current_user,

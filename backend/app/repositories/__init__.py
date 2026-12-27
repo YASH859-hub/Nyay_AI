@@ -31,6 +31,12 @@ from .history import (
     ResolutionStatistics,
     SLAStatistics,
 )
+from .notification import (
+    ActiveSlaGrievanceCandidate,
+    ClaimedDelivery,
+    NotificationRepository,
+    PostgresAlertStore,
+)
 from .pagination import (
     PaginatedResult,
     PaginationRequest,
@@ -40,10 +46,12 @@ from .pagination import (
 from .taluka import TalukaRepository
 
 __all__ = [
+    "ActiveSlaGrievanceCandidate",
     "AssignmentProjectionRow",
     "CategoryFilters",
     "CategoryRepository",
     "CitizenGrievanceFilters",
+    "ClaimedDelivery",
     "DepartmentRepository",
     "DepartmentWorkloadRow",
     "EligibleOfficerRow",
@@ -63,8 +71,10 @@ __all__ = [
     "DepartmentWithCategories",
     "CategoryWithDepartment",
     "HistoricalEmbeddingRepository",
+    "NotificationRepository",
     "PaginatedResult",
     "PaginationRequest",
+    "PostgresAlertStore",
     "ReopeningProjectionRow",
     "RepositoryDatabaseError",
     "RepositoryValidationError",

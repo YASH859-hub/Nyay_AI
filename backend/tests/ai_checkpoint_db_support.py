@@ -102,24 +102,31 @@ def build_role_database_url(
     ).render_as_string(hide_password=False)
 
 
-def ensure_least_privileged_runtime_role(engine: Engine) -> None:
+def ensure_least_privileged_runtime_role(
+    engine: Engine,
+    *,
+    role_name: str = LEAST_PRIVILEGED_RUNTIME_ROLE,
+    password: str = LEAST_PRIVILEGED_RUNTIME_PASSWORD,
+    grant_bypassrls: bool = True,
+) -> None:
     """Create non-superuser runtime role with checkpoint R/W and read-only reference/grievance access."""
-    role_ident = _quote_ident(LEAST_PRIVILEGED_RUNTIME_ROLE)
-    pwd_literal = "'" + LEAST_PRIVILEGED_RUNTIME_PASSWORD.replace("'", "''") + "'"
+    role_ident = _quote_ident(role_name)
+    pwd_literal = "'" + password.replace("'", "''") + "'"
+    rls_attr = "BYPASSRLS" if grant_bypassrls else "NOBYPASSRLS"
     with engine.begin() as conn:
         exists = conn.execute(
             text("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :rol"),
-            {"rol": LEAST_PRIVILEGED_RUNTIME_ROLE},
+            {"rol": role_name},
         ).scalar_one_or_none()
         if exists is None:
             conn.exec_driver_sql(
                 f"CREATE ROLE {role_ident} WITH LOGIN PASSWORD {pwd_literal} "
-                "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS"
+                f"NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT {rls_attr}"
             )
         else:
             conn.exec_driver_sql(
                 f"ALTER ROLE {role_ident} WITH LOGIN PASSWORD {pwd_literal} "
-                "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS"
+                f"NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT {rls_attr}"
             )
 
         # Grant USAGE (never CREATE) on app & extensions; revoke CREATE on public.

@@ -44,6 +44,12 @@ class NyaySaathiGraphState(TypedDict, total=False):
     a05: dict[str, Any] | None
     a06: dict[str, Any] | None
 
+    # Pre-checkpoint invalidation flags & advisory cohort (no raw invalid text persisted)
+    category_hint_invalid: bool
+    taluka_hint_invalid: bool
+    survival_risk_detected: bool
+    prediction_cohort: list[dict[str, Any]] | None
+
     # Human-in-the-loop & deterministic policy gate control flags
     authorization_checked: bool
     requires_clarification: bool

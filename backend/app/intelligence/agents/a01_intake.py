@@ -26,7 +26,11 @@ from ..orchestration.contracts import (
     AgentId,
     PolicyMasterPort,
 )
-from ..orchestration.redaction import redact_text
+from ..orchestration.redaction import (
+    CANONICAL_TALUKA_ALIASES,
+    canonicalize_taluka,
+    redact_text,
+)
 from ..orchestration.state import NyaySaathiGraphState
 from .common import make_trace_entry, resolve_caller_scope
 
@@ -101,47 +105,7 @@ _HINDI_WORDS: frozenset[str] = frozenset(
     }
 )
 
-# Canonical 16 Nanded district talukas -> validated English & Devanagari aliases.
-_TALUKA_ALIASES: dict[str, str] = {
-    "ardhapur": "Ardhapur",
-    "अर्धापूर": "Ardhapur",
-    "अर्धापुर": "Ardhapur",
-    "bhokar": "Bhokar",
-    "भोकर": "Bhokar",
-    "biloli": "Biloli",
-    "बिलोली": "Biloli",
-    "degloor": "Degloor",
-    "देगलूर": "Degloor",
-    "देगलुर": "Degloor",
-    "dharmabad": "Dharmabad",
-    "धर्माबाद": "Dharmabad",
-    "hadgaon": "Hadgaon",
-    "हदगाव": "Hadgaon",
-    "हदगांव": "Hadgaon",
-    "himayatnagar": "Himayatnagar",
-    "हिमायतनगर": "Himayatnagar",
-    "kandhar": "Kandhar",
-    "कंधार": "Kandhar",
-    "kinwat": "Kinwat",
-    "किनवट": "Kinwat",
-    "loha": "Loha",
-    "लोहा": "Loha",
-    "mahur": "Mahur",
-    "माहूर": "Mahur",
-    "माहुर": "Mahur",
-    "mudkhed": "Mudkhed",
-    "मुदखेड": "Mudkhed",
-    "mukhed": "Mukhed",
-    "मुखेड": "Mukhed",
-    "naigaon": "Naigaon",
-    "नायगाव": "Naigaon",
-    "नायगांव": "Naigaon",
-    "nanded": "Nanded",
-    "नांदेड": "Nanded",
-    "umri": "Umri",
-    "उमरी": "Umri",
-}
-
+_TALUKA_ALIASES = CANONICAL_TALUKA_ALIASES
 _DEVANAGARI_CASE_SUFFIX = r"(?:मध्ये|मधील|मधून|तालुक्यात|तालुका|यात|्यात|ात|ला|चा|ची|चे|च्या|तून|वर|कडून)?"
 _RESIDENCE_CUES: tuple[str, ...] = (
     "live in",
@@ -280,35 +244,8 @@ def _normalize_taluka(
     master_port: PolicyMasterPort,
 ) -> str | None:
     """Resolve an English or Devanagari taluka candidate strictly against the current master."""
-    if not candidate or not isinstance(candidate, str):
-        return None
-    stripped = candidate.strip()
-    if not stripped:
-        return None
-
-    master_names = master_port.list_taluka_names()
-    master_by_fold = {name.casefold(): name for name in master_names}
-
-    direct = master_by_fold.get(stripped.casefold())
-    if direct is not None:
-        return direct
-
-    cleaned = re.sub(
-        r"(?:\btaluka\b|\btehsil\b|\btahsil\b|तालुका|तालुक्यात|तहसील)",
-        "",
-        stripped,
-        flags=re.IGNORECASE,
-    ).strip()
-    direct_cleaned = master_by_fold.get(cleaned.casefold())
-    if direct_cleaned is not None:
-        return direct_cleaned
-
-    alias_canonical = _TALUKA_ALIASES.get(cleaned.casefold()) or _TALUKA_ALIASES.get(
-        cleaned
-    )
-    if alias_canonical is not None:
-        return master_by_fold.get(alias_canonical.casefold())
-    return None
+    resolved, _invalid = canonicalize_taluka(candidate, master_port.list_taluka_names())
+    return resolved
 
 
 def _extract_incident_talukas_from_text(
@@ -362,16 +299,23 @@ def _extract_incident_talukas_from_text(
     ):
         return tuple(distinct_all), True, False
 
-    # Classify each occurrence as residence-only vs incident location
+    # Classify each occurrence as residence-only vs incident location (both prefix EN and suffix MR/HI)
     incident_talukas: list[str] = []
     saw_residence_exclusion = False
     lowered = raw_text.casefold()
-    for start, _end, resolved in filtered_hits:
+    for start, end, resolved in filtered_hits:
         prefix_window = lowered[max(0, start - 36) : start]
-        is_residence = any(cue in prefix_window for cue in _RESIDENCE_CUES) and not any(
+        suffix_window = lowered[end : min(len(lowered), end + 28)]
+        for marker in ("but ", "however", "पण", "परंतु", "लेकिन", ",", ".", "।"):
+            if marker in suffix_window:
+                suffix_window = suffix_window.split(marker, 1)[0]
+        is_residence_prefix = any(cue in prefix_window for cue in _RESIDENCE_CUES) and not any(
             cue in prefix_window[-16:] for cue in _INCIDENT_CONTRAST_CUES
         )
-        if is_residence:
+        is_residence_suffix = any(cue in suffix_window for cue in _RESIDENCE_CUES) and not any(
+            cue in suffix_window for cue in _INCIDENT_CONTRAST_CUES
+        )
+        if is_residence_prefix or is_residence_suffix:
             saw_residence_exclusion = True
             continue
         if resolved not in incident_talukas:
@@ -481,6 +425,7 @@ def run_a01_intake(
 
     # FIX-05 Category resolution with strict explicit invalidation (zero `is` checks)
     explicit_cat_present = state.get("category_id_hint") is not None
+    explicit_cat_invalid = bool(state.get("category_hint_invalid", False))
     explicit_cat_raw = (
         str(state.get("category_id_hint")).strip() if explicit_cat_present else None
     )
@@ -496,8 +441,9 @@ def run_a01_intake(
     )
 
     resolved_category_id: str | None = None
-    explicit_cat_invalid = False
-    if explicit_cat_present:
+    if explicit_cat_invalid:
+        resolved_category_id = None
+    elif explicit_cat_present:
         if explicit_cat_raw and master_port.get_category(explicit_cat_raw) is not None:
             resolved_category_id = master_port.get_category(explicit_cat_raw).category_id  # type: ignore[union-attr]
         else:
@@ -508,20 +454,31 @@ def run_a01_intake(
     elif prior_cat_raw and llm_output is None and master_port.get_category(prior_cat_raw) is not None:
         resolved_category_id = master_port.get_category(prior_cat_raw).category_id  # type: ignore[union-attr]
 
-    # FIX-04 Taluka resolution with master enforcement, residence contrast & ambiguity checks
+    # FIX-04 Taluka resolution with master enforcement, description-location contradiction, & ambiguity checks
+    description_changed = bool(
+        prior_a01.get("description_redacted")
+        and redacted_desc
+        and redacted_desc != prior_a01.get("description_redacted")
+    )
     explicit_taluka_present = state.get("taluka_hint") is not None
+    explicit_taluka_invalid = bool(state.get("taluka_hint_invalid", False))
     text_talukas, text_ambiguous, saw_residence_contrast = _extract_incident_talukas_from_text(
         redacted_desc,
         master_port,
     )
     resolved_taluka: str | None = None
     taluka_contradiction = False
-    explicit_taluka_invalid = False
 
-    if explicit_taluka_present:
+    if explicit_taluka_invalid:
+        resolved_taluka = None
+    elif explicit_taluka_present:
         norm_explicit = _normalize_taluka(state.get("taluka_hint"), master_port)
         if norm_explicit is not None:
-            resolved_taluka = norm_explicit
+            if len(text_talukas) == 1 and norm_explicit != text_talukas[0]:
+                resolved_taluka = None
+                taluka_contradiction = True
+            else:
+                resolved_taluka = norm_explicit
         else:
             resolved_taluka = None
             explicit_taluka_invalid = True
@@ -540,10 +497,18 @@ def run_a01_intake(
                 resolved_taluka = norm_llm
         elif len(text_talukas) == 1:
             resolved_taluka = text_talukas[0]
-    elif prior_a01.get("taluka_name") and not text_ambiguous:
-        # Preserve prior valid taluka during unrelated clarification turns
+    elif prior_a01.get("taluka_name"):
         norm_prior = _normalize_taluka(str(prior_a01.get("taluka_name")), master_port)
-        if norm_prior is not None:
+        if norm_prior is None:
+            resolved_taluka = None
+        elif text_ambiguous:
+            resolved_taluka = None
+            taluka_contradiction = True
+        elif description_changed and len(text_talukas) == 1 and text_talukas[0] != norm_prior:
+            # Material description edit names a different incident taluka -> invalidate & ask citizen
+            resolved_taluka = None
+            taluka_contradiction = True
+        else:
             resolved_taluka = norm_prior
     elif len(text_talukas) == 1 and not text_ambiguous:
         # Deterministic offline extraction when uniquely supported (residence contrast or taluka/tehsil cue or unambiguous span)
@@ -591,11 +556,6 @@ def run_a01_intake(
         missing.append("taluka_name")
 
     # FIX-08: Strict confidence invalidation rules
-    description_changed = bool(
-        prior_a01.get("description_redacted")
-        and redacted_desc
-        and redacted_desc != prior_a01.get("description_redacted")
-    )
     category_changed = bool(
         prior_cat_raw and resolved_category_id != prior_cat_raw
     )

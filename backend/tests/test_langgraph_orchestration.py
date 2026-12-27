@@ -557,10 +557,11 @@ def test_client_policy_spoof_rejected_and_ai_api_rbac_end_to_end():
             body = analyzed.json()
             assert body["status"] == "AWAITING_CONFIRMATION"
             assert body["submission_ready"] is False
-            assert body["a02"]["department_id"] == routine.responsible_department_id
-            # 5C: Citizen response must not expose peer grievance references
-            assert body["a04"]["member_grievance_refs"] == []
-            assert body["a04"]["candidate_incident_id"] is None
+            assert body["draft"]["department_id"] == routine.responsible_department_id
+            # FIX-01: Citizen response uses explicit allowlist (no internal agent results, rules, peer refs or traces)
+            for forbidden_top in ("a01", "a02", "a03", "a04", "a05", "a06", "trace"):
+                assert forbidden_top not in body
+            assert "NYAY-2026-23456789ABCD" not in analyzed.text
             thread_id = body["thread_id"]
 
             app.dependency_overrides[get_current_user] = lambda: other_citizen
@@ -579,7 +580,9 @@ def test_client_policy_spoof_rejected_and_ai_api_rbac_end_to_end():
             confirmed_body = confirmed.json()
             assert confirmed_body["status"] == "COMPLETED"
             assert confirmed_body["submission_ready"] is True
-            assert confirmed_body["a04"]["member_grievance_refs"] == []
+            for forbidden_top in ("a01", "a02", "a03", "a04", "a05", "a06", "trace"):
+                assert forbidden_top not in confirmed_body
+            assert "NYAY-2026-23456789ABCD" not in confirmed.text
 
             app.dependency_overrides[get_current_user] = lambda: staff
             copilot = client.post(
@@ -1212,5 +1215,6 @@ def test_5d_database_session_released_before_ollama_inference(monkeypatch):
     assert events.index("close:snapshot") < events.index("ollama_call")
     assert events[-1] == "close:live"
     assert response.status == "AWAITING_CONFIRMATION"
-    assert response.a04 is not None and response.a04.member_grievance_refs == ()
+    assert response.draft is not None
+    assert "a04" not in response.model_dump()
     assert _project_citizen_response is not None

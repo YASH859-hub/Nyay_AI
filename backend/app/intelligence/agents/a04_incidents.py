@@ -83,24 +83,86 @@ def run_a04_incidents(
         }
 
     port = incident_port or EmptyIncidentSearchAdapter()
+    verified_case = state.get("verified_case") or {}
     query_redacted = redact_text(
-        a01.get("description_redacted") or state.get("raw_text") or ""
+        verified_case.get("description_redacted")
+        or a01.get("description_redacted")
+        or state.get("raw_text")
+        or ""
     )
-    category_id = a02.get("category_id") or a01.get("category_id") or state.get("category_id_hint")
-    taluka_name = a01.get("taluka_name") or state.get("taluka_hint")
-    raw_loc = a01.get("location_description_redacted") or state.get("location_description")
+    category_id = (
+        verified_case.get("category_id")
+        or a02.get("category_id")
+        or a01.get("category_id")
+        or state.get("category_id_hint")
+    )
+    taluka_name = (
+        verified_case.get("taluka_name")
+        or a01.get("taluka_name")
+        or state.get("taluka_hint")
+    )
+    raw_loc = (
+        verified_case.get("location_description_redacted")
+        or a01.get("location_description_redacted")
+        or state.get("location_description")
+    )
     location_description = redact_text(raw_loc).strip() if isinstance(raw_loc, str) and raw_loc.strip() else None
 
+    # Propagate authoritative verified case metadata cleanly to GrievanceIncidentSearchAdapter (FIX-05).
+    source_metadata: dict[str, Any] | None = None
+    if verified_case:
+        source_metadata = {
+            "grievance_id": verified_case.get("grievance_id"),
+            "title": verified_case.get("title") or state.get("title"),
+            "description_redacted": verified_case.get("description_redacted") or query_redacted,
+            "location_description_redacted": location_description,
+            "category_id": category_id,
+            "department_id": verified_case.get("department_id") or dept_id,
+            "taluka_name": taluka_name,
+            "status": verified_case.get("status"),
+            "priority": verified_case.get("priority"),
+            "submitted_at": verified_case.get("submitted_at"),
+            "is_sensitive": bool(verified_case.get("is_sensitive", False)),
+            "identity_hiding": bool(verified_case.get("identity_hiding", False)),
+        }
+    elif (
+        state.get("existing_grievance_id")
+        or state.get("existing_status")
+        or state.get("submitted_at")
+    ):
+        source_metadata = {
+            "grievance_id": state.get("existing_grievance_id"),
+            "title": state.get("title") or a01.get("title"),
+            "description_redacted": query_redacted,
+            "location_description_redacted": location_description,
+            "category_id": category_id,
+            "department_id": dept_id,
+            "taluka_name": taluka_name,
+            "status": state.get("existing_status"),
+            "priority": a02.get("stored_priority") or a02.get("priority"),
+            "submitted_at": state.get("submitted_at"),
+            "is_sensitive": bool(a02.get("is_sensitive", False)),
+            "identity_hiding": bool(a02.get("identity_hiding", False)),
+        }
+
     try:
-        candidates = port.find_active_candidates(
-            query_redacted=query_redacted,
-            category_id=category_id,
-            taluka_name=taluka_name,
-            days_window=days_window,
-            scope=scope,
-            department_id=dept_id,
-            location_description=location_description,
-        )
+        import inspect
+
+        sig = inspect.signature(port.find_active_candidates)
+        call_kwargs: dict[str, Any] = {
+            "query_redacted": query_redacted,
+            "category_id": category_id,
+            "taluka_name": taluka_name,
+            "days_window": days_window,
+            "scope": scope,
+            "department_id": dept_id,
+            "location_description": location_description,
+        }
+        if "source_metadata" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        ):
+            call_kwargs["source_metadata"] = source_metadata
+        candidates = port.find_active_candidates(**call_kwargs)
     except Exception:
         candidates = Agent04IncidentCandidates(
             backend_available=False,

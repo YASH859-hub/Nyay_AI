@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import math
 import threading
-from typing import Any
+from typing import Any, Mapping
 
 from ...repositories.grievance import GrievanceProjectionRow, GrievanceRepository
 from ...repositories.history import HistoricalGrievanceRepository
@@ -39,6 +40,29 @@ def get_shared_e5_embedder(
             embedder = E5Embedder(model_name=model_name, revision=model_version)
             _SHARED_EMBEDDERS[key] = embedder
         return embedder
+
+
+_SUPPORTED_SCORE_TYPES = frozenset(
+    {"cosine_similarity", "rrf_rank_score", "rerank_score", "lexical_score"}
+)
+
+
+def _finite_float_or_none(value: object) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return numeric if math.isfinite(numeric) else None
+
+
+def _positive_int_or_none(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value
+    return None
 
 
 class PgVectorRetrievalSearchAdapter:
@@ -137,14 +161,31 @@ class PgVectorRetrievalSearchAdapter:
             ref_id = str(match.get("reference_id") or "")
             if not ref_id:
                 continue
+            raw_score_type = str(match.get("score_type") or "")
+            if raw_score_type not in _SUPPORTED_SCORE_TYPES:
+                return Agent03EvidencePackage(
+                    backend_available=True,
+                    results=(),
+                    abstained=True,
+                    reason="invalid_retrieval_score_type",
+                )
+            ranking_score = _finite_float_or_none(match.get("score"))
+            cosine_sim = _finite_float_or_none(match.get("similarity_score"))
+            if ranking_score is None:
+                return Agent03EvidencePackage(
+                    backend_available=True,
+                    results=(),
+                    abstained=True,
+                    reason="invalid_retrieval_score",
+                )
+            if raw_score_type == "cosine_similarity" and cosine_sim is None:
+                cosine_sim = ranking_score
             why = redact_text(str(match.get("why_relevant") or "Historical precedent match."))
             if ref_id in approved_summaries:
                 why = redact_text(f"{why} Outcome: {approved_summaries[ref_id]}")[:300]
-            raw_score_type = str(match.get("score_type") or "cosine_similarity")
-            score_type = (
-                raw_score_type
-                if raw_score_type in {"cosine_similarity", "lexical_score", "rerank_score"}
-                else "cosine_similarity"
+            raw_sources = match.get("sources") or ()
+            retrieval_sources = tuple(
+                str(s) for s in raw_sources if isinstance(s, str) and s.strip()
             )
             items.append(
                 HistoricalEvidenceItem(
@@ -155,8 +196,13 @@ class PgVectorRetrievalSearchAdapter:
                     category_id=str(match.get("category_id") or ""),
                     department_id=str(match.get("department_id") or ""),
                     taluka=str(match.get("taluka") or ""),
-                    score_type=score_type,  # type: ignore[arg-type]
-                    score=float(match.get("score") or 0.0),
+                    score_type=raw_score_type,  # type: ignore[arg-type]
+                    score=ranking_score,
+                    ranking_score=ranking_score,
+                    cosine_similarity=cosine_sim,
+                    dense_rank=_positive_int_or_none(match.get("dense_rank")),
+                    lexical_rank=_positive_int_or_none(match.get("lexical_rank")),
+                    retrieval_sources=retrieval_sources,
                     why_relevant_redacted=why[:300] or "Scoped historical precedent.",
                 )
             )
@@ -204,8 +250,39 @@ class GrievanceIncidentSearchAdapter:
         department_id: str | None = None,
         location_description: str | None = None,
         current_grievance_id: str | None = None,
+        source_metadata: Mapping[str, Any] | None = None,
     ) -> Agent04IncidentCandidates:
-        # Citizens and staff must never read sensitive cases in A04 incident matching.
+        # Fail closed when operating on an existing case without verified operational metadata (FIX-05).
+        if source_metadata is None and scope.case_id is not None:
+            return Agent04IncidentCandidates(
+                backend_available=True,
+                abstained=True,
+                reason="missing_verified_source_metadata",
+                days_window=days_window,
+                review_recommendation="NONE",
+                preserves_individual_rights=True,
+                auto_merged=False,
+            )
+
+        # Citizens and staff must never match sensitive or identity-hidden sources (FIX-05).
+        source_sensitive = bool(
+            source_metadata
+            and (
+                source_metadata.get("is_sensitive")
+                or source_metadata.get("identity_hiding")
+            )
+        )
+        if source_sensitive:
+            return Agent04IncidentCandidates(
+                backend_available=True,
+                abstained=True,
+                reason="source_restricted_or_unauthorized",
+                days_window=days_window,
+                review_recommendation="NONE",
+                preserves_individual_rights=True,
+                auto_merged=False,
+            )
+
         allowed_departments = (
             frozenset(scope.allowed_departments)
             if scope.allowed_departments
@@ -216,14 +293,49 @@ class GrievanceIncidentSearchAdapter:
             if scope.allowed_talukas
             else None
         )
-        since_utc = datetime.now(UTC) - timedelta(days=days_window)
+
+        anchor_time = datetime.now(UTC)
+        if source_metadata and source_metadata.get("submitted_at") is not None:
+            raw_sub = source_metadata["submitted_at"]
+            if isinstance(raw_sub, datetime):
+                anchor_time = raw_sub if raw_sub.tzinfo else raw_sub.replace(tzinfo=UTC)
+            elif isinstance(raw_sub, str) and raw_sub.strip():
+                try:
+                    parsed_sub = datetime.fromisoformat(raw_sub.strip())
+                    anchor_time = (
+                        parsed_sub
+                        if parsed_sub.tzinfo
+                        else parsed_sub.replace(tzinfo=UTC)
+                    )
+                except ValueError:
+                    return Agent04IncidentCandidates(
+                        backend_available=True,
+                        abstained=True,
+                        reason="missing_verified_source_metadata",
+                        days_window=days_window,
+                        review_recommendation="NONE",
+                        preserves_individual_rights=True,
+                        auto_merged=False,
+                    )
+
+        since_utc = anchor_time - timedelta(days=days_window)
+        resolved_taluka = (
+            str(source_metadata.get("taluka_name") or "")
+            if source_metadata and source_metadata.get("taluka_name")
+            else (taluka_name or "")
+        )
+        resolved_category = (
+            str(source_metadata.get("category_id") or "")
+            if source_metadata and source_metadata.get("category_id")
+            else (category_id or "")
+        )
 
         try:
             active_rows = self._grievance_repository.list_active_for_incident_matching(
                 since_utc=since_utc,
                 authorized_department_ids=allowed_departments,
-                taluka_name=taluka_name,
-                category_id=category_id,
+                taluka_name=resolved_taluka or None,
+                category_id=resolved_category or None,
                 limit=50,
             )
         except Exception:
@@ -237,25 +349,57 @@ class GrievanceIncidentSearchAdapter:
                 auto_merged=False,
             )
 
-        resolved_department_id = department_id or (
-            scope.allowed_departments[0]
-            if len(scope.allowed_departments) == 1
-            else None
+        resolved_department_id = (
+            (str(source_metadata["department_id"]) if source_metadata and source_metadata.get("department_id") else None)
+            or department_id
+            or (scope.allowed_departments[0] if len(scope.allowed_departments) == 1 else None)
         )
-        current_record = {
-            "grievance_id": current_grievance_id or str(scope.case_id or "DRAFT-ACTIVE-01"),
-            "title": redact_text(query_redacted)[:200],
-            "description": redact_text(query_redacted),
-            "location_description": redact_text(location_description) if location_description else "",
-            "category_id": category_id or "",
-            "department_id": resolved_department_id,
-            "taluka_name": taluka_name or "",
-            "status": "SUBMITTED",
-            "priority": "MEDIUM",
-            "submitted_at": datetime.now(UTC),
-            "is_sensitive": False,
-            "identity_hiding": False,
-        }
+        if source_metadata is not None:
+            resolved_id = str(source_metadata.get("grievance_id") or current_grievance_id or scope.case_id or "")
+            if not resolved_id or not source_metadata.get("status") or source_metadata.get("submitted_at") is None:
+                return Agent04IncidentCandidates(
+                    backend_available=True,
+                    abstained=True,
+                    reason="missing_verified_source_metadata",
+                    days_window=days_window,
+                    review_recommendation="NONE",
+                    preserves_individual_rights=True,
+                    auto_merged=False,
+                )
+            resolved_loc = (
+                redact_text(str(source_metadata.get("location_description_redacted") or ""))
+                if source_metadata.get("location_description_redacted")
+                else (redact_text(location_description) if location_description else "")
+            )
+            current_record = {
+                "grievance_id": resolved_id,
+                "title": redact_text(str(source_metadata.get("title") or query_redacted))[:200],
+                "description": redact_text(str(source_metadata.get("description_redacted") or query_redacted)),
+                "location_description": resolved_loc,
+                "category_id": resolved_category,
+                "department_id": resolved_department_id,
+                "taluka_name": resolved_taluka,
+                "status": str(source_metadata["status"]),
+                "priority": str(source_metadata.get("priority") or "MEDIUM"),
+                "submitted_at": anchor_time,
+                "is_sensitive": bool(source_metadata.get("is_sensitive", False)),
+                "identity_hiding": bool(source_metadata.get("identity_hiding", False)),
+            }
+        else:
+            current_record = {
+                "grievance_id": current_grievance_id or "DRAFT-ACTIVE-01",
+                "title": redact_text(query_redacted)[:200],
+                "description": redact_text(query_redacted),
+                "location_description": redact_text(location_description) if location_description else "",
+                "category_id": resolved_category,
+                "department_id": resolved_department_id,
+                "taluka_name": resolved_taluka,
+                "status": "SUBMITTED",
+                "priority": "MEDIUM",
+                "submitted_at": anchor_time,
+                "is_sensitive": False,
+                "identity_hiding": False,
+            }
         candidate_records = [
             _projection_to_incident_record(row)
             for row in active_rows

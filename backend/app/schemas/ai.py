@@ -113,6 +113,79 @@ class AIOrchestrationResponse(BaseModel):
     trace: tuple[RedactedTraceEntry, ...] = ()
 
 
+class CitizenAIConfirmationPreview(BaseModel):
+    """Explicitly allowlisted citizen draft fields shown in confirmation prompts."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: str | None = None
+    description_redacted: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    taluka_name: str | None = None
+    location_description_redacted: str | None = None
+    preferred_language: PreferredLanguage = PreferredLanguage.MARATHI
+    department_id: str | None = None
+    department_name: str | None = None
+    priority: str | None = None
+    sla_days: int | None = None
+
+
+class CitizenAIClarification(BaseModel):
+    """Privacy-safe citizen clarification and explicit confirmation envelope."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["EXPLICIT_CITIZEN_CONFIRMATION"] = "EXPLICIT_CITIZEN_CONFIRMATION"
+    requires_clarification: StrictBool = False
+    missing_fields: tuple[str, ...] = ()
+    clarification_questions: tuple[str, ...] = ()
+    draft_preview: CitizenAIConfirmationPreview
+
+
+class CitizenAIIntakeDraft(BaseModel):
+    """Approved citizen-visible intake summary (excludes internal policy/retrieval/incident data)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: str | None = None
+    description_redacted: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    taluka_name: str | None = None
+    location_description_redacted: str | None = None
+    preferred_language: PreferredLanguage = PreferredLanguage.MARATHI
+    department_id: str | None = None
+    department_name: str | None = None
+    priority: str | None = None
+    sla_days: int | None = None
+    missing_fields: tuple[str, ...] = ()
+    clarification_questions: tuple[str, ...] = ()
+    fallback_used: StrictBool = False
+
+
+class CitizenAIIntakeResponse(BaseModel):
+    """Dedicated allowlisted citizen API response excluding historical IDs, rules, scores, incidents & traces."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    thread_id: str = Field(min_length=1)
+    trace_id: str = Field(min_length=1)
+    status: Literal[
+        "AWAITING_CONFIRMATION",
+        "CLARIFICATION_REQUIRED",
+        "COMPLETED",
+        "DECLINED",
+        "HALTED",
+    ]
+    submission_ready: StrictBool = False
+    requires_clarification: StrictBool = False
+    requires_confirmation: StrictBool = True
+    human_review_required: StrictBool = True
+    draft: CitizenAIIntakeDraft | None = None
+    clarification: CitizenAIClarification | None = None
+
+
 class AISpeechTranscribeResponse(BaseModel):
     """Editable citizen voice-to-draft transcription envelope (never auto-submits)."""
 

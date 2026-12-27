@@ -39,12 +39,16 @@ def _open_isolated_db(*, apply_009: bool = True):
     if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
         pytest.skip("Set RUN_DB_INTEGRATION_TESTS=true to run PostgreSQL fault-injection tests.")
     bootstrap = validate_disposable_grievance_bootstrap()
-    isolated = provision_isolated_phase6_database(
-        bootstrap,
-        apply_migration_005_flag=False,
-        apply_migration_009_flag=apply_009,
-        create_runtime_role=apply_009,
-    )
+    try:
+        isolated = provision_isolated_phase6_database(
+            bootstrap,
+            apply_migration_005_flag=False,
+            apply_migration_009_flag=apply_009,
+            create_runtime_role=apply_009,
+        )
+    except BaseException:
+        bootstrap.engine.dispose()
+        raise
     return bootstrap, isolated
 
 

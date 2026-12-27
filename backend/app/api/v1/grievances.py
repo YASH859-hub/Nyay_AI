@@ -33,6 +33,7 @@ from ...schemas.grievance import (
 from ...schemas.grievance_event import CitizenTimelineEvent
 from ...services.exceptions import BadRequestError
 from ...services.grievance import GrievanceService
+from ...services.notification_outbox import NotificationOutboxService
 from ..auth_dependencies import require_citizen
 from ..dependencies import (
     get_pagination,
@@ -56,6 +57,7 @@ def _build_grievance_service(session: Session) -> GrievanceService:
         TalukaRepository(session),
         workflow_repository=GrievanceWorkflowRepository(session),
         feedback_repository=GrievanceFeedbackRepository(session),
+        notification_outbox=NotificationOutboxService(session),
     )
 
 

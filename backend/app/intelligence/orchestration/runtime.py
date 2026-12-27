@@ -14,7 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from ...core.exceptions import AuthorizationError
 from ...services.exceptions import ResourceNotFoundError, ServiceValidationError
 from ..llm.base import StructuredLLMClient
-from .redaction import redact_text
+from .redaction import (
+    prepare_initial_checkpoint_state,
+    prepare_resume_clarifications,
+    redact_text,
+)
 from .contracts import (
     Agent01Extraction,
     Agent02PolicyAssessment,
@@ -77,6 +81,7 @@ class NyaySaathiOrchestrator:
     ) -> None:
         from ..graphs.nyay_graph import build_nyay_saathi_graph
 
+        self._master_port = master_port
         self._checkpointer = checkpointer if checkpointer is not None else MemorySaver()
         self._graph = build_nyay_saathi_graph(
             master_port=master_port,
@@ -160,47 +165,39 @@ class NyaySaathiOrchestrator:
         submitted_at: datetime | None = None,
         sla_due_at: datetime | None = None,
         proposed_resolution_summary: str | None = None,
+        prediction_cohort: list[dict[str, Any]] | None = None,
         top_k: int = 3,
         days_window: int = 14,
         citizen_confirmed: bool | None = None,
         requires_confirmation: bool = True,
         thread_id: str | None = None,
     ) -> OrchestrationRunResult:
-        raw_text_redacted = redact_text(raw_text) if raw_text else ""
-        title_redacted = redact_text(title) or None if title else None
-        loc_redacted = redact_text(location_description) or None if location_description else None
-        proposal_redacted = (
-            redact_text(proposed_resolution_summary) or None
-            if proposed_resolution_summary
-            else None
-        )
         resolved_thread_id = thread_id or uuid.uuid4().hex
         config = {"configurable": {"thread_id": resolved_thread_id}}
-        initial_state: dict[str, Any] = {
-            "trace_id": caller_scope.trace_id,
-            "track": WorkflowTrack(track).value,
-            "caller_scope": caller_scope.model_dump(mode="json"),
-            "raw_text": raw_text_redacted,
-            "locale": locale,
-            "title": title_redacted,
-            "category_id_hint": category_id_hint,
-            "taluka_hint": taluka_hint,
-            "location_description": loc_redacted,
-            "survival_risk_hint": survival_risk_hint,
-            "existing_grievance_id": existing_grievance_id,
-            "existing_status": existing_status,
-            "submitted_at": submitted_at.isoformat() if isinstance(submitted_at, datetime) else submitted_at,
-            "sla_due_at": sla_due_at.isoformat() if isinstance(sla_due_at, datetime) else sla_due_at,
-            "proposed_resolution_summary": proposal_redacted,
-            "verified_case": None,
-            "top_k": top_k,
-            "days_window": days_window,
-            "citizen_confirmed": citizen_confirmed,
-            "requires_confirmation": requires_confirmation,
-            "risk_conflict_detected": False,
-            "allow_risk_downgrade": False,
-            "trace": [],
-        }
+        initial_state = prepare_initial_checkpoint_state(
+            trace_id=caller_scope.trace_id,
+            track_value=WorkflowTrack(track).value,
+            caller_scope_dump=caller_scope.model_dump(mode="json"),
+            master_port=self._master_port,
+            raw_text=raw_text,
+            locale=locale,
+            title=title,
+            category_id_hint=category_id_hint,
+            taluka_hint=taluka_hint,
+            location_description=location_description,
+            survival_risk_hint=survival_risk_hint,
+            verified_case=None,
+            existing_grievance_id=existing_grievance_id,
+            existing_status=existing_status,
+            submitted_at=submitted_at.isoformat() if isinstance(submitted_at, datetime) else submitted_at,
+            sla_due_at=sla_due_at.isoformat() if isinstance(sla_due_at, datetime) else sla_due_at,
+            proposed_resolution_summary=proposed_resolution_summary,
+            prediction_cohort=prediction_cohort,
+            top_k=top_k,
+            days_window=days_window,
+            citizen_confirmed=citizen_confirmed,
+            requires_confirmation=requires_confirmation,
+        )
         output = self._graph.invoke(initial_state, config=config)
         return self._to_result(thread_id=resolved_thread_id, raw_output=output)
 
@@ -218,52 +215,37 @@ class NyaySaathiOrchestrator:
         location_description: str | None = None,
         survival_risk_hint: bool | None = None,
         proposed_resolution_summary: str | None = None,
+        prediction_cohort: list[dict[str, Any]] | None = None,
         top_k: int = 3,
         days_window: int = 14,
         citizen_confirmed: bool | None = None,
         requires_confirmation: bool = False,
         thread_id: str | None = None,
     ) -> OrchestrationRunResult:
-        raw_text_redacted = redact_text(raw_text) if raw_text else ""
-        title_redacted = redact_text(title) or None if title else None
-        loc_redacted = redact_text(location_description) or None if location_description else None
-        proposal_redacted = (
-            redact_text(proposed_resolution_summary) or None
-            if proposed_resolution_summary
-            else None
-        )
         resolved_thread_id = thread_id or uuid.uuid4().hex
         config = {"configurable": {"thread_id": resolved_thread_id}}
-        vc = dict(verified_case) if verified_case is not None else None
-        if vc and isinstance(vc.get("description_redacted"), str):
-            vc["description_redacted"] = redact_text(vc["description_redacted"])
-        if vc and isinstance(vc.get("public_resolution_summary"), str):
-            vc["public_resolution_summary"] = redact_text(vc["public_resolution_summary"])
-        initial_state: dict[str, Any] = {
-            "trace_id": caller_scope.trace_id,
-            "track": WorkflowTrack(track).value,
-            "caller_scope": caller_scope.model_dump(mode="json"),
-            "raw_text": raw_text_redacted,
-            "locale": locale,
-            "title": title_redacted,
-            "category_id_hint": (vc.get("category_id") if vc else category_id_hint),
-            "taluka_hint": (vc.get("taluka_name") if vc else taluka_hint),
-            "location_description": loc_redacted,
-            "survival_risk_hint": survival_risk_hint,
-            "existing_grievance_id": vc.get("grievance_id") if vc else None,
-            "existing_status": vc.get("status") if vc else None,
-            "submitted_at": vc.get("submitted_at") if vc else None,
-            "sla_due_at": vc.get("sla_due_at") if vc else None,
-            "proposed_resolution_summary": proposal_redacted,
-            "verified_case": vc,
-            "top_k": top_k,
-            "days_window": days_window,
-            "citizen_confirmed": citizen_confirmed,
-            "requires_confirmation": requires_confirmation,
-            "risk_conflict_detected": False,
-            "allow_risk_downgrade": False,
-            "trace": [],
-        }
+        initial_state = prepare_initial_checkpoint_state(
+            trace_id=caller_scope.trace_id,
+            track_value=WorkflowTrack(track).value,
+            caller_scope_dump=caller_scope.model_dump(mode="json"),
+            master_port=self._master_port,
+            raw_text=raw_text,
+            locale=locale,
+            title=title or (verified_case.get("title") if verified_case else None),
+            category_id_hint=category_id_hint,
+            taluka_hint=taluka_hint,
+            location_description=location_description or (
+                verified_case.get("location_description_redacted") if verified_case else None
+            ),
+            survival_risk_hint=survival_risk_hint,
+            verified_case=verified_case,
+            proposed_resolution_summary=proposed_resolution_summary,
+            prediction_cohort=prediction_cohort,
+            top_k=top_k,
+            days_window=days_window,
+            citizen_confirmed=citizen_confirmed,
+            requires_confirmation=requires_confirmation,
+        )
         output = self._graph.invoke(initial_state, config=config)
         return self._to_result(thread_id=resolved_thread_id, raw_output=output)
 
@@ -309,12 +291,11 @@ class NyaySaathiOrchestrator:
 
         resume_payload: dict[str, Any] = {"confirmed": bool(confirmed)}
         if clarifications is not None:
-            sanitized_clarifications = dict(clarifications)
-            for text_key in ("title", "description", "location_description"):
-                if isinstance(sanitized_clarifications.get(text_key), str):
-                    sanitized_clarifications[text_key] = redact_text(
-                        sanitized_clarifications[text_key]
-                    )
-            resume_payload["clarifications"] = sanitized_clarifications
+            sanitized_clarifications = prepare_resume_clarifications(
+                clarifications,
+                master_port=self._master_port,
+            )
+            if sanitized_clarifications is not None:
+                resume_payload["clarifications"] = sanitized_clarifications
         output = self._graph.invoke(Command(resume=resume_payload), config=config)
         return self._to_result(thread_id=thread_id.strip(), raw_output=output)
