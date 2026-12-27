@@ -1374,6 +1374,248 @@
         "title": "ApiFieldError",
         "type": "object"
       },
+      "AttachmentDeleteResponse": {
+        "additionalProperties": false,
+        "description": "Authorized soft-deletion confirmation response.",
+        "properties": {
+          "attachment_id": {
+            "format": "uuid",
+            "title": "Attachment Id",
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "title": "Deleted At",
+            "type": "string"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "upload_status": {
+            "$ref": "#/components/schemas/AttachmentUploadStatus"
+          }
+        },
+        "required": [
+          "attachment_id",
+          "grievance_id",
+          "upload_status",
+          "deleted_at"
+        ],
+        "title": "AttachmentDeleteResponse",
+        "type": "object"
+      },
+      "AttachmentListResponse": {
+        "additionalProperties": false,
+        "description": "Paginated evidence listing response.",
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "minimum": 1.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "has_more"
+        ],
+        "title": "AttachmentListResponse",
+        "type": "object"
+      },
+      "AttachmentResponse": {
+        "additionalProperties": false,
+        "description": "Privacy-safe attachment projection excluding private keys, buckets, and uploader identity.",
+        "properties": {
+          "access_allowed": {
+            "default": true,
+            "title": "Access Allowed",
+            "type": "boolean"
+          },
+          "assignment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignment Id"
+          },
+          "attachment_id": {
+            "format": "uuid",
+            "title": "Attachment Id",
+            "type": "string"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "content_sha256": {
+            "title": "Content Sha256",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence_type": {
+            "$ref": "#/components/schemas/EvidenceType"
+          },
+          "feedback_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback Id"
+          },
+          "file_size_bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "File Size Bytes",
+            "type": "integer"
+          },
+          "finalized_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalized At"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "height": {
+            "exclusiveMinimum": 0.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "reopening_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopening Id"
+          },
+          "resolution_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Id"
+          },
+          "restricted_by_privacy": {
+            "default": false,
+            "title": "Restricted By Privacy",
+            "type": "boolean"
+          },
+          "thumbnail_available": {
+            "title": "Thumbnail Available",
+            "type": "boolean"
+          },
+          "upload_status": {
+            "$ref": "#/components/schemas/AttachmentUploadStatus"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          },
+          "width": {
+            "exclusiveMinimum": 0.0,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attachment_id",
+          "grievance_id",
+          "evidence_type",
+          "upload_status",
+          "mime_type",
+          "file_size_bytes",
+          "width",
+          "height",
+          "thumbnail_available",
+          "content_sha256",
+          "created_at",
+          "version"
+        ],
+        "title": "AttachmentResponse",
+        "type": "object"
+      },
+      "AttachmentUploadStatus": {
+        "enum": [
+          "PENDING",
+          "READY",
+          "LINKED",
+          "FAILED",
+          "DELETE_PENDING",
+          "DELETED",
+          "EXPIRED"
+        ],
+        "title": "AttachmentUploadStatus",
+        "type": "string"
+      },
       "Body_transcribeCitizenSpeech": {
         "properties": {
           "consent": {
@@ -1397,6 +1639,74 @@
           "file"
         ],
         "title": "Body_transcribeCitizenSpeech",
+        "type": "object"
+      },
+      "Body_uploadCitizenGrievanceAttachment": {
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "evidence_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_uploadCitizenGrievanceAttachment",
+        "type": "object"
+      },
+      "Body_uploadStaffResolutionEvidence": {
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version",
+          "file"
+        ],
+        "title": "Body_uploadStaffResolutionEvidence",
         "type": "object"
       },
       "CitizenAIClarification": {
@@ -2963,6 +3273,148 @@
         "title": "EligibleOfficerSummary",
         "type": "object"
       },
+      "EvidenceAccessResponse": {
+        "additionalProperties": false,
+        "description": "Short-lived signed access response with strict repr redaction.",
+        "properties": {
+          "access_url": {
+            "title": "Access Url",
+            "type": "string"
+          },
+          "attachment_id": {
+            "format": "uuid",
+            "title": "Attachment Id",
+            "type": "string"
+          },
+          "expires_in_seconds": {
+            "exclusiveMinimum": 0.0,
+            "title": "Expires In Seconds",
+            "type": "integer"
+          },
+          "variant": {
+            "$ref": "#/components/schemas/EvidenceVariant"
+          }
+        },
+        "required": [
+          "attachment_id",
+          "variant",
+          "access_url",
+          "expires_in_seconds"
+        ],
+        "title": "EvidenceAccessResponse",
+        "type": "object"
+      },
+      "EvidenceComparisonCycleResponse": {
+        "additionalProperties": false,
+        "description": "Resolution cycle grouping resolution, dispute, and reopening photographs.",
+        "properties": {
+          "dispute_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentResponse"
+            },
+            "title": "Dispute Evidence",
+            "type": "array"
+          },
+          "reopening_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentResponse"
+            },
+            "title": "Reopening Evidence",
+            "type": "array"
+          },
+          "resolution_cycle": {
+            "minimum": 1.0,
+            "title": "Resolution Cycle",
+            "type": "integer"
+          },
+          "resolution_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentResponse"
+            },
+            "title": "Resolution Evidence",
+            "type": "array"
+          },
+          "resolution_id": {
+            "format": "uuid",
+            "title": "Resolution Id",
+            "type": "string"
+          },
+          "resolved_at": {
+            "format": "date-time",
+            "title": "Resolved At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution_id",
+          "resolution_cycle",
+          "resolved_at",
+          "resolution_evidence",
+          "dispute_evidence",
+          "reopening_evidence"
+        ],
+        "title": "EvidenceComparisonCycleResponse",
+        "type": "object"
+      },
+      "EvidenceComparisonResponse": {
+        "additionalProperties": false,
+        "description": "Authorized before-and-after evidence timeline across original and resolution cycles.",
+        "properties": {
+          "additional_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentResponse"
+            },
+            "title": "Additional Evidence",
+            "type": "array"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "original_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentResponse"
+            },
+            "title": "Original Evidence",
+            "type": "array"
+          },
+          "resolution_cycles": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceComparisonCycleResponse"
+            },
+            "title": "Resolution Cycles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "original_evidence",
+          "additional_evidence",
+          "resolution_cycles"
+        ],
+        "title": "EvidenceComparisonResponse",
+        "type": "object"
+      },
+      "EvidenceType": {
+        "enum": [
+          "CITIZEN_INITIAL",
+          "CITIZEN_ADDITIONAL",
+          "OFFICER_RESOLUTION",
+          "CITIZEN_DISPUTE",
+          "CITIZEN_REOPEN"
+        ],
+        "title": "EvidenceType",
+        "type": "string"
+      },
+      "EvidenceVariant": {
+        "enum": [
+          "thumbnail",
+          "full"
+        ],
+        "title": "EvidenceVariant",
+        "type": "string"
+      },
       "GrievanceActorType": {
         "enum": [
           "CITIZEN",
@@ -3112,6 +3564,15 @@
         "additionalProperties": false,
         "description": "Strict payload for POST /api/v1/grievances/{id}/dispute.",
         "properties": {
+          "dispute_attachment_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Dispute Attachment Ids",
+            "type": "array"
+          },
           "expected_version": {
             "minimum": 1.0,
             "title": "Expected Version",
@@ -3315,6 +3776,15 @@
             "title": "Reason",
             "type": "string"
           },
+          "reopen_attachment_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Reopen Attachment Ids",
+            "type": "array"
+          },
           "resolution_id": {
             "format": "uuid",
             "title": "Resolution Id",
@@ -3355,6 +3825,15 @@
             "minLength": 20,
             "title": "Public Resolution Summary",
             "type": "string"
+          },
+          "resolution_attachment_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Resolution Attachment Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -5272,9 +5751,9 @@
     }
   },
   "info": {
-    "description": "Public grievance redressal backend supporting Supabase Auth ES256/JWKS authentication, citizen profile management, deterministic grievance registration, department assignment and resolution workflows, citizen confirmation/dispute/reopening, AI-assisted intake/copilot orchestration (A01-A06) with human review and confirmation gates, Sarvam speech-to-draft transcription, and transactional notification outbox with authenticated n8n delivery callbacks. Automated grievance submission and closure are disabled.",
+    "description": "Public grievance redressal backend supporting Supabase Auth ES256/JWKS authentication, citizen profile management, deterministic grievance registration, department assignment and resolution workflows, citizen confirmation/dispute/reopening, private photographic evidence uploads and cycle comparisons, AI-assisted intake/copilot orchestration (A01-A06) with human review and confirmation gates, Sarvam speech-to-draft transcription, and transactional notification outbox with authenticated n8n delivery callbacks. Automated grievance submission and closure are disabled.",
     "title": "Nyay Saathi — Grievance Redressal API",
-    "version": "0.6.2"
+    "version": "0.6.3"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -5603,6 +6082,191 @@
         "summary": "Transcribe consented citizen WAV audio via Sarvam into an editable draft (no auto-submission)",
         "tags": [
           "AI Orchestration"
+        ]
+      }
+    },
+    "/api/v1/attachments/{attachment_id}": {
+      "delete": {
+        "operationId": "deleteGrievanceAttachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete pending or unlocked grievance evidence attachment",
+        "tags": [
+          "Grievance Evidence"
+        ]
+      }
+    },
+    "/api/v1/attachments/{attachment_id}/access": {
+      "get": {
+        "operationId": "getEvidenceAccessUrl",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "variant",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/EvidenceVariant",
+              "default": "thumbnail"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceAccessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Generate short-lived private signed URL for authorized thumbnail or full image access",
+        "tags": [
+          "Grievance Evidence"
         ]
       }
     },
@@ -6781,6 +7445,316 @@
         ]
       }
     },
+    "/api/v1/grievances/{grievance_id}/attachments": {
+      "get": {
+        "description": "Returns paginated, role-filtered metadata projections without private object keys.",
+        "operationId": "listGrievanceAttachments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "evidence_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/EvidenceType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Evidence Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resolution_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resolution Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List authorized grievance evidence attachments",
+        "tags": [
+          "Grievance Evidence"
+        ]
+      },
+      "post": {
+        "description": "Validates, EXIF-strips, normalizes, and uploads a single citizen photograph (JPEG/PNG/WEBP <= 5 MiB) into private Storage with staged PostgreSQL metadata.",
+        "operationId": "uploadCitizenGrievanceAttachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Client-generated UUID v4 key ensuring safe retry idempotency.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Client-generated UUID v4 key ensuring safe retry idempotency.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_uploadCitizenGrievanceAttachment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentResponse"
+                }
+              }
+            },
+            "description": "Idempotent replay of an earlier upload."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload citizen grievance photograph evidence",
+        "tags": [
+          "Grievance Evidence"
+        ]
+      }
+    },
     "/api/v1/grievances/{grievance_id}/confirm-resolution": {
       "post": {
         "description": "Explicitly confirms the latest RESOLVED cycle by the owning active CITIZEN, transitioning status from RESOLVED to CLOSED with optional 1..5 satisfaction rating and comment while preserving SLA and prior resolution evidence.",
@@ -7052,6 +8026,94 @@
         "summary": "Dispute a grievance resolution and reopen for supervisor review",
         "tags": [
           "Grievance Feedback"
+        ]
+      }
+    },
+    "/api/v1/grievances/{grievance_id}/evidence-comparison": {
+      "get": {
+        "operationId": "getGrievanceEvidenceComparison",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceComparisonResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Compare original citizen evidence against per-cycle resolution and dispute photos",
+        "tags": [
+          "Grievance Evidence"
         ]
       }
     },
@@ -8321,6 +9383,173 @@
         "summary": "Reassign an active grievance to a different department officer",
         "tags": [
           "Staff Grievance Workflow"
+        ]
+      }
+    },
+    "/api/v1/staff/grievances/{grievance_id}/resolution-evidence": {
+      "post": {
+        "description": "Validates, normalizes, and prepares resolution proof imagery in READY state bound to the active assignment; must later be linked via POST /resolve.",
+        "operationId": "uploadStaffResolutionEvidence",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Client-generated UUID v4 key ensuring safe workflow retry idempotency.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Client-generated UUID v4 key ensuring safe workflow retry idempotency.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_uploadStaffResolutionEvidence"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentResponse"
+                }
+              }
+            },
+            "description": "Idempotent replay of an earlier upload."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload assigned officer resolution evidence photograph",
+        "tags": [
+          "Staff Grievance Evidence"
         ]
       }
     },

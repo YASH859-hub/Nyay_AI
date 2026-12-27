@@ -93,6 +93,7 @@ class GrievanceDisputeResolutionRequest(BaseModel):
     resolution_id: UUID
     expected_version: int = Field(ge=1)
     reason: str = Field(min_length=10, max_length=2000, repr=False)
+    dispute_attachment_ids: list[UUID] = Field(default_factory=list, max_length=3)
 
     @field_validator("expected_version", mode="before")
     @classmethod
@@ -121,6 +122,7 @@ class GrievanceReopenRequest(BaseModel):
     resolution_id: UUID
     expected_version: int = Field(ge=1)
     reason: str = Field(min_length=10, max_length=2000, repr=False)
+    reopen_attachment_ids: list[UUID] = Field(default_factory=list, max_length=3)
 
     @field_validator("expected_version", mode="before")
     @classmethod

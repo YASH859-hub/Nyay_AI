@@ -2,6 +2,7 @@ from .category import GrievanceCategory
 from .department import Department
 from .department_membership import DepartmentMembership
 from .grievance import Grievance
+from .grievance_attachment import GrievanceAttachment, GrievanceAttachmentAudit
 from .grievance_event import GrievanceEvent
 from .grievance_feedback import (
     GrievanceFeedback,
@@ -31,6 +32,8 @@ __all__ = [
     "DepartmentMembership",
     "Grievance",
     "GrievanceAssignment",
+    "GrievanceAttachment",
+    "GrievanceAttachmentAudit",
     "GrievanceCategory",
     "GrievanceEvent",
     "GrievanceFeedback",

@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -23,6 +24,7 @@ SUPPORTED_JWT_ALGORITHMS = frozenset(
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _PRIVATE_SERVICE_HOSTS = frozenset({"n8n", "backend", "notification-simulator"})
 _SUPPORTED_NOTIFICATION_CHANNELS = frozenset({"email", "sms", "whatsapp"})
+_EVIDENCE_BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
 
 
 def _validate_n8n_base_url(raw_value: str) -> str:
@@ -167,6 +169,27 @@ class Settings(BaseSettings):
     sla_monitor_batch_size: int = Field(default=50, ge=1, le=500)
     sla_monitor_warning_hours: int = Field(default=24, ge=1, le=168)
 
+    evidence_enabled: bool = False
+    evidence_storage_provider: Literal["supabase"] = "supabase"
+    evidence_storage_bucket: str = "grievance-evidence"
+    evidence_max_file_bytes: int = Field(default=5242880, ge=65536, le=20971520)
+    evidence_max_pixels: int = Field(default=20000000, ge=10000, le=50000000)
+    evidence_max_dimension: int = Field(default=8192, ge=256, le=16384)
+    evidence_max_citizen_images: int = Field(default=5, ge=1, le=20)
+    evidence_max_additional_images: int = Field(default=5, ge=1, le=20)
+    evidence_max_resolution_images: int = Field(default=5, ge=1, le=20)
+    evidence_max_dispute_images: int = Field(default=3, ge=1, le=10)
+    evidence_max_reopen_images: int = Field(default=3, ge=1, le=10)
+    evidence_normalized_max_edge: int = Field(default=2560, ge=480, le=8192)
+    evidence_thumbnail_max_edge: int = Field(default=480, ge=120, le=1024)
+    evidence_signed_url_ttl_seconds: int = Field(default=120, ge=15, le=900)
+    evidence_pending_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
+    evidence_processing_lease_seconds: int = Field(default=120, ge=15, le=900)
+    evidence_ready_retention_seconds: int = Field(default=86400, ge=60, le=2592000)
+    evidence_storage_connect_timeout_seconds: float = Field(default=5.0, gt=0.0, le=30.0)
+    evidence_storage_read_timeout_seconds: float = Field(default=20.0, gt=0.0, le=120.0)
+    evidence_cleanup_batch_size: int = Field(default=50, ge=1, le=500)
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         env_file_encoding="utf-8",
@@ -303,6 +326,16 @@ class Settings(BaseSettings):
             raise ValueError("NOTIFICATION_CHANNELS must not be empty.")
         return cleaned
 
+    @field_validator("evidence_storage_bucket")
+    @classmethod
+    def validate_evidence_storage_bucket(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not _EVIDENCE_BUCKET_RE.fullmatch(cleaned):
+            raise ValueError(
+                "EVIDENCE_STORAGE_BUCKET must match lowercase bucket naming rules (3-63 chars)."
+            )
+        return cleaned
+
     @model_validator(mode="after")
     def validate_environment_constraints(self):
         is_prod = self.app_env.strip().casefold() in {"production", "prod"}
@@ -335,7 +368,29 @@ class Settings(BaseSettings):
         cb_sec = self.n8n_callback_secret.get_secret_value().strip() if self.n8n_callback_secret else ""
         if event_sec and cb_sec and event_sec == cb_sec:
             raise ValueError("N8N_EVENT_SECRET and N8N_CALLBACK_SECRET must be distinct.")
+        if self.evidence_thumbnail_max_edge > self.evidence_normalized_max_edge:
+            raise ValueError(
+                "EVIDENCE_THUMBNAIL_MAX_EDGE must be <= EVIDENCE_NORMALIZED_MAX_EDGE."
+            )
+        if self.evidence_normalized_max_edge > self.evidence_max_dimension:
+            raise ValueError(
+                "EVIDENCE_NORMALIZED_MAX_EDGE must be <= EVIDENCE_MAX_DIMENSION."
+            )
         return self
+
+    def require_evidence_storage_credentials(self) -> tuple[str, str, str]:
+        """Return (supabase_url, secret_key, bucket) or fail closed with ValueError."""
+        base_url = (self.supabase_url or "").strip()
+        raw_secret = (
+            self.supabase_secret_key.get_secret_value().strip()
+            if self.supabase_secret_key is not None
+            else ""
+        )
+        if not base_url or not raw_secret:
+            raise ValueError(
+                "SUPABASE_URL and SUPABASE_SECRET_KEY are required when evidence storage is active."
+            )
+        return base_url, raw_secret, self.evidence_storage_bucket
 
     def webhook_header_value_for_alias(self, alias: str) -> str | None:
         alias_overrides = {

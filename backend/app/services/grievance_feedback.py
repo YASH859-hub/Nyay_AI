@@ -21,6 +21,7 @@ from ..repositories.pagination import (
 )
 from ..schemas.auth import AuthenticatedUserContext
 from ..schemas.common import PaginationParams
+from ..schemas.evidence import EvidenceType
 from ..schemas.grievance import GrievanceStatus
 from ..schemas.grievance_event import GrievanceActorType
 from ..schemas.grievance_feedback import (
@@ -39,14 +40,17 @@ from ..schemas.grievance_feedback import (
 from ..schemas.identity import PlatformRole
 from ._support import repository_pagination
 from .authorization import AuthorizationError, AuthorizationService
+from .evidence import link_prepared_attachments_in_tx
 from .exceptions import (
     AssignmentConflictError,
     DuplicateDecisionError,
+    EvidenceQuotaExceededError,
     GrievanceAlreadyReopenedError,
     GrievanceNotFoundError,
     GrievanceUnavailableError,
     GrievanceVersionConflictError,
     IdempotencyConflictError,
+    InvalidEvidenceAssociationError,
     InvalidStatusTransitionError,
     ResolutionMismatchError,
     ResolutionNotAvailableError,
@@ -419,12 +423,24 @@ class GrievanceFeedbackService:
                 current_user,
                 grievance_id,
             )
+            dispute_fp_payload: dict[str, object] = {"reason": payload.reason}
+            if payload.dispute_attachment_ids:
+                if len(set(payload.dispute_attachment_ids)) != len(
+                    payload.dispute_attachment_ids
+                ):
+                    raise InvalidEvidenceAssociationError(
+                        "Duplicate dispute_attachment_ids are not permitted."
+                    )
+                dispute_fp_payload["dispute_attachment_ids"] = sorted(
+                    str(item) for item in payload.dispute_attachment_ids
+                )
+
             fingerprint = compute_citizen_feedback_fingerprint(
                 action=spec.action,
                 grievance_id=grievance_id,
                 resolution_id=payload.resolution_id,
                 expected_version=payload.expected_version,
-                payload={"reason": payload.reason},
+                payload=dispute_fp_payload,
             )
             existing_req = self._feedback.get_feedback_request_by_idempotency_key(
                 actor_user_id=profile.id,
@@ -520,6 +536,20 @@ class GrievanceFeedbackService:
             )
             self._feedback.add_and_flush(reopening)
 
+            if payload.dispute_attachment_ids:
+                link_prepared_attachments_in_tx(
+                    self._feedback.session,
+                    grievance_id=grievance.id,
+                    actor_user_id=profile.id,
+                    actor_role="CITIZEN",
+                    evidence_type=EvidenceType.CITIZEN_DISPUTE,
+                    attachment_ids=payload.dispute_attachment_ids,
+                    resolution_id=latest_res.id,
+                    feedback_id=feedback.id,
+                    reopening_id=reopening.id,
+                    occurred_at=now,
+                )
+
             grievance.status = spec.next_status.value
             grievance.version = new_version
             grievance.updated_at = now
@@ -590,6 +620,8 @@ class GrievanceFeedbackService:
             DuplicateDecisionError,
             GrievanceAlreadyReopenedError,
             ServiceDataIntegrityError,
+            InvalidEvidenceAssociationError,
+            EvidenceQuotaExceededError,
         ):
             self._feedback.rollback()
             raise
@@ -612,12 +644,24 @@ class GrievanceFeedbackService:
                 current_user,
                 grievance_id,
             )
+            reopen_fp_payload: dict[str, object] = {"reason": payload.reason}
+            if payload.reopen_attachment_ids:
+                if len(set(payload.reopen_attachment_ids)) != len(
+                    payload.reopen_attachment_ids
+                ):
+                    raise InvalidEvidenceAssociationError(
+                        "Duplicate reopen_attachment_ids are not permitted."
+                    )
+                reopen_fp_payload["reopen_attachment_ids"] = sorted(
+                    str(item) for item in payload.reopen_attachment_ids
+                )
+
             fingerprint = compute_citizen_feedback_fingerprint(
                 action=spec.action,
                 grievance_id=grievance_id,
                 resolution_id=payload.resolution_id,
                 expected_version=payload.expected_version,
-                payload={"reason": payload.reason},
+                payload=reopen_fp_payload,
             )
             existing_req = self._feedback.get_feedback_request_by_idempotency_key(
                 actor_user_id=profile.id,
@@ -700,6 +744,19 @@ class GrievanceFeedbackService:
             )
             self._feedback.add_and_flush(reopening)
 
+            if payload.reopen_attachment_ids:
+                link_prepared_attachments_in_tx(
+                    self._feedback.session,
+                    grievance_id=grievance.id,
+                    actor_user_id=profile.id,
+                    actor_role="CITIZEN",
+                    evidence_type=EvidenceType.CITIZEN_REOPEN,
+                    attachment_ids=payload.reopen_attachment_ids,
+                    resolution_id=latest_res.id,
+                    reopening_id=reopening.id,
+                    occurred_at=now,
+                )
+
             grievance.status = spec.next_status.value
             grievance.version = new_version
             grievance.updated_at = now
@@ -769,6 +826,8 @@ class GrievanceFeedbackService:
             ResolutionMismatchError,
             GrievanceAlreadyReopenedError,
             ServiceDataIntegrityError,
+            InvalidEvidenceAssociationError,
+            EvidenceQuotaExceededError,
         ):
             self._feedback.rollback()
             raise

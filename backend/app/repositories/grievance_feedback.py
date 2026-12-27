@@ -121,6 +121,10 @@ class GrievanceFeedbackRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
+    @property
+    def session(self) -> Session:
+        return self._session
+
     def feedback_tables_present(self) -> bool:
         """Return True iff all three Migration 008 feedback tables exist in the bound DB."""
         bind = self._session.get_bind()
