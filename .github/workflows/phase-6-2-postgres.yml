@@ -128,22 +128,26 @@ jobs:
 
       - name: Run Phase 6.2 database fault-injection tests
         id: pytest_fault
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
         run: |
           python -m pytest -vv -rs backend/tests/test_notification_fault_injection.py --junitxml="${{ runner.temp }}/phase62/junit_fault.xml"
 
       - name: Run Phase 6.2 notification unit & automation suites
         id: pytest_unit
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
         run: |
-          python -m pytest -vv -rs backend/tests/test_automation.py backend/tests/test_prediction.py backend/tests/test_notification_contracts.py backend/tests/test_notification_callbacks.py backend/tests/test_notification_dispatcher.py backend/tests/test_notification_outbox.py backend/tests/test_sla_monitor.py --junitxml="${{ runner.temp }}/phase62/junit_unit.xml"
+          python -m pytest -vv -rs backend/tests/test_automation.py backend/tests/test_prediction.py backend/tests/test_notification_contracts.py backend/tests/test_notification_callbacks.py backend/tests/test_notification_dispatcher.py backend/tests/test_notification_outbox.py backend/tests/test_sla_monitor.py backend/tests/test_phase_6_2_ci_hardening.py --junitxml="${{ runner.temp }}/phase62/junit_unit.xml"
 
       - name: Run notification docker verifier twice
         id: docker_verifier
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
         run: |
           python -m scripts.verify_notifications --docker
           python -m scripts.verify_notifications --docker
 
       - name: Validate pytest JUnit XML test accounting and final preservation
         id: junit_and_final
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
         run: |
           python -m scripts.ci.verify_phase_6_2_postgres check-junit \
             --suite "test_notification_integration=${{ runner.temp }}/phase62/junit_integration.xml" \
@@ -184,5 +188,8 @@ jobs:
             ${{ runner.temp }}/phase62/sql_initial.json
             ${{ runner.temp }}/phase62/sql_final.json
             ${{ runner.temp }}/phase62/junit_summary.json
+            ${{ runner.temp }}/phase62/junit_integration.xml
+            ${{ runner.temp }}/phase62/junit_fault.xml
+            ${{ runner.temp }}/phase62/junit_unit.xml
             ${{ runner.temp }}/phase62/preservation.json
           if-no-files-found: ignore

@@ -32,12 +32,16 @@ def _open_isolated_db():
     if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
         pytest.skip("Set RUN_DB_INTEGRATION_TESTS=true to run PostgreSQL fault-injection tests.")
     bootstrap = validate_disposable_grievance_bootstrap()
-    isolated = provision_isolated_phase6_database(
-        bootstrap,
-        apply_migration_005_flag=False,
-        apply_migration_009_flag=True,
-        create_runtime_role=True,
-    )
+    try:
+        isolated = provision_isolated_phase6_database(
+            bootstrap,
+            apply_migration_005_flag=False,
+            apply_migration_009_flag=True,
+            create_runtime_role=True,
+        )
+    except BaseException:
+        bootstrap.engine.dispose()
+        raise
     return bootstrap, isolated
 
 
@@ -55,6 +59,11 @@ def _runtime_settings(isolated, *, role: str = LEAST_PRIVILEGED_RUNTIME_ROLE, pw
 def test_fault_wrong_pk_order_wrong_index_target_and_corrupted_defaults_rejected() -> None:
     bootstrap, isolated = _open_isolated_db()
     try:
+        # Healthy baseline must pass
+        baseline = verify_checkpoint_db_contract(isolated.engine)
+        assert baseline["pg_primary_keys_and_indexes"] == "PASS"
+        assert baseline["pg_columns_match_postgres_saver"] == "PASS"
+
         # 1. Wrong PK column order: (checkpoint_id, thread_id, checkpoint_ns)
         with isolated.engine.begin() as conn:
             conn.execute(text("ALTER TABLE app.checkpoints DROP CONSTRAINT checkpoints_pkey"))
@@ -69,7 +78,7 @@ def test_fault_wrong_pk_order_wrong_index_target_and_corrupted_defaults_rejected
             get_postgres_checkpointer(_runtime_settings(isolated))
         assert verify_checkpoint_db_contract(isolated.engine)["pg_primary_keys_and_indexes"] == "FAIL"
 
-        # Restore PK order, then corrupt index column with valid index name
+        # Restore PK order & confirm healthy
         with isolated.engine.begin() as conn:
             conn.execute(text("ALTER TABLE app.checkpoints DROP CONSTRAINT checkpoints_pkey"))
             conn.execute(
@@ -78,6 +87,10 @@ def test_fault_wrong_pk_order_wrong_index_target_and_corrupted_defaults_rejected
                     "PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)"
                 )
             )
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_primary_keys_and_indexes"] == "PASS"
+
+        # 2. Correctly named index with wrong target column
+        with isolated.engine.begin() as conn:
             conn.execute(text("DROP INDEX app.checkpoints_thread_id_idx"))
             conn.execute(
                 text("CREATE INDEX checkpoints_thread_id_idx ON app.checkpoints (checkpoint_id)")
@@ -87,19 +100,78 @@ def test_fault_wrong_pk_order_wrong_index_target_and_corrupted_defaults_rejected
             get_postgres_checkpointer(_runtime_settings(isolated))
         assert verify_checkpoint_db_contract(isolated.engine)["pg_primary_keys_and_indexes"] == "FAIL"
 
-        # Restore index, then drop default on checkpoint_ns
+        # Restore index & confirm healthy
         with isolated.engine.begin() as conn:
             conn.execute(text("DROP INDEX app.checkpoints_thread_id_idx"))
             conn.execute(text("CREATE INDEX checkpoints_thread_id_idx ON app.checkpoints (thread_id)"))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_primary_keys_and_indexes"] == "PASS"
+
+        # 3. Removed default on checkpoints.checkpoint_ns
+        with isolated.engine.begin() as conn:
             conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN checkpoint_ns DROP DEFAULT"))
         close_postgres_checkpointer()
         with pytest.raises(ServiceUnavailableError):
             get_postgres_checkpointer(_runtime_settings(isolated))
         assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "FAIL"
-    finally:
+
+        # Restore checkpoint_ns default & confirm healthy
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN checkpoint_ns SET DEFAULT ''"))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "PASS"
+
+        # 4. Incorrect default on checkpoints.metadata
+        with isolated.engine.begin() as conn:
+            conn.exec_driver_sql(
+                "ALTER TABLE app.checkpoints ALTER COLUMN metadata SET DEFAULT '{\"wrong\":1}'::jsonb"
+            )
         close_postgres_checkpointer()
-        cleanup_isolated_grievance_database(bootstrap, isolated)
-        bootstrap.engine.dispose()
+        with pytest.raises(ServiceUnavailableError):
+            get_postgres_checkpointer(_runtime_settings(isolated))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "FAIL"
+
+        # Restore metadata default & confirm healthy
+        with isolated.engine.begin() as conn:
+            conn.exec_driver_sql(
+                "ALTER TABLE app.checkpoints ALTER COLUMN metadata SET DEFAULT '{}'::jsonb"
+            )
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "PASS"
+
+        # 5. Wrong column type on checkpoints.metadata
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN metadata DROP DEFAULT"))
+            conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN metadata TYPE text USING metadata::text"))
+        close_postgres_checkpointer()
+        with pytest.raises(ServiceUnavailableError):
+            get_postgres_checkpointer(_runtime_settings(isolated))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "FAIL"
+
+        # Restore metadata type & default & confirm healthy
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.checkpoints ALTER COLUMN metadata TYPE jsonb USING metadata::jsonb"))
+            conn.exec_driver_sql(
+                "ALTER TABLE app.checkpoints ALTER COLUMN metadata SET DEFAULT '{}'::jsonb"
+            )
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "PASS"
+
+        # 6. Wrong nullability on checkpoint_blobs.blob
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.checkpoint_blobs ALTER COLUMN blob SET NOT NULL"))
+        close_postgres_checkpointer()
+        with pytest.raises(ServiceUnavailableError):
+            get_postgres_checkpointer(_runtime_settings(isolated))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "FAIL"
+
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.checkpoint_blobs ALTER COLUMN blob DROP NOT NULL"))
+        assert verify_checkpoint_db_contract(isolated.engine)["pg_columns_match_postgres_saver"] == "PASS"
+    finally:
+        try:
+            close_postgres_checkpointer()
+        finally:
+            try:
+                cleanup_isolated_grievance_database(bootstrap, isolated)
+            finally:
+                bootstrap.engine.dispose()
 
 
 def test_fault_unexpected_migration_version_and_restricted_nobypassrls_role_rejected() -> None:
@@ -129,11 +201,17 @@ def test_fault_unexpected_migration_version_and_restricted_nobypassrls_role_reje
         with pytest.raises(ServiceUnavailableError):
             get_postgres_checkpointer(_runtime_settings(isolated, role=tmp_role, pwd=tmp_pwd))
     finally:
-        close_postgres_checkpointer()
-        cleanup_isolated_grievance_database(bootstrap, isolated)
-        with bootstrap.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{tmp_role}"')
-        bootstrap.engine.dispose()
+        try:
+            close_postgres_checkpointer()
+        finally:
+            try:
+                cleanup_isolated_grievance_database(bootstrap, isolated)
+            finally:
+                try:
+                    with bootstrap.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                        conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{tmp_role}"')
+                finally:
+                    bootstrap.engine.dispose()
 
 
 def test_fault_transaction_pooler_port_and_client_column_grant_rejected() -> None:
@@ -157,6 +235,10 @@ def test_fault_transaction_pooler_port_and_client_column_grant_rejected() -> Non
             conn.execute(text("GRANT INSERT (thread_id) ON TABLE app.checkpoints TO anon"))
         assert verify_checkpoint_db_contract(isolated.engine)["pg_rls_and_client_privileges_restricted"] == "FAIL"
     finally:
-        close_postgres_checkpointer()
-        cleanup_isolated_grievance_database(bootstrap, isolated)
-        bootstrap.engine.dispose()
+        try:
+            close_postgres_checkpointer()
+        finally:
+            try:
+                cleanup_isolated_grievance_database(bootstrap, isolated)
+            finally:
+                bootstrap.engine.dispose()

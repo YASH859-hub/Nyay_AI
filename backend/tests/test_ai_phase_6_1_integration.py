@@ -104,19 +104,36 @@ def phase6_1_pg_db():
     if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
         pytest.skip("Set RUN_DB_INTEGRATION_TESTS=true for PostgreSQL integration tests.")
     bootstrap = validate_disposable_grievance_bootstrap()
-    isolated = provision_isolated_phase6_database(
-        bootstrap,
-        apply_migration_005_flag=True,
-        apply_migration_009_flag=True,
-        create_runtime_role=True,
-    )
+    isolated = None
+    primary_exc: BaseException | None = None
     try:
+        isolated = provision_isolated_phase6_database(
+            bootstrap,
+            apply_migration_005_flag=True,
+            apply_migration_009_flag=True,
+            create_runtime_role=True,
+        )
         seed_phase6_preservation_fixture(isolated.engine)
         yield bootstrap, isolated
+    except BaseException as exc:
+        primary_exc = exc
+        raise
     finally:
-        close_postgres_checkpointer()
-        cleanup_isolated_grievance_database(bootstrap, isolated)
-        bootstrap.engine.dispose()
+        try:
+            try:
+                close_postgres_checkpointer()
+            except BaseException:
+                if primary_exc is None:
+                    raise
+            finally:
+                if isolated is not None:
+                    try:
+                        cleanup_isolated_grievance_database(bootstrap, isolated)
+                    except BaseException:
+                        if primary_exc is None:
+                            raise
+        finally:
+            bootstrap.engine.dispose()
 
 
 def _runtime_settings(isolated) -> Settings:
@@ -215,7 +232,7 @@ def _assert_cleanup_empty(engine, thread_ids: list[str], grievance_id: str | Non
 
 def _citizen_user() -> AuthenticatedUserContext:
     return AuthenticatedUserContext(
-        user_id=uuid.UUID(CI_CITIZEN_ID),
+        user_id=CI_CITIZEN_ID,
         platform_role=PlatformRole.CITIZEN,
         preferred_language=PreferredLanguage.MARATHI,
         taluka_name="Hadgaon",
@@ -322,34 +339,34 @@ def test_pg_checkpoint_redaction_and_citizen_privacy_isolation(phase6_1_pg_db) -
                 lambda: lambda u, p: service.analyze_citizen_intake(u, p)
             )
 
-            client = TestClient(app)
-            raw_canary_text = (
-                "मी हदगाव येथे राहतो पण नांदेड मध्ये पाणी बंद आहे. "
-                "pg.citizen.canary@example.org 9876501234 1234 5678 9012 ABCDE1234F "
-                "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwZyJ9.sigPgCanary "
-                "Bearer pgCanaryBearerToken123456 "
-                "postgresql://pguser:PgSecretPass99@localhost:5432/nyay "
-                "sk-pgCanarySecretKey123456 password=PgCanaryPassword99"
-            )
-            r1 = client.post(
-                "/api/v1/ai/intake/analyze",
-                json={
-                    "raw_text": raw_canary_text,
-                    "locale": "mr",
-                    "category_id_hint": "C003",
-                    "taluka_hint": "Nanded",
-                },
-            )
-            assert r1.status_code == 200
-            body1 = r1.json()
-            tid = body1["thread_id"]
-            created_threads.append(tid)
-            assert body1["status"] == "AWAITING_CONFIRMATION"
-            assert body1["draft"]["taluka_name"] == "Nanded"
-            leaked_keys = _collect_keys(body1) & {"a02", "a03", "a04", "a05", "a06", "trace", "rules", "grievance_id"}
-            assert not leaked_keys, f"Forbidden keys in citizen response: {leaked_keys}"
-            for forbidden in ("CI6HIST", "R1_ROUTINE", "SUPERVISOR_CLUSTER_REVIEW"):
-                assert forbidden not in r1.text
+            with TestClient(app) as client:
+                raw_canary_text = (
+                    "मी हदगाव येथे राहतो पण नांदेड मध्ये पाणी बंद आहे. "
+                    "pg.citizen.canary@example.org 9876501234 1234 5678 9012 ABCDE1234F "
+                    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwZyJ9.sigPgCanary "
+                    "Bearer pgCanaryBearerToken123456 "
+                    "postgresql://pguser:PgSecretPass99@localhost:5432/nyay "
+                    "sk-pgCanarySecretKey123456 password=PgCanaryPassword99"
+                )
+                r1 = client.post(
+                    "/api/v1/ai/intake/analyze",
+                    json={
+                        "raw_text": raw_canary_text,
+                        "locale": "mr",
+                        "category_id_hint": "C003",
+                        "taluka_hint": "Nanded",
+                    },
+                )
+                assert r1.status_code == 200
+                body1 = r1.json()
+                tid = body1["thread_id"]
+                created_threads.append(tid)
+                assert body1["status"] == "AWAITING_CONFIRMATION"
+                assert body1["draft"]["taluka_name"] == "Nanded"
+                leaked_keys = _collect_keys(body1) & {"a02", "a03", "a04", "a05", "a06", "trace", "rules", "grievance_id"}
+                assert not leaked_keys, f"Forbidden keys in citizen response: {leaked_keys}"
+                for forbidden in ("CI6HIST", "R1_ROUTINE", "SUPERVISOR_CLUSTER_REVIEW"):
+                    assert forbidden not in r1.text
 
             # Wrong citizen caller must be denied before confirmation/resume
             with pytest.raises(AuthorizationError):
@@ -440,10 +457,17 @@ def test_pg_checkpoint_redaction_and_citizen_privacy_isolation(phase6_1_pg_db) -
         for inspected_tid in (tid, clarify_tid):
             _assert_no_canary_in_pg_checkpoint(isolated, checkpointer, inspected_tid)
     finally:
-        app.dependency_overrides.clear()
-        _delete_threads(isolated.engine, created_threads)
-        _assert_cleanup_empty(isolated.engine, created_threads)
-        rt_engine.dispose()
+        try:
+            app.dependency_overrides.clear()
+        finally:
+            try:
+                close_postgres_checkpointer()
+            finally:
+                try:
+                    rt_engine.dispose()
+                finally:
+                    _delete_threads(isolated.engine, created_threads)
+                    _assert_cleanup_empty(isolated.engine, created_threads)
 
 
 def test_pg_survival_risk_incident_metadata_retrieval_scores_prediction_and_session_release(
@@ -529,11 +553,15 @@ def test_pg_survival_risk_incident_metadata_retrieval_scores_prediction_and_sess
             assert copilot_res.a05.prediction_available is True
             assert copilot_res.a05.historical_sample_size > 0
             assert copilot_res.a04 is not None
+            assert all(isinstance(ref, str) for ref in copilot_res.a04.member_grievance_refs)
             assert temp_grievance_id not in copilot_res.a04.member_grievance_refs
-            assert CI_PHASE6_ACTIVE_GRV_1 in copilot_res.a04.member_grievance_refs
-            if copilot_res.a03 and copilot_res.a03.results:
-                assert copilot_res.a03.results[0].score_type == "rrf_rank_score"
-                assert copilot_res.a03.results[0].cosine_similarity is not None
+            assert str(CI_PHASE6_ACTIVE_GRV_1) in copilot_res.a04.member_grievance_refs
+            assert copilot_res.a03 is not None
+            assert copilot_res.a03.backend_available is True
+            assert copilot_res.a03.abstained is False
+            assert len(copilot_res.a03.results) >= 1
+            assert copilot_res.a03.results[0].score_type == "rrf_rank_score"
+            assert copilot_res.a03.results[0].cosine_similarity is not None
 
         # Verify stored DB priority remained MEDIUM untouched
         with isolated.engine.connect() as conn:
@@ -577,8 +605,15 @@ def test_pg_survival_risk_incident_metadata_retrieval_scores_prediction_and_sess
         assert checked_out_during_llm == [0]
         assert rt_engine.pool.checkedout() == 0
     finally:
-        _delete_threads(isolated.engine, created_threads)
-        with isolated.engine.begin() as conn:
-            conn.execute(text("DELETE FROM app.grievances WHERE id = :gid"), {"gid": temp_grievance_id})
-        _assert_cleanup_empty(isolated.engine, created_threads, temp_grievance_id)
-        rt_engine.dispose()
+        try:
+            close_postgres_checkpointer()
+        finally:
+            try:
+                rt_engine.dispose()
+            finally:
+                try:
+                    _delete_threads(isolated.engine, created_threads)
+                    with isolated.engine.begin() as conn:
+                        conn.execute(text("DELETE FROM app.grievances WHERE id = :gid"), {"gid": temp_grievance_id})
+                finally:
+                    _assert_cleanup_empty(isolated.engine, created_threads, temp_grievance_id)

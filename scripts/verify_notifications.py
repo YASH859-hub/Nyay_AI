@@ -42,7 +42,8 @@ from backend.tests.notification_db_support import (
     provision_isolated_phase6_2_database,
     validate_disposable_grievance_bootstrap,
 )
-from scripts.ci.verify_phase_5a_postgres import CI_CITIZEN_ID
+
+VERIFIER_CITIZEN_ID = uuid.UUID("5b000000-0000-4000-8000-000000000001")
 
 OFFLINE_MANDATORY_CHECKS: frozenset[str] = frozenset(
     {
@@ -224,21 +225,56 @@ def verify_notification_db_contract(
             {"tbls": list(_REQUIRED_TABLES)},
         ).scalar_one()
 
-        bad_effective = conn.execute(
+        bad_effective_tbl = int(
+            conn.execute(
+                text(
+                    "SELECT COUNT(*) "
+                    "FROM pg_catalog.pg_roles AS r "
+                    "CROSS JOIN ("
+                    "    SELECT unnest(ARRAY["
+                    "        'notification_outbox',"
+                    "        'notification_deliveries',"
+                    "        'notification_delivery_attempts',"
+                    "        'notification_callback_receipts',"
+                    "        'sla_alert_claims'"
+                    "    ]) AS tbl"
+                    ") AS t "
+                    "JOIN pg_catalog.pg_namespace AS n ON n.nspname = 'app' "
+                    "LEFT JOIN pg_catalog.pg_class AS c "
+                    "  ON c.relnamespace = n.oid AND c.relname = t.tbl AND c.relkind IN ('r', 'p') "
+                    "WHERE r.rolname IN ('anon', 'authenticated') "
+                    "  AND ("
+                    "    c.oid IS NULL "
+                    "    OR pg_catalog.has_table_privilege(r.rolname, c.oid, 'SELECT,INSERT,UPDATE,DELETE') "
+                    "    OR pg_catalog.has_any_column_privilege(r.rolname, c.oid, 'SELECT,INSERT,UPDATE')"
+                    "  )"
+                )
+            ).scalar_one()
+        )
+        fn_oid = conn.execute(
             text(
-                "SELECT COUNT(*) FROM ("
-                "SELECT 1 FROM pg_catalog.pg_roles r, "
-                "unnest(ARRAY['notification_outbox','notification_deliveries','notification_delivery_attempts','notification_callback_receipts','sla_alert_claims']) AS t(tbl) "
-                "WHERE r.rolname IN ('anon', 'authenticated') "
-                "AND (pg_catalog.has_table_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE,DELETE') "
-                "OR pg_catalog.has_any_column_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE')) "
-                "UNION ALL "
-                "SELECT 1 FROM pg_catalog.pg_roles r "
-                "WHERE r.rolname IN ('anon', 'authenticated') "
-                "AND pg_catalog.has_function_privilege(r.rolname, 'app.enforce_notification_delivery_monotonic()', 'EXECUTE')"
-                ") AS eff"
+                "SELECT p.oid "
+                "FROM pg_catalog.pg_proc AS p "
+                "JOIN pg_catalog.pg_namespace AS pn ON pn.oid = p.pronamespace "
+                "WHERE pn.nspname = 'app' "
+                "  AND p.proname = 'enforce_notification_delivery_monotonic' "
+                "  AND p.pronargs = 0 "
+                "LIMIT 1"
             )
-        ).scalar_one()
+        ).scalar_one_or_none()
+        if fn_oid is None:
+            bad_effective_fn = 1
+        else:
+            bad_effective_fn = int(
+                conn.execute(
+                    text(
+                        "SELECT COUNT(*) FROM pg_catalog.pg_roles AS r "
+                        "WHERE r.rolname IN ('anon', 'authenticated') "
+                        "  AND pg_catalog.has_function_privilege(r.rolname, :fn_oid, 'EXECUTE')"
+                    ),
+                    {"fn_oid": fn_oid},
+                ).scalar_one()
+            )
 
         bad_policies = conn.execute(
             text(
@@ -249,7 +285,17 @@ def verify_notification_db_contract(
             {"tbls": list(_REQUIRED_TABLES)},
         ).scalar_one()
         results[f"{prefix}security_rls_and_revoked_client_privileges"] = (
-            "PASS" if (rls_ok and bad_privs == 0 and bad_effective == 0 and bad_policies == 0) else "FAIL"
+            "PASS"
+            if (
+                app_tables == set(_REQUIRED_TABLES)
+                and fn_oid is not None
+                and rls_ok
+                and bad_privs == 0
+                and bad_effective_tbl == 0
+                and bad_effective_fn == 0
+                and bad_policies == 0
+            )
+            else "FAIL"
         )
         conn.rollback()
     return results
@@ -374,14 +420,46 @@ def _run_docker_checks() -> dict[str, str]:
         bootstrap.engine.dispose()
         return results
 
-    isolated = provision_isolated_phase6_2_database(bootstrap)
+    isolated = None
     created_outbox_ids: list[uuid.UUID] = []
     created_grievance_ids: list[uuid.UUID] = []
+    pre_outbox_ids: list[uuid.UUID] = []
     rt_engine = None
+    primary_exc: BaseException | None = None
     try:
+        isolated = provision_isolated_phase6_2_database(bootstrap)
+        # Ensure synthetic citizen exists via auth.users (Migration 004 trigger provisions app.profiles)
+        with isolated.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO auth.users (id, email, raw_user_meta_data) "
+                    "VALUES (:cid, 'verify.notifications.citizen@example.invalid', CAST(:meta AS jsonb)) "
+                    "ON CONFLICT (id) DO NOTHING"
+                ),
+                {
+                    "cid": VERIFIER_CITIZEN_ID,
+                    "meta": json.dumps(
+                        {
+                            "preferred_language": "mr",
+                            "taluka_name": "Hadgaon",
+                            "display_name": "Verifier Citizen",
+                        }
+                    ),
+                },
+            )
+            profile_ok = conn.execute(
+                text("SELECT 1 FROM app.profiles WHERE id = :cid"),
+                {"cid": VERIFIER_CITIZEN_ID},
+            ).scalar_one_or_none()
+            if profile_ok is None:
+                raise RuntimeError("Auto-provisioned citizen profile missing for notification verifier.")
+
         with isolated.engine.connect() as conn:
             conn.execute(text("SET TRANSACTION READ ONLY"))
             before_c, before_d = collect_phase6_2_table_fingerprints(conn)
+            pre_outbox_ids = list(
+                conn.execute(text("SELECT id FROM app.notification_outbox")).scalars()
+            )
             conn.rollback()
 
         contract = verify_notification_db_contract(isolated.engine)
@@ -426,9 +504,9 @@ def _run_docker_checks() -> dict[str, str]:
                 text(
                     "INSERT INTO app.notification_deliveries "
                     "(delivery_id, outbox_id, channel, canonical_payload, payload_hash, status, delivered_at) "
-                    "VALUES (:did, :oid, 'email', '{}', :ph, 'DELIVERED', now())"
+                    "VALUES (:did, :oid, 'email', :payload, :ph, 'DELIVERED', now())"
                 ),
-                {"did": dlv1, "oid": oid1, "ph": "a" * 64},
+                {"did": dlv1, "oid": oid1, "payload": json.dumps({}), "ph": "a" * 64},
             )
 
             dup_ak_blocked = False
@@ -452,9 +530,9 @@ def _run_docker_checks() -> dict[str, str]:
                         text(
                             "INSERT INTO app.notification_deliveries "
                             "(delivery_id, outbox_id, channel, canonical_payload, payload_hash) "
-                            "VALUES (:did2, :oid, 'email', '{}', :ph)"
+                            "VALUES (:did2, :oid, 'email', :payload, :ph)"
                         ),
-                        {"did2": f"dlv-v2-{uuid.uuid4().hex[:10]}", "oid": oid1, "ph": "a" * 64},
+                        {"did2": f"dlv-v2-{uuid.uuid4().hex[:10]}", "oid": oid1, "payload": json.dumps({}), "ph": "a" * 64},
                     )
             except IntegrityError:
                 dup_chan_blocked = True
@@ -484,8 +562,8 @@ def _run_docker_checks() -> dict[str, str]:
             try:
                 with conn.begin_nested():
                     conn.execute(
-                        text("UPDATE app.notification_deliveries SET canonical_payload='{\"tampered\":true}' WHERE delivery_id=:did"),
-                        {"did": dlv1},
+                        text("UPDATE app.notification_deliveries SET canonical_payload = :payload WHERE delivery_id = :did"),
+                        {"payload": json.dumps({"tampered": True}), "did": dlv1},
                     )
             except DBAPIError as exc:
                 mono_payload_blocked = _sqlstate(exc) == "P0001"
@@ -710,7 +788,7 @@ def _run_docker_checks() -> dict[str, str]:
                 {
                     "gid": sla_gid,
                     "trk": f"NYAY-2026-VN{uuid.uuid4().hex[:10].upper()}",
-                    "cid": CI_CITIZEN_ID,
+                    "cid": VERIFIER_CITIZEN_ID,
                     "due": sla_due,
                     "sub": sla_sub,
                 },
@@ -731,12 +809,28 @@ def _run_docker_checks() -> dict[str, str]:
                     {"gid": sla_gid},
                 ).scalars()
             )
-        created_outbox_ids.extend(sla_outbox_ids)
+            if pre_outbox_ids:
+                new_outbox_ids = list(
+                    conn.execute(
+                        text(
+                            "SELECT id FROM app.notification_outbox "
+                            "WHERE NOT (id = ANY(:pre_oids))"
+                        ),
+                        {"pre_oids": pre_outbox_ids},
+                    ).scalars()
+                )
+            else:
+                new_outbox_ids = list(
+                    conn.execute(text("SELECT id FROM app.notification_outbox")).scalars()
+                )
+        for oid in new_outbox_ids:
+            if oid not in created_outbox_ids:
+                created_outbox_ids.append(oid)
         results["sla_monitoring_atomic_claim_and_outbox"] = (
             "PASS"
             if (
-                run1.claims_created == 1
-                and run1.outbox_enqueued == 1
+                run1.claims_created >= 1
+                and run1.outbox_enqueued >= 1
                 and run2.claims_created == 0
                 and run2.skipped_duplicates >= 1
                 and len(sla_outbox_ids) == 1
@@ -791,58 +885,77 @@ def _run_docker_checks() -> dict[str, str]:
         results["privacy_no_pii_columns_or_secrets"] = (
             "PASS" if (not (cols & forbidden_cols) and payloads_clean) else "FAIL"
         )
+    except BaseException as exc:
+        primary_exc = exc
+        raise
     finally:
-        if rt_engine is not None:
-            rt_engine.dispose()
-        # Clean temporary verification records inside isolated DB & verify baseline preservation
-        with isolated.engine.begin() as conn:
-            if created_outbox_ids:
-                conn.execute(
-                    text("DELETE FROM app.sla_alert_claims WHERE outbox_id = ANY(:oids)"),
-                    {"oids": created_outbox_ids},
-                )
-                dlv_ids = list(
-                    conn.execute(
-                        text("SELECT delivery_id FROM app.notification_deliveries WHERE outbox_id = ANY(:oids)"),
-                        {"oids": created_outbox_ids},
-                    ).scalars()
-                )
-                if dlv_ids:
-                    conn.execute(
-                        text("DELETE FROM app.notification_callback_receipts WHERE delivery_id = ANY(:dids)"),
-                        {"dids": dlv_ids},
-                    )
-                    conn.execute(
-                        text("DELETE FROM app.notification_delivery_attempts WHERE delivery_id = ANY(:dids)"),
-                        {"dids": dlv_ids},
-                    )
-                    conn.execute(
-                        text("DELETE FROM app.notification_deliveries WHERE delivery_id = ANY(:dids)"),
-                        {"dids": dlv_ids},
-                    )
-                conn.execute(
-                    text("DELETE FROM app.notification_outbox WHERE id = ANY(:oids)"),
-                    {"oids": created_outbox_ids},
-                )
-            if created_grievance_ids:
-                conn.execute(
-                    text("DELETE FROM app.sla_alert_claims WHERE grievance_id = ANY(:gids)"),
-                    {"gids": created_grievance_ids},
-                )
-                conn.execute(
-                    text("DELETE FROM app.grievances WHERE id = ANY(:gids)"),
-                    {"gids": created_grievance_ids},
-                )
+        try:
+            try:
+                if rt_engine is not None:
+                    rt_engine.dispose()
+            finally:
+                if isolated is not None:
+                    try:
+                        # Clean temporary verification records inside isolated DB & verify preservation
+                        with isolated.engine.begin() as conn:
+                            if created_outbox_ids:
+                                conn.execute(
+                                    text("DELETE FROM app.sla_alert_claims WHERE outbox_id = ANY(:oids)"),
+                                    {"oids": created_outbox_ids},
+                                )
+                                dlv_ids = list(
+                                    conn.execute(
+                                        text("SELECT delivery_id FROM app.notification_deliveries WHERE outbox_id = ANY(:oids)"),
+                                        {"oids": created_outbox_ids},
+                                    ).scalars()
+                                )
+                                if dlv_ids:
+                                    conn.execute(
+                                        text("DELETE FROM app.notification_callback_receipts WHERE delivery_id = ANY(:dids)"),
+                                        {"dids": dlv_ids},
+                                    )
+                                    conn.execute(
+                                        text("DELETE FROM app.notification_delivery_attempts WHERE delivery_id = ANY(:dids)"),
+                                        {"dids": dlv_ids},
+                                    )
+                                    conn.execute(
+                                        text("DELETE FROM app.notification_deliveries WHERE delivery_id = ANY(:dids)"),
+                                        {"dids": dlv_ids},
+                                    )
+                                conn.execute(
+                                    text("DELETE FROM app.notification_outbox WHERE id = ANY(:oids)"),
+                                    {"oids": created_outbox_ids},
+                                )
+                            if created_grievance_ids:
+                                conn.execute(
+                                    text("DELETE FROM app.sla_alert_claims WHERE grievance_id = ANY(:gids)"),
+                                    {"gids": created_grievance_ids},
+                                )
+                                conn.execute(
+                                    text("DELETE FROM app.grievances WHERE id = ANY(:gids)"),
+                                    {"gids": created_grievance_ids},
+                                )
 
-        with isolated.engine.connect() as conn:
-            conn.execute(text("SET TRANSACTION READ ONLY"))
-            after_c, after_d = collect_phase6_2_table_fingerprints(conn)
-            conn.rollback()
-        results["database_preservation"] = (
-            "PASS" if (before_c == after_c and before_d == after_d) else "FAIL"
-        )
-        cleanup_isolated_grievance_database(bootstrap, isolated)
-        bootstrap.engine.dispose()
+                        with isolated.engine.connect() as conn:
+                            conn.execute(text("SET TRANSACTION READ ONLY"))
+                            after_c, after_d = collect_phase6_2_table_fingerprints(conn)
+                            conn.rollback()
+                        results["database_preservation"] = (
+                            "PASS" if (before_c == after_c and before_d == after_d) else "FAIL"
+                        )
+                    except BaseException:
+                        if primary_exc is None:
+                            raise
+        finally:
+            try:
+                if isolated is not None:
+                    try:
+                        cleanup_isolated_grievance_database(bootstrap, isolated)
+                    except BaseException:
+                        if primary_exc is None:
+                            raise
+            finally:
+                bootstrap.engine.dispose()
     return results
 
 

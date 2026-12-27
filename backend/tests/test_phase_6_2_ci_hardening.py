@@ -3,16 +3,29 @@
 from __future__ import annotations
 
 import ast
+from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 from types import SimpleNamespace
+import uuid
 
 from pydantic import SecretStr
 import pytest
+from sqlalchemy import text
+from sqlalchemy.dialects import postgresql
 import yaml
 
 from backend.app.core.config import Settings
 from backend.app.database.connection import normalize_database_url
+from backend.app.intelligence.orchestration import checkpointer as ckpt_mod
+from backend.app.intelligence.orchestration.contracts import Agent04IncidentCandidates
+from backend.app.intelligence.prediction.deadline import Alert, assess as assess_deadline
+from backend.app.services.exceptions import ServiceUnavailableError
+from backend.app.services.grievance_policy import compute_sla_due_at
+from backend.tests import test_notification_integration as notif_int_mod
+from backend.tests.test_ai_phase_6_1_integration import _citizen_user
+from scripts.ci.verify_phase_5a_postgres import CI_CITIZEN_ID
+from scripts.ci.verify_phase_6_postgres import CI_PHASE6_ACTIVE_GRV_1, CI_PHASE6_ACTIVE_GRV_2
 from scripts.ci.verify_phase_6_2_postgres import (
     EXPECTED_NOTIFICATION_COLUMN_COUNT,
     EXPECTED_NOTIFICATION_CONSTRAINT_COUNT,
@@ -22,10 +35,17 @@ from scripts.ci.verify_phase_6_2_postgres import (
     main as phase62_ci_main,
 )
 from scripts.run_notification_dispatcher import _enqueue_synthetic_event
+from scripts.verify_ai_checkpoints import (
+    EXPECTED_COLUMN_DEFAULTS,
+    EXPECTED_COLUMNS,
+    verify_checkpoint_db_contract,
+)
 from scripts.verify_notifications import (
     DOCKER_MANDATORY_CHECKS,
     OFFLINE_MANDATORY_CHECKS,
+    VERIFIER_CITIZEN_ID,
     main as verify_notifications_main,
+    verify_notification_db_contract,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -254,3 +274,351 @@ def test_cli_entrypoints_help_exits_cleanly() -> None:
         with pytest.raises(SystemExit) as exc:
             mod_main(["--help"])
         assert exc.value.code == 0
+
+
+def test_fix01_fix02_no_double_uuid_conversion_and_a04_str_contract() -> None:
+    # Verify CI constants are true uuid.UUID objects and never double-converted in Phase 6.1 tests
+    assert isinstance(CI_CITIZEN_ID, uuid.UUID)
+    assert isinstance(CI_PHASE6_ACTIVE_GRV_1, uuid.UUID)
+    assert isinstance(CI_PHASE6_ACTIVE_GRV_2, uuid.UUID)
+
+    source = _PHASE_6_1_INT_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    ci_uuid_names = {
+        "CI_CITIZEN_ID",
+        "CI_STAFF_ID",
+        "CI_SUPERVISOR_ID",
+        "CI_PHASE6_ACTIVE_GRV_1",
+        "CI_PHASE6_ACTIVE_GRV_2",
+    }
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "uuid"
+            and node.func.attr == "UUID"
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+        ):
+            assert node.args[0].id not in ci_uuid_names
+
+    # Verify TestClient is context-managed in Phase 6.1 integration tests
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            fn = node.value.func
+            if isinstance(fn, ast.Name) and fn.id == "TestClient":
+                raise AssertionError("TestClient(app) must use a `with` context manager")
+
+    # Verify A04 member_grievance_refs uses str(uuid) rather than raw UUID objects
+    a04 = Agent04IncidentCandidates(
+        backend_available=True,
+        member_grievance_refs=(str(CI_PHASE6_ACTIVE_GRV_1), str(CI_PHASE6_ACTIVE_GRV_2)),
+    )
+    assert CI_PHASE6_ACTIVE_GRV_1 not in a04.member_grievance_refs  # type: ignore[operator]
+    assert str(CI_PHASE6_ACTIVE_GRV_1) in a04.member_grievance_refs
+
+
+def test_fix03_fix04_notification_integration_respects_immutability_and_isolation() -> None:
+    notif_int_path = _REPO_ROOT / "backend" / "tests" / "test_notification_integration.py"
+    src = notif_int_path.read_text(encoding="utf-8")
+    assert "UPDATE app.grievances SET submitted_at" not in src
+    for immutable_tbl in (
+        "DELETE FROM app.grievance_feedback_requests",
+        "DELETE FROM app.grievance_reopenings",
+        "DELETE FROM app.grievance_feedback",
+        "DELETE FROM app.grievance_workflow_audit",
+        "DELETE FROM app.grievance_events",
+    ):
+        assert immutable_tbl not in src
+    assert '@pytest.fixture(scope="function")\ndef phase6_2_pg_db' in src
+
+    # Offline SLA warning window positioning without modifying immutable submitted_at/sla_due_at
+    submitted = datetime(2026, 4, 15, 10, 0, tzinfo=UTC)
+    sla_days = 5
+    due_at = compute_sla_due_at(submitted, sla_days)
+    monitor_clock = due_at - timedelta(hours=6)
+    res = assess_deadline(
+        submitted_at=submitted,
+        sla_days=sla_days,
+        now=monitor_clock,
+        warning_window=timedelta(hours=24),
+    )
+    assert res.alert == Alert.WARNING
+    assert res.deadline == due_at
+
+
+def test_fix05_failed_checkpointer_init_closes_pool_without_leaking_sessions(monkeypatch) -> None:
+    closed_pools: list[str] = []
+
+    class _FakePool:
+        def close(self) -> None:
+            closed_pools.append("closed")
+
+    ckpt_mod.close_postgres_checkpointer()
+    monkeypatch.setattr(ckpt_mod, "ConnectionPool", lambda **_kwargs: _FakePool())
+    monkeypatch.setattr(ckpt_mod, "PostgresSaver", lambda pool: SimpleNamespace(conn=pool))
+
+    def _fail_schema(_saver):
+        raise ServiceUnavailableError("bad schema")
+
+    monkeypatch.setattr(ckpt_mod, "verify_checkpoint_schema", _fail_schema)
+    settings = Settings(
+        _env_file=None,
+        database_url="postgresql+psycopg://nyay_ai_runtime:pw@127.0.0.1:54331/nyay_test",
+    )
+    try:
+        with pytest.raises(ServiceUnavailableError):
+            ckpt_mod.get_postgres_checkpointer(settings)
+        assert closed_pools == ["closed"]
+        assert ckpt_mod._CHECKPOINT_POOL is None
+    finally:
+        ckpt_mod.close_postgres_checkpointer()
+
+
+def test_fix01_citizen_user_helper_returns_uuid_offline() -> None:
+    citizen = _citizen_user()
+    assert isinstance(citizen.user_id, uuid.UUID)
+    assert citizen.user_id == CI_CITIZEN_ID
+
+
+def test_fix05_fixture_cleanup_preserves_original_exception_and_disposes_engines(monkeypatch) -> None:
+    events: list[str] = []
+
+    class _Engine:
+        def __init__(self, label: str) -> None:
+            self._label = label
+
+        def dispose(self) -> None:
+            events.append(f"dispose:{self._label}")
+
+    fake_bootstrap = SimpleNamespace(engine=_Engine("bootstrap"))
+    fake_isolated = SimpleNamespace(engine=_Engine("isolated"))
+
+    monkeypatch.setattr(notif_int_mod, "validate_disposable_grievance_bootstrap", lambda: fake_bootstrap)
+    monkeypatch.setattr(notif_int_mod, "provision_isolated_phase6_2_database", lambda _b: fake_isolated)
+    monkeypatch.setattr(notif_int_mod, "seed_workflow_preservation_fixture", lambda _e: None)
+
+    def _failing_cleanup(_b, _i):
+        events.append("cleanup_attempted")
+        raise RuntimeError("secondary cleanup error")
+
+    monkeypatch.setattr(notif_int_mod, "cleanup_isolated_grievance_database", _failing_cleanup)
+    monkeypatch.setenv("RUN_DB_INTEGRATION_TESTS", "true")
+
+    gen = notif_int_mod.phase6_2_pg_db.__wrapped__()
+    next(gen)
+    with pytest.raises(ValueError, match="primary test failure"):
+        gen.throw(ValueError("primary test failure"))
+    assert events == ["cleanup_attempted", "dispose:bootstrap"]
+
+
+def test_fix06_phase6_and_62_sql_text_statements_have_no_unintended_json_bindparams() -> None:
+    pg_dialect = postgresql.dialect()
+    target_paths = [
+        _REPO_ROOT / "backend" / "tests" / "test_notification_fault_injection.py",
+        _REPO_ROOT / "backend" / "tests" / "test_notification_integration.py",
+        _REPO_ROOT / "backend" / "tests" / "test_ai_phase_6_1_integration.py",
+        _REPO_ROOT / "backend" / "tests" / "test_ai_phase_6_1_fault_injection.py",
+        _REPO_ROOT / "scripts" / "verify_notifications.py",
+        _REPO_ROOT / "scripts" / "verify_ai_checkpoints.py",
+    ]
+    for path in target_paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "text" and node.args:
+                arg = node.args[0]
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    compiled = text(arg.value).compile(dialect=pg_dialect)
+                    bad_params = {p for p in compiled.params if p in {"true", "false", "1", "ok", "tampered"}}
+                    assert not bad_params, f"{path.name} leaked unintended bind params {bad_params} in {arg.value!r}"
+
+
+def test_fix07_missing_table_and_null_privilege_results_fail_cleanly() -> None:
+    # 1. evaluate_notification_sql_file rejects None (NULL) privilege booleans strictly
+    null_tbl_priv_sets = _valid_fake_result_sets()
+    null_tbl_priv_sets[6] = (["has_table_priv", "has_col_priv"], [(None, None)] * 10)
+    eng_null_tbl = SimpleNamespace(raw_connection=lambda: _FakeRawConn(null_tbl_priv_sets))
+    res_tbl = evaluate_notification_sql_file(eng_null_tbl, _AUDIT_010_PATH)  # type: ignore[arg-type]
+    assert res_tbl["overall_ready"] is False
+    assert res_tbl["priv_bool_ok"] is False
+
+    null_fn_priv_sets = _valid_fake_result_sets()
+    null_fn_priv_sets[7] = (["has_execute_priv"], [(None,)] * 2)
+    eng_null_fn = SimpleNamespace(raw_connection=lambda: _FakeRawConn(null_fn_priv_sets))
+    res_fn = evaluate_notification_sql_file(eng_null_fn, _AUDIT_010_PATH)  # type: ignore[arg-type]
+    assert res_fn["overall_ready"] is False
+    assert res_fn["func_priv_ok"] is False
+
+    # 2. verify_notification_db_contract handles missing tables & missing function cleanly
+    class _FakeExecRes:
+        def __init__(self, *, scalars=None, rows=None, scalar=None):
+            self._scalars = scalars or []
+            self._rows = rows or []
+            self._scalar = scalar
+
+        def scalars(self):
+            return list(self._scalars)
+
+        def all(self):
+            return list(self._rows)
+
+        def scalar_one(self):
+            return self._scalar
+
+        def scalar_one_or_none(self):
+            return self._scalar
+
+    class _FakeConn:
+        def __init__(self, fn_oid):
+            self._fn_oid = fn_oid
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def rollback(self):
+            return None
+
+        def execute(self, stmt, _params=None):
+            sql = str(stmt)
+            if "SET TRANSACTION READ ONLY" in sql:
+                return _FakeExecRes()
+            if "n.nspname = 'app'" in sql and "c.relkind IN ('r','p')" in sql:
+                return _FakeExecRes(scalars=["notification_outbox", "notification_deliveries"])
+            if "n.nspname = 'public'" in sql:
+                return _FakeExecRes(scalars=[])
+            if "pg_catalog.pg_index" in sql:
+                return _FakeExecRes(scalars=[])
+            if "pg_catalog.pg_trigger" in sql:
+                return _FakeExecRes(scalar=self._fn_oid is not None)
+            if "c.relrowsecurity" in sql:
+                return _FakeExecRes(rows=[("notification_outbox", True)])
+            if "pg_catalog.pg_proc" in sql:
+                return _FakeExecRes(scalar=self._fn_oid)
+            return _FakeExecRes(scalar=0)
+
+    fake_eng_missing = SimpleNamespace(connect=lambda: _FakeConn(fn_oid=None))
+    contract = verify_notification_db_contract(fake_eng_missing)  # type: ignore[arg-type]
+    assert contract["notification_schema_in_app_only"] == "FAIL"
+    assert contract["security_rls_and_revoked_client_privileges"] == "FAIL"
+
+    # Also verify SQL audit uses LEFT JOIN pg_class / pg_proc rather than unguarded 'app.' || tbl text casts
+    audit_sql = _AUDIT_010_PATH.read_text(encoding="utf-8")
+    assert "pg_catalog.has_table_privilege(r.rolname, 'app.' ||" not in audit_sql
+    assert "pg_catalog.has_function_privilege(\n        r.rolname,\n        'app.enforce_notification_delivery_monotonic()'" not in audit_sql
+
+
+def test_fix08_notification_docker_verifier_seeds_citizen_via_auth_users() -> None:
+    verifier_src = (_REPO_ROOT / "scripts" / "verify_notifications.py").read_text(encoding="utf-8")
+    assert "VERIFIER_CITIZEN_ID" in verifier_src
+    assert isinstance(VERIFIER_CITIZEN_ID, uuid.UUID)
+    assert "INSERT INTO auth.users" in verifier_src
+    assert "SELECT 1 FROM app.profiles WHERE id = :cid" in verifier_src
+    assert "INSERT INTO app.profiles" not in verifier_src
+
+
+def test_fix09_checkpoint_contract_verifier_checks_server_defaults() -> None:
+    class _FakeRes:
+        def __init__(self, *, scalars=None, rows=None, scalar=None):
+            self._scalars = scalars or []
+            self._rows = rows or []
+            self._scalar = scalar
+
+        def scalars(self):
+            return self
+
+        def all(self):
+            return list(self._rows) if self._rows else list(self._scalars)
+
+        def scalar_one(self):
+            return self._scalar
+
+    def _healthy_col_rows():
+        rows = []
+        for tbl, cols in EXPECTED_COLUMNS.items():
+            for col, (typ, nn) in cols.items():
+                rows.append((tbl, col, typ, nn, EXPECTED_COLUMN_DEFAULTS.get((tbl, col))))
+        return rows
+
+    class _FakeCkptConn:
+        def __init__(self, col_rows):
+            self._col_rows = col_rows
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def rollback(self):
+            return None
+
+        def execute(self, stmt, _params=None):
+            sql = str(stmt)
+            if "SET TRANSACTION READ ONLY" in sql:
+                return _FakeRes()
+            if "pg_catalog.has_table_privilege" in sql:
+                return _FakeRes(scalar=0)
+            if "n.nspname = 'app'" in sql and "c.relkind IN ('r', 'p')" in sql and "attname" not in sql and "relrowsecurity" not in sql:
+                return _FakeRes(scalars=list(EXPECTED_COLUMNS.keys()))
+            if "n.nspname = 'public'" in sql:
+                return _FakeRes(scalars=[])
+            if "pg_catalog.pg_get_expr" in sql:
+                return _FakeRes(rows=self._col_rows)
+            if "con.contype = 'p'" in sql:
+                return _FakeRes(
+                    rows=[
+                        ("checkpoint_migrations", ["v"]),
+                        ("checkpoints", ["thread_id", "checkpoint_ns", "checkpoint_id"]),
+                        ("checkpoint_blobs", ["thread_id", "checkpoint_ns", "channel", "version"]),
+                        ("checkpoint_writes", ["thread_id", "checkpoint_ns", "checkpoint_id", "task_id", "idx"]),
+                    ]
+                )
+            if "pg_catalog.pg_index" in sql:
+                return _FakeRes(
+                    rows=[
+                        ("checkpoints_thread_id_idx", "checkpoints", ["thread_id"]),
+                        ("checkpoint_blobs_thread_id_idx", "checkpoint_blobs", ["thread_id"]),
+                        ("checkpoint_writes_thread_id_idx", "checkpoint_writes", ["thread_id"]),
+                    ]
+                )
+            if "FROM app.checkpoint_migrations" in sql:
+                return _FakeRes(scalars=list(range(10)))
+            if "c.relrowsecurity" in sql:
+                return _FakeRes(rows=[(t, True) for t in EXPECTED_COLUMNS])
+            return _FakeRes(scalar=0)
+
+    # Healthy contract -> PASS
+    ok_res = verify_checkpoint_db_contract(SimpleNamespace(connect=lambda: _FakeCkptConn(_healthy_col_rows())))  # type: ignore[arg-type]
+    assert ok_res["pg_columns_match_postgres_saver"] == "PASS"
+
+    # Missing default on checkpoints.checkpoint_ns -> FAIL
+    missing_def = [
+        (tbl, col, typ, nn, None if (tbl, col) == ("checkpoints", "checkpoint_ns") else d)
+        for tbl, col, typ, nn, d in _healthy_col_rows()
+    ]
+    miss_res = verify_checkpoint_db_contract(SimpleNamespace(connect=lambda: _FakeCkptConn(missing_def)))  # type: ignore[arg-type]
+    assert miss_res["pg_columns_match_postgres_saver"] == "FAIL"
+
+    # Wrong default on checkpoints.metadata -> FAIL
+    wrong_def = [
+        (tbl, col, typ, nn, "'{\"wrong\":1}'::jsonb" if (tbl, col) == ("checkpoints", "metadata") else d)
+        for tbl, col, typ, nn, d in _healthy_col_rows()
+    ]
+    wrong_res = verify_checkpoint_db_contract(SimpleNamespace(connect=lambda: _FakeCkptConn(wrong_def)))  # type: ignore[arg-type]
+    assert wrong_res["pg_columns_match_postgres_saver"] == "FAIL"
+
+
+def test_section_k_workflows_collect_independent_diagnostics_without_masking_failures() -> None:
+    p6_raw = (_REPO_ROOT / ".github" / "workflows" / "phase-6-postgres.yml").read_text(encoding="utf-8")
+    p62_raw = _WORKFLOW_PATH.read_text(encoding="utf-8")
+    for raw in (p6_raw, p62_raw):
+        assert "continue-on-error" not in raw
+        assert "if: always()" in raw
+        assert "if: ${{ !cancelled() && steps." in raw
+        assert "junit_integration.xml" in raw
+        assert "junit_fault.xml" in raw
+        assert "junit_unit.xml" in raw

@@ -21,6 +21,7 @@ from backend.app.automation.dispatcher import NotificationDispatcher
 from backend.app.automation.events import signature
 from backend.app.automation.sla_monitor import ScheduledSlaMonitor
 from backend.app.core.config import Settings
+from backend.app.intelligence.prediction.deadline import Alert, assess as assess_deadline
 from backend.app.main import app
 from backend.app.repositories import (
     CategoryRepository,
@@ -64,18 +65,30 @@ from scripts.ci.verify_phase_5b_postgres import (
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="function")
 def phase6_2_pg_db():
     if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
         pytest.skip("Set RUN_DB_INTEGRATION_TESTS=true for PostgreSQL integration tests.")
     bootstrap = validate_disposable_grievance_bootstrap()
-    isolated = provision_isolated_phase6_2_database(bootstrap)
+    isolated = None
+    primary_exc: BaseException | None = None
     try:
+        isolated = provision_isolated_phase6_2_database(bootstrap)
         seed_workflow_preservation_fixture(isolated.engine)
         yield bootstrap, isolated
+    except BaseException as exc:
+        primary_exc = exc
+        raise
     finally:
-        cleanup_isolated_grievance_database(bootstrap, isolated)
-        bootstrap.engine.dispose()
+        try:
+            if isolated is not None:
+                try:
+                    cleanup_isolated_grievance_database(bootstrap, isolated)
+                except BaseException:
+                    if primary_exc is None:
+                        raise
+        finally:
+            bootstrap.engine.dispose()
 
 
 def _runtime_engine(isolated):
@@ -261,15 +274,16 @@ def test_pg_atomic_lifecycle_concurrent_dispatcher_callbacks_and_sla(phase6_2_pg
             return httpx.Response(200, json={"accepted": True})
 
         def run_worker(wid: str):
-            d = NotificationDispatcher(
-                RtSessionLocal,
-                settings=settings,
-                http_client=httpx.Client(transport=httpx.MockTransport(mock_handler)),
-                worker_id=wid,
-                clock=lambda: now,
-                rng=lambda: 0.5,
-            )
-            return d.run_once()
+            with httpx.Client(transport=httpx.MockTransport(mock_handler)) as http_client:
+                d = NotificationDispatcher(
+                    RtSessionLocal,
+                    settings=settings,
+                    http_client=http_client,
+                    worker_id=wid,
+                    clock=lambda: now,
+                    rng=lambda: 0.5,
+                )
+                return d.run_once()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             f1 = pool.submit(run_worker, "w-pg-1")
@@ -303,23 +317,49 @@ def test_pg_atomic_lifecycle_concurrent_dispatcher_callbacks_and_sla(phase6_2_pg
         finally:
             app.dependency_overrides.clear()
 
-        # 4. Concurrent SLA monitor runs with Barrier(2) produce exactly 1 atomic claim + 1 outbox
-        with isolated.engine.begin() as conn:
-            conn.execute(
+        # 4. Concurrent SLA monitor runs using authoritative deadline & injected monitor clock
+        with isolated.engine.connect() as conn:
+            target_row = conn.execute(
                 text(
-                    "UPDATE app.grievances SET submitted_at = :sub, sla_days = 3, sla_due_at = :due WHERE id = :gid"
+                    "SELECT submitted_at, sla_days, sla_due_at, status "
+                    "FROM app.grievances WHERE id = :gid"
                 ),
-                {
-                    "sub": now - timedelta(days=2, hours=18),
-                    "due": now + timedelta(hours=6),
-                    "gid": created_grievance_id,
-                },
-            )
+                {"gid": created_grievance_id},
+            ).mappings().one()
+            all_grievance_rows = conn.execute(
+                text("SELECT id, submitted_at, sla_days, status FROM app.grievances")
+            ).mappings().all()
+
+        assert target_row["status"] not in {"RESOLVED", "CLOSED"}
+        assert int(target_row["sla_days"]) > 0
+        target_due = target_row["sla_due_at"]
+        monitor_clock = target_due - timedelta(hours=6)
+        warning_window = timedelta(hours=settings.sla_monitor_warning_hours)
+
+        expected_claim_gids = {
+            row["id"]
+            for row in all_grievance_rows
+            if row["status"] not in {"RESOLVED", "CLOSED"}
+            and int(row["sla_days"]) > 0
+            and assess_deadline(
+                submitted_at=row["submitted_at"],
+                sla_days=int(row["sla_days"]),
+                now=monitor_clock,
+                warning_window=warning_window,
+            ).alert
+            != Alert.NONE
+        }
+        assert created_grievance_id in expected_claim_gids
 
         barrier = threading.Barrier(2)
 
         def run_sla():
-            m = ScheduledSlaMonitor(RtSessionLocal, settings=settings, clock=lambda: now, enabled=True)
+            m = ScheduledSlaMonitor(
+                RtSessionLocal,
+                settings=settings,
+                clock=lambda: monitor_clock,
+                enabled=True,
+            )
             barrier.wait(timeout=10)
             return m.run_once()
 
@@ -327,49 +367,74 @@ def test_pg_atomic_lifecycle_concurrent_dispatcher_callbacks_and_sla(phase6_2_pg
             f1 = pool.submit(run_sla)
             f2 = pool.submit(run_sla)
             sla1, sla2 = f1.result(), f2.result()
-        assert (sla1.claims_created + sla2.claims_created) == 1
-        assert (sla1.outbox_enqueued + sla2.outbox_enqueued) == 1
-        assert (sla1.skipped_duplicates + sla2.skipped_duplicates) >= 1
+
+        assert (sla1.claims_created + sla2.claims_created) == len(expected_claim_gids)
+        assert (sla1.outbox_enqueued + sla2.outbox_enqueued) == len(expected_claim_gids)
+        assert (sla1.skipped_duplicates + sla2.skipped_duplicates) >= len(expected_claim_gids)
+
         with isolated.engine.connect() as conn:
-            claim_cnt = conn.execute(
-                text("SELECT COUNT(*) FROM app.sla_alert_claims WHERE grievance_id = :gid"),
-                {"gid": created_grievance_id},
-            ).scalar_one()
-            sla_outbox_cnt = conn.execute(
+            claim_rows = conn.execute(
                 text(
-                    "SELECT COUNT(*) FROM app.notification_outbox "
+                    "SELECT outbox_id, deadline_at, threshold "
+                    "FROM app.sla_alert_claims WHERE grievance_id = :gid"
+                ),
+                {"gid": created_grievance_id},
+            ).mappings().all()
+            assert len(claim_rows) == 1
+            assert claim_rows[0]["threshold"] == "warning"
+            assert claim_rows[0]["deadline_at"] == target_due
+
+            sla_outbox_rows = conn.execute(
+                text(
+                    "SELECT id FROM app.notification_outbox "
                     "WHERE grievance_id = :gid AND event_type = 'SLA_WARNING'"
                 ),
                 {"gid": created_grievance_id},
+            ).scalars().all()
+            assert len(sla_outbox_rows) == 1
+            assert sla_outbox_rows[0] == claim_rows[0]["outbox_id"]
+
+            sla_deliveries = conn.execute(
+                text(
+                    "SELECT channel, status FROM app.notification_deliveries "
+                    "WHERE outbox_id = :oid"
+                ),
+                {"oid": sla_outbox_rows[0]},
+            ).mappings().all()
+            assert len(sla_deliveries) == 3
+            assert {row["channel"] for row in sla_deliveries} == {"email", "sms", "whatsapp"}
+            assert all(row["status"] == "PENDING" for row in sla_deliveries)
+
+            # Repeat execution must create zero additional matching alerts & preserve immutable fields
+            repeat_run = ScheduledSlaMonitor(
+                RtSessionLocal,
+                settings=settings,
+                clock=lambda: monitor_clock,
+                enabled=True,
+            ).run_once()
+            assert repeat_run.claims_created == 0
+            assert repeat_run.outbox_enqueued == 0
+
+            after_target_row = conn.execute(
+                text(
+                    "SELECT submitted_at, sla_days, sla_due_at "
+                    "FROM app.grievances WHERE id = :gid"
+                ),
+                {"gid": created_grievance_id},
+            ).mappings().one()
+            assert after_target_row["submitted_at"] == target_row["submitted_at"]
+            assert after_target_row["sla_days"] == target_row["sla_days"]
+            assert after_target_row["sla_due_at"] == target_row["sla_due_at"]
+
+            max_per_grievance = conn.execute(
+                text(
+                    "SELECT COALESCE(MAX(cnt), 0) FROM ("
+                    "SELECT COUNT(*) AS cnt FROM app.sla_alert_claims GROUP BY grievance_id, deadline_at, threshold"
+                    ") AS sub"
+                )
             ).scalar_one()
-            assert claim_cnt == 1
-            assert sla_outbox_cnt == 1
+            assert int(max_per_grievance) <= 1
     finally:
-        if created_grievance_id is not None:
-            with isolated.engine.begin() as conn:
-                conn.execute(
-                    text("DELETE FROM app.notification_callback_receipts WHERE delivery_id IN (SELECT d.delivery_id FROM app.notification_deliveries d JOIN app.notification_outbox o ON o.id=d.outbox_id WHERE o.grievance_id=:gid)"),
-                    {"gid": created_grievance_id},
-                )
-                conn.execute(
-                    text("DELETE FROM app.notification_delivery_attempts WHERE delivery_id IN (SELECT d.delivery_id FROM app.notification_deliveries d JOIN app.notification_outbox o ON o.id=d.outbox_id WHERE o.grievance_id=:gid)"),
-                    {"gid": created_grievance_id},
-                )
-                conn.execute(
-                    text("DELETE FROM app.notification_deliveries WHERE outbox_id IN (SELECT id FROM app.notification_outbox WHERE grievance_id=:gid)"),
-                    {"gid": created_grievance_id},
-                )
-                conn.execute(text("DELETE FROM app.sla_alert_claims WHERE grievance_id=:gid"), {"gid": created_grievance_id})
-                conn.execute(text("DELETE FROM app.notification_outbox WHERE grievance_id=:gid"), {"gid": created_grievance_id})
-                conn.execute(text("DELETE FROM app.grievance_feedback_requests WHERE grievance_id=:gid"), {"gid": created_grievance_id})
-                conn.execute(text("DELETE FROM app.grievance_reopenings WHERE grievance_id=:gid"), {"gid": created_grievance_id})
-                conn.execute(text("DELETE FROM app.grievance_feedback WHERE grievance_id=:gid"), {"gid": created_grievance_id})
-                conn.execute(text("DELETE FROM app.grievance_workflow_requests WHERE grievance_id=:gid"), {"gid": created_grievance_id})
-                conn.execute(text("DELETE FROM app.grievance_workflow_audit WHERE grievance_id=:gid"), {"gid": created_grievance_id})
-                conn.execute(text("DELETE FROM app.grievance_resolutions WHERE grievance_id=:gid"), {"gid": created_grievance_id})
-                conn.execute(text("DELETE FROM app.grievance_assignments WHERE grievance_id=:gid"), {"gid": created_grievance_id})
-                conn.execute(text("DELETE FROM app.grievance_events WHERE grievance_id=:gid"), {"gid": created_grievance_id})
-                conn.execute(text("DELETE FROM app.grievances WHERE id=:gid"), {"gid": created_grievance_id})
         rt_engine.dispose()
 
 
@@ -429,16 +494,6 @@ def test_pg_lease_fencing_and_stale_callback_protection(phase6_2_pg_db) -> None:
             clock=lambda: clock_a[0],
             rng=lambda: 0.5,
         )
-        worker_b = NotificationDispatcher(
-            RtSessionLocal,
-            settings=settings,
-            http_client=httpx.Client(
-                transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"ok": True}))
-            ),
-            worker_id="worker-b",
-            clock=lambda: t0 + timedelta(seconds=45),
-            rng=lambda: 0.5,
-        )
 
         # Claim Attempt 1 as Worker A (bypass HTTP until after Worker B steals expired lease)
         with RtSessionLocal() as sess_a:
@@ -454,7 +509,18 @@ def test_pg_lease_fencing_and_stale_callback_protection(phase6_2_pg_db) -> None:
         assert item_a.attempt_number == 1
 
         # At t0 + 45s, Worker B recovers expired Attempt 1 lease and dispatches Attempt 2
-        b_summary = worker_b.run_once()
+        with httpx.Client(
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"ok": True}))
+        ) as client_b:
+            worker_b = NotificationDispatcher(
+                RtSessionLocal,
+                settings=settings,
+                http_client=client_b,
+                worker_id="worker-b",
+                clock=lambda: t0 + timedelta(seconds=45),
+                rng=lambda: 0.5,
+            )
+            b_summary = worker_b.run_once()
         assert b_summary.recovered_leases == 1
         assert b_summary.claimed == 1
         assert b_summary.awaiting_callback == 1
@@ -514,28 +580,4 @@ def test_pg_lease_fencing_and_stale_callback_protection(phase6_2_pg_db) -> None:
             )
             assert ack_ok.status == "delivered"
     finally:
-        if created_outbox_id is not None:
-            with isolated.engine.begin() as conn:
-                conn.execute(
-                    text(
-                        "DELETE FROM app.notification_callback_receipts "
-                        "WHERE delivery_id IN (SELECT delivery_id FROM app.notification_deliveries WHERE outbox_id = :oid)"
-                    ),
-                    {"oid": created_outbox_id},
-                )
-                conn.execute(
-                    text(
-                        "DELETE FROM app.notification_delivery_attempts "
-                        "WHERE delivery_id IN (SELECT delivery_id FROM app.notification_deliveries WHERE outbox_id = :oid)"
-                    ),
-                    {"oid": created_outbox_id},
-                )
-                conn.execute(
-                    text("DELETE FROM app.notification_deliveries WHERE outbox_id = :oid"),
-                    {"oid": created_outbox_id},
-                )
-                conn.execute(
-                    text("DELETE FROM app.notification_outbox WHERE id = :oid"),
-                    {"oid": created_outbox_id},
-                )
         rt_engine.dispose()

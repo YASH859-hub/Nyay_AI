@@ -264,17 +264,23 @@ ORDER BY rt.table_name;
 SELECT
     t.table_name,
     r.rolname AS grantee,
-    (
-        pg_catalog.has_table_privilege(r.rolname, 'app.' || t.table_name, 'SELECT')
-        OR pg_catalog.has_table_privilege(r.rolname, 'app.' || t.table_name, 'INSERT')
-        OR pg_catalog.has_table_privilege(r.rolname, 'app.' || t.table_name, 'UPDATE')
-        OR pg_catalog.has_table_privilege(r.rolname, 'app.' || t.table_name, 'DELETE')
-    ) AS has_table_priv,
-    (
-        pg_catalog.has_any_column_privilege(r.rolname, 'app.' || t.table_name, 'SELECT')
-        OR pg_catalog.has_any_column_privilege(r.rolname, 'app.' || t.table_name, 'INSERT')
-        OR pg_catalog.has_any_column_privilege(r.rolname, 'app.' || t.table_name, 'UPDATE')
-    ) AS has_col_priv
+    CASE
+        WHEN c.oid IS NULL THEN NULL::boolean
+        ELSE (
+            pg_catalog.has_table_privilege(r.rolname, c.oid, 'SELECT')
+            OR pg_catalog.has_table_privilege(r.rolname, c.oid, 'INSERT')
+            OR pg_catalog.has_table_privilege(r.rolname, c.oid, 'UPDATE')
+            OR pg_catalog.has_table_privilege(r.rolname, c.oid, 'DELETE')
+        )
+    END AS has_table_priv,
+    CASE
+        WHEN c.oid IS NULL THEN NULL::boolean
+        ELSE (
+            pg_catalog.has_any_column_privilege(r.rolname, c.oid, 'SELECT')
+            OR pg_catalog.has_any_column_privilege(r.rolname, c.oid, 'INSERT')
+            OR pg_catalog.has_any_column_privilege(r.rolname, c.oid, 'UPDATE')
+        )
+    END AS has_col_priv
 FROM (
     VALUES
         ('notification_outbox'),
@@ -283,6 +289,11 @@ FROM (
         ('notification_callback_receipts'),
         ('sla_alert_claims')
 ) AS t(table_name)
+LEFT JOIN pg_catalog.pg_namespace AS n ON n.nspname = 'app'
+LEFT JOIN pg_catalog.pg_class AS c
+  ON c.relnamespace = n.oid
+ AND c.relname = t.table_name
+ AND c.relkind IN ('r', 'p')
 CROSS JOIN (
     SELECT rolname FROM pg_catalog.pg_roles WHERE rolname IN ('anon', 'authenticated')
 ) AS r
@@ -290,12 +301,20 @@ ORDER BY t.table_name, r.rolname;
 
 SELECT
     r.rolname AS grantee,
-    pg_catalog.has_function_privilege(
-        r.rolname,
-        'app.enforce_notification_delivery_monotonic()',
-        'EXECUTE'
-    ) AS has_execute_priv
+    CASE
+        WHEN fn.fn_oid IS NULL THEN NULL::boolean
+        ELSE pg_catalog.has_function_privilege(r.rolname, fn.fn_oid, 'EXECUTE')
+    END AS has_execute_priv
 FROM pg_catalog.pg_roles AS r
+LEFT JOIN (
+    SELECT p.oid AS fn_oid
+    FROM pg_catalog.pg_proc AS p
+    JOIN pg_catalog.pg_namespace AS pn ON pn.oid = p.pronamespace
+    WHERE pn.nspname = 'app'
+      AND p.proname = 'enforce_notification_delivery_monotonic'
+      AND p.pronargs = 0
+    LIMIT 1
+) AS fn ON TRUE
 WHERE r.rolname IN ('anon', 'authenticated')
 ORDER BY r.rolname;
 

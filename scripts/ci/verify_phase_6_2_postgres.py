@@ -112,14 +112,14 @@ def evaluate_notification_sql_file(engine: Engine, sql_file: Path) -> dict[str, 
         len(result_sets) == 9
         and len(result_sets[6]) == 10
         and all(
-            not bool(r.get("has_table_priv")) and not bool(r.get("has_col_priv"))
+            r.get("has_table_priv") is False and r.get("has_col_priv") is False
             for r in result_sets[6]
         )
     )
     func_priv_ok = (
         len(result_sets) == 9
         and len(result_sets[7]) == 2
-        and all(not bool(r.get("has_execute_priv")) for r in result_sets[7])
+        and all(r.get("has_execute_priv") is False for r in result_sets[7])
     )
     info_grants_ok = len(result_sets) == 9 and len(result_sets[8]) == 0
 

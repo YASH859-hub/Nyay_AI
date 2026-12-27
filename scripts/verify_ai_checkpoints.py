@@ -79,6 +79,14 @@ EXPECTED_INDEXES = (
     "checkpoint_writes_thread_id_idx",
 )
 
+EXPECTED_COLUMN_DEFAULTS: dict[tuple[str, str], str] = {
+    ("checkpoints", "checkpoint_ns"): "''::text",
+    ("checkpoints", "metadata"): "'{}'::jsonb",
+    ("checkpoint_blobs", "checkpoint_ns"): "''::text",
+    ("checkpoint_writes", "checkpoint_ns"): "''::text",
+    ("checkpoint_writes", "task_path"): "''::text",
+}
+
 OFFLINE_MANDATORY_CHECKS = frozenset(
     {
         "migration_009_sql_contract",
@@ -290,23 +298,30 @@ def verify_checkpoint_db_contract(
         if prefix == "pg_":
             out["pg_migration_009_tables_in_app_only"] = "PASS" if tables_ok else "FAIL"
 
-        # Columns match exact types and nullability of PostgresSaver v0..9
+        # Columns match exact types, nullability, and server defaults of PostgresSaver v0..9
         col_rows = conn.execute(
             text(
-                "SELECT c.relname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull "
+                "SELECT c.relname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), "
+                "a.attnotnull, pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS def_expr "
                 "FROM pg_catalog.pg_attribute AS a "
                 "JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid "
                 "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
+                "LEFT JOIN pg_catalog.pg_attrdef AS ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum "
                 "WHERE n.nspname = 'app' "
                 "  AND c.relname IN ('checkpoint_migrations', 'checkpoints', 'checkpoint_blobs', 'checkpoint_writes') "
                 "  AND a.attnum > 0 AND NOT a.attisdropped"
             )
         ).all()
         actual_cols: dict[str, dict[str, tuple[str, bool]]] = {}
-        for r_tbl, r_col, r_typ, r_nn in col_rows:
-            actual_cols.setdefault(str(r_tbl), {})[str(r_col)] = (str(r_typ), bool(r_nn))
+        actual_defaults: dict[tuple[str, str], str] = {}
+        for r_tbl, r_col, r_typ, r_nn, r_def in col_rows:
+            tbl_s = str(r_tbl)
+            col_s = str(r_col)
+            actual_cols.setdefault(tbl_s, {})[col_s] = (str(r_typ), bool(r_nn))
+            if (tbl_s, col_s) in EXPECTED_COLUMN_DEFAULTS and r_def is not None:
+                actual_defaults[(tbl_s, col_s)] = str(r_def).strip()
 
-        cols_ok = actual_cols == EXPECTED_COLUMNS
+        cols_ok = actual_cols == EXPECTED_COLUMNS and actual_defaults == EXPECTED_COLUMN_DEFAULTS
         if prefix == "pg_":
             out["pg_columns_match_postgres_saver"] = "PASS" if cols_ok else "FAIL"
         else:

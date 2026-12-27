@@ -112,19 +112,36 @@ def phase6_pg_db():
     if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
         pytest.skip("Set RUN_DB_INTEGRATION_TESTS=true for PostgreSQL integration tests.")
     bootstrap = validate_disposable_grievance_bootstrap()
-    isolated = provision_isolated_phase6_database(
-        bootstrap,
-        apply_migration_005_flag=True,
-        apply_migration_009_flag=True,
-        create_runtime_role=True,
-    )
+    isolated = None
+    primary_exc: BaseException | None = None
     try:
+        isolated = provision_isolated_phase6_database(
+            bootstrap,
+            apply_migration_005_flag=True,
+            apply_migration_009_flag=True,
+            create_runtime_role=True,
+        )
         seed_phase6_preservation_fixture(isolated.engine)
         yield bootstrap, isolated
+    except BaseException as exc:
+        primary_exc = exc
+        raise
     finally:
-        close_postgres_checkpointer()
-        cleanup_isolated_grievance_database(bootstrap, isolated)
-        bootstrap.engine.dispose()
+        try:
+            try:
+                close_postgres_checkpointer()
+            except BaseException:
+                if primary_exc is None:
+                    raise
+            finally:
+                if isolated is not None:
+                    try:
+                        cleanup_isolated_grievance_database(bootstrap, isolated)
+                    except BaseException:
+                        if primary_exc is None:
+                            raise
+        finally:
+            bootstrap.engine.dispose()
 
 
 def _runtime_settings(isolated) -> Settings:

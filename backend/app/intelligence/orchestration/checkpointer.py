@@ -313,9 +313,18 @@ def get_postgres_checkpointer(settings: Settings | None = None) -> PostgresSaver
         if not _SCHEMA_VERIFIED:
             try:
                 verify_checkpoint_schema(saver)
-            except ServiceUnavailableError:
-                raise
-            except Exception as exc:
+            except BaseException as exc:
+                failed_pool = _CHECKPOINT_POOL
+                _CHECKPOINT_POOL = None
+                _CHECKPOINT_POOL_CONNINFO = None
+                _SCHEMA_VERIFIED = False
+                if failed_pool is not None:
+                    try:
+                        failed_pool.close()
+                    except Exception:
+                        pass
+                if isinstance(exc, ServiceUnavailableError):
+                    raise
                 raise ServiceUnavailableError(
                     "AI checkpoint database is currently unavailable."
                 ) from exc
