@@ -61,7 +61,7 @@ class BucketInfo:
     bucket: str
     public: bool
     file_size_limit: int | None = None
-    allowed_mime_types: tuple[str, ...] = ()
+    allowed_mime_types: tuple[str, ...] | None = None
 
 
 class EvidenceStoragePort(Protocol):

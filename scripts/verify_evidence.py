@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from io import BytesIO
 import os
 from pathlib import Path
+import re
 import sys
 import uuid
 
@@ -264,31 +265,282 @@ def run_offline_checks() -> dict[str, str]:
     return results
 
 
+APPROVED_HOSTED_BUCKET_MIMES: frozenset[str] = frozenset(
+    {"image/jpeg", "image/png", "image/webp"}
+)
+
+
+def _normalize_pg_expr(expr: str) -> str:
+    cleaned = expr.replace("pg_catalog.", "").replace("::text[]", "").replace("::text", "").replace("::uuid", "")
+    return re.sub(r"\s+", " ", cleaned.strip().lower())
+
+
+def parse_pg_bool_ast(expr: str):
+    """Parse a PostgreSQL CHECK/predicate expression into a normalized boolean AST.
+
+    Preserves exact AND/OR precedence and atom operators while remaining independent
+    of redundant PostgreSQL parentheses around simple comparison/null/boolean nodes.
+    """
+    text_in = expr.strip()
+    if text_in.upper().startswith("CHECK"):
+        text_in = text_in[5:].strip()
+
+    # Tokenize into '(', ')', top-level 'AND', 'OR', or raw atom spans (respecting quotes & func parens)
+    tokens: list[tuple[str, str]] = []
+    i = 0
+    n = len(text_in)
+
+    def _consume_balanced(start: int) -> int:
+        depth = 0
+        j = start
+        in_str = False
+        while j < n:
+            ch = text_in[j]
+            if in_str:
+                if ch == "'" and j + 1 < n and text_in[j + 1] == "'":
+                    j += 2
+                    continue
+                if ch == "'":
+                    in_str = False
+                j += 1
+                continue
+            if ch == "'":
+                in_str = True
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return j + 1
+            j += 1
+        return j
+
+    atom_buf: list[str] = []
+
+    def _flush_atom() -> None:
+        if atom_buf:
+            raw = _normalize_pg_expr("".join(atom_buf))
+            atom_buf.clear()
+            if raw:
+                tokens.append(("ATOM", raw))
+
+    while i < n:
+        ch = text_in[i]
+        if ch == "'":
+            j = i + 1
+            while j < n:
+                if text_in[j] == "'" and j + 1 < n and text_in[j + 1] == "'":
+                    j += 2
+                    continue
+                if text_in[j] == "'":
+                    j += 1
+                    break
+                j += 1
+            atom_buf.append(text_in[i:j])
+            i = j
+            continue
+        if ch == "(":
+            prev_text = "".join(atom_buf).rstrip()
+            # Keep function calls / ANY (ARRAY[...]) intact inside the current atom
+            if prev_text and (prev_text[-1].isalnum() or prev_text[-1] == "_"):
+                end = _consume_balanced(i)
+                atom_buf.append(text_in[i:end])
+                i = end
+                continue
+            _flush_atom()
+            tokens.append(("LPAREN", "("))
+            i += 1
+            continue
+        if ch == ")":
+            _flush_atom()
+            tokens.append(("RPAREN", ")"))
+            i += 1
+            continue
+        # Match standalone AND / OR keywords outside identifiers
+        if (i == 0 or not (text_in[i - 1].isalnum() or text_in[i - 1] == "_")):
+            rem_upper = text_in[i : i + 4].upper()
+            if rem_upper.startswith("AND") and (i + 3 == n or not (text_in[i + 3].isalnum() or text_in[i + 3] == "_")):
+                _flush_atom()
+                tokens.append(("AND", "AND"))
+                i += 3
+                continue
+            if rem_upper.startswith("OR") and (i + 2 == n or not (text_in[i + 2].isalnum() or text_in[i + 2] == "_")):
+                _flush_atom()
+                tokens.append(("OR", "OR"))
+                i += 2
+                continue
+        atom_buf.append(ch)
+        i += 1
+    _flush_atom()
+
+    pos = 0
+
+    def _parse_or():
+        nonlocal pos
+        parts = [_parse_and()]
+        while pos < len(tokens) and tokens[pos][0] == "OR":
+            pos += 1
+            parts.append(_parse_and())
+        flat: list[object] = []
+        for p in parts:
+            if isinstance(p, tuple) and p and p[0] == "OR":
+                flat.extend(p[1])
+            else:
+                flat.append(p)
+        return flat[0] if len(flat) == 1 else ("OR", tuple(flat))
+
+    def _parse_and():
+        nonlocal pos
+        parts = [_parse_primary()]
+        while pos < len(tokens) and tokens[pos][0] == "AND":
+            pos += 1
+            parts.append(_parse_primary())
+        flat: list[object] = []
+        for p in parts:
+            if isinstance(p, tuple) and p and p[0] == "AND":
+                flat.extend(p[1])
+            else:
+                flat.append(p)
+        return flat[0] if len(flat) == 1 else ("AND", tuple(flat))
+
+    def _parse_primary():
+        nonlocal pos
+        if pos >= len(tokens):
+            raise ValueError("Unexpected end of PostgreSQL expression.")
+        kind, val = tokens[pos]
+        if kind == "LPAREN":
+            pos += 1
+            node = _parse_or()
+            if pos >= len(tokens) or tokens[pos][0] != "RPAREN":
+                raise ValueError("Unbalanced parentheses in PostgreSQL expression.")
+            pos += 1
+            return node
+        if kind == "ATOM":
+            pos += 1
+            return ("ATOM", val)
+        raise ValueError(f"Unexpected token {kind}:{val}")
+
+    ast = _parse_or()
+    if pos != len(tokens):
+        raise ValueError("Trailing tokens in PostgreSQL expression.")
+    return ast
+
+
 def verify_hosted_storage_contract(
     adapter: object,
     *,
     bucket: str,
     max_file_bytes: int,
 ) -> dict[str, str]:
-    """Verify private Storage bucket contract without uploading, mutating, or leaking credentials."""
+    """Strictly verify private hosted Storage bucket metadata without mutating Storage.
+
+    NOTE: This verifies configured bucket metadata (identity, private visibility, exact
+    file_size_limit, exact approved MIME set). Direct client storage.objects RLS policy
+    denial is verified separately via isolated Supabase Storage integration tests.
+    """
     results: dict[str, str] = {}
     try:
         info = adapter.inspect_bucket(bucket=bucket)  # type: ignore[attr-defined]
-        results["hosted_storage_bucket_private"] = (
-            "PASS" if (info.public is False) else "FAIL"
+        identity_ok = isinstance(info.bucket, str) and info.bucket == bucket
+        private_ok = type(info.public) is bool and info.public is False
+        size_ok = type(info.file_size_limit) is int and info.file_size_limit == max_file_bytes
+        raw_mimes = info.allowed_mime_types
+        mime_ok = (
+            isinstance(raw_mimes, (list, tuple))
+            and len(raw_mimes) > 0
+            and all(isinstance(m, str) and m.strip() for m in raw_mimes)
+            and frozenset(m.strip().casefold() for m in raw_mimes) == APPROVED_HOSTED_BUCKET_MIMES
         )
-        size_ok = (
-            info.file_size_limit is None or int(info.file_size_limit) >= max_file_bytes
-        )
-        allowed = set(info.allowed_mime_types or ())
-        mime_ok = (not allowed) or {"image/jpeg", "image/png", "image/webp"}.issubset(allowed)
-        results["hosted_storage_bucket_policy"] = (
-            "PASS" if (size_ok and mime_ok) else "FAIL"
-        )
+        results["hosted_storage_bucket_identity"] = "PASS" if identity_ok else "FAIL"
+        results["hosted_storage_bucket_private"] = "PASS" if private_ok else "FAIL"
+        results["hosted_storage_bucket_policy"] = "PASS" if (size_ok and mime_ok) else "FAIL"
     except Exception:
+        results["hosted_storage_bucket_identity"] = "FAIL"
         results["hosted_storage_bucket_private"] = "FAIL"
         results["hosted_storage_bucket_policy"] = "FAIL"
     return results
+
+
+EXPECTED_EVIDENCE_CHECK_CONSTRAINTS: dict[tuple[str, str], str] = {
+    ("grievance_attachments", "grievance_attachments_evidence_type_check"): (
+        "CHECK (evidence_type = ANY (ARRAY['CITIZEN_INITIAL', 'CITIZEN_ADDITIONAL', 'OFFICER_RESOLUTION', 'CITIZEN_DISPUTE', 'CITIZEN_REOPEN']))"
+    ),
+    ("grievance_attachments", "grievance_attachments_bucket_check"): (
+        "CHECK (storage_bucket ~ '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$')"
+    ),
+    ("grievance_attachments", "grievance_attachments_object_key_check"): (
+        r"CHECK (storage_object_key ~ '^v1/[0-9a-f]{4}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/image\.webp$')"
+    ),
+    ("grievance_attachments", "grievance_attachments_thumb_key_check"): (
+        r"CHECK (thumbnail_object_key ~ '^v1/[0-9a-f]{4}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/thumbnail\.webp$')"
+    ),
+    ("grievance_attachments", "grievance_attachments_distinct_keys_check"): (
+        "CHECK (storage_object_key <> thumbnail_object_key)"
+    ),
+    ("grievance_attachments", "grievance_attachments_source_mime_check"): (
+        "CHECK (source_mime_type = ANY (ARRAY['image/jpeg', 'image/png', 'image/webp']))"
+    ),
+    ("grievance_attachments", "grievance_attachments_source_size_check"): (
+        "CHECK (source_size_bytes > 0 AND source_size_bytes <= 20971520)"
+    ),
+    ("grievance_attachments", "grievance_attachments_source_sha256_check"): (
+        "CHECK (source_sha256 ~ '^[0-9a-f]{64}$')"
+    ),
+    ("grievance_attachments", "grievance_attachments_mime_check"): (
+        "CHECK (mime_type = ANY (ARRAY['image/webp', 'image/jpeg', 'image/png']))"
+    ),
+    ("grievance_attachments", "grievance_attachments_file_size_check"): (
+        "CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880)"
+    ),
+    ("grievance_attachments", "grievance_attachments_thumb_size_check"): (
+        "CHECK (thumbnail_size_bytes > 0 AND thumbnail_size_bytes <= 5242880)"
+    ),
+    ("grievance_attachments", "grievance_attachments_dimensions_check"): (
+        "CHECK (width > 0 AND width <= 8192 AND height > 0 AND height <= 8192 AND thumbnail_width > 0 AND thumbnail_width <= 1024 AND thumbnail_height > 0 AND thumbnail_height <= 1024)"
+    ),
+    ("grievance_attachments", "grievance_attachments_content_sha256_check"): (
+        "CHECK (content_sha256 ~ '^[0-9a-f]{64}$')"
+    ),
+    ("grievance_attachments", "grievance_attachments_thumb_sha256_check"): (
+        "CHECK (thumbnail_sha256 ~ '^[0-9a-f]{64}$')"
+    ),
+    ("grievance_attachments", "grievance_attachments_caption_check"): (
+        "CHECK (caption IS NULL OR (length(btrim(caption)) >= 1 AND length(btrim(caption)) <= 300 AND caption = btrim(caption) AND strpos(caption, '<') = 0 AND strpos(caption, '>') = 0))"
+    ),
+    ("grievance_attachments", "grievance_attachments_status_check"): (
+        "CHECK (upload_status = ANY (ARRAY['PENDING', 'READY', 'LINKED', 'FAILED', 'DELETE_PENDING', 'DELETED', 'EXPIRED']))"
+    ),
+    ("grievance_attachments", "grievance_attachments_fingerprint_check"): (
+        "CHECK (request_fingerprint ~ '^[0-9a-f]{64}$')"
+    ),
+    ("grievance_attachments", "grievance_attachments_failure_code_check"): (
+        "CHECK (failure_code IS NULL OR (length(btrim(failure_code)) >= 1 AND length(btrim(failure_code)) <= 64 AND failure_code = btrim(failure_code)))"
+    ),
+    ("grievance_attachments", "grievance_attachments_timestamps_check"): (
+        "CHECK (updated_at >= created_at AND pending_expires_at >= created_at AND (processing_lease_expires_at IS NULL OR processing_lease_expires_at >= created_at) AND (finalized_at IS NULL OR finalized_at >= created_at) AND (deleted_at IS NULL OR deleted_at >= created_at))"
+    ),
+    ("grievance_attachments", "grievance_attachments_state_fields_check"): (
+        "CHECK ((upload_status = 'PENDING' AND deleted_at IS NULL AND deleted_by IS NULL) OR (upload_status = 'READY' AND storage_object_written IS TRUE AND thumbnail_object_written IS TRUE AND finalized_at IS NOT NULL AND deleted_at IS NULL AND deleted_by IS NULL) OR (upload_status = 'LINKED' AND storage_object_written IS TRUE AND thumbnail_object_written IS TRUE AND finalized_at IS NOT NULL AND deleted_at IS NULL AND deleted_by IS NULL) OR (upload_status = 'FAILED' AND deleted_at IS NULL AND deleted_by IS NULL) OR (upload_status = 'EXPIRED' AND deleted_at IS NULL AND deleted_by IS NULL) OR (upload_status = 'DELETE_PENDING') OR (upload_status = 'DELETED' AND deleted_at IS NOT NULL AND storage_object_written IS FALSE AND thumbnail_object_written IS FALSE))"
+    ),
+    ("grievance_attachments", "grievance_attachments_workflow_scope_check"): (
+        "CHECK ((evidence_type = ANY (ARRAY['CITIZEN_INITIAL', 'CITIZEN_ADDITIONAL']) AND assignment_id IS NULL AND resolution_id IS NULL AND feedback_id IS NULL AND reopening_id IS NULL) OR (evidence_type = 'OFFICER_RESOLUTION' AND assignment_id IS NOT NULL AND feedback_id IS NULL AND reopening_id IS NULL AND (upload_status <> 'LINKED' OR resolution_id IS NOT NULL)) OR (evidence_type = 'CITIZEN_DISPUTE' AND assignment_id IS NULL AND resolution_id IS NOT NULL AND (upload_status <> 'LINKED' OR (feedback_id IS NOT NULL AND reopening_id IS NOT NULL))) OR (evidence_type = 'CITIZEN_REOPEN' AND assignment_id IS NULL AND resolution_id IS NOT NULL AND feedback_id IS NULL AND (upload_status <> 'LINKED' OR reopening_id IS NOT NULL)))"
+    ),
+    ("grievance_attachments", "grievance_attachments_version_check"): (
+        "CHECK (version >= 1)"
+    ),
+    ("grievance_attachment_audit", "grievance_attachment_audit_event_type_check"): (
+        "CHECK (event_type = ANY (ARRAY['UPLOAD_RESERVED', 'UPLOAD_COMPLETED', 'UPLOAD_FAILED', 'EVIDENCE_LINKED', 'EVIDENCE_DELETED', 'ACCESS_AUTHORIZED', 'ACCESS_DENIED', 'SIGNED_ACCESS_ISSUED', 'CLEANUP_COMPLETED']))"
+    ),
+    ("grievance_attachment_audit", "grievance_attachment_audit_actor_role_check"): (
+        "CHECK (actor_role = ANY (ARRAY['CITIZEN', 'OFFICER', 'SUPERVISOR', 'ADMIN', 'SYSTEM', 'ANONYMOUS']))"
+    ),
+    ("grievance_attachment_audit", "grievance_attachment_audit_variant_check"): (
+        "CHECK (variant IS NULL OR variant = ANY (ARRAY['thumbnail', 'full']))"
+    ),
+    ("grievance_attachment_audit", "grievance_attachment_audit_detail_code_check"): (
+        "CHECK (detail_code IS NULL OR (length(btrim(detail_code)) >= 1 AND length(btrim(detail_code)) <= 64 AND detail_code = btrim(detail_code)))"
+    ),
+}
 
 
 def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = False) -> dict[str, str]:
@@ -322,82 +574,111 @@ def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = F
             for col, dtype, nn in cols
         )
 
-        # Exact PK/FK/UQ/CHECK constraints + semantic CHECK definitions (42 constraints)
+        # Exact PK/UQ/FK (source/target schemas, tables, ordered cols, actions) & exact AST CHECK semantics (42 constraints)
         con_rows = conn.execute(
             text(
-                "SELECT c.relname, con.conname, con.contype, con.convalidated, con.confdeltype, "
-                "       lower(pg_catalog.pg_get_constraintdef(con.oid)) "
+                "SELECT c.relname, con.conname, con.contype, con.convalidated, con.confdeltype, con.confupdtype, "
+                "       rn.nspname, rc.relname, "
+                "       (SELECT pg_catalog.array_agg(a.attname::text ORDER BY u.ord) "
+                "          FROM unnest(con.conkey) WITH ORDINALITY AS u(attnum, ord) "
+                "          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = u.attnum), "
+                "       (SELECT pg_catalog.array_agg(a.attname::text ORDER BY u.ord) "
+                "          FROM unnest(con.confkey) WITH ORDINALITY AS u(attnum, ord) "
+                "          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = u.attnum), "
+                "       pg_catalog.pg_get_constraintdef(con.oid) "
                 "FROM pg_catalog.pg_constraint con "
                 "JOIN pg_catalog.pg_class c ON c.oid = con.conrelid "
                 "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                "LEFT JOIN pg_catalog.pg_class rc ON rc.oid = con.confrelid "
+                "LEFT JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace "
                 "WHERE n.nspname = 'app' "
                 "  AND c.relname IN ('grievance_attachments', 'grievance_attachment_audit')"
             )
         ).all()
-        actual_cons = {(r[0], r[1]): (r[2], bool(r[3]), r[4], str(r[5])) for r in con_rows}
-        required_cons: list[tuple[str, str, str, tuple[str, ...]]] = [
-            ("grievance_attachments", "grievance_attachments_pkey", "p", ()),
-            ("grievance_attachment_audit", "grievance_attachment_audit_pkey", "p", ()),
-            ("grievance_attachments", "grievance_attachments_grievance_id_fkey", "f", ()),
-            ("grievance_attachments", "grievance_attachments_uploaded_by_fkey", "f", ()),
-            ("grievance_attachments", "grievance_attachments_assignment_id_fkey", "f", ()),
-            ("grievance_attachments", "grievance_attachments_resolution_id_fkey", "f", ()),
-            ("grievance_attachments", "grievance_attachments_feedback_id_fkey", "f", ()),
-            ("grievance_attachments", "grievance_attachments_reopening_id_fkey", "f", ()),
-            ("grievance_attachments", "grievance_attachments_deleted_by_fkey", "f", ()),
-            ("grievance_attachment_audit", "grievance_attachment_audit_attachment_id_fkey", "f", ()),
-            ("grievance_attachment_audit", "grievance_attachment_audit_grievance_id_fkey", "f", ()),
-            ("grievance_attachment_audit", "grievance_attachment_audit_attachment_grievance_fkey", "f", ()),
-            ("grievance_attachment_audit", "grievance_attachment_audit_actor_user_id_fkey", "f", ()),
-            ("grievance_attachments", "grievance_attachments_id_grievance_key", "u", ()),
-            ("grievance_attachments", "grievance_attachments_storage_object_key_key", "u", ()),
-            ("grievance_attachments", "grievance_attachments_thumbnail_object_key_key", "u", ()),
-            ("grievance_attachments", "grievance_attachments_evidence_type_check", "c", ("citizen_initial", "citizen_additional", "officer_resolution", "citizen_dispute", "citizen_reopen")),
-            ("grievance_attachments", "grievance_attachments_bucket_check", "c", ()),
-            ("grievance_attachments", "grievance_attachments_object_key_check", "c", ()),
-            ("grievance_attachments", "grievance_attachments_thumb_key_check", "c", ()),
-            ("grievance_attachments", "grievance_attachments_distinct_keys_check", "c", ()),
-            ("grievance_attachments", "grievance_attachments_source_mime_check", "c", ("image/jpeg", "image/png", "image/webp")),
-            ("grievance_attachments", "grievance_attachments_source_size_check", "c", ("20971520",)),
-            ("grievance_attachments", "grievance_attachments_source_sha256_check", "c", ()),
-            ("grievance_attachments", "grievance_attachments_mime_check", "c", ("image/webp",)),
-            ("grievance_attachments", "grievance_attachments_file_size_check", "c", ("5242880",)),
-            ("grievance_attachments", "grievance_attachments_thumb_size_check", "c", ("5242880",)),
-            ("grievance_attachments", "grievance_attachments_dimensions_check", "c", ("8192", "1024")),
-            ("grievance_attachments", "grievance_attachments_content_sha256_check", "c", ()),
-            ("grievance_attachments", "grievance_attachments_thumb_sha256_check", "c", ()),
-            ("grievance_attachments", "grievance_attachments_caption_check", "c", ("strpos", "300")),
-            ("grievance_attachments", "grievance_attachments_status_check", "c", ("pending", "ready", "linked", "failed", "delete_pending", "deleted", "expired")),
-            ("grievance_attachments", "grievance_attachments_fingerprint_check", "c", ()),
-            ("grievance_attachments", "grievance_attachments_failure_code_check", "c", ("64",)),
-            ("grievance_attachments", "grievance_attachments_timestamps_check", "c", ("processing_lease_expires_at", "pending_expires_at", "updated_at")),
-            ("grievance_attachments", "grievance_attachments_state_fields_check", "c", ("storage_object_written", "thumbnail_object_written", "finalized_at", "deleted_at")),
-            ("grievance_attachments", "grievance_attachments_workflow_scope_check", "c", ("officer_resolution", "citizen_dispute", "citizen_reopen")),
-            ("grievance_attachments", "grievance_attachments_version_check", "c", ("version >= 1",)),
-            ("grievance_attachment_audit", "grievance_attachment_audit_event_type_check", "c", ("upload_reserved", "upload_completed", "upload_failed", "evidence_linked", "evidence_deleted", "access_authorized", "access_denied", "signed_access_issued", "cleanup_completed")),
-            ("grievance_attachment_audit", "grievance_attachment_audit_actor_role_check", "c", ("citizen", "officer", "supervisor", "admin", "system")),
-            ("grievance_attachment_audit", "grievance_attachment_audit_variant_check", "c", ("thumbnail", "full")),
-            ("grievance_attachment_audit", "grievance_attachment_audit_detail_code_check", "c", ("64",)),
-        ]
+        actual_cons = {
+            (r[0], r[1]): (
+                r[2],
+                bool(r[3]),
+                r[4],
+                r[5],
+                r[6],
+                r[7],
+                tuple(r[8]) if r[8] is not None else (),
+                tuple(r[9]) if r[9] is not None else (),
+                str(r[10]),
+            )
+            for r in con_rows
+        }
+
         cons_ok = True
-        for tbl, cname, ctype, tokens in required_cons:
+        required_pk_uq = [
+            ("grievance_attachments", "grievance_attachments_pkey", "p", ("id",)),
+            ("grievance_attachment_audit", "grievance_attachment_audit_pkey", "p", ("id",)),
+            ("grievance_attachments", "grievance_attachments_id_grievance_key", "u", ("id", "grievance_id")),
+            ("grievance_attachments", "grievance_attachments_storage_object_key_key", "u", ("storage_object_key",)),
+            ("grievance_attachments", "grievance_attachments_thumbnail_object_key_key", "u", ("thumbnail_object_key",)),
+        ]
+        for tbl, cname, ctype, cols in required_pk_uq:
             got = actual_cons.get((tbl, cname))
-            if got is None or got[0] != ctype or not got[1]:
-                cons_ok = False
-                break
-            if ctype == "f" and got[2] != "r":
-                cons_ok = False
-                break
-            if any(tok not in got[3] for tok in tokens):
+            if got is None or got[0] != ctype or not got[1] or got[6] != cols:
                 cons_ok = False
                 break
 
-        # Indexes (13 indexes, exact btree/uniqueness/keys/predicates)
+        if cons_ok:
+            required_fks = [
+                ("grievance_attachments", "grievance_attachments_grievance_id_fkey", ("grievance_id",), "app", "grievances", ("id",)),
+                ("grievance_attachments", "grievance_attachments_uploaded_by_fkey", ("uploaded_by",), "app", "profiles", ("id",)),
+                ("grievance_attachments", "grievance_attachments_assignment_id_fkey", ("assignment_id",), "app", "grievance_assignments", ("id",)),
+                ("grievance_attachments", "grievance_attachments_resolution_id_fkey", ("resolution_id",), "app", "grievance_resolutions", ("id",)),
+                ("grievance_attachments", "grievance_attachments_feedback_id_fkey", ("feedback_id",), "app", "grievance_feedback", ("id",)),
+                ("grievance_attachments", "grievance_attachments_reopening_id_fkey", ("reopening_id",), "app", "grievance_reopenings", ("id",)),
+                ("grievance_attachments", "grievance_attachments_deleted_by_fkey", ("deleted_by",), "app", "profiles", ("id",)),
+                ("grievance_attachment_audit", "grievance_attachment_audit_attachment_id_fkey", ("attachment_id",), "app", "grievance_attachments", ("id",)),
+                ("grievance_attachment_audit", "grievance_attachment_audit_grievance_id_fkey", ("grievance_id",), "app", "grievances", ("id",)),
+                ("grievance_attachment_audit", "grievance_attachment_audit_attachment_grievance_fkey", ("attachment_id", "grievance_id"), "app", "grievance_attachments", ("id", "grievance_id")),
+                ("grievance_attachment_audit", "grievance_attachment_audit_actor_user_id_fkey", ("actor_user_id",), "app", "profiles", ("id",)),
+            ]
+            for tbl, cname, src_cols, ref_schema, ref_tbl, ref_cols in required_fks:
+                got = actual_cons.get((tbl, cname))
+                if (
+                    got is None
+                    or got[0] != "f"
+                    or not got[1]
+                    or got[2] != "r"
+                    or got[3] != "a"
+                    or got[4] != ref_schema
+                    or got[5] != ref_tbl
+                    or got[6] != src_cols
+                    or got[7] != ref_cols
+                ):
+                    cons_ok = False
+                    break
+
+        if cons_ok:
+            for (tbl, cname), expected_expr in EXPECTED_EVIDENCE_CHECK_CONSTRAINTS.items():
+                got = actual_cons.get((tbl, cname))
+                if got is None or got[0] != "c" or not got[1]:
+                    cons_ok = False
+                    break
+                try:
+                    if parse_pg_bool_ast(got[8]) != parse_pg_bool_ast(expected_expr):
+                        cons_ok = False
+                        break
+                except ValueError:
+                    cons_ok = False
+                    break
+
+        # Exact index structure: parent table, btree, uniqueness, ordered key expressions & directions, exact partial predicate AST (13 indexes)
         idx_rows = conn.execute(
             text(
                 "SELECT idx.relname, tbl.relname, am.amname, i.indisunique, i.indisvalid AND i.indisready, "
-                "       lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')), "
-                "       lower(pg_catalog.pg_get_indexdef(idx.oid)) "
+                "       (SELECT pg_catalog.array_agg("
+                "           pg_catalog.pg_get_indexdef(i.indexrelid, u.ord::integer, true) || "
+                "           CASE WHEN (u.opt & 1) = 1 THEN ' DESC' ELSE ' ASC' END "
+                "           ORDER BY u.ord"
+                "        ) FROM unnest(i.indoption::int2[]) WITH ORDINALITY AS u(opt, ord) "
+                "          WHERE u.ord <= i.indnkeyatts), "
+                "       COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '') "
                 "FROM pg_catalog.pg_index i "
                 "JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid "
                 "JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid "
@@ -407,26 +688,33 @@ def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = F
             )
         ).all()
         actual_idxs = {
-            r[0]: (r[1], r[2], bool(r[3]), bool(r[4]), str(r[5]), str(r[6]))
+            r[0]: (
+                r[1],
+                r[2],
+                bool(r[3]),
+                bool(r[4]),
+                tuple(_normalize_pg_expr(k) for k in (r[5] or ())),
+                str(r[6]),
+            )
             for r in idx_rows
         }
-        required_idxs: list[tuple[str, str, bool, tuple[str, ...], tuple[str, ...]]] = [
-            ("grievance_attachments_grievance_list_idx", "grievance_attachments", False, (), ()),
-            ("grievance_attachments_status_idx", "grievance_attachments", False, (), ()),
-            ("grievance_attachments_assignment_idx", "grievance_attachments", False, ("assignment_id is not null",), ()),
-            ("grievance_attachments_resolution_idx", "grievance_attachments", False, ("resolution_id is not null",), ()),
-            ("grievance_attachments_feedback_idx", "grievance_attachments", False, ("feedback_id is not null",), ()),
-            ("grievance_attachments_reopening_idx", "grievance_attachments", False, ("reopening_id is not null",), ()),
-            ("grievance_attachments_uploader_idx", "grievance_attachments", False, (), ()),
-            ("grievance_attachments_pending_cleanup_idx", "grievance_attachments", False, ("pending", "failed", "expired", "delete_pending"), ("pending_expires_at",)),
-            ("grievance_attachments_ready_cleanup_idx", "grievance_attachments", False, ("ready",), ("finalized_at",)),
-            ("grievance_attachments_idempotency_uidx", "grievance_attachments", True, ("idempotency_key is not null",), ("(uploaded_by, idempotency_key)",)),
-            ("grievance_attachments_active_dedup_uidx", "grievance_attachments", True, ("pending", "ready", "linked"), ("content_sha256",)),
-            ("grievance_attachment_audit_att_chronology_idx", "grievance_attachment_audit", False, (), ()),
-            ("grievance_attachment_audit_grv_chronology_idx", "grievance_attachment_audit", False, (), ()),
+        required_idxs: list[tuple[str, str, bool, tuple[str, ...], str | None]] = [
+            ("grievance_attachments_grievance_list_idx", "grievance_attachments", False, ("grievance_id asc", "evidence_type asc", "created_at desc", "id asc"), None),
+            ("grievance_attachments_status_idx", "grievance_attachments", False, ("upload_status asc", "created_at desc", "id asc"), None),
+            ("grievance_attachments_assignment_idx", "grievance_attachments", False, ("assignment_id asc", "upload_status asc", "id asc"), "assignment_id IS NOT NULL"),
+            ("grievance_attachments_resolution_idx", "grievance_attachments", False, ("resolution_id asc", "evidence_type asc", "id asc"), "resolution_id IS NOT NULL"),
+            ("grievance_attachments_feedback_idx", "grievance_attachments", False, ("feedback_id asc", "id asc"), "feedback_id IS NOT NULL"),
+            ("grievance_attachments_reopening_idx", "grievance_attachments", False, ("reopening_id asc", "id asc"), "reopening_id IS NOT NULL"),
+            ("grievance_attachments_uploader_idx", "grievance_attachments", False, ("uploaded_by asc", "created_at desc", "id asc"), None),
+            ("grievance_attachments_pending_cleanup_idx", "grievance_attachments", False, ("pending_expires_at asc", "id asc"), "upload_status = ANY (ARRAY['PENDING', 'FAILED', 'EXPIRED', 'DELETE_PENDING'])"),
+            ("grievance_attachments_ready_cleanup_idx", "grievance_attachments", False, ("finalized_at asc", "id asc"), "upload_status = 'READY'"),
+            ("grievance_attachments_idempotency_uidx", "grievance_attachments", True, ("uploaded_by asc", "idempotency_key asc"), "idempotency_key IS NOT NULL"),
+            ("grievance_attachments_active_dedup_uidx", "grievance_attachments", True, ("grievance_id asc", "evidence_type asc", "coalesce(assignment_id, '00000000-0000-0000-0000-000000000000') asc", "coalesce(resolution_id, '00000000-0000-0000-0000-000000000000') asc", "content_sha256 asc"), "upload_status = ANY (ARRAY['PENDING', 'READY', 'LINKED'])"),
+            ("grievance_attachment_audit_att_chronology_idx", "grievance_attachment_audit", False, ("attachment_id asc", "occurred_at desc", "id asc"), None),
+            ("grievance_attachment_audit_grv_chronology_idx", "grievance_attachment_audit", False, ("grievance_id asc", "occurred_at desc", "id asc"), None),
         ]
         idxs_ok = True
-        for iname, tbl, is_uniq, pred_tokens, def_tokens in required_idxs:
+        for iname, tbl, is_uniq, exp_keys, exp_pred in required_idxs:
             got = actual_idxs.get(iname)
             if (
                 got is None
@@ -434,17 +722,28 @@ def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = F
                 or got[1] != "btree"
                 or got[2] != is_uniq
                 or not got[3]
-                or any(tok not in got[4] for tok in pred_tokens)
-                or any(tok not in got[5] for tok in def_tokens)
+                or got[4] != exp_keys
             ):
                 idxs_ok = False
                 break
+            if exp_pred is None:
+                if got[5].strip():
+                    idxs_ok = False
+                    break
+            else:
+                try:
+                    if not got[5].strip() or parse_pg_bool_ast(got[5]) != parse_pg_bool_ast(exp_pred):
+                        idxs_ok = False
+                        break
+                except ValueError:
+                    idxs_ok = False
+                    break
 
         results[f"{prefix}_evidence_schema_columns_constraints_indexes"] = (
             "PASS" if (cols_ok and cons_ok and idxs_ok) else "FAIL"
         )
 
-        # RLS & zero PUBLIC/anon/authenticated effective privileges & per-trigger timing/event/level contracts
+        # RLS & zero PUBLIC/anon/authenticated effective privileges & per-trigger ordinary-mode ('O') contracts
         rls_rows = conn.execute(
             text(
                 "SELECT c.relname, c.relrowsecurity FROM pg_catalog.pg_class c "
@@ -475,6 +774,15 @@ def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = F
                 "  SELECT 1 FROM pg_catalog.pg_policies pol "
                 "  WHERE pol.schemaname = 'app' AND pol.tablename IN ('grievance_attachments', 'grievance_attachment_audit') "
                 "    AND pol.roles && ARRAY['public', 'anon', 'authenticated']::name[]"
+                ") OR EXISTS ("
+                "  SELECT 1 FROM pg_catalog.pg_proc p "
+                "  JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace "
+                "  WHERE pn.nspname = 'app' AND p.proname IN ("
+                "    'enforce_grievance_attachment_integrity', 'prevent_grievance_evidence_delete', 'enforce_grievance_attachment_audit_append_only'"
+                "  ) AND ("
+                "    EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname IN ('anon', 'authenticated') AND pg_catalog.has_function_privilege(r.rolname, p.oid, 'EXECUTE'))"
+                "    OR EXISTS (SELECT 1 FROM pg_catalog.aclexplode(COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))) AS acl WHERE acl.grantee = 0)"
+                "  )"
                 ")"
             )
         ).scalar_one()
@@ -504,7 +812,7 @@ def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = F
             (got := actual_trgs.get((tbl, tname))) is not None
             and got[0] == "app"
             and got[1] == fname
-            and got[2] != "D"
+            and got[2] == "O"
             and got[3] == tgtype
             and not got[4]
             and "search_path=pg_catalog" in got[5]
@@ -701,6 +1009,7 @@ def _run_hosted_read_only() -> dict[str, str]:
                 finally:
                     adapter.close()
             except Exception:
+                results["hosted_storage_bucket_identity"] = "FAIL"
                 results["hosted_storage_bucket_private"] = "FAIL"
                 results["hosted_storage_bucket_policy"] = "FAIL"
         return results

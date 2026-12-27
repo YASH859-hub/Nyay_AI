@@ -492,3 +492,286 @@ def test_e2_post_sign_sensitivity_revocation_blocks_url_release() -> None:
             assert issued == 0
     finally:
         engine.dispose()
+
+
+def test_fix03_stale_worker_failure_after_takeover_and_cleanup_races() -> None:
+    import hashlib
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    engine, SessionLocal, opener_factory, ids = _build_sqlite_env()
+    try:
+        settings = Settings(
+            _env_file=None,
+            evidence_enabled=True,
+            evidence_processing_lease_seconds=120,
+            evidence_pending_ttl_seconds=60,
+        )
+        now = datetime(2026, 7, 2, 15, 0, tzinfo=UTC)
+        c1, _, _ = _ctxs(ids)
+        gid = _new_grievance(SessionLocal, c1, now)
+        p1 = _img((45, 120, 195), settings=settings)
+
+        # 1. Worker A writes full image, pauses & fails thumb after Worker B takes over and finalizes
+        entered = threading.Event()
+        release = threading.Event()
+
+        class _RaceStorage(InMemoryEvidenceStorageAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self._paused = False
+                self._g = threading.Lock()
+                self.deleted: list[str] = []
+
+            def upload_object(self, *, bucket, object_key, content, content_type, upsert=False):
+                if object_key.endswith("thumbnail.webp"):
+                    do_pause = False
+                    with self._g:
+                        if not self._paused:
+                            self._paused = True
+                            do_pause = True
+                    if do_pause:
+                        entered.set()
+                        assert release.wait(timeout=10)
+                        raise StorageUnavailableError("worker A thumb failed after lease expired")
+                return super().upload_object(bucket=bucket, object_key=object_key, content=content, content_type=content_type, upsert=upsert)
+
+            def delete_object(self, *, bucket, object_key):
+                self.deleted.append(object_key)
+                return super().delete_object(bucket=bucket, object_key=object_key)
+
+        storage = _RaceStorage()
+        key = uuid.uuid4()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut_a = pool.submit(
+                lambda: EvidenceService(opener_factory(), storage=storage, settings=settings, clock=lambda: now).upload_citizen_attachment(
+                    c1, gid, p1, idempotency_key=key
+                )
+            )
+            try:
+                assert entered.wait(timeout=10)
+                t_b = now + timedelta(seconds=121)
+                res_b = EvidenceService(opener_factory(), storage=storage, settings=settings, clock=lambda: t_b).upload_citizen_attachment(
+                    c1, gid, p1, idempotency_key=key
+                )
+                assert res_b.attachment.upload_status == AttachmentUploadStatus.LINKED
+            finally:
+                release.set()
+            with pytest.raises(EvidenceStorageUnavailableError):
+                fut_a.result(timeout=10)
+
+        assert storage.deleted == []
+        with SessionLocal() as s:
+            att = s.get(GrievanceAttachment, res_b.attachment.attachment_id)
+            assert att is not None
+            assert att.upload_status == AttachmentUploadStatus.LINKED.value
+            assert att.storage_object_written is True and att.thumbnail_object_written is True
+            assert hashlib.sha256(storage.download_object(bucket="grievance-evidence", object_key=att.storage_object_key)).hexdigest() == att.content_sha256
+            assert hashlib.sha256(storage.download_object(bucket="grievance-evidence", object_key=att.thumbnail_object_key)).hexdigest() == att.thumbnail_sha256
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att.id, event_type=EvidenceAuditEventType.UPLOAD_COMPLETED.value).count() == 1
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att.id, event_type=EvidenceAuditEventType.EVIDENCE_LINKED.value).count() == 1
+            assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att.id, event_type=EvidenceAuditEventType.UPLOAD_FAILED.value).count() == 0
+
+            # Stale _mark_upload_failed call cannot downgrade LINKED evidence
+            EvidenceService(opener_factory(), storage=storage, settings=settings, clock=lambda: now)._mark_upload_failed(
+                attachment_id=att.id,
+                attempt_id=uuid.uuid4(),
+                expected_reservation_version=1,
+                grievance_id=gid,
+                actor_user_id=c1.user_id,
+                actor_role="CITIZEN",
+                full_written=False,
+                thumb_written=False,
+                failure_code="STALE",
+            )
+            s.expire_all()
+            att2 = s.get(GrievanceAttachment, res_b.attachment.attachment_id)
+            assert att2 is not None and att2.upload_status == AttachmentUploadStatus.LINKED.value
+
+        # 2. Cleanup vs retry and cleanup vs finalization ownership competition
+        gid2 = _new_grievance(SessionLocal, c1, now)
+        entered2 = threading.Event()
+        release2 = threading.Event()
+
+        class _PauseFirstUpload(InMemoryEvidenceStorageAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self._p = False
+
+            def upload_object(self, *, bucket, object_key, content, content_type, upsert=False):
+                if not self._p:
+                    self._p = True
+                    entered2.set()
+                    assert release2.wait(timeout=10)
+                return super().upload_object(bucket=bucket, object_key=object_key, content=content, content_type=content_type, upsert=upsert)
+
+        s2 = _PauseFirstUpload()
+        k2 = uuid.uuid4()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut2 = pool.submit(
+                lambda: EvidenceService(opener_factory(), storage=s2, settings=settings, clock=lambda: now).upload_citizen_attachment(
+                    c1, gid2, p1, idempotency_key=k2
+                )
+            )
+            try:
+                assert entered2.wait(timeout=10)
+                # After lease + pending expiry, cleanup takes exclusive DELETE_PENDING ownership and deletes
+                t_clean = now + timedelta(seconds=125)
+                clean_svc = EvidenceService(opener_factory(), storage=s2, settings=settings, clock=lambda: t_clean)
+                res_c = clean_svc.cleanup_expired_and_failed(confirm_delete=True)
+                assert res_c["deleted_count"] == 1
+                # Retry against deleted reservation is refused
+                with pytest.raises(IdempotencyConflictError):
+                    clean_svc.upload_citizen_attachment(c1, gid2, p1, idempotency_key=k2)
+            finally:
+                release2.set()
+            # Stale worker resuming finalization fails with IdempotencyConflictError (never downgrades/corrupts)
+            with pytest.raises(IdempotencyConflictError):
+                fut2.result(timeout=10)
+    finally:
+        engine.dispose()
+
+
+def test_fix04_quarantine_ambiguous_timeout_reconciliation_and_cleanup_bounds() -> None:
+    from backend.app.services.exceptions import EvidenceForbiddenError
+    from scripts.cleanup_grievance_evidence import main as cleanup_cli_main
+
+    engine, SessionLocal, opener_factory, ids = _build_sqlite_env()
+    try:
+        settings = Settings(_env_file=None, evidence_enabled=True, evidence_pending_ttl_seconds=60)
+        now = datetime(2026, 7, 2, 16, 0, tzinfo=UTC)
+        c1, _, _ = _ctxs(ids)
+        gid = _new_grievance(SessionLocal, c1, now)
+        p_ok = _img((10, 200, 10), settings=settings)
+        p_to = _img((200, 10, 10), settings=settings)
+        p_miss_thm = _img((10, 10, 200), settings=settings)
+        p_miss_img = _img((200, 200, 10), settings=settings)
+        p_quar = _img((120, 40, 180), settings=settings)
+
+        # 1. Invalid cleanup bounds rejected at service & CLI layers
+        base_svc = EvidenceService(opener_factory(), storage=InMemoryEvidenceStorageAdapter(), settings=settings, clock=lambda: now)
+        for bad_bs in (0, -1, 501, True):
+            with pytest.raises(ValueError):
+                base_svc.cleanup_expired_and_failed(batch_size=bad_bs)  # type: ignore[arg-type]
+        for bad_ret in (0, -10, 59, 2592001, False):
+            with pytest.raises(ValueError):
+                base_svc.cleanup_expired_and_failed(ready_retention_seconds=bad_ret)  # type: ignore[arg-type]
+        assert cleanup_cli_main(["--batch-size", "0"]) == 2
+        assert cleanup_cli_main(["--ready-retention-seconds", "0"]) == 2
+        assert cleanup_cli_main(["--ready-retention-seconds", "-5"]) == 2
+
+        # 2. Storage accepts upload then client times out (written=False) -> cleanup reconciles & deletes
+        class _AcceptThenTimeoutStorage(InMemoryEvidenceStorageAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self.timeout_on_img = False
+                self.corrupt_on_conflict = False
+                self.fail_download_once = False
+
+            def upload_object(self, *, bucket, object_key, content, content_type, upsert=False):
+                if self.corrupt_on_conflict:
+                    self._objects[(bucket, object_key)] = (b"Z" * len(content), content_type, "etag")
+                    raise StorageConflictError("corrupt")
+                res = super().upload_object(bucket=bucket, object_key=object_key, content=content, content_type=content_type, upsert=upsert)
+                if self.timeout_on_img and object_key.endswith("image.webp"):
+                    self.timeout_on_img = False
+                    raise StorageUnavailableError("client timeout after server write")
+                return res
+
+            def download_object(self, *, bucket, object_key, max_bytes=None):
+                if self.fail_download_once:
+                    self.fail_download_once = False
+                    raise StorageUnavailableError("transient download 503")
+                return super().download_object(bucket=bucket, object_key=object_key, max_bytes=max_bytes)
+
+        storage = _AcceptThenTimeoutStorage()
+        svc = EvidenceService(opener_factory(), storage=storage, settings=settings, clock=lambda: now)
+
+        # Historical linked photo (must stay untouched!)
+        linked_res = svc.upload_citizen_attachment(c1, gid, p_ok, idempotency_key=uuid.uuid4())
+        assert linked_res.attachment.upload_status == AttachmentUploadStatus.LINKED
+
+        # Ambiguous timeout: full image written to Storage, DB has storage_object_written=False
+        storage.timeout_on_img = True
+        with pytest.raises(EvidenceStorageUnavailableError):
+            svc.upload_citizen_attachment(c1, gid, p_to, idempotency_key=uuid.uuid4())
+
+        # Missing thumb with existing full image (and vice versa)
+        with pytest.raises(EvidenceStorageUnavailableError):
+            storage.inject_failure("upload_object", StorageUnavailableError("fail img"))
+            svc.upload_citizen_attachment(c1, gid, p_miss_thm, idempotency_key=uuid.uuid4())
+        with pytest.raises(EvidenceStorageUnavailableError):
+            storage.inject_failure("upload_object", StorageUnavailableError("fail img2"))
+            svc.upload_citizen_attachment(c1, gid, p_miss_img, idempotency_key=uuid.uuid4())
+
+        # Populate exact matching full image for miss_thm, exact matching thumb for miss_img while DB flags stay False
+        with SessionLocal() as s:
+            rows = s.scalars(select(GrievanceAttachment).where(GrievanceAttachment.upload_status == "FAILED")).all()
+            by_sha = {r.content_sha256: r for r in rows}
+            r_to = by_sha[p_to.content_sha256]
+            assert r_to.storage_object_written is False and storage.object_exists(bucket="grievance-evidence", object_key=r_to.storage_object_key)
+            r_mt = by_sha[p_miss_thm.content_sha256]
+            storage._objects[("grievance-evidence", r_mt.storage_object_key)] = (p_miss_thm.image_bytes, "image/webp", "e1")
+            r_mi = by_sha[p_miss_img.content_sha256]
+            storage._objects[("grievance-evidence", r_mi.thumbnail_object_key)] = (p_miss_img.thumbnail_bytes, "image/webp", "e2")
+
+        # Quarantined integrity mismatch row
+        storage.corrupt_on_conflict = True
+        quar_key = uuid.uuid4()
+        with pytest.raises(EvidenceStorageUnavailableError):
+            svc.upload_citizen_attachment(c1, gid, p_quar, idempotency_key=quar_key)
+        storage.corrupt_on_conflict = False
+
+        with SessionLocal() as s:
+            r_q = s.scalar(select(GrievanceAttachment).where(GrievanceAttachment.content_sha256 == p_quar.content_sha256))
+            assert r_q is not None and r_q.failure_code == "STORAGE_OBJECT_INTEGRITY_MISMATCH"
+            quar_id, quar_img_key = r_q.id, r_q.storage_object_key
+
+        later = EvidenceService(opener_factory(), storage=storage, settings=settings, clock=lambda: now + timedelta(seconds=300))
+
+        # Dry-run produces zero mutations
+        dry = later.cleanup_expired_and_failed(confirm_delete=False)
+        assert dry["candidates_found"] == 3
+        assert dry["deleted_count"] == 0
+        assert dry["quarantined_skipped"] == 1
+
+        # Temporary verification failure on 1st pass leaves that row recoverable, cleans the other 2
+        storage.fail_download_once = True
+        pass1 = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert pass1["candidates_found"] == 3
+        assert pass1["deleted_count"] == 2
+        assert pass1["storage_errors"] == 1
+        assert pass1["quarantined_skipped"] == 1
+
+        # Second pass cleans the temporarily-unavailable row
+        pass2 = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert pass2["candidates_found"] == 1
+        assert pass2["deleted_count"] == 1
+        assert pass2["storage_errors"] == 0
+        assert pass2["quarantined_skipped"] == 1
+
+        # Repeated cleanup after completion does nothing and adds no duplicate audits
+        pass3 = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert pass3["candidates_found"] == 0
+        assert pass3["deleted_count"] == 0
+
+        # Quarantined row and object are strictly preserved; retry & delete both refuse
+        assert storage.object_exists(bucket="grievance-evidence", object_key=quar_img_key)
+        with pytest.raises(EvidenceStorageUnavailableError):
+            later.upload_citizen_attachment(c1, gid, p_quar, idempotency_key=quar_key)
+        with pytest.raises(EvidenceForbiddenError):
+            later.delete_attachment(c1, quar_id)
+
+        # Historical linked photograph untouched & all 3 reconciled rows marked DELETED with exact objects removed
+        with SessionLocal() as s:
+            linked_att = s.get(GrievanceAttachment, linked_res.attachment.attachment_id)
+            assert linked_att is not None and linked_att.upload_status == AttachmentUploadStatus.LINKED.value
+            assert storage.object_exists(bucket="grievance-evidence", object_key=linked_att.storage_object_key)
+            for sha in (p_to.content_sha256, p_miss_thm.content_sha256, p_miss_img.content_sha256):
+                att = s.scalar(select(GrievanceAttachment).where(GrievanceAttachment.content_sha256 == sha))
+                assert att is not None and att.upload_status == AttachmentUploadStatus.DELETED.value
+                assert not storage.object_exists(bucket="grievance-evidence", object_key=att.storage_object_key)
+                assert not storage.object_exists(bucket="grievance-evidence", object_key=att.thumbnail_object_key)
+                assert s.query(GrievanceAttachmentAudit).filter_by(attachment_id=att.id, event_type=EvidenceAuditEventType.CLEANUP_COMPLETED.value).count() == 1
+    finally:
+        engine.dispose()

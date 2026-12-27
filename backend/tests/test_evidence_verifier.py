@@ -68,8 +68,16 @@ def test_anonymous_evidence_endpoints_require_authentication_401() -> None:
 
 
 def test_verify_hosted_storage_contract_distinguishes_private_policy_and_failures() -> None:
+    import httpx
+    import pytest
     from backend.app.storage.base import BucketInfo
-    from scripts.verify_evidence import verify_hosted_storage_contract
+    from backend.app.storage.exceptions import StorageUnavailableError
+    from backend.app.storage.supabase_storage import SupabaseStorageAdapter
+    from scripts.verify_evidence import (
+        EXPECTED_EVIDENCE_CHECK_CONSTRAINTS,
+        parse_pg_bool_ast,
+        verify_hosted_storage_contract,
+    )
 
     class _FakeAdapter:
         def __init__(self, info=None, exc=None):
@@ -81,13 +89,27 @@ def test_verify_hosted_storage_contract_distinguishes_private_policy_and_failure
                 raise self._exc
             return self._info
 
+    # 1. Exact valid bucket configuration passes all 3 checks
     ok_res = verify_hosted_storage_contract(
         _FakeAdapter(info=BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=5242880, allowed_mime_types=("image/jpeg", "image/png", "image/webp"))),
         bucket="grievance-evidence",
         max_file_bytes=5242880,
     )
-    assert ok_res == {"hosted_storage_bucket_private": "PASS", "hosted_storage_bucket_policy": "PASS"}
+    assert ok_res == {
+        "hosted_storage_bucket_identity": "PASS",
+        "hosted_storage_bucket_private": "PASS",
+        "hosted_storage_bucket_policy": "PASS",
+    }
 
+    # 2. Wrong bucket identity fails
+    wrong_id = verify_hosted_storage_contract(
+        _FakeAdapter(info=BucketInfo(bucket="other-bucket", public=False, file_size_limit=5242880, allowed_mime_types=("image/jpeg", "image/png", "image/webp"))),
+        bucket="grievance-evidence",
+        max_file_bytes=5242880,
+    )
+    assert wrong_id["hosted_storage_bucket_identity"] == "FAIL"
+
+    # 3. Public bucket fails
     pub_res = verify_hosted_storage_contract(
         _FakeAdapter(info=BucketInfo(bucket="grievance-evidence", public=True, file_size_limit=5242880, allowed_mime_types=("image/jpeg", "image/png", "image/webp"))),
         bucket="grievance-evidence",
@@ -95,17 +117,53 @@ def test_verify_hosted_storage_contract_distinguishes_private_policy_and_failure
     )
     assert pub_res["hosted_storage_bucket_private"] == "FAIL"
 
-    bad_policy = verify_hosted_storage_contract(
-        _FakeAdapter(info=BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=1024, allowed_mime_types=("image/jpeg",))),
-        bucket="grievance-evidence",
-        max_file_bytes=5242880,
-    )
-    assert bad_policy["hosted_storage_bucket_private"] == "PASS"
-    assert bad_policy["hosted_storage_bucket_policy"] == "FAIL"
+    # 4. Missing file_size_limit, wrong file_size_limit, unrestricted MIMEs, subset MIMEs, or extra unapproved MIMEs ALL fail
+    for bad_info in (
+        BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=None, allowed_mime_types=("image/jpeg", "image/png", "image/webp")),
+        BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=10485760, allowed_mime_types=("image/jpeg", "image/png", "image/webp")),
+        BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=1024, allowed_mime_types=("image/jpeg", "image/png", "image/webp")),
+        BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=5242880, allowed_mime_types=None),
+        BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=5242880, allowed_mime_types=()),
+        BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=5242880, allowed_mime_types=("image/jpeg", "image/png")),
+        BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=5242880, allowed_mime_types=("image/jpeg", "image/png", "image/webp", "image/svg+xml")),
+    ):
+        res = verify_hosted_storage_contract(_FakeAdapter(info=bad_info), bucket="grievance-evidence", max_file_bytes=5242880)
+        assert res["hosted_storage_bucket_policy"] == "FAIL"
 
+    # 5. Adapter error fails closed on all 3 keys
     err_res = verify_hosted_storage_contract(
         _FakeAdapter(exc=RuntimeError("bucket unavailable")),
         bucket="grievance-evidence",
         max_file_bytes=5242880,
     )
-    assert err_res == {"hosted_storage_bucket_private": "FAIL", "hosted_storage_bucket_policy": "FAIL"}
+    assert err_res == {
+        "hosted_storage_bucket_identity": "FAIL",
+        "hosted_storage_bucket_private": "FAIL",
+        "hosted_storage_bucket_policy": "FAIL",
+    }
+
+    # 6. SupabaseStorageAdapter.inspect_bucket rejects missing/malformed security metadata without coercion
+    for bad_json in (
+        {"name": "grievance-evidence"},  # missing public
+        {"name": "grievance-evidence", "public": "false"},  # non-bool public
+        {"public": False},  # missing name/id
+        {"name": "grievance-evidence", "public": False, "file_size_limit": "5242880"},  # non-int limit
+        {"name": "grievance-evidence", "public": False, "file_size_limit": True},  # bool limit
+        {"name": "grievance-evidence", "public": False, "allowed_mime_types": "image/jpeg"},  # non-list mimes
+    ):
+        client = httpx.Client(transport=httpx.MockTransport(lambda _r, j=bad_json: httpx.Response(200, json=j)))
+        adapter = SupabaseStorageAdapter(supabase_url="https://demo.supabase.co", secret_key="sb_secret_test", client=client)
+        with pytest.raises(StorageUnavailableError):
+            adapter.inspect_bucket(bucket="grievance-evidence")
+
+    # 7. AST parser validates all 26 CHECK constraints and catches weakened token-preserving mutations
+    for expr in EXPECTED_EVIDENCE_CHECK_CONSTRAINTS.values():
+        assert parse_pg_bool_ast(expr) is not None
+
+    assert parse_pg_bool_ast("CHECK (((file_size_bytes > 0) AND (file_size_bytes <= 5242880)))") == parse_pg_bool_ast(
+        EXPECTED_EVIDENCE_CHECK_CONSTRAINTS[("grievance_attachments", "grievance_attachments_file_size_check")]
+    )
+    assert parse_pg_bool_ast("CHECK (((file_size_bytes > 0) OR (file_size_bytes <= 5242880)))") != parse_pg_bool_ast(
+        EXPECTED_EVIDENCE_CHECK_CONSTRAINTS[("grievance_attachments", "grievance_attachments_file_size_check")]
+    )
+    assert parse_pg_bool_ast("CHECK (((a = 1 OR b = 2) AND c = 3))") != parse_pg_bool_ast("CHECK ((a = 1 OR (b = 2 AND c = 3)))")

@@ -439,3 +439,104 @@ def test_evidence_runtime_role_grants_function_execute_and_verifier_uses_valid_c
     assert f'CREATE POLICY "{ev_prof_lck}" ON app."profiles"' in joined
     assert 'FOR UPDATE TO "nyay_evidence_runtime" USING (true) WITH CHECK (true)' in joined
     assert f'CREATE POLICY "{ev_mem_lck}" ON app."department_memberships"' in joined
+
+
+def test_runtime_preflight_helper_and_integration_consumer_contract_agreement(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from backend.tests import evidence_db_support
+
+    cit_id = uuid.uuid4()
+    off_id = uuid.uuid4()
+    sup_id = uuid.uuid4()
+
+    class _ScalarRes:
+        def __init__(self, *, scalar=None, first_row=None, all_rows=None):
+            self._scalar = scalar
+            self._first = first_row
+            self._all = all_rows or []
+
+        def scalar_one(self):
+            return self._scalar
+
+        def first(self):
+            return self._first
+
+        def all(self):
+            return self._all
+
+    class _AdminConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+        def execute(self, stmt, _params=None):
+            sql = str(stmt)
+            if "pg_catalog.pg_roles" in sql and "rolsuper" in sql:
+                return _ScalarRes(first_row=(False, False, False, False, False))
+            if "has_table_privilege" in sql:
+                return _ScalarRes(scalar=False)
+            raise AssertionError(f"Unexpected admin SQL: {sql}")
+
+    class _RtConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+        def execute(self, stmt, _params=None):
+            sql = str(stmt)
+            if "SELECT current_user" in sql:
+                return _ScalarRes(scalar=evidence_db_support.EVIDENCE_RUNTIME_ROLE)
+            if "FROM app.profiles" in sql:
+                return _ScalarRes(first_row=("CITIZEN", True, "Citizen", "en", "Hadgaon"))
+            if "FROM app.talukas" in sql:
+                return _ScalarRes(scalar=16)
+            if "FROM app.grievance_category_master" in sql:
+                return _ScalarRes(scalar=20)
+            if "FROM app.department_directory" in sql:
+                return _ScalarRes(scalar=18)
+            if "FROM app.department_memberships" in sql:
+                return _ScalarRes(all_rows=[(off_id, "OFFICER", True), (sup_id, "SUPERVISOR", True)])
+            raise AssertionError(f"Unexpected runtime SQL: {sql}")
+
+    class _FakeEngine:
+        def __init__(self, conn_cls):
+            self._conn_cls = conn_cls
+            self.disposed = False
+
+        def connect(self):
+            return self._conn_cls()
+
+        def dispose(self):
+            self.disposed = True
+
+    rt_fake = _FakeEngine(_RtConn)
+    monkeypatch.setattr(evidence_db_support, "create_engine", lambda *_a, **_kw: rt_fake)
+    isolated = SimpleNamespace(
+        engine=_FakeEngine(_AdminConn),
+        url="postgresql+psycopg://admin:pass@127.0.0.1:54331/nyay_test",
+    )
+    out = evidence_db_support.verify_evidence_runtime_preflight(
+        isolated,  # type: ignore[arg-type]
+        citizen_id=cit_id,
+        officer_user_id=off_id,
+        supervisor_user_id=sup_id,
+    )
+    assert rt_fake.disposed is True
+    assert set(out.keys()) == {
+        "runtime_user",
+        "taluka_count",
+        "category_count",
+        "department_count",
+        "citizen_visible",
+        "memberships_visible",
+    }
+    assert out["runtime_user"] == evidence_db_support.EVIDENCE_RUNTIME_ROLE
+    assert out["citizen_visible"] is True and out["memberships_visible"] is True
+
+    integ_src = (_REPO_ROOT / "backend" / "tests" / "test_evidence_integration.py").read_text(encoding="utf-8")
+    assert 'preflight["runtime_user"]' in integ_src
+    assert 'preflight["evidence_role"]' not in integ_src

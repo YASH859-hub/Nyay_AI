@@ -290,8 +290,12 @@ def test_pg_runtime_role_isolation_and_preflight(phase6_3_pg_db) -> None:
         officer_user_id=CI_STAFF_ID,
         supervisor_user_id=CI_SUPERVISOR_ID,
     )
-    assert preflight["evidence_role"] == EVIDENCE_RUNTIME_ROLE
+    assert preflight["runtime_user"] == EVIDENCE_RUNTIME_ROLE
     assert preflight["citizen_visible"] is True
+    assert preflight["memberships_visible"] is True
+    assert preflight["taluka_count"] > 0
+    assert preflight["category_count"] > 0
+    assert preflight["department_count"] > 0
 
     # Verify nyay_notify_runtime retains its own distinct RLS policies & visibility
     notify_url = build_role_database_url(
@@ -842,6 +846,7 @@ def test_pg_concurrent_stale_worker_cleanup_and_delete_races(phase6_3_pg_db) -> 
             _env_file=None,
             evidence_enabled=True,
             evidence_processing_lease_seconds=120,
+            evidence_pending_ttl_seconds=60,
         )
         now = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
         citizen_ctx, _, _, _ = _make_ctxs()
@@ -858,7 +863,7 @@ def test_pg_concurrent_stale_worker_cleanup_and_delete_races(phase6_3_pg_db) -> 
                 citizen_ctx,
                 GrievanceCreateRequest(
                     title="Stale lease and delete race test",
-                    description="Verifies active leases block cleanup/delete and stale workers cannot hijack.",
+                    description="Verifies active leases block cleanup/delete and expired leases allow takeover.",
                     original_language=PreferredLanguage.ENGLISH,
                     category_id="C001",
                     taluka_name="Hadgaon",
@@ -879,45 +884,66 @@ def test_pg_concurrent_stale_worker_cleanup_and_delete_races(phase6_3_pg_db) -> 
                     citizen_ctx, gid, p1, idempotency_key=key
                 )
             )
-            assert entered.wait(timeout=10)
+            try:
+                assert entered.wait(timeout=10)
 
-            with isolated.engine.connect() as conn:
-                att_id = conn.execute(
-                    text("SELECT id FROM app.grievance_attachments WHERE grievance_id = :gid"),
-                    {"gid": gid},
-                ).scalar_one()
+                with isolated.engine.connect() as conn:
+                    att_id = conn.execute(
+                        text("SELECT id FROM app.grievance_attachments WHERE grievance_id = :gid"),
+                        {"gid": gid},
+                    ).scalar_one()
 
-            # Active lease prevents cleanup & delete even past pending_expires_at
-            late_svc = EvidenceService(opener, storage=paused_storage, settings=settings, clock=lambda: now + timedelta(seconds=60))
-            dry = late_svc.cleanup_expired_and_failed(confirm_delete=False)
-            assert dry["skipped_active"] >= 1
-            with pytest.raises(IdempotencyConflictError):
-                late_svc.delete_attachment(citizen_ctx, att_id)
+                # At now + 90s: pending_expires_at (60s) has genuinely elapsed, while lease (120s) is STILL ACTIVE
+                mid_time = now + timedelta(seconds=90)
+                mid_svc = EvidenceService(opener, storage=paused_storage, settings=settings, clock=lambda: mid_time)
+                dry = mid_svc.cleanup_expired_and_failed(confirm_delete=False)
+                assert dry["candidates_found"] == 0
+                assert dry["skipped_active"] >= 1
+                with pytest.raises(IdempotencyConflictError):
+                    mid_svc.delete_attachment(citizen_ctx, att_id)
+                with pytest.raises(IdempotencyConflictError):
+                    mid_svc.upload_citizen_attachment(citizen_ctx, gid, p1, idempotency_key=key)
 
-            # Force lease expiration -> worker 2 takes over & completes -> stale worker 1 aborted without deleting objects
-            with isolated.engine.begin() as conn:
-                conn.execute(
-                    text("UPDATE app.grievance_attachments SET processing_lease_expires_at = :past WHERE id = :aid"),
-                    {"past": now - timedelta(seconds=1), "aid": att_id},
+                # Advance deterministic clock beyond processing lease (no illegal DB timestamp mutation!)
+                takeover_time = now + timedelta(seconds=settings.evidence_processing_lease_seconds + 1)
+                takeover = EvidenceService(opener, storage=paused_storage, settings=settings, clock=lambda: takeover_time).upload_citizen_attachment(
+                    citizen_ctx, gid, p1, idempotency_key=key
                 )
-            takeover = EvidenceService(opener, storage=paused_storage, settings=settings, clock=lambda: now + timedelta(seconds=10)).upload_citizen_attachment(
-                citizen_ctx, gid, p1, idempotency_key=key
-            )
-            assert takeover.attachment.upload_status == AttachmentUploadStatus.LINKED
+                assert takeover.attachment.upload_status == AttachmentUploadStatus.LINKED
+            finally:
+                release.set()
 
-            release.set()
-            w1_out = fut.result()
+            w1_out = fut.result(timeout=10)
             assert w1_out.idempotent_replay is True
 
-            # Verify storage objects still intact
+            # Verify storage objects, SHA-256 digests, and exactly-once completion/linkage audits
             with isolated.engine.connect() as conn:
                 row = conn.execute(
-                    text("SELECT storage_object_key, thumbnail_object_key, upload_status FROM app.grievance_attachments WHERE id = :aid"),
+                    text("SELECT storage_object_key, thumbnail_object_key, upload_status, content_sha256, thumbnail_sha256 FROM app.grievance_attachments WHERE id = :aid"),
                     {"aid": att_id},
                 ).first()
                 assert row is not None and row[2] == "LINKED"
-                assert paused_storage.object_exists(bucket="grievance-evidence", object_key=row[0])
-                assert paused_storage.object_exists(bucket="grievance-evidence", object_key=row[1])
+                img_bytes = paused_storage.download_object(bucket="grievance-evidence", object_key=row[0])
+                thm_bytes = paused_storage.download_object(bucket="grievance-evidence", object_key=row[1])
+                import hashlib
+
+                assert hashlib.sha256(img_bytes).hexdigest() == row[3]
+                assert hashlib.sha256(thm_bytes).hexdigest() == row[4]
+
+                completed_cnt = int(
+                    conn.execute(
+                        text("SELECT COUNT(*) FROM app.grievance_attachment_audit WHERE attachment_id = :aid AND event_type = 'UPLOAD_COMPLETED'"),
+                        {"aid": att_id},
+                    ).scalar_one()
+                )
+                linked_cnt = int(
+                    conn.execute(
+                        text("SELECT COUNT(*) FROM app.grievance_attachment_audit WHERE attachment_id = :aid AND event_type = 'EVIDENCE_LINKED'"),
+                        {"aid": att_id},
+                    ).scalar_one()
+                )
+                assert completed_cnt == 1
+                assert linked_cnt == 1
     finally:
         rt_engine.dispose()
 
@@ -1018,6 +1044,515 @@ def test_pg_inflight_reassignment_deactivation_and_workflow_advancement(phase6_3
             assert row is not None and row[0] == "FAILED"
             assert not paused_storage.object_exists(bucket="grievance-evidence", object_key=row[1])
             assert not paused_storage.object_exists(bucket="grievance-evidence", object_key=row[2])
+    finally:
+        rt_engine.dispose()
+
+
+def test_pg_inflight_citizen_deactivation(phase6_3_pg_db) -> None:
+    _, isolated = phase6_3_pg_db
+    rt_engine, RtSession, opener = _runtime_session_opener(isolated)
+    try:
+        cit_id = uuid.uuid4()
+        _seed_user_membership(
+            isolated,
+            user_id=cit_id,
+            email="cit-deact@example.invalid",
+            display_name="Citizen Deactivate Inflight",
+            platform_role="CITIZEN",
+            department_id=None,
+            department_role=None,
+        )
+        cit_ctx = AuthenticatedUserContext(
+            user_id=cit_id,
+            platform_role=PlatformRole.CITIZEN,
+            is_active=True,
+            preferred_language=PreferredLanguage.ENGLISH,
+            department_memberships=(),
+        )
+        settings = Settings(_env_file=None, evidence_enabled=True)
+        now = datetime(2026, 7, 1, 13, 15, tzinfo=UTC)
+        with RtSession() as s:
+            created, _ = GrievanceService(
+                GrievanceRepository(s),
+                GrievanceEventRepository(s),
+                ProfileRepository(s),
+                CategoryRepository(s),
+                DepartmentRepository(s),
+                TalukaRepository(s),
+                clock=lambda: now,
+            ).submit_grievance(
+                cit_ctx,
+                GrievanceCreateRequest(
+                    title="Citizen deactivation inflight test",
+                    description="Verifies deactivating citizen mid-upload blocks finalization and cleans objects.",
+                    original_language=PreferredLanguage.ENGLISH,
+                    category_id="C001",
+                    taluka_name="Hadgaon",
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+            gid = created.grievance_id
+
+        entered = threading.Event()
+        release = threading.Event()
+        paused_storage = _PauseOnUploadStorage(entered=entered, release=release)
+        p_img = process_uploaded_image(raw_bytes=_jpg_bytes((150, 40, 90)), declared_mime_type="image/jpeg", original_filename="citdeact.jpg", settings=settings)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(
+                lambda: EvidenceService(opener, storage=paused_storage, settings=settings, clock=lambda: now).upload_citizen_attachment(
+                    cit_ctx, gid, p_img, idempotency_key=uuid.uuid4()
+                )
+            )
+            try:
+                assert entered.wait(timeout=10)
+                with isolated.engine.begin() as conn:
+                    conn.execute(text("UPDATE app.profiles SET is_active = false WHERE id = :uid"), {"uid": cit_id})
+            finally:
+                release.set()
+
+            with pytest.raises(EvidenceForbiddenError):
+                fut.result(timeout=10)
+
+        with isolated.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT upload_status, storage_object_key, thumbnail_object_key, processing_lease_expires_at FROM app.grievance_attachments WHERE grievance_id = :gid"),
+                {"gid": gid},
+            ).first()
+            assert row is not None and row[0] == "FAILED" and row[3] is None
+            assert not paused_storage.object_exists(bucket="grievance-evidence", object_key=row[1])
+            assert not paused_storage.object_exists(bucket="grievance-evidence", object_key=row[2])
+            aud_cnt = int(
+                conn.execute(
+                    text("SELECT COUNT(*) FROM app.grievance_attachment_audit WHERE grievance_id = :gid AND event_type = 'UPLOAD_FAILED'"),
+                    {"gid": gid},
+                ).scalar_one()
+            )
+            assert aud_cnt == 1
+    finally:
+        rt_engine.dispose()
+
+
+def test_pg_inflight_officer_deactivation(phase6_3_pg_db) -> None:
+    _, isolated = phase6_3_pg_db
+    rt_engine, RtSession, opener = _runtime_session_opener(isolated)
+    try:
+        off_id = uuid.uuid4()
+        off_mem = _seed_user_membership(
+            isolated,
+            user_id=off_id,
+            email="off-deact@example.invalid",
+            display_name="Officer Deactivate Inflight",
+        )
+        assert off_mem is not None
+        citizen_ctx, sup_ctx, _, off_ctx = _make_ctxs(off2_id=off_id)
+        assert off_ctx is not None
+        settings = Settings(_env_file=None, evidence_enabled=True)
+        now = datetime(2026, 7, 1, 13, 25, tzinfo=UTC)
+
+        with RtSession() as s:
+            created, _ = GrievanceService(
+                GrievanceRepository(s),
+                GrievanceEventRepository(s),
+                ProfileRepository(s),
+                CategoryRepository(s),
+                DepartmentRepository(s),
+                TalukaRepository(s),
+                clock=lambda: now,
+            ).submit_grievance(
+                citizen_ctx,
+                GrievanceCreateRequest(
+                    title="Officer deactivation inflight test",
+                    description="Verifies deactivating officer membership then profile mid-upload blocks finalization.",
+                    original_language=PreferredLanguage.ENGLISH,
+                    category_id="C001",
+                    taluka_name="Hadgaon",
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+            gid = created.grievance_id
+            wf = GrievanceWorkflowService(
+                GrievanceWorkflowRepository(s),
+                GrievanceRepository(s),
+                CategoryRepository(s),
+                DepartmentRepository(s),
+                clock=lambda: now,
+            )
+            wf.assign_grievance(sup_ctx, gid, GrievanceAssignRequest(officer_membership_id=off_mem, expected_version=1), idempotency_key=uuid.uuid4())
+            wf.start_work(off_ctx, gid, GrievanceStartWorkRequest(expected_version=2), idempotency_key=uuid.uuid4())
+
+        entered = threading.Event()
+        release = threading.Event()
+        paused_storage = _PauseOnUploadStorage(entered=entered, release=release)
+        p_res = process_uploaded_image(raw_bytes=_jpg_bytes((80, 140, 210)), declared_mime_type="image/jpeg", original_filename="offdeact.jpg", settings=settings)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(
+                lambda: EvidenceService(opener, storage=paused_storage, settings=settings, clock=lambda: now).upload_officer_resolution_evidence(
+                    off_ctx, gid, p_res, expected_version=3, idempotency_key=uuid.uuid4()
+                )
+            )
+            try:
+                assert entered.wait(timeout=10)
+                # Respect identity migration protections: deactivate membership first, then profile
+                with isolated.engine.begin() as conn:
+                    conn.execute(text("UPDATE app.department_memberships SET is_active = false WHERE id = :mid"), {"mid": off_mem})
+                    conn.execute(text("UPDATE app.profiles SET is_active = false WHERE id = :uid"), {"uid": off_id})
+            finally:
+                release.set()
+
+            with pytest.raises(EvidenceForbiddenError):
+                fut.result(timeout=10)
+
+        with isolated.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT upload_status, storage_object_key, thumbnail_object_key, processing_lease_expires_at FROM app.grievance_attachments WHERE grievance_id = :gid"),
+                {"gid": gid},
+            ).first()
+            assert row is not None and row[0] == "FAILED" and row[3] is None
+            assert not paused_storage.object_exists(bucket="grievance-evidence", object_key=row[1])
+            assert not paused_storage.object_exists(bucket="grievance-evidence", object_key=row[2])
+    finally:
+        rt_engine.dispose()
+
+
+def test_pg_inflight_workflow_advancement(phase6_3_pg_db) -> None:
+    _, isolated = phase6_3_pg_db
+    rt_engine, RtSession, opener = _runtime_session_opener(isolated)
+    try:
+        citizen_ctx, sup_ctx, off1_ctx, _ = _make_ctxs()
+        settings = Settings(_env_file=None, evidence_enabled=True)
+        now = datetime(2026, 7, 1, 13, 35, tzinfo=UTC)
+
+        with RtSession() as s:
+            created, _ = GrievanceService(
+                GrievanceRepository(s),
+                GrievanceEventRepository(s),
+                ProfileRepository(s),
+                CategoryRepository(s),
+                DepartmentRepository(s),
+                TalukaRepository(s),
+                clock=lambda: now,
+            ).submit_grievance(
+                citizen_ctx,
+                GrievanceCreateRequest(
+                    title="Workflow advancement inflight test",
+                    description="Verifies resolving a grievance mid-upload blocks CITIZEN_ADDITIONAL finalization.",
+                    original_language=PreferredLanguage.ENGLISH,
+                    category_id="C001",
+                    taluka_name="Hadgaon",
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+            gid = created.grievance_id
+            wf = GrievanceWorkflowService(
+                GrievanceWorkflowRepository(s),
+                GrievanceRepository(s),
+                CategoryRepository(s),
+                DepartmentRepository(s),
+                clock=lambda: now,
+            )
+            wf.assign_grievance(sup_ctx, gid, GrievanceAssignRequest(officer_membership_id=CI_MEMBERSHIP_ID, expected_version=1), idempotency_key=uuid.uuid4())
+            wf.start_work(off1_ctx, gid, GrievanceStartWorkRequest(expected_version=2), idempotency_key=uuid.uuid4())
+
+        entered = threading.Event()
+        release = threading.Event()
+        paused_storage = _PauseOnUploadStorage(entered=entered, release=release)
+        p_add = process_uploaded_image(raw_bytes=_jpg_bytes((190, 120, 40)), declared_mime_type="image/jpeg", original_filename="adv.jpg", settings=settings)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(
+                lambda: EvidenceService(opener, storage=paused_storage, settings=settings, clock=lambda: now).upload_citizen_attachment(
+                    citizen_ctx, gid, p_add, idempotency_key=uuid.uuid4()
+                )
+            )
+            try:
+                assert entered.wait(timeout=10)
+                with RtSession() as s:
+                    wf = GrievanceWorkflowService(
+                        GrievanceWorkflowRepository(s),
+                        GrievanceRepository(s),
+                        CategoryRepository(s),
+                        DepartmentRepository(s),
+                        clock=lambda: now,
+                    )
+                    wf.resolve_grievance(
+                        off1_ctx,
+                        gid,
+                        GrievanceResolveRequest(
+                            expected_version=3,
+                            public_resolution_summary="Resolved while additional citizen photo was uploading.",
+                        ),
+                        idempotency_key=uuid.uuid4(),
+                    )
+            finally:
+                release.set()
+
+            with pytest.raises(EvidenceForbiddenError):
+                fut.result(timeout=10)
+
+        with isolated.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT upload_status, storage_object_key, thumbnail_object_key FROM app.grievance_attachments WHERE grievance_id = :gid"),
+                {"gid": gid},
+            ).first()
+            assert row is not None and row[0] == "FAILED"
+            assert not paused_storage.object_exists(bucket="grievance-evidence", object_key=row[1])
+            assert not paused_storage.object_exists(bucket="grievance-evidence", object_key=row[2])
+    finally:
+        rt_engine.dispose()
+
+
+def test_pg_stale_worker_failure_after_successful_takeover(phase6_3_pg_db) -> None:
+    _, isolated = phase6_3_pg_db
+    rt_engine, RtSession, opener = _runtime_session_opener(isolated)
+    try:
+        citizen_ctx, _, _, _ = _make_ctxs()
+        settings = Settings(_env_file=None, evidence_enabled=True, evidence_processing_lease_seconds=120)
+        now = datetime(2026, 7, 1, 13, 45, tzinfo=UTC)
+
+        with RtSession() as s:
+            created, _ = GrievanceService(
+                GrievanceRepository(s),
+                GrievanceEventRepository(s),
+                ProfileRepository(s),
+                CategoryRepository(s),
+                DepartmentRepository(s),
+                TalukaRepository(s),
+                clock=lambda: now,
+            ).submit_grievance(
+                citizen_ctx,
+                GrievanceCreateRequest(
+                    title="Stale worker failure after takeover test",
+                    description="Worker A writes full image then fails thumbnail after Worker B takes over and finalizes.",
+                    original_language=PreferredLanguage.ENGLISH,
+                    category_id="C001",
+                    taluka_name="Hadgaon",
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+            gid = created.grievance_id
+
+        entered_thumb = threading.Event()
+        release_thumb = threading.Event()
+
+        class _PauseAndFailFirstThumbStorage(InMemoryEvidenceStorageAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self._paused = False
+                self._g = threading.Lock()
+                self.delete_calls: list[str] = []
+
+            def upload_object(self, *, bucket, object_key, content, content_type, upsert=False):
+                if object_key.endswith("thumbnail.webp"):
+                    do_pause = False
+                    with self._g:
+                        if not self._paused:
+                            self._paused = True
+                            do_pause = True
+                    if do_pause:
+                        entered_thumb.set()
+                        if not release_thumb.wait(timeout=15):
+                            raise RuntimeError("Paused thumbnail event timed out")
+                        raise StorageUnavailableError("stale worker A thumbnail upload failed")
+                return super().upload_object(bucket=bucket, object_key=object_key, content=content, content_type=content_type, upsert=upsert)
+
+            def delete_object(self, *, bucket, object_key):
+                self.delete_calls.append(object_key)
+                return super().delete_object(bucket=bucket, object_key=object_key)
+
+        storage = _PauseAndFailFirstThumbStorage()
+        p1 = process_uploaded_image(raw_bytes=_jpg_bytes((22, 111, 222)), declared_mime_type="image/jpeg", original_filename="stale.jpg", settings=settings)
+        key = uuid.uuid4()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut_a = pool.submit(
+                lambda: EvidenceService(opener, storage=storage, settings=settings, clock=lambda: now).upload_citizen_attachment(
+                    citizen_ctx, gid, p1, idempotency_key=key
+                )
+            )
+            try:
+                assert entered_thumb.wait(timeout=10)
+                # Lease expires -> Worker B takes over, reuses matching full image via SHA-256, uploads thumb, finalizes LINKED
+                t_b = now + timedelta(seconds=settings.evidence_processing_lease_seconds + 1)
+                res_b = EvidenceService(opener, storage=storage, settings=settings, clock=lambda: t_b).upload_citizen_attachment(
+                    citizen_ctx, gid, p1, idempotency_key=key
+                )
+                assert res_b.attachment.upload_status == AttachmentUploadStatus.LINKED
+            finally:
+                release_thumb.set()
+
+            with pytest.raises(EvidenceStorageUnavailableError):
+                fut_a.result(timeout=10)
+
+        assert storage.delete_calls == []
+        with isolated.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT id, upload_status, storage_object_written, thumbnail_object_written, "
+                    "storage_object_key, thumbnail_object_key, content_sha256, thumbnail_sha256 "
+                    "FROM app.grievance_attachments WHERE grievance_id = :gid"
+                ),
+                {"gid": gid},
+            ).first()
+            assert row is not None
+            assert row[1] == "LINKED" and row[2] is True and row[3] is True
+            import hashlib
+
+            assert hashlib.sha256(storage.download_object(bucket="grievance-evidence", object_key=row[4])).hexdigest() == row[6]
+            assert hashlib.sha256(storage.download_object(bucket="grievance-evidence", object_key=row[5])).hexdigest() == row[7]
+            comp_cnt = int(conn.execute(text("SELECT COUNT(*) FROM app.grievance_attachment_audit WHERE attachment_id = :aid AND event_type = 'UPLOAD_COMPLETED'"), {"aid": row[0]}).scalar_one())
+            link_cnt = int(conn.execute(text("SELECT COUNT(*) FROM app.grievance_attachment_audit WHERE attachment_id = :aid AND event_type = 'EVIDENCE_LINKED'"), {"aid": row[0]}).scalar_one())
+            fail_cnt = int(conn.execute(text("SELECT COUNT(*) FROM app.grievance_attachment_audit WHERE attachment_id = :aid AND event_type = 'UPLOAD_FAILED'"), {"aid": row[0]}).scalar_one())
+            assert comp_cnt == 1 and link_cnt == 1 and fail_cnt == 0
+    finally:
+        rt_engine.dispose()
+
+
+def test_pg_cleanup_preserves_quarantined_evidence(phase6_3_pg_db) -> None:
+    _, isolated = phase6_3_pg_db
+    rt_engine, RtSession, opener = _runtime_session_opener(isolated)
+    try:
+        citizen_ctx, _, _, _ = _make_ctxs()
+        settings = Settings(_env_file=None, evidence_enabled=True, evidence_pending_ttl_seconds=60)
+        now = datetime(2026, 7, 1, 13, 50, tzinfo=UTC)
+
+        with RtSession() as s:
+            created, _ = GrievanceService(
+                GrievanceRepository(s),
+                GrievanceEventRepository(s),
+                ProfileRepository(s),
+                CategoryRepository(s),
+                DepartmentRepository(s),
+                TalukaRepository(s),
+                clock=lambda: now,
+            ).submit_grievance(
+                citizen_ctx,
+                GrievanceCreateRequest(
+                    title="Quarantined integrity mismatch cleanup test",
+                    description="Verifies automatic cleanup preserves quarantined mismatched evidence objects.",
+                    original_language=PreferredLanguage.ENGLISH,
+                    category_id="C001",
+                    taluka_name="Hadgaon",
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+            gid = created.grievance_id
+
+        from backend.app.storage.exceptions import StorageConflictError
+
+        class _CorruptConflictStorage(InMemoryEvidenceStorageAdapter):
+            def upload_object(self, *, bucket, object_key, content, content_type, upsert=False):
+                self._objects[(bucket, object_key)] = (b"C" * len(content), content_type, "etag")
+                raise StorageConflictError("conflict corrupt")
+
+        storage = _CorruptConflictStorage()
+        p1 = process_uploaded_image(raw_bytes=_jpg_bytes((12, 34, 56)), declared_mime_type="image/jpeg", original_filename="q.jpg", settings=settings)
+        key = uuid.uuid4()
+        svc = EvidenceService(opener, storage=storage, settings=settings, clock=lambda: now)
+        with pytest.raises(EvidenceStorageUnavailableError):
+            svc.upload_citizen_attachment(citizen_ctx, gid, p1, idempotency_key=key)
+
+        with isolated.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT id, upload_status, failure_code, storage_object_key FROM app.grievance_attachments WHERE grievance_id = :gid"),
+                {"gid": gid},
+            ).first()
+            assert row is not None and row[1] == "FAILED" and row[2] == "STORAGE_OBJECT_INTEGRITY_MISMATCH"
+            att_id, img_key = row[0], row[3]
+
+        later = EvidenceService(opener, storage=storage, settings=settings, clock=lambda: now + timedelta(seconds=600))
+        dry = later.cleanup_expired_and_failed(confirm_delete=False)
+        assert dry["candidates_found"] == 0 and dry["quarantined_skipped"] >= 1
+        run = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert run["candidates_found"] == 0 and run["deleted_count"] == 0 and run["quarantined_skipped"] >= 1
+        assert storage.object_exists(bucket="grievance-evidence", object_key=img_key)
+
+        # Retry and delete cannot clear quarantine
+        with pytest.raises(EvidenceStorageUnavailableError):
+            later.upload_citizen_attachment(citizen_ctx, gid, p1, idempotency_key=key)
+        with pytest.raises(EvidenceForbiddenError):
+            later.delete_attachment(citizen_ctx, att_id)
+    finally:
+        rt_engine.dispose()
+
+
+def test_pg_ambiguous_storage_timeout_reconciliation(phase6_3_pg_db) -> None:
+    _, isolated = phase6_3_pg_db
+    rt_engine, RtSession, opener = _runtime_session_opener(isolated)
+    try:
+        citizen_ctx, _, _, _ = _make_ctxs()
+        settings = Settings(_env_file=None, evidence_enabled=True, evidence_pending_ttl_seconds=60)
+        now = datetime(2026, 7, 1, 13, 55, tzinfo=UTC)
+
+        with RtSession() as s:
+            created, _ = GrievanceService(
+                GrievanceRepository(s),
+                GrievanceEventRepository(s),
+                ProfileRepository(s),
+                CategoryRepository(s),
+                DepartmentRepository(s),
+                TalukaRepository(s),
+                clock=lambda: now,
+            ).submit_grievance(
+                citizen_ctx,
+                GrievanceCreateRequest(
+                    title="Ambiguous storage timeout reconciliation test",
+                    description="Storage accepts image then client times out leaving written=false.",
+                    original_language=PreferredLanguage.ENGLISH,
+                    category_id="C001",
+                    taluka_name="Hadgaon",
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+            gid = created.grievance_id
+
+        class _WriteThenTimeoutStorage(InMemoryEvidenceStorageAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self._timed_out = False
+
+            def upload_object(self, *, bucket, object_key, content, content_type, upsert=False):
+                super().upload_object(bucket=bucket, object_key=object_key, content=content, content_type=content_type, upsert=upsert)
+                if not self._timed_out and object_key.endswith("image.webp"):
+                    self._timed_out = True
+                    raise StorageUnavailableError("client read timeout after server accepted upload")
+
+        storage = _WriteThenTimeoutStorage()
+        svc = EvidenceService(opener, storage=storage, settings=settings, clock=lambda: now)
+        p_timeout = process_uploaded_image(raw_bytes=_jpg_bytes((77, 88, 99)), declared_mime_type="image/jpeg", original_filename="to.jpg", settings=settings)
+        p_ok = process_uploaded_image(raw_bytes=_jpg_bytes((11, 200, 33)), declared_mime_type="image/jpeg", original_filename="ok.jpg", settings=settings)
+
+        # Keep one valid LINKED attachment to prove cleanup leaves it untouched
+        linked_res = svc.upload_citizen_attachment(citizen_ctx, gid, p_ok, idempotency_key=uuid.uuid4())
+        assert linked_res.attachment.upload_status == AttachmentUploadStatus.LINKED
+
+        # Upload that writes to Storage then times out on client -> storage_object_written=False in DB
+        with pytest.raises(EvidenceStorageUnavailableError):
+            svc.upload_citizen_attachment(citizen_ctx, gid, p_timeout, idempotency_key=uuid.uuid4())
+
+        with isolated.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT id, upload_status, storage_object_written, storage_object_key "
+                    "FROM app.grievance_attachments WHERE grievance_id = :gid AND upload_status = 'FAILED'"
+                ),
+                {"gid": gid},
+            ).first()
+            assert row is not None and row[2] is False
+            failed_id, failed_key = row[0], row[3]
+            assert storage.object_exists(bucket="grievance-evidence", object_key=failed_key)
+
+        later = EvidenceService(opener, storage=storage, settings=settings, clock=lambda: now + timedelta(seconds=300))
+        cleaned = later.cleanup_expired_and_failed(confirm_delete=True)
+        assert cleaned["deleted_count"] == 1 and cleaned["storage_errors"] == 0
+        assert not storage.object_exists(bucket="grievance-evidence", object_key=failed_key)
+
+        with isolated.engine.connect() as conn:
+            st_failed = conn.execute(text("SELECT upload_status FROM app.grievance_attachments WHERE id = :aid"), {"aid": failed_id}).scalar_one()
+            st_linked = conn.execute(text("SELECT upload_status FROM app.grievance_attachments WHERE id = :aid"), {"aid": linked_res.attachment.attachment_id}).scalar_one()
+            assert st_failed == "DELETED"
+            assert st_linked == "LINKED"
     finally:
         rt_engine.dispose()
 

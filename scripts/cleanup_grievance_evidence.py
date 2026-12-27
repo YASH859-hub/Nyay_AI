@@ -53,6 +53,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if args.batch_size is not None and (args.batch_size <= 0 or args.batch_size > 500):
+        print("Refusing cleanup: --batch-size must be between 1 and 500.", file=sys.stderr)
+        return 2
+    if args.ready_retention_seconds is not None and (
+        args.ready_retention_seconds < 60 or args.ready_retention_seconds > 2592000
+    ):
+        print(
+            "Refusing cleanup: --ready-retention-seconds must be between 60 and 2592000.",
+            file=sys.stderr,
+        )
+        return 2
+
     settings = get_settings()
     if args.confirm_delete:
         try:

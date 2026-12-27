@@ -95,10 +95,10 @@ def test_fault_rls_disabled_client_grants_and_index_drift_detected() -> None:
                     )
                 )
 
-        # 4. Weakened same-named CHECK constraint detected
+        # 4. Weakened same-named CHECK constraint (including one preserving expected number 5242880 via OR!)
         with isolated.engine.begin() as conn:
             conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_file_size_check"))
-            conn.execute(text("ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK (file_size_bytes > 0)"))
+            conn.execute(text("ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK (file_size_bytes > 0 OR file_size_bytes <= 5242880)"))
         try:
             assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
         finally:
@@ -106,13 +106,36 @@ def test_fault_rls_disabled_client_grants_and_index_drift_detected() -> None:
                 conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_file_size_check"))
                 conn.execute(text("ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880)"))
 
-        # 5. Dropped/recreated weaker same-named unique index (non-unique) detected
+        # 4b. Same-named FK pointing to wrong target table or wrong ON DELETE action detected
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.grievance_attachment_audit DROP CONSTRAINT grievance_attachment_audit_actor_user_id_fkey"))
+            conn.execute(
+                text(
+                    "ALTER TABLE app.grievance_attachment_audit "
+                    "ADD CONSTRAINT grievance_attachment_audit_actor_user_id_fkey "
+                    "FOREIGN KEY (actor_user_id) REFERENCES app.grievances(id) ON DELETE RESTRICT"
+                )
+            )
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.grievance_attachment_audit DROP CONSTRAINT grievance_attachment_audit_actor_user_id_fkey"))
+                conn.execute(
+                    text(
+                        "ALTER TABLE app.grievance_attachment_audit "
+                        "ADD CONSTRAINT grievance_attachment_audit_actor_user_id_fkey "
+                        "FOREIGN KEY (actor_user_id) REFERENCES app.profiles(id) ON DELETE RESTRICT ON UPDATE NO ACTION"
+                    )
+                )
+
+        # 5. Dropped/recreated weaker same-named unique index (non-unique OR swapped key order) detected
         with isolated.engine.begin() as conn:
             conn.execute(text("DROP INDEX app.grievance_attachments_idempotency_uidx"))
             conn.execute(
                 text(
-                    "CREATE INDEX grievance_attachments_idempotency_uidx "
-                    "ON app.grievance_attachments (uploaded_by, idempotency_key) "
+                    "CREATE UNIQUE INDEX grievance_attachments_idempotency_uidx "
+                    "ON app.grievance_attachments (idempotency_key, uploaded_by) "
                     "WHERE idempotency_key IS NOT NULL"
                 )
             )
@@ -129,9 +152,17 @@ def test_fault_rls_disabled_client_grants_and_index_drift_detected() -> None:
                     )
                 )
 
-        # 6. Disabled trigger detected
+        # 6. Disabled trigger AND replica-only trigger (ENABLE REPLICA TRIGGER) detected
         with isolated.engine.begin() as conn:
             conn.execute(text("ALTER TABLE app.grievance_attachments DISABLE TRIGGER trg_grievance_attachments_prevent_delete"))
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_rls_triggers_and_zero_client_privileges"] == "FAIL"
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.grievance_attachments ENABLE TRIGGER trg_grievance_attachments_prevent_delete"))
+
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.grievance_attachments ENABLE REPLICA TRIGGER trg_grievance_attachments_prevent_delete"))
         try:
             assert verify_evidence_db_contract(isolated.engine)["pg_rls_triggers_and_zero_client_privileges"] == "FAIL"
         finally:

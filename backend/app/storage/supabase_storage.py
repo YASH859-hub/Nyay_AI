@@ -363,13 +363,37 @@ class SupabaseStorageAdapter:
             raise StorageUnavailableError("Evidence storage returned malformed bucket metadata.") from None
         if not isinstance(data, dict):
             raise StorageUnavailableError("Evidence storage returned unexpected bucket metadata.")
-        raw_mimes = data.get("allowed_mime_types") or ()
-        mimes = tuple(str(m) for m in raw_mimes) if isinstance(raw_mimes, (list, tuple)) else ()
+
+        raw_name = data.get("name") if data.get("name") is not None else data.get("id")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise StorageUnavailableError("Evidence storage bucket metadata is missing bucket identity.")
+        bucket_identity = raw_name.strip()
+
+        raw_public = data.get("public")
+        if type(raw_public) is not bool:
+            raise StorageUnavailableError("Evidence storage bucket metadata is missing explicit boolean public flag.")
+
         raw_limit = data.get("file_size_limit")
-        limit = int(raw_limit) if isinstance(raw_limit, int) else None
+        if raw_limit is None:
+            limit = None
+        elif type(raw_limit) is int and raw_limit > 0:
+            limit = raw_limit
+        else:
+            raise StorageUnavailableError("Evidence storage bucket metadata has invalid file_size_limit.")
+
+        raw_mimes = data.get("allowed_mime_types")
+        if raw_mimes is None:
+            mimes: tuple[str, ...] | None = None
+        elif isinstance(raw_mimes, (list, tuple)) and all(
+            isinstance(m, str) and m.strip() for m in raw_mimes
+        ):
+            mimes = tuple(m.strip().casefold() for m in raw_mimes)
+        else:
+            raise StorageUnavailableError("Evidence storage bucket metadata has invalid allowed_mime_types.")
+
         return BucketInfo(
-            bucket=str(data.get("name") or data.get("id") or b),
-            public=bool(data.get("public", False)),
+            bucket=bucket_identity,
+            public=raw_public,
             file_size_limit=limit,
             allowed_mime_types=mimes,
         )

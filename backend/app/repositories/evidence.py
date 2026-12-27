@@ -24,6 +24,7 @@ from .pagination import (
 
 ACTIVE_QUOTA_STATUSES = ("PENDING", "READY", "LINKED")
 CLEANUP_CANDIDATE_STATUSES = ("PENDING", "FAILED", "EXPIRED", "DELETE_PENDING")
+QUARANTINED_FAILURE_CODES = ("STORAGE_OBJECT_INTEGRITY_MISMATCH",)
 
 
 class EvidenceRepository:
@@ -306,15 +307,21 @@ class EvidenceRepository:
                 GrievanceAttachment.processing_lease_expires_at.is_(None),
                 GrievanceAttachment.processing_lease_expires_at <= expired_before,
             )
+            not_quarantined = or_(
+                GrievanceAttachment.failure_code.is_(None),
+                GrievanceAttachment.failure_code.notin_(QUARANTINED_FAILURE_CODES),
+            )
             clauses = [
                 and_(
                     GrievanceAttachment.upload_status.in_(("PENDING", "FAILED")),
                     GrievanceAttachment.pending_expires_at <= expired_before,
                     lease_inactive,
+                    not_quarantined,
                 ),
                 and_(
                     GrievanceAttachment.upload_status.in_(("EXPIRED", "DELETE_PENDING")),
                     lease_inactive,
+                    not_quarantined,
                 ),
             ]
             if ready_expired_before is not None:
@@ -324,6 +331,7 @@ class EvidenceRepository:
                         GrievanceAttachment.finalized_at.is_not(None),
                         GrievanceAttachment.finalized_at <= ready_expired_before,
                         lease_inactive,
+                        not_quarantined,
                         or_(
                             and_(
                                 GrievanceAttachment.evidence_type == "OFFICER_RESOLUTION",
@@ -356,10 +364,21 @@ class EvidenceRepository:
         try:
             stmt = select(func.count(GrievanceAttachment.id)).where(
                 and_(
-                    GrievanceAttachment.upload_status.in_(("PENDING", "READY", "FAILED", "EXPIRED")),
+                    GrievanceAttachment.upload_status.in_(
+                        ("PENDING", "READY", "FAILED", "EXPIRED", "DELETE_PENDING")
+                    ),
                     GrievanceAttachment.processing_lease_expires_at.is_not(None),
                     GrievanceAttachment.processing_lease_expires_at > now,
                 )
+            )
+            return int(self._session.scalar(stmt) or 0)
+        except SQLAlchemyError as exc:
+            raise translate_sqlalchemy_error(exc) from None
+
+    def count_quarantined(self) -> int:
+        try:
+            stmt = select(func.count(GrievanceAttachment.id)).where(
+                GrievanceAttachment.failure_code.in_(QUARANTINED_FAILURE_CODES)
             )
             return int(self._session.scalar(stmt) or 0)
         except SQLAlchemyError as exc:

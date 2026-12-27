@@ -42,6 +42,12 @@ EXPECTED_CRITICAL_INTEGRATION_TESTS: tuple[str, ...] = (
     "test_pg_concurrent_same_key_conflicting_key_dedup_and_quota",
     "test_pg_concurrent_stale_worker_cleanup_and_delete_races",
     "test_pg_inflight_reassignment_deactivation_and_workflow_advancement",
+    "test_pg_inflight_citizen_deactivation",
+    "test_pg_inflight_officer_deactivation",
+    "test_pg_inflight_workflow_advancement",
+    "test_pg_stale_worker_failure_after_successful_takeover",
+    "test_pg_cleanup_preserves_quarantined_evidence",
+    "test_pg_ambiguous_storage_timeout_reconciliation",
     "test_pg_abandoned_ready_evidence_cleanup_and_role_change",
     "test_pg_evidence_privacy_and_authorization_matrix",
 )
