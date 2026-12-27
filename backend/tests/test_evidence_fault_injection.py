@@ -95,6 +95,63 @@ def test_fault_rls_disabled_client_grants_and_index_drift_detected() -> None:
                     )
                 )
 
+        # 4. Weakened same-named CHECK constraint detected
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_file_size_check"))
+            conn.execute(text("ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK (file_size_bytes > 0)"))
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.grievance_attachments DROP CONSTRAINT grievance_attachments_file_size_check"))
+                conn.execute(text("ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_file_size_check CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880)"))
+
+        # 5. Dropped/recreated weaker same-named unique index (non-unique) detected
+        with isolated.engine.begin() as conn:
+            conn.execute(text("DROP INDEX app.grievance_attachments_idempotency_uidx"))
+            conn.execute(
+                text(
+                    "CREATE INDEX grievance_attachments_idempotency_uidx "
+                    "ON app.grievance_attachments (uploaded_by, idempotency_key) "
+                    "WHERE idempotency_key IS NOT NULL"
+                )
+            )
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("DROP INDEX app.grievance_attachments_idempotency_uidx"))
+                conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX grievance_attachments_idempotency_uidx "
+                        "ON app.grievance_attachments (uploaded_by, idempotency_key) "
+                        "WHERE idempotency_key IS NOT NULL"
+                    )
+                )
+
+        # 6. Disabled trigger detected
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.grievance_attachments DISABLE TRIGGER trg_grievance_attachments_prevent_delete"))
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_rls_triggers_and_zero_client_privileges"] == "FAIL"
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.grievance_attachments ENABLE TRIGGER trg_grievance_attachments_prevent_delete"))
+
+        # 7. PUBLIC grant and TRUNCATE/TRIGGER/REFERENCES grants detected
+        for grant_sql, revoke_sql in (
+            ("GRANT SELECT ON TABLE app.grievance_attachments TO PUBLIC", "REVOKE ALL ON TABLE app.grievance_attachments FROM PUBLIC"),
+            ("GRANT TRUNCATE ON TABLE app.grievance_attachments TO anon", "REVOKE ALL ON TABLE app.grievance_attachments FROM anon"),
+            ("GRANT REFERENCES ON TABLE app.grievance_attachment_audit TO authenticated", "REVOKE ALL ON TABLE app.grievance_attachment_audit FROM authenticated"),
+        ):
+            with isolated.engine.begin() as conn:
+                conn.execute(text(grant_sql))
+            try:
+                assert verify_evidence_db_contract(isolated.engine)["pg_rls_triggers_and_zero_client_privileges"] == "FAIL"
+            finally:
+                with isolated.engine.begin() as conn:
+                    conn.execute(text(revoke_sql))
+
         assert verify_evidence_db_contract(isolated.engine)["pg_rls_triggers_and_zero_client_privileges"] == "PASS"
         assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "PASS"
     except BaseException as exc:

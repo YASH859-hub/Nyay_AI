@@ -15,14 +15,15 @@ Authenticate (ES256/JWKS + active DB profile)
 Authorize & Validate (Pillow decode, pixel/dimension cap, EXIF/GPS strip -> WebP full + thumbnail)
   │
   ▼
-Stage 1 (Short PG Tx): Lock grievance FOR UPDATE -> verify quotas & idempotency -> INSERT PENDING row + UPLOAD_RESERVED audit -> COMMIT
+Stage 1 (Short PG Tx): Lock grievance FOR UPDATE -> verify quotas, duplicates & idempotency (excluding current reservation on retry) -> reject active processing lease -> INSERT/UPDATE PENDING row with fresh upload_attempt_id & processing_lease_expires_at -> COMMIT
   │
   ▼
-Stage 2 (No DB locks held): Upload opaque image.webp & thumbnail.webp to private Supabase Storage
-  │   └─ on failure: compensate partial object delete + mark FAILED + UPLOAD_FAILED audit
+Stage 2 (No DB locks held): Upload opaque image.webp & thumbnail.webp to private Supabase Storage (x-upsert: false)
+  │   ├─ on StorageConflictError or skip_storage_upload: bounded GET + exact byte length & SHA-256 verification (never ETag)
+  │   └─ on mismatch/unreadable: mark FAILED WITHOUT deleting conflicting existing objects
   ▼
-Stage 3 (Short PG Tx): Re-verify profile active, assignment/ownership & workflow state -> mark READY or LINKED + audit -> COMMIT
-      └─ on stale reassignment/closure: mark FAILED + delete orphaned Storage objects -> raise 403
+Stage 3 (Short PG Tx): Lock grievance -> attachment -> verify upload_attempt_id & version match (abort stale worker without deleting) -> re-verify profile active, assignment/ownership, sensitivity & workflow state -> clear lease -> mark READY or LINKED + audit -> COMMIT
+      └─ on stale reassignment/closure/sensitivity: mark FAILED + delete only objects owned by this attempt -> raise 403
 ```
 
 ## Object Naming & Zero-PII Paths
@@ -50,8 +51,10 @@ Upload status progression: `PENDING -> READY -> LINKED`, plus recovery/cleanup s
 - **EXIF / GPS Stripping**: Decoded images are orientation-transposed (`exif_transpose`) and re-encoded from raw pixel buffers (`Image.frombytes`) to clean WebP derivatives with `exif=b""`, `icc_profile=None`, `xmp=None`. Note: metadata removal does not redact faces, vehicle plates, or documents visible inside pixels.
 - **Integrity Digest Scope**: `source_sha256` hashes the validated uploaded bytes; `content_sha256` and `thumbnail_sha256` hash the normalized stored WebP derivative bytes actually persisted in Storage.
 - **Sensitive & Identity-Hiding Grievances**: Effective sensitivity (`grievance.is_sensitive || grievance.identity_hiding || category.sensitive || category.identity_hiding`) blocks staff signed URL generation (`HTTP 403 SENSITIVE_EVIDENCE_RESTRICTED` + `ACCESS_DENIED` audit), masks captions/thumbnails in staff listings, and excludes sensitive cases from AI vision projections.
-- **Zero Request/Cleanup Side Tables**: Idempotency (`uploaded_by, idempotency_key`), active SHA-256 deduplication, and Storage object tracking (`storage_object_written`, `thumbnail_object_written`, `pending_expires_at`) live directly on `app.grievance_attachments` so quota locks and cleanup reconciliation remain atomic in a single row lock.
-- **Database Triggers & RLS**: Physical `DELETE` on `app.grievance_attachments` and `UPDATE`/`DELETE` on `app.grievance_attachment_audit` are blocked by PostgreSQL triggers (`P0001`). Both tables enforce RLS with zero `PUBLIC`, `anon`, or `authenticated` grants.
+- **Zero Request/Cleanup Side Tables**: Idempotency (`uploaded_by, idempotency_key`), active SHA-256 deduplication, retry ownership leases (`upload_attempt_id`, `processing_lease_expires_at`), and Storage object tracking (`storage_object_written`, `thumbnail_object_written`, `pending_expires_at`) live directly on `app.grievance_attachments` so quota locks and cleanup reconciliation remain atomic in a single row lock.
+- **Abandoned `READY` Retention & Partial-Failure Recovery**: Unlinked `READY` evidence older than `EVIDENCE_READY_RETENTION_SECONDS` (default 24h) is reclaimed by `cleanup_expired_and_failed()` alongside expired/failed/`DELETE_PENDING` rows while skipping rows with active processing leases (`skipped_active`). Image and thumbnail deletions are tracked independently so partial Storage failures remain in `DELETE_PENDING` without premature `CLEANUP_COMPLETED` audit entries.
+- **Signed URL Post-Sign Revalidation (E2)**: `get_attachment_access()` re-opens a DB session after `create_signed_url()` to re-verify attachment status, caller authorization, and effective sensitivity before emitting `ACCESS_AUTHORIZED`/`SIGNED_ACCESS_ISSUED` or returning the URL. Residual lifetime risk: already-released signed URLs remain valid until TTL expiry (`120s`).
+- **Database Triggers, RLS & Role Isolation**: Physical `DELETE` on `app.grievance_attachments` and `UPDATE`/`DELETE` on `app.grievance_attachment_audit` are blocked by PostgreSQL triggers (`P0001`). Historical role changes (e.g., officer promoted to supervisor) do not block cleanup transitions. Both tables enforce RLS with zero `PUBLIC`, `anon`, or `authenticated` grants (verified across all 7 privilege types), and test/runtime helpers provision role-specific RLS policy names (`<= 63` chars) with drift/collision checks.
 
 ## Future AI & HEIC Readiness
 

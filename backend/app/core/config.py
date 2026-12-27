@@ -184,6 +184,8 @@ class Settings(BaseSettings):
     evidence_thumbnail_max_edge: int = Field(default=480, ge=120, le=1024)
     evidence_signed_url_ttl_seconds: int = Field(default=120, ge=15, le=900)
     evidence_pending_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
+    evidence_processing_lease_seconds: int = Field(default=120, ge=15, le=900)
+    evidence_ready_retention_seconds: int = Field(default=86400, ge=60, le=2592000)
     evidence_storage_connect_timeout_seconds: float = Field(default=5.0, gt=0.0, le=30.0)
     evidence_storage_read_timeout_seconds: float = Field(default=20.0, gt=0.0, le=120.0)
     evidence_cleanup_batch_size: int = Field(default=50, ge=1, le=500)

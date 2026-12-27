@@ -174,3 +174,44 @@ def test_supabase_storage_error_mapping_redirects_and_timeouts() -> None:
     )
     with pytest.raises(StorageUnavailableError):
         timeout_adapter.create_signed_url(bucket="grievance-evidence", object_key=img_k, expires_in_seconds=60)
+
+
+def test_supabase_storage_bounded_streaming_download_max_bytes() -> None:
+    att_id = uuid.uuid4()
+    img_k, _ = generate_opaque_object_keys(att_id)
+    payload = b"0123456789"
+
+    # 1. Exact boundary succeeds
+    ok_client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _r: httpx.Response(200, content=payload, headers={"content-length": str(len(payload))})
+        )
+    )
+    ok_adapter = SupabaseStorageAdapter(supabase_url="https://demo.supabase.co", secret_key="sb_secret_test", client=ok_client)
+    assert ok_adapter.download_object(bucket="grievance-evidence", object_key=img_k, max_bytes=len(payload)) == payload
+
+    # 2. Content-Length exceeding max_bytes fails closed
+    big_hdr_client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _r: httpx.Response(200, content=payload, headers={"content-length": "999"})
+        )
+    )
+    big_hdr_adapter = SupabaseStorageAdapter(supabase_url="https://demo.supabase.co", secret_key="sb_secret_test", client=big_hdr_client)
+    with pytest.raises(StorageUnavailableError, match="exceeds maximum"):
+        big_hdr_adapter.download_object(bucket="grievance-evidence", object_key=img_k, max_bytes=len(payload))
+
+    # 3. Stream exceeding max_bytes without Content-Length fails closed
+    big_stream_client = httpx.Client(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=payload + b"X"))
+    )
+    big_stream_adapter = SupabaseStorageAdapter(supabase_url="https://demo.supabase.co", secret_key="sb_secret_test", client=big_stream_client)
+    with pytest.raises(StorageUnavailableError, match="exceeds maximum"):
+        big_stream_adapter.download_object(bucket="grievance-evidence", object_key=img_k, max_bytes=len(payload))
+
+    # 4. Redirect rejected on bounded stream
+    redir_client = httpx.Client(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(302, headers={"location": "https://evil.invalid"}))
+    )
+    redir_adapter = SupabaseStorageAdapter(supabase_url="https://demo.supabase.co", secret_key="sb_secret_test", client=redir_client)
+    with pytest.raises(StorageConfigurationError):
+        redir_adapter.download_object(bucket="grievance-evidence", object_key=img_k, max_bytes=len(payload))

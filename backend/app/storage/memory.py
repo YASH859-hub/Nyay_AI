@@ -76,7 +76,13 @@ class InMemoryEvidenceStorageAdapter:
                 etag=etag,
             )
 
-    def download_object(self, *, bucket: str, object_key: str) -> bytes:
+    def download_object(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        max_bytes: int | None = None,
+    ) -> bytes:
         b = validate_bucket_name(bucket)
         k = validate_object_key(object_key)
         with self._lock:
@@ -84,7 +90,10 @@ class InMemoryEvidenceStorageAdapter:
             row = self._objects.get((b, k))
             if row is None:
                 raise StorageObjectNotFoundError("Requested evidence object was not found.")
-            return row[0]
+            data = row[0]
+            if max_bytes is not None and len(data) > max_bytes:
+                raise StorageUnavailableError("Evidence object exceeds maximum permitted recovery size.")
+            return data
 
     def create_signed_url(
         self,

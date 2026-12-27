@@ -45,6 +45,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Maximum rows evaluated in one pass (defaults to EVIDENCE_CLEANUP_BATCH_SIZE).",
     )
+    parser.add_argument(
+        "--ready-retention-seconds",
+        type=int,
+        default=None,
+        help="Age threshold in seconds for abandoned unlinked READY evidence cleanup (defaults to EVIDENCE_READY_RETENTION_SECONDS).",
+    )
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -68,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         summary = service.cleanup_expired_and_failed(
             confirm_delete=args.confirm_delete,
             batch_size=args.batch_size,
+            ready_retention_seconds=args.ready_retention_seconds,
         )
         summary_out = {
             "mode": "delete" if args.confirm_delete else "dry-run",

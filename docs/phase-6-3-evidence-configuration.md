@@ -34,12 +34,18 @@ EVIDENCE_NORMALIZED_MAX_EDGE=2560
 EVIDENCE_THUMBNAIL_MAX_EDGE=480
 EVIDENCE_SIGNED_URL_TTL_SECONDS=120
 EVIDENCE_PENDING_TTL_SECONDS=1800
+EVIDENCE_PROCESSING_LEASE_SECONDS=120
+EVIDENCE_READY_RETENTION_SECONDS=86400
 
 # Storage HTTP timeouts & cleanup worker batching
 EVIDENCE_STORAGE_CONNECT_TIMEOUT_SECONDS=5
 EVIDENCE_STORAGE_READ_TIMEOUT_SECONDS=20
 EVIDENCE_CLEANUP_BATCH_SIZE=50
 ```
+
+## Reverse-Proxy / Ingress Body Size Limit
+
+FastAPI enforces `Content-Length` pre-checks and bounded streaming reads (`evidence_max_file_bytes + 65536` header ceiling), and deployments should also configure an equivalent reverse-proxy/ingress body limit (e.g., `6 MiB`) to shed oversized multipart bodies before reaching the application worker.
 
 ## Credential Handling & Secret Notes
 

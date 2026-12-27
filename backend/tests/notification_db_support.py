@@ -93,6 +93,87 @@ def execute_migration_010_in_transaction(conn: Connection) -> None:
     conn.exec_driver_sql(body, execution_options={"no_parameters": True})
 
 
+def build_role_policy_name(prefix: str, role_name: str, table_name: str) -> str:
+    """Build a deterministic, collision-safe PostgreSQL policy name <= 63 characters."""
+    role_digest = hashlib.sha256(f"{role_name}:{table_name}".encode("utf-8")).hexdigest()[:8]
+    raw = f"{prefix}_{role_digest}_{table_name}"
+    if len(raw) <= 63:
+        return raw
+    full_digest = hashlib.sha256(f"{prefix}:{role_name}:{table_name}".encode("utf-8")).hexdigest()[:12]
+    budget = max(1, 63 - len(prefix) - len(full_digest) - 2)
+    return f"{prefix}_{full_digest}_{table_name[:budget]}"
+
+
+def ensure_role_table_policy(
+    conn: Connection,
+    *,
+    table_name: str,
+    role_name: str,
+    policy_name: str,
+    cmd: str,
+    using_expr: str = "true",
+    with_check_expr: str | None = None,
+) -> None:
+    """Create or strictly validate a role-specific permissive RLS policy on app.<table_name>."""
+    expected_cmd = cmd.upper()
+    if expected_cmd not in {"ALL", "SELECT", "INSERT", "UPDATE", "DELETE"}:
+        raise ValueError(f"Unsupported RLS policy command: {cmd!r}")
+    if len(policy_name) > 63:
+        raise ValueError(f"Policy name exceeds PostgreSQL 63-byte limit: {policy_name!r}")
+
+    existing = conn.execute(
+        text(
+            "SELECT permissive, roles, cmd, qual, with_check "
+            "FROM pg_catalog.pg_policies "
+            "WHERE schemaname = 'app' AND tablename = :t AND policyname = :p"
+        ),
+        {"t": table_name, "p": policy_name},
+    ).first()
+
+    if existing is not None:
+        permissive, roles, actual_cmd, qual, actual_with_check = existing
+        role_list = list(roles) if roles is not None else []
+        if role_list != [role_name]:
+            raise RuntimeError(
+                f"RLS policy collision on app.{table_name}.{policy_name}: "
+                f"expected role [{role_name!r}], found {role_list!r}."
+            )
+        if str(permissive).upper() != "PERMISSIVE" or str(actual_cmd).upper() != expected_cmd:
+            raise RuntimeError(
+                f"RLS policy drift on app.{table_name}.{policy_name}: "
+                f"expected PERMISSIVE {expected_cmd}, found {permissive} {actual_cmd}."
+            )
+        if expected_cmd != "INSERT" and qual is None:
+            raise RuntimeError(
+                f"RLS policy drift on app.{table_name}.{policy_name}: missing USING expression."
+            )
+        if expected_cmd in {"ALL", "INSERT", "UPDATE"} and with_check_expr is not None:
+            if actual_with_check is None:
+                raise RuntimeError(
+                    f"RLS policy drift on app.{table_name}.{policy_name}: missing WITH CHECK expression."
+                )
+        return
+
+    tbl_ident = _quote_ident(table_name)
+    pol_ident = _quote_ident(policy_name)
+    role_ident = _quote_ident(role_name)
+    if expected_cmd == "INSERT":
+        wc = with_check_expr if with_check_expr is not None else "true"
+        sql = f"CREATE POLICY {pol_ident} ON app.{tbl_ident} FOR INSERT TO {role_ident} WITH CHECK ({wc})"
+    elif expected_cmd in {"ALL", "UPDATE"}:
+        wc = with_check_expr if with_check_expr is not None else using_expr
+        sql = (
+            f"CREATE POLICY {pol_ident} ON app.{tbl_ident} "
+            f"FOR {expected_cmd} TO {role_ident} USING ({using_expr}) WITH CHECK ({wc})"
+        )
+    else:
+        sql = (
+            f"CREATE POLICY {pol_ident} ON app.{tbl_ident} "
+            f"FOR {expected_cmd} TO {role_ident} USING ({using_expr})"
+        )
+    conn.exec_driver_sql(sql)
+
+
 def ensure_notification_runtime_role(
     engine: Engine,
     *,
@@ -129,22 +210,20 @@ def ensure_notification_runtime_role(
             "notification_callback_receipts",
             "sla_alert_claims",
         ):
+            tbl_ident = _quote_ident(tbl)
             conn.exec_driver_sql(
-                f"GRANT SELECT, INSERT, UPDATE ON TABLE app.{tbl} TO {role_ident}"
+                f"GRANT SELECT, INSERT, UPDATE ON TABLE app.{tbl_ident} TO {role_ident}"
             )
-            policy_name = f"notify_runtime_{tbl}"
-            pol_exists = conn.execute(
-                text(
-                    "SELECT 1 FROM pg_catalog.pg_policies "
-                    "WHERE schemaname = 'app' AND tablename = :t AND policyname = :p"
-                ),
-                {"t": tbl, "p": policy_name},
-            ).scalar_one_or_none()
-            if pol_exists is None:
-                conn.exec_driver_sql(
-                    f"CREATE POLICY {policy_name} ON app.{tbl} "
-                    f"FOR ALL TO {role_ident} USING (true) WITH CHECK (true)"
-                )
+            policy_name = build_role_policy_name("nr", role_name, tbl)
+            ensure_role_table_policy(
+                conn,
+                table_name=tbl,
+                role_name=role_name,
+                policy_name=policy_name,
+                cmd="ALL",
+                using_expr="true",
+                with_check_expr="true",
+            )
 
         # Operational & reference tables needed for transactional grievance + SLA queries
         for ro_tbl in (
@@ -167,8 +246,9 @@ def ensure_notification_runtime_role(
                 text("SELECT pg_catalog.to_regclass(:rel)"),
                 {"rel": f"app.{ro_tbl}"},
             ).scalar_one_or_none():
+                ro_ident = _quote_ident(ro_tbl)
                 conn.exec_driver_sql(
-                    f"GRANT SELECT ON TABLE app.{ro_tbl} TO {role_ident}"
+                    f"GRANT SELECT ON TABLE app.{ro_ident} TO {role_ident}"
                 )
                 rls_on = bool(
                     conn.execute(
@@ -182,19 +262,15 @@ def ensure_notification_runtime_role(
                     ).scalar_one_or_none()
                 )
                 if rls_on:
-                    ro_policy = f"notify_runtime_ro_{ro_tbl}"
-                    ro_pol_exists = conn.execute(
-                        text(
-                            "SELECT 1 FROM pg_catalog.pg_policies "
-                            "WHERE schemaname = 'app' AND tablename = :t AND policyname = :p"
-                        ),
-                        {"t": ro_tbl, "p": ro_policy},
-                    ).scalar_one_or_none()
-                    if ro_pol_exists is None:
-                        conn.exec_driver_sql(
-                            f"CREATE POLICY {ro_policy} ON app.{ro_tbl} "
-                            f"FOR SELECT TO {role_ident} USING (true)"
-                        )
+                    ro_policy = build_role_policy_name("nr_ro", role_name, ro_tbl)
+                    ensure_role_table_policy(
+                        conn,
+                        table_name=ro_tbl,
+                        role_name=role_name,
+                        policy_name=ro_policy,
+                        cmd="SELECT",
+                        using_expr="true",
+                    )
 
 
 def provision_isolated_phase6_2_database(
@@ -264,9 +340,11 @@ __all__ = [
     "VERIFICATION_6_2_SQL_PATH",
     "apply_migration_010",
     "build_role_database_url",
+    "build_role_policy_name",
     "cleanup_isolated_grievance_database",
     "collect_phase6_2_table_fingerprints",
     "ensure_notification_runtime_role",
+    "ensure_role_table_policy",
     "execute_migration_010_in_transaction",
     "provision_isolated_phase6_2_database",
     "validate_disposable_grievance_bootstrap",

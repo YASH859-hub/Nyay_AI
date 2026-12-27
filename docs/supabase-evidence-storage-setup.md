@@ -35,11 +35,11 @@ $env:RUN_HOSTED_EVIDENCE_VERIFICATION='true'
 $env:RUN_HOSTED_STORAGE_READ_ONLY='true'
 uv run python -m scripts.verify_evidence --hosted-read-only
 ```
-Expected initial hosted state: `total_attachments = 0`, `inconsistent_written_flags_count = 0`, bucket `public = false`.
+Expected initial hosted state: `total_attachments = 0`, `inconsistent_written_flags_count = 0`, `cross_grievance_assignment_count = 0`, `cross_grievance_resolution_count = 0`, `cross_scope_feedback_count = 0`, `cross_scope_reopening_count = 0`, `active_duplicate_count = 0`, `orphan_audit_count = 0`, bucket `public = false`, `file_size_limit >= 5242880`, and `allowed_mime_types` includes `image/jpeg, image/png, image/webp` (`hosted_storage_bucket_private=PASS`, `hosted_storage_bucket_policy=PASS`). Note: DB metadata checks and Storage bucket API checks are reported separately.
 
 ## 5. Controlled Synthetic Smoke Test & Rollback Limitations
 
 - **Controlled Smoke Test**: Enable `EVIDENCE_ENABLED=true` on staging/backend, submit one non-sensitive test grievance with a synthetic citizen account, upload one synthetic test photo via `POST /api/v1/grievances/{id}/attachments`, verify thumbnail/full signed URL returns `200`, verify `anon` public URL returns denied, and soft-delete via `DELETE /api/v1/attachments/{id}` before releasing.
-- **Cleanup Worker**: Run `uv run python -m scripts.cleanup_grievance_evidence` (dry-run default) or pass `--confirm-delete` during scheduled maintenance windows.
+- **Cleanup Worker**: Run `uv run python -m scripts.cleanup_grievance_evidence` (dry-run default, reports `skipped_active` leases) or pass `--confirm-delete` (and optional `--ready-retention-seconds`) during scheduled maintenance windows.
 - **Rollback Caveat**: `scripts/sql/rollback/011_grievance_evidence.sql` requires `SET LOCAL app.allow_evidence_rollback = 'true'` and **refuses** if evidence tables are non-empty. PostgreSQL rollback drops metadata only; clean external Storage objects via `scripts/cleanup_grievance_evidence.py` or Supabase Storage UI before rolling back.
 - **Cost / Retention & Troubleshooting**: Normalized WebP (~100–350 KB) + thumbnails (~15–40 KB) keep per-case Storage footprint minimal; rotate `SUPABASE_SECRET_KEY` via backend secret manager without altering signed object keys. If uploads fail `503 EVIDENCE_STORAGE_UNAVAILABLE`, inspect backend outbound HTTPS connectivity, bucket name `grievance-evidence`, and whether `SUPABASE_SECRET_KEY` uses `sb_secret_` vs JWT `service_role`.

@@ -51,9 +51,12 @@ def test_phase63_workflow_yaml_enforces_isolated_postgres_and_real_storage_jobs(
 def test_phase63_verification_sql_counts_match_ci_constants() -> None:
     sql = (_REPO_ROOT / "scripts" / "sql" / "verification" / "phase_6_3_evidence.sql").read_text(encoding="utf-8")
     assert "BEGIN TRANSACTION READ ONLY;" in sql
-    assert EXPECTED_EVIDENCE_COLUMN_COUNT == 46
-    assert EXPECTED_EVIDENCE_CONSTRAINT_COUNT == 22
-    assert EXPECTED_EVIDENCE_INDEX_COUNT == 12
+    assert EXPECTED_EVIDENCE_COLUMN_COUNT == 48
+    assert EXPECTED_EVIDENCE_CONSTRAINT_COUNT == 42
+    assert EXPECTED_EVIDENCE_INDEX_COUNT == 13
+    assert "upload_attempt_id" in sql
+    assert "processing_lease_expires_at" in sql
+    assert "grievance_attachments_ready_cleanup_idx" in sql
 
 
 def test_phase63_synthetic_tracking_helpers_match_migration_006() -> None:
@@ -138,7 +141,18 @@ def test_evaluate_evidence_sql_file_handles_comments_with_semicolons(tmp_path: P
                     [("rls_enabled",), ("client_policy_count",), ("client_has_table_or_col_priv",)],
                     [(True, 0, False), (True, 0, False)],
                 ),
-                ([("inconsistent_written_flags_count",)], [(0,)]),
+                (
+                    [
+                        ("inconsistent_written_flags_count",),
+                        ("cross_grievance_assignment_count",),
+                        ("cross_grievance_resolution_count",),
+                        ("cross_scope_feedback_count",),
+                        ("cross_scope_reopening_count",),
+                        ("active_duplicate_count",),
+                        ("orphan_audit_count",),
+                    ],
+                    [(0, 0, 0, 0, 0, 0, 0)],
+                ),
                 None,
             ]
             self.executed_sql: list[str] = []
@@ -213,7 +227,7 @@ def test_collect_phase6_3_table_fingerprints_returns_int_counts_and_hex_digests(
         "grievance-evidence", f"v1/abcd/{aid}/image.webp", f"v1/abcd/{aid}/thumbnail.webp",
         "image/jpeg", 1024, "1" * 64, "image/webp", 512, 200,
         800, 600, 480, 360, "2" * 64, "3" * 64, None, "LINKED", None, "4" * 64,
-        None, True, True, now, now, now, now, None, None, 1,
+        None, True, True, None, None, now, now, now, now, None, None, 1,
     )
     sample_aud_row = (
         uuid.uuid4(), aid, gid, "EVIDENCE_LINKED", uid, "CITIZEN", None, "SEED", now,
@@ -260,18 +274,32 @@ def test_collect_phase6_3_table_fingerprints_returns_int_counts_and_hex_digests(
 def test_phase63_ci_write_summary_and_check_junit_with_real_xml(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    from scripts.ci.verify_phase_6_3_postgres import main as ci_main
+    from scripts.ci.verify_phase_6_3_postgres import (
+        EXPECTED_CRITICAL_INTEGRATION_TESTS,
+        main as ci_main,
+    )
 
+    xml_cases = "".join(f'<testcase name="{name}"/>' for name in EXPECTED_CRITICAL_INTEGRATION_TESTS)
     xml_path = tmp_path / "junit_integration.xml"
     xml_path.write_text(
-        '<testsuite name="pytest" tests="2" failures="0" errors="0" skipped="0">'
-        '<testcase name="t1"/><testcase name="t2"/></testsuite>',
+        f'<testsuite name="pytest" tests="{len(EXPECTED_CRITICAL_INTEGRATION_TESTS)}" failures="0" errors="0" skipped="0">'
+        f"{xml_cases}</testsuite>",
         encoding="utf-8",
     )
     out_json = tmp_path / "junit_summary.json"
     rc_chk = ci_main(["check-junit", "--suite", f"test_evidence_integration={xml_path}", "--output", str(out_json)])
     assert rc_chk == 0
     assert '"ok": true' in out_json.read_text(encoding="utf-8").lower()
+
+    # Missing critical integration test must fail check-junit
+    bad_xml = tmp_path / "junit_missing.xml"
+    bad_xml.write_text('<testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0"><testcase name="t1"/></testsuite>', encoding="utf-8")
+    assert ci_main(["check-junit", "--suite", f"test_evidence_integration={bad_xml}", "--output", str(tmp_path / "bad.json")]) == 1
+
+    # Unexpected skip must fail check-junit
+    skip_xml = tmp_path / "junit_skip.xml"
+    skip_xml.write_text('<testsuite name="pytest" tests="1" failures="0" errors="0" skipped="1"><testcase name="t1"><skipped/></testcase></testsuite>', encoding="utf-8")
+    assert ci_main(["check-junit", "--suite", f"test_evidence_unit={skip_xml}", "--output", str(tmp_path / "skip.json")]) == 1
 
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     rc_sum = ci_main(
@@ -285,7 +313,7 @@ def test_phase63_ci_write_summary_and_check_junit_with_real_xml(
     )
     assert rc_sum == 0
     out_md = capsys.readouterr().out
-    assert "| test_evidence_integration | 2 | 2 | 0 | 0 | 0 |" in out_md
+    assert f"| test_evidence_integration | {len(EXPECTED_CRITICAL_INTEGRATION_TESTS)} | {len(EXPECTED_CRITICAL_INTEGRATION_TESTS)} | 0 | 0 | 0 |" in out_md
     assert "| Pytest Integration | success |" in out_md
 
     summary_file = tmp_path / "step_summary.md"
@@ -301,11 +329,58 @@ def test_phase63_ci_write_summary_and_check_junit_with_real_xml(
     )
     assert rc_sum_file == 0
     file_md = summary_file.read_text(encoding="utf-8")
-    assert "| test_evidence_integration | 2 | 2 | 0 | 0 | 0 |" in file_md
+    assert f"| test_evidence_integration | {len(EXPECTED_CRITICAL_INTEGRATION_TESTS)} | {len(EXPECTED_CRITICAL_INTEGRATION_TESTS)} | 0 | 0 | 0 |" in file_md
+
+
+def test_role_policy_name_and_drift_refusal() -> None:
+    from backend.tests.notification_db_support import build_role_policy_name, ensure_role_table_policy
+
+    p1 = build_role_policy_name("ev", "nyay_evidence_runtime", "grievance_attachment_audit")
+    p2 = build_role_policy_name("ev", "nyay_notify_runtime", "grievance_attachment_audit")
+    p_long = build_role_policy_name("ev_lck", "a_very_long_runtime_role_name_exceeding_normal_limits", "grievance_attachment_audit_history")
+    assert p1 != p2
+    assert len(p1) <= 63 and len(p2) <= 63 and len(p_long) <= 63
+
+    # Drift & collision detection: existing policy bound to wrong role or wrong cmd must raise RuntimeError
+    class _DriftRes:
+        def __init__(self, row):
+            self._row = row
+
+        def first(self):
+            return self._row
+
+    class _WrongRoleConn:
+        def execute(self, *_args, **_kwargs):
+            return _DriftRes(("PERMISSIVE", ["other_role"], "SELECT", "true", None))
+
+    class _WrongCmdConn:
+        def execute(self, *_args, **_kwargs):
+            return _DriftRes(("PERMISSIVE", ["nyay_evidence_runtime"], "INSERT", None, "true"))
+
+    with pytest.raises(RuntimeError, match="collision"):
+        ensure_role_table_policy(
+            _WrongRoleConn(),  # type: ignore[arg-type]
+            table_name="profiles",
+            role_name="nyay_evidence_runtime",
+            policy_name=p1,
+            cmd="SELECT",
+            using_expr="true",
+        )
+
+    with pytest.raises(RuntimeError, match="drift"):
+        ensure_role_table_policy(
+            _WrongCmdConn(),  # type: ignore[arg-type]
+            table_name="profiles",
+            role_name="nyay_evidence_runtime",
+            policy_name=p1,
+            cmd="SELECT",
+            using_expr="true",
+        )
 
 
 def test_evidence_runtime_role_grants_function_execute_and_verifier_uses_valid_ci_grievance_id() -> None:
     from backend.tests import evidence_db_support
+    from backend.tests.notification_db_support import build_role_policy_name
     from scripts.ci import verify_phase_5a_postgres
 
     assert hasattr(verify_phase_5a_postgres, "CI_REGULAR_GRIEVANCE_ID")
@@ -317,6 +392,12 @@ def test_evidence_runtime_role_grants_function_execute_and_verifier_uses_valid_c
 
     class _Res:
         def scalar_one_or_none(self):
+            return None
+
+        def mappings(self):
+            return self
+
+        def first(self):
             return None
 
     class _Conn:
@@ -346,11 +427,15 @@ def test_evidence_runtime_role_grants_function_execute_and_verifier_uses_valid_c
         evidence_db_support.ensure_notification_runtime_role = orig  # type: ignore[assignment]
 
     joined = "\n".join(executed_sql)
+    ev_grv_pol = build_role_policy_name("ev_rw", "nyay_evidence_runtime", "grievances")
+    ev_evt_pol = build_role_policy_name("ev_rw", "nyay_evidence_runtime", "grievance_events")
+    ev_prof_lck = build_role_policy_name("ev_lck", "nyay_evidence_runtime", "profiles")
+    ev_mem_lck = build_role_policy_name("ev_lck", "nyay_evidence_runtime", "department_memberships")
     assert "GRANT EXECUTE ON FUNCTION app.is_valid_grievance_event_metadata(text, jsonb)" in joined
-    assert "CREATE POLICY evidence_runtime_grievances ON app.grievances" in joined
-    assert "CREATE POLICY evidence_runtime_grievance_events ON app.grievance_events" in joined
-    assert "GRANT SELECT, UPDATE ON TABLE app.profiles" in joined
-    assert "GRANT SELECT, UPDATE ON TABLE app.department_memberships" in joined
-    assert "CREATE POLICY evidence_runtime_profiles_lock ON app.profiles" in joined
-    assert "FOR UPDATE TO \"nyay_evidence_runtime\" USING (true) WITH CHECK (true)" in joined
-    assert "CREATE POLICY evidence_runtime_department_memberships_lock ON app.department_memberships" in joined
+    assert f'CREATE POLICY "{ev_grv_pol}" ON app."grievances"' in joined
+    assert f'CREATE POLICY "{ev_evt_pol}" ON app."grievance_events"' in joined
+    assert 'GRANT SELECT, UPDATE ON TABLE app."profiles"' in joined
+    assert 'GRANT SELECT, UPDATE ON TABLE app."department_memberships"' in joined
+    assert f'CREATE POLICY "{ev_prof_lck}" ON app."profiles"' in joined
+    assert 'FOR UPDATE TO "nyay_evidence_runtime" USING (true) WITH CHECK (true)' in joined
+    assert f'CREATE POLICY "{ev_mem_lck}" ON app."department_memberships"' in joined

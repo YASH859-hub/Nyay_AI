@@ -71,6 +71,8 @@ export async function uploadCitizenEvidence(
 
 - Render thumbnails by requesting `GET /api/v1/attachments/{attachment_id}/access?variant=thumbnail` (`expires_in_seconds: 120`). Request `variant=full` only when opening the full-screen lightbox.
 - If an `<img>` fails (`onError`) after >120s idle time, automatically call `/access` once more to refresh the short-lived signed URL.
+- Note: if an upload retry runs while the previous attempt's lease is still active (e.g., double-click or immediate retry during a slow network write), the backend returns `409 IDEMPOTENCY_CONFLICT` — wait briefly and retry with the exact same `Idempotency-Key`.
+- If a grievance transitions to sensitive or an actor loses access concurrently while signing, `/access` blocks URL release (`403`/`404`). Already-issued URLs expire strictly within `120s`.
 - When `restricted_by_privacy: true` / `access_allowed: false` on a sensitive grievance for staff, hide thumbnails/previews cleanly and display localized notice ("Restricted by sensitive grievance privacy policy").
 
 | HTTP / Code | English | Marathi | Hindi |

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine
 
 from backend.tests.grievance_db_support import _quote_ident
@@ -13,10 +14,13 @@ from backend.tests.grievance_workflow_db_support import strip_outer_transaction_
 from backend.tests.notification_db_support import (
     BootstrapGrievanceDatabase,
     IsolatedGrievanceDatabase,
+    NOTIFY_RUNTIME_ROLE,
     apply_migration_010,
     build_role_database_url,
+    build_role_policy_name,
     cleanup_isolated_grievance_database,
     ensure_notification_runtime_role,
+    ensure_role_table_policy,
     provision_isolated_phase6_2_database,
     validate_disposable_grievance_bootstrap,
 )
@@ -43,8 +47,9 @@ PHASE_6_3_EVIDENCE_TABLES: dict[str, tuple[str, str]] = {
         "mime_type, file_size_bytes, thumbnail_size_bytes, width, height, "
         "thumbnail_width, thumbnail_height, content_sha256, thumbnail_sha256, "
         "caption, upload_status, idempotency_key, request_fingerprint, failure_code, "
-        "storage_object_written, thumbnail_object_written, pending_expires_at, "
-        "created_at, updated_at, finalized_at, deleted_at, deleted_by, version "
+        "storage_object_written, thumbnail_object_written, upload_attempt_id, "
+        "processing_lease_expires_at, pending_expires_at, created_at, updated_at, "
+        "finalized_at, deleted_at, deleted_by, version "
         "FROM app.grievance_attachments ORDER BY id",
         "id,grievance_id,uploaded_by,evidence_type,assignment_id,resolution_id,feedback_id,"
         "reopening_id,storage_bucket,storage_object_key,thumbnail_object_key,"
@@ -52,7 +57,8 @@ PHASE_6_3_EVIDENCE_TABLES: dict[str, tuple[str, str]] = {
         "thumbnail_size_bytes,width,height,thumbnail_width,thumbnail_height,"
         "content_sha256,thumbnail_sha256,caption,upload_status,idempotency_key,"
         "request_fingerprint,failure_code,storage_object_written,thumbnail_object_written,"
-        "pending_expires_at,created_at,updated_at,finalized_at,deleted_at,deleted_by,version",
+        "upload_attempt_id,processing_lease_expires_at,pending_expires_at,created_at,"
+        "updated_at,finalized_at,deleted_at,deleted_by,version",
     ),
     "grievance_attachment_audit": (
         "SELECT id, attachment_id, grievance_id, event_type, actor_user_id, "
@@ -98,20 +104,32 @@ def ensure_evidence_runtime_role(
         conn.exec_driver_sql(
             f"GRANT SELECT, INSERT ON TABLE app.grievance_attachment_audit TO {role_ident}"
         )
-        for tbl in ("grievance_attachments", "grievance_attachment_audit"):
-            policy_name = f"evidence_runtime_{tbl}"
-            pol_exists = conn.execute(
-                text(
-                    "SELECT 1 FROM pg_catalog.pg_policies "
-                    "WHERE schemaname = 'app' AND tablename = :t AND policyname = :p"
-                ),
-                {"t": tbl, "p": policy_name},
-            ).scalar_one_or_none()
-            if pol_exists is None:
-                conn.exec_driver_sql(
-                    f"CREATE POLICY {policy_name} ON app.{tbl} "
-                    f"FOR ALL TO {role_ident} USING (true) WITH CHECK (true)"
-                )
+        ensure_role_table_policy(
+            conn,
+            table_name="grievance_attachments",
+            role_name=role_name,
+            policy_name=build_role_policy_name("ev", role_name, "grievance_attachments"),
+            cmd="ALL",
+            using_expr="true",
+            with_check_expr="true",
+        )
+        # Audit table is append-only (SELECT + INSERT only)
+        ensure_role_table_policy(
+            conn,
+            table_name="grievance_attachment_audit",
+            role_name=role_name,
+            policy_name=build_role_policy_name("ev_sel", role_name, "grievance_attachment_audit"),
+            cmd="SELECT",
+            using_expr="true",
+        )
+        ensure_role_table_policy(
+            conn,
+            table_name="grievance_attachment_audit",
+            role_name=role_name,
+            policy_name=build_role_policy_name("ev_ins", role_name, "grievance_attachment_audit"),
+            cmd="INSERT",
+            with_check_expr="true",
+        )
 
         # Workflow & feedback writes needed during full end-to-end evidence tests
         for rw_tbl in (
@@ -125,42 +143,134 @@ def ensure_evidence_runtime_role(
             "grievance_reopenings",
             "grievance_feedback_requests",
         ):
+            rw_ident = _quote_ident(rw_tbl)
             conn.exec_driver_sql(
-                f"GRANT SELECT, INSERT, UPDATE ON TABLE app.{rw_tbl} TO {role_ident}"
+                f"GRANT SELECT, INSERT, UPDATE ON TABLE app.{rw_ident} TO {role_ident}"
             )
-            pol_name = f"evidence_runtime_{rw_tbl}"
-            exists = conn.execute(
-                text(
-                    "SELECT 1 FROM pg_catalog.pg_policies "
-                    "WHERE schemaname = 'app' AND tablename = :t AND policyname = :p"
-                ),
-                {"t": rw_tbl, "p": pol_name},
-            ).scalar_one_or_none()
-            if exists is None:
-                conn.exec_driver_sql(
-                    f"CREATE POLICY {pol_name} ON app.{rw_tbl} "
-                    f"FOR ALL TO {role_ident} USING (true) WITH CHECK (true)"
-                )
+            ensure_role_table_policy(
+                conn,
+                table_name=rw_tbl,
+                role_name=role_name,
+                policy_name=build_role_policy_name("ev_rw", role_name, rw_tbl),
+                cmd="ALL",
+                using_expr="true",
+                with_check_expr="true",
+            )
 
         # Workflow & feedback repositories issue SELECT ... FOR UPDATE on profiles and department_memberships.
-        # In PostgreSQL 17, FOR UPDATE requires UPDATE privilege and an UPDATE/ALL RLS policy.
+        # In PostgreSQL 17, FOR UPDATE requires UPDATE privilege and an UPDATE/ALL RLS policy,
+        # while SELECT visibility is provided by ensure_notification_runtime_role() under a role-specific name.
         for lock_tbl in ("profiles", "department_memberships"):
+            lock_ident = _quote_ident(lock_tbl)
             conn.exec_driver_sql(
-                f"GRANT SELECT, UPDATE ON TABLE app.{lock_tbl} TO {role_ident}"
+                f"GRANT SELECT, UPDATE ON TABLE app.{lock_ident} TO {role_ident}"
             )
-            pol_name = f"evidence_runtime_{lock_tbl}_lock"
-            exists = conn.execute(
+            ensure_role_table_policy(
+                conn,
+                table_name=lock_tbl,
+                role_name=role_name,
+                policy_name=build_role_policy_name("ev_lck", role_name, lock_tbl),
+                cmd="UPDATE",
+                using_expr="true",
+                with_check_expr="true",
+            )
+
+
+def verify_evidence_runtime_preflight(
+    isolated: IsolatedGrievanceDatabase,
+    *,
+    citizen_id: UUID,
+    officer_user_id: UUID,
+    supervisor_user_id: UUID,
+    role_name: str = EVIDENCE_RUNTIME_ROLE,
+    password: str = EVIDENCE_RUNTIME_PASSWORD,
+) -> dict[str, object]:
+    """Validate runtime isolation and RLS row visibility using the REAL evidence runtime role."""
+    with isolated.engine.connect() as admin_conn:
+        for check_role in (NOTIFY_RUNTIME_ROLE, role_name):
+            role_row = admin_conn.execute(
                 text(
-                    "SELECT 1 FROM pg_catalog.pg_policies "
-                    "WHERE schemaname = 'app' AND tablename = :t AND policyname = :p"
+                    "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolinherit "
+                    "FROM pg_catalog.pg_roles WHERE rolname = :r"
                 ),
-                {"t": lock_tbl, "p": pol_name},
-            ).scalar_one_or_none()
-            if exists is None:
-                conn.exec_driver_sql(
-                    f"CREATE POLICY {pol_name} ON app.{lock_tbl} "
-                    f"FOR UPDATE TO {role_ident} USING (true) WITH CHECK (true)"
+                {"r": check_role},
+            ).first()
+            if role_row is None:
+                raise RuntimeError(f"Runtime role preflight failed: missing role {check_role!r}.")
+            if any(bool(flag) for flag in role_row):
+                raise RuntimeError(
+                    f"Runtime role preflight failed: role {check_role!r} has elevated attributes."
                 )
+
+        # Ensure client roles retain zero direct evidence privileges
+        client_leak = admin_conn.execute(
+            text(
+                "SELECT EXISTS ("
+                "  SELECT 1 FROM (VALUES ('grievance_attachments'), ('grievance_attachment_audit')) AS t(tbl) "
+                "  JOIN pg_catalog.pg_roles r ON r.rolname IN ('anon', 'authenticated') "
+                "  WHERE pg_catalog.has_table_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') "
+                "     OR pg_catalog.has_any_column_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE,REFERENCES')"
+                ")"
+            )
+        ).scalar_one()
+        if bool(client_leak):
+            raise RuntimeError("Runtime preflight failed: client role evidence privileges detected.")
+
+    rt_url = build_role_database_url(isolated.url, username=role_name, password=password)
+    rt_engine = create_engine(rt_url, pool_pre_ping=True)
+    try:
+        with rt_engine.connect() as conn:
+            cur_user = conn.execute(text("SELECT current_user")).scalar_one()
+            if cur_user != role_name:
+                raise RuntimeError("Runtime preflight failed: unexpected current_user.")
+
+            cit = conn.execute(
+                text(
+                    "SELECT platform_role, is_active, display_name, preferred_language, taluka_name "
+                    "FROM app.profiles WHERE id = :uid"
+                ),
+                {"uid": citizen_id},
+            ).first()
+            if cit is None:
+                raise RuntimeError(
+                    "Runtime preflight failed: citizen profile invisible to evidence runtime (RLS/grant issue)."
+                )
+            if cit[0] != "CITIZEN" or not bool(cit[1]) or not cit[2] or not cit[3] or not cit[4]:
+                raise RuntimeError(
+                    "Runtime preflight failed: citizen profile fixture is inactive or incomplete."
+                )
+
+            taluka_cnt = int(conn.execute(text("SELECT COUNT(*) FROM app.talukas")).scalar_one())
+            cat_cnt = int(conn.execute(text("SELECT COUNT(*) FROM app.grievance_category_master")).scalar_one())
+            dept_cnt = int(conn.execute(text("SELECT COUNT(*) FROM app.department_directory")).scalar_one())
+            if taluka_cnt < 1 or cat_cnt < 1 or dept_cnt < 1:
+                raise RuntimeError("Runtime preflight failed: reference tables invisible to evidence runtime.")
+
+            mem_roles = {
+                (r[0], r[1], bool(r[2]))
+                for r in conn.execute(
+                    text(
+                        "SELECT user_id, department_role, is_active "
+                        "FROM app.department_memberships WHERE user_id IN (:off_id, :sup_id)"
+                    ),
+                    {"off_id": officer_user_id, "sup_id": supervisor_user_id},
+                ).all()
+            }
+            if (officer_user_id, "OFFICER", True) not in mem_roles:
+                raise RuntimeError("Runtime preflight failed: officer membership invisible to evidence runtime.")
+            if (supervisor_user_id, "SUPERVISOR", True) not in mem_roles:
+                raise RuntimeError("Runtime preflight failed: supervisor membership invisible to evidence runtime.")
+
+            return {
+                "runtime_user": cur_user,
+                "taluka_count": taluka_cnt,
+                "category_count": cat_cnt,
+                "department_count": dept_cnt,
+                "citizen_visible": True,
+                "memberships_visible": True,
+            }
+    finally:
+        rt_engine.dispose()
 
 
 def provision_isolated_phase6_3_database(
@@ -217,4 +327,5 @@ __all__ = [
     "execute_migration_011_in_transaction",
     "provision_isolated_phase6_3_database",
     "validate_disposable_grievance_bootstrap",
+    "verify_evidence_runtime_preflight",
 ]

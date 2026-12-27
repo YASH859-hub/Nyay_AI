@@ -130,6 +130,13 @@ class GrievanceAttachment(Base):
             sqlite_where=text("upload_status IN ('PENDING', 'FAILED', 'EXPIRED', 'DELETE_PENDING')"),
         ),
         Index(
+            "grievance_attachments_ready_cleanup_idx",
+            "finalized_at",
+            "id",
+            postgresql_where=text("upload_status = 'READY'"),
+            sqlite_where=text("upload_status = 'READY'"),
+        ),
+        Index(
             "grievance_attachments_idempotency_uidx",
             "uploaded_by",
             "idempotency_key",
@@ -213,6 +220,14 @@ class GrievanceAttachment(Base):
         nullable=False,
         default=False,
         server_default=text("false"),
+    )
+    upload_attempt_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
+    )
+    processing_lease_expires_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
     pending_expires_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),

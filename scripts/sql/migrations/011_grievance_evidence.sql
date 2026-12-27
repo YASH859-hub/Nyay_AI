@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS app.grievance_attachments (
     failure_code text NULL,
     storage_object_written boolean NOT NULL DEFAULT false,
     thumbnail_object_written boolean NOT NULL DEFAULT false,
+    upload_attempt_id uuid NULL,
+    processing_lease_expires_at timestamptz NULL,
     pending_expires_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
     updated_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
@@ -207,6 +209,7 @@ CREATE TABLE IF NOT EXISTS app.grievance_attachments (
         CHECK (
             updated_at >= created_at
             AND pending_expires_at >= created_at
+            AND (processing_lease_expires_at IS NULL OR processing_lease_expires_at >= created_at)
             AND (finalized_at IS NULL OR finalized_at >= created_at)
             AND (deleted_at IS NULL OR deleted_at >= created_at)
         ),
@@ -363,6 +366,10 @@ CREATE INDEX IF NOT EXISTS grievance_attachments_pending_cleanup_idx
     ON app.grievance_attachments (pending_expires_at, id)
     WHERE upload_status IN ('PENDING', 'FAILED', 'EXPIRED', 'DELETE_PENDING');
 
+CREATE INDEX IF NOT EXISTS grievance_attachments_ready_cleanup_idx
+    ON app.grievance_attachments (finalized_at, id)
+    WHERE upload_status = 'READY';
+
 CREATE UNIQUE INDEX IF NOT EXISTS grievance_attachments_idempotency_uidx
     ON app.grievance_attachments (uploaded_by, idempotency_key)
     WHERE idempotency_key IS NOT NULL;
@@ -444,9 +451,17 @@ BEGIN
           INTO mem_row
           FROM app.department_memberships AS m
          WHERE m.id = asgn_row.officer_membership_id;
-        IF NOT FOUND
-           OR mem_row.user_id IS DISTINCT FROM NEW.uploaded_by
-           OR mem_row.department_role IS DISTINCT FROM 'OFFICER' THEN
+        IF NOT FOUND OR mem_row.user_id IS DISTINCT FROM NEW.uploaded_by THEN
+            RAISE EXCEPTION 'Officer resolution evidence uploaded_by must match assigned OFFICER membership'
+                USING ERRCODE = 'P0001';
+        END IF;
+
+        IF (TG_OP = 'INSERT' OR NEW.upload_status IN ('READY', 'LINKED'))
+           AND (
+               TG_OP = 'INSERT'
+               OR OLD.upload_status IS DISTINCT FROM NEW.upload_status
+           )
+           AND mem_row.department_role IS DISTINCT FROM 'OFFICER' THEN
             RAISE EXCEPTION 'Officer resolution evidence uploaded_by must match assigned OFFICER membership'
                 USING ERRCODE = 'P0001';
         END IF;
@@ -790,6 +805,8 @@ BEGIN
                 ('grievance_attachments', 'failure_code', 'text', false),
                 ('grievance_attachments', 'storage_object_written', 'boolean', true),
                 ('grievance_attachments', 'thumbnail_object_written', 'boolean', true),
+                ('grievance_attachments', 'upload_attempt_id', 'uuid', false),
+                ('grievance_attachments', 'processing_lease_expires_at', 'timestamp with time zone', false),
                 ('grievance_attachments', 'pending_expires_at', 'timestamp with time zone', true),
                 ('grievance_attachments', 'created_at', 'timestamp with time zone', true),
                 ('grievance_attachments', 'updated_at', 'timestamp with time zone', true),
@@ -828,6 +845,8 @@ BEGIN
     SELECT req.conname INTO missing_item
     FROM (
         VALUES
+            ('grievance_attachments', 'grievance_attachments_pkey', 'p'),
+            ('grievance_attachment_audit', 'grievance_attachment_audit_pkey', 'p'),
             ('grievance_attachments', 'grievance_attachments_grievance_id_fkey', 'f'),
             ('grievance_attachments', 'grievance_attachments_uploaded_by_fkey', 'f'),
             ('grievance_attachments', 'grievance_attachments_assignment_id_fkey', 'f'),
@@ -843,11 +862,31 @@ BEGIN
             ('grievance_attachments', 'grievance_attachments_storage_object_key_key', 'u'),
             ('grievance_attachments', 'grievance_attachments_thumbnail_object_key_key', 'u'),
             ('grievance_attachments', 'grievance_attachments_evidence_type_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_bucket_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_object_key_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_thumb_key_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_distinct_keys_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_source_mime_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_source_size_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_source_sha256_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_mime_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_file_size_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_thumb_size_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_dimensions_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_content_sha256_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_thumb_sha256_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_caption_check', 'c'),
             ('grievance_attachments', 'grievance_attachments_status_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_fingerprint_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_failure_code_check', 'c'),
+            ('grievance_attachments', 'grievance_attachments_timestamps_check', 'c'),
             ('grievance_attachments', 'grievance_attachments_state_fields_check', 'c'),
             ('grievance_attachments', 'grievance_attachments_workflow_scope_check', 'c'),
-            ('grievance_attachments', 'grievance_attachments_content_sha256_check', 'c'),
-            ('grievance_attachment_audit', 'grievance_attachment_audit_event_type_check', 'c')
+            ('grievance_attachments', 'grievance_attachments_version_check', 'c'),
+            ('grievance_attachment_audit', 'grievance_attachment_audit_event_type_check', 'c'),
+            ('grievance_attachment_audit', 'grievance_attachment_audit_actor_role_check', 'c'),
+            ('grievance_attachment_audit', 'grievance_attachment_audit_variant_check', 'c'),
+            ('grievance_attachment_audit', 'grievance_attachment_audit_detail_code_check', 'c')
     ) AS req(tbl, conname, contype)
     WHERE NOT EXISTS (
         SELECT 1
@@ -866,23 +905,75 @@ BEGIN
         RAISE EXCEPTION 'Evidence schema drift: missing or invalid constraint %', missing_item;
     END IF;
 
+    -- Semantic CHECK contract validation (prevents weakened same-named constraints)
+    IF EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_constraint con
+        JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'app'
+          AND (
+              (c.relname = 'grievance_attachments' AND con.conname = 'grievance_attachments_status_check'
+               AND NOT (
+                   lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%pending%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%ready%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%linked%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%failed%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%delete_pending%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%deleted%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%expired%'
+               ))
+              OR (c.relname = 'grievance_attachments' AND con.conname = 'grievance_attachments_timestamps_check'
+               AND NOT (
+                   lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%processing_lease_expires_at%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%pending_expires_at%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%updated_at%'
+               ))
+              OR (c.relname = 'grievance_attachments' AND con.conname = 'grievance_attachments_file_size_check'
+               AND lower(pg_catalog.pg_get_constraintdef(con.oid)) NOT LIKE '%5242880%')
+              OR (c.relname = 'grievance_attachments' AND con.conname = 'grievance_attachments_source_size_check'
+               AND lower(pg_catalog.pg_get_constraintdef(con.oid)) NOT LIKE '%20971520%')
+              OR (c.relname = 'grievance_attachments' AND con.conname = 'grievance_attachments_state_fields_check'
+               AND NOT (
+                   lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%storage_object_written%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%thumbnail_object_written%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%finalized_at%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%deleted_at%'
+               ))
+              OR (c.relname = 'grievance_attachments' AND con.conname = 'grievance_attachments_workflow_scope_check'
+               AND NOT (
+                   lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%officer_resolution%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%citizen_dispute%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%citizen_reopen%'
+               ))
+              OR (c.relname = 'grievance_attachments' AND con.conname = 'grievance_attachments_caption_check'
+               AND NOT (
+                   lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%strpos%'
+                   AND lower(pg_catalog.pg_get_constraintdef(con.oid)) LIKE '%300%'
+               ))
+          )
+    ) THEN
+        RAISE EXCEPTION 'Evidence schema drift: weakened CHECK constraint definition detected';
+    END IF;
+
     FOR expected_idx IN
         SELECT *
         FROM (
             VALUES
-                ('grievance_attachments', 'grievance_attachments_grievance_list_idx'),
-                ('grievance_attachments', 'grievance_attachments_status_idx'),
-                ('grievance_attachments', 'grievance_attachments_assignment_idx'),
-                ('grievance_attachments', 'grievance_attachments_resolution_idx'),
-                ('grievance_attachments', 'grievance_attachments_feedback_idx'),
-                ('grievance_attachments', 'grievance_attachments_reopening_idx'),
-                ('grievance_attachments', 'grievance_attachments_uploader_idx'),
-                ('grievance_attachments', 'grievance_attachments_pending_cleanup_idx'),
-                ('grievance_attachments', 'grievance_attachments_idempotency_uidx'),
-                ('grievance_attachments', 'grievance_attachments_active_dedup_uidx'),
-                ('grievance_attachment_audit', 'grievance_attachment_audit_att_chronology_idx'),
-                ('grievance_attachment_audit', 'grievance_attachment_audit_grv_chronology_idx')
-        ) AS idxs(tbl, idx_name)
+                ('grievance_attachments', 'grievance_attachments_grievance_list_idx', false),
+                ('grievance_attachments', 'grievance_attachments_status_idx', false),
+                ('grievance_attachments', 'grievance_attachments_assignment_idx', false),
+                ('grievance_attachments', 'grievance_attachments_resolution_idx', false),
+                ('grievance_attachments', 'grievance_attachments_feedback_idx', false),
+                ('grievance_attachments', 'grievance_attachments_reopening_idx', false),
+                ('grievance_attachments', 'grievance_attachments_uploader_idx', false),
+                ('grievance_attachments', 'grievance_attachments_pending_cleanup_idx', false),
+                ('grievance_attachments', 'grievance_attachments_ready_cleanup_idx', false),
+                ('grievance_attachments', 'grievance_attachments_idempotency_uidx', true),
+                ('grievance_attachments', 'grievance_attachments_active_dedup_uidx', true),
+                ('grievance_attachment_audit', 'grievance_attachment_audit_att_chronology_idx', false),
+                ('grievance_attachment_audit', 'grievance_attachment_audit_grv_chronology_idx', false)
+        ) AS idxs(tbl, idx_name, is_unique)
     LOOP
         IF NOT EXISTS (
             SELECT 1
@@ -890,26 +981,63 @@ BEGIN
             JOIN pg_catalog.pg_index i ON i.indexrelid = idx.oid
             JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
             JOIN pg_catalog.pg_namespace n ON n.oid = idx.relnamespace
+            JOIN pg_catalog.pg_am am ON am.oid = idx.relam
             WHERE n.nspname = 'app'
               AND tbl.relname = expected_idx.tbl
               AND idx.relname = expected_idx.idx_name
+              AND am.amname = 'btree'
+              AND i.indisunique = expected_idx.is_unique
               AND i.indisvalid
               AND i.indisready
         ) THEN
-            RAISE EXCEPTION 'Evidence schema drift: invalid or missing index app.% on %',
+            RAISE EXCEPTION 'Evidence schema drift: invalid, wrong uniqueness, or missing index app.% on %',
                 expected_idx.idx_name, expected_idx.tbl;
         END IF;
     END LOOP;
+
+    -- Semantic predicate check on critical partial/unique indexes
+    IF EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_class idx
+        JOIN pg_catalog.pg_index i ON i.indexrelid = idx.oid
+        JOIN pg_catalog.pg_namespace n ON n.oid = idx.relnamespace
+        WHERE n.nspname = 'app'
+          AND (
+              (idx.relname = 'grievance_attachments_pending_cleanup_idx'
+               AND NOT (
+                   lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')) LIKE '%pending%'
+                   AND lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')) LIKE '%failed%'
+                   AND lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')) LIKE '%expired%'
+                   AND lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')) LIKE '%delete_pending%'
+               ))
+              OR (idx.relname = 'grievance_attachments_ready_cleanup_idx'
+               AND lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')) NOT LIKE '%ready%')
+              OR (idx.relname = 'grievance_attachments_idempotency_uidx'
+               AND (
+                   lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')) NOT LIKE '%idempotency_key is not null%'
+                   OR lower(pg_catalog.pg_get_indexdef(idx.oid)) NOT LIKE '%(uploaded_by, idempotency_key)%'
+               ))
+              OR (idx.relname = 'grievance_attachments_active_dedup_uidx'
+               AND NOT (
+                   lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')) LIKE '%pending%'
+                   AND lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')) LIKE '%ready%'
+                   AND lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')) LIKE '%linked%'
+                   AND lower(pg_catalog.pg_get_indexdef(idx.oid)) LIKE '%content_sha256%'
+               ))
+          )
+    ) THEN
+        RAISE EXCEPTION 'Evidence schema drift: weakened critical index definition or predicate';
+    END IF;
 
     FOR expected_trg IN
         SELECT *
         FROM (
             VALUES
-                ('grievance_attachments', 'trg_grievance_attachments_integrity', 'enforce_grievance_attachment_integrity'),
-                ('grievance_attachments', 'trg_grievance_attachments_prevent_delete', 'prevent_grievance_evidence_delete'),
-                ('grievance_attachment_audit', 'trg_grievance_attachment_audit_prevent_update', 'enforce_grievance_attachment_audit_append_only'),
-                ('grievance_attachment_audit', 'trg_grievance_attachment_audit_prevent_delete', 'prevent_grievance_evidence_delete')
-        ) AS trgs(tbl, trg_name, fn_name)
+                ('grievance_attachments', 'trg_grievance_attachments_integrity', 'enforce_grievance_attachment_integrity', 23),
+                ('grievance_attachments', 'trg_grievance_attachments_prevent_delete', 'prevent_grievance_evidence_delete', 11),
+                ('grievance_attachment_audit', 'trg_grievance_attachment_audit_prevent_update', 'enforce_grievance_attachment_audit_append_only', 19),
+                ('grievance_attachment_audit', 'trg_grievance_attachment_audit_prevent_delete', 'prevent_grievance_evidence_delete', 11)
+        ) AS trgs(tbl, trg_name, fn_name, expected_tgtype)
     LOOP
         IF NOT EXISTS (
             SELECT 1
@@ -923,6 +1051,7 @@ BEGIN
               AND tg.tgname = expected_trg.trg_name
               AND NOT tg.tgisinternal
               AND tg.tgenabled <> 'D'
+              AND tg.tgtype = expected_trg.expected_tgtype
               AND pn.nspname = 'app'
               AND p.proname = expected_trg.fn_name
               AND NOT p.prosecdef
@@ -939,8 +1068,17 @@ BEGIN
             VALUES ('grievance_attachments'), ('grievance_attachment_audit')
         ) AS t(tbl)
         JOIN pg_catalog.pg_roles r ON r.rolname IN ('anon', 'authenticated')
-        WHERE pg_catalog.has_table_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE,DELETE')
-           OR pg_catalog.has_any_column_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE')
+        WHERE pg_catalog.has_table_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+           OR pg_catalog.has_any_column_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE,REFERENCES')
+    ) OR EXISTS (
+        SELECT 1
+        FROM (
+            VALUES ('grievance_attachments'), ('grievance_attachment_audit')
+        ) AS t(tbl)
+        JOIN pg_catalog.pg_class c ON c.relname = t.tbl
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'app'
+        CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) AS acl
+        WHERE acl.grantee = 0
     ) OR EXISTS (
         SELECT 1
         FROM pg_catalog.pg_roles r

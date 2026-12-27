@@ -82,6 +82,7 @@ class EvidenceStoragePort(Protocol):
         *,
         bucket: str,
         object_key: str,
+        max_bytes: int | None = None,
     ) -> bytes: ...
 
     def create_signed_url(

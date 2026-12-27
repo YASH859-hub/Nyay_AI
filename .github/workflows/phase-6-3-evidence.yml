@@ -138,17 +138,22 @@ jobs:
         id: pytest_unit
         if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
         run: |
-          python -m pytest -vv -rs backend/tests/test_evidence_image_processing.py backend/tests/test_evidence_storage_and_config.py backend/tests/test_evidence_service_and_api.py backend/tests/test_evidence_verifier.py backend/tests/test_evidence_ci_hardening.py --junitxml="${{ runner.temp }}/phase63/junit_unit.xml"
+          python -m pytest -vv -rs backend/tests/test_evidence_image_processing.py backend/tests/test_evidence_storage_and_config.py backend/tests/test_evidence_service_and_api.py backend/tests/test_evidence_storage_integrity_and_retries.py backend/tests/test_evidence_verifier.py backend/tests/test_evidence_ci_hardening.py --junitxml="${{ runner.temp }}/phase63/junit_unit.xml"
 
-      - name: Run Phase 6.3 docker verifier twice
-        id: docker_verifier
+      - name: Run Phase 6.3 docker verifier (pass 1)
+        id: docker_verifier_1
         if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
         run: |
           python -m scripts.verify_evidence --docker
+
+      - name: Run Phase 6.3 docker verifier (pass 2)
+        id: docker_verifier_2
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
+        run: |
           python -m scripts.verify_evidence --docker
 
-      - name: Validate pytest JUnit accounting, final SQL audit & BASELINE B preservation
-        id: junit_and_final
+      - name: Validate pytest JUnit accounting
+        id: junit_check
         if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
         run: |
           python -m scripts.ci.verify_phase_6_3_postgres check-junit \
@@ -156,7 +161,17 @@ jobs:
             --suite "test_evidence_fault_injection=${{ runner.temp }}/phase63/junit_fault.xml" \
             --suite "test_evidence_unit=${{ runner.temp }}/phase63/junit_unit.xml" \
             --output "${{ runner.temp }}/phase63/junit_summary.json"
+
+      - name: Run final Phase 6.3 read-only SQL audit
+        id: sql_final_audit
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
+        run: |
           python -m scripts.ci.verify_phase_6_3_postgres verify-sql --sql-file scripts/sql/verification/phase_6_3_evidence.sql --output "${{ runner.temp }}/phase63/sql_final.json"
+
+      - name: Verify final BASELINE B preservation fingerprint
+        id: fingerprint_final
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
+        run: |
           python -m scripts.ci.verify_phase_6_3_postgres compare-fingerprint \
             --baseline "${{ runner.temp }}/phase63/baseline_b.json" \
             --label final-preservation \
@@ -178,8 +193,11 @@ jobs:
             --stage "Pytest Integration=${{ steps.pytest_integration.outcome }}" \
             --stage "Pytest Fault Injection=${{ steps.pytest_fault.outcome }}" \
             --stage "Pytest Evidence Unit=${{ steps.pytest_unit.outcome }}" \
-            --stage "verify_evidence --docker x2=${{ steps.docker_verifier.outcome }}" \
-            --stage "JUnit & Final Audit & Preservation=${{ steps.junit_and_final.outcome }}"
+            --stage "verify_evidence --docker (1)=${{ steps.docker_verifier_1.outcome }}" \
+            --stage "verify_evidence --docker (2)=${{ steps.docker_verifier_2.outcome }}" \
+            --stage "JUnit XML Gate=${{ steps.junit_check.outcome }}" \
+            --stage "Final SQL Audit=${{ steps.sql_final_audit.outcome }}" \
+            --stage "Final BASELINE B Preservation=${{ steps.fingerprint_final.outcome }}"
 
       - name: Upload sanitized Phase 6.3 PG evidence
         if: always()

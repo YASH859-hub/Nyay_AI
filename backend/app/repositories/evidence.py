@@ -79,6 +79,7 @@ class EvidenceRepository:
         assignment_id: UUID | None,
         resolution_id: UUID | None,
         content_sha256: str,
+        exclude_attachment_id: UUID | None = None,
     ) -> GrievanceAttachment | None:
         try:
             conditions = [
@@ -87,6 +88,8 @@ class EvidenceRepository:
                 GrievanceAttachment.content_sha256 == content_sha256,
                 GrievanceAttachment.upload_status.in_(ACTIVE_QUOTA_STATUSES),
             ]
+            if exclude_attachment_id is not None:
+                conditions.append(GrievanceAttachment.id != exclude_attachment_id)
             if assignment_id is not None:
                 conditions.append(GrievanceAttachment.assignment_id == assignment_id)
             else:
@@ -108,6 +111,7 @@ class EvidenceRepository:
         evidence_type: str,
         assignment_id: UUID | None = None,
         resolution_id: UUID | None = None,
+        exclude_attachment_id: UUID | None = None,
     ) -> int:
         try:
             conditions = [
@@ -115,6 +119,8 @@ class EvidenceRepository:
                 GrievanceAttachment.evidence_type == evidence_type,
                 GrievanceAttachment.upload_status.in_(ACTIVE_QUOTA_STATUSES),
             ]
+            if exclude_attachment_id is not None:
+                conditions.append(GrievanceAttachment.id != exclude_attachment_id)
             if assignment_id is not None:
                 conditions.append(GrievanceAttachment.assignment_id == assignment_id)
             if resolution_id is not None:
@@ -292,25 +298,70 @@ class EvidenceRepository:
         self,
         *,
         expired_before: datetime,
+        ready_expired_before: datetime | None = None,
         limit: int = 50,
     ) -> list[GrievanceAttachment]:
         try:
-            stmt = (
-                select(GrievanceAttachment)
-                .where(
-                    or_(
-                        and_(
-                            GrievanceAttachment.upload_status.in_(("PENDING", "FAILED")),
-                            GrievanceAttachment.pending_expires_at <= expired_before,
+            lease_inactive = or_(
+                GrievanceAttachment.processing_lease_expires_at.is_(None),
+                GrievanceAttachment.processing_lease_expires_at <= expired_before,
+            )
+            clauses = [
+                and_(
+                    GrievanceAttachment.upload_status.in_(("PENDING", "FAILED")),
+                    GrievanceAttachment.pending_expires_at <= expired_before,
+                    lease_inactive,
+                ),
+                and_(
+                    GrievanceAttachment.upload_status.in_(("EXPIRED", "DELETE_PENDING")),
+                    lease_inactive,
+                ),
+            ]
+            if ready_expired_before is not None:
+                clauses.append(
+                    and_(
+                        GrievanceAttachment.upload_status == "READY",
+                        GrievanceAttachment.finalized_at.is_not(None),
+                        GrievanceAttachment.finalized_at <= ready_expired_before,
+                        lease_inactive,
+                        or_(
+                            and_(
+                                GrievanceAttachment.evidence_type == "OFFICER_RESOLUTION",
+                                GrievanceAttachment.resolution_id.is_(None),
+                            ),
+                            and_(
+                                GrievanceAttachment.evidence_type == "CITIZEN_DISPUTE",
+                                GrievanceAttachment.feedback_id.is_(None),
+                                GrievanceAttachment.reopening_id.is_(None),
+                            ),
+                            and_(
+                                GrievanceAttachment.evidence_type == "CITIZEN_REOPEN",
+                                GrievanceAttachment.reopening_id.is_(None),
+                            ),
                         ),
-                        GrievanceAttachment.upload_status.in_(("EXPIRED", "DELETE_PENDING")),
                     )
                 )
+            stmt = (
+                select(GrievanceAttachment)
+                .where(or_(*clauses))
                 .order_by(GrievanceAttachment.pending_expires_at.asc(), GrievanceAttachment.id.asc())
                 .limit(limit)
                 .with_for_update(skip_locked=True)
             )
             return list(self._session.scalars(stmt).all())
+        except SQLAlchemyError as exc:
+            raise translate_sqlalchemy_error(exc) from None
+
+    def count_active_processing_leases(self, *, now: datetime) -> int:
+        try:
+            stmt = select(func.count(GrievanceAttachment.id)).where(
+                and_(
+                    GrievanceAttachment.upload_status.in_(("PENDING", "READY", "FAILED", "EXPIRED")),
+                    GrievanceAttachment.processing_lease_expires_at.is_not(None),
+                    GrievanceAttachment.processing_lease_expires_at > now,
+                )
+            )
+            return int(self._session.scalar(stmt) or 0)
         except SQLAlchemyError as exc:
             raise translate_sqlalchemy_error(exc) from None
 

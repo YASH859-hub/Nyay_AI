@@ -31,9 +31,20 @@ from scripts.ci.verify_phase_6_2_postgres import (
 )
 from scripts.ci.verify_phase_6_postgres import validate_phase6_stage
 
-EXPECTED_EVIDENCE_COLUMN_COUNT = 46
-EXPECTED_EVIDENCE_CONSTRAINT_COUNT = 22
-EXPECTED_EVIDENCE_INDEX_COUNT = 12
+EXPECTED_EVIDENCE_COLUMN_COUNT = 48
+EXPECTED_EVIDENCE_CONSTRAINT_COUNT = 42
+EXPECTED_EVIDENCE_INDEX_COUNT = 13
+
+EXPECTED_CRITICAL_INTEGRATION_TESTS: tuple[str, ...] = (
+    "test_pg_runtime_role_isolation_and_preflight",
+    "test_pg_full_evidence_lifecycle_workflow_dispute_reopen_and_audit",
+    "test_pg_retry_quotas_duplicates_and_replay_all_types",
+    "test_pg_concurrent_same_key_conflicting_key_dedup_and_quota",
+    "test_pg_concurrent_stale_worker_cleanup_and_delete_races",
+    "test_pg_inflight_reassignment_deactivation_and_workflow_advancement",
+    "test_pg_abandoned_ready_evidence_cleanup_and_role_change",
+    "test_pg_evidence_privacy_and_authorization_matrix",
+)
 
 
 def _get_ci_engine(*, stage: str = "phase63-ready") -> tuple[Engine, dict[str, object]]:
@@ -110,6 +121,12 @@ def evaluate_evidence_sql_file(engine: Engine, sql_path: Path, json_out: Path) -
             for r in result_sets[5]
         )
         and int(result_sets[6][0].get("inconsistent_written_flags_count") or 0) == 0
+        and int(result_sets[6][0].get("cross_grievance_assignment_count") or 0) == 0
+        and int(result_sets[6][0].get("cross_grievance_resolution_count") or 0) == 0
+        and int(result_sets[6][0].get("cross_scope_feedback_count") or 0) == 0
+        and int(result_sets[6][0].get("cross_scope_reopening_count") or 0) == 0
+        and int(result_sets[6][0].get("active_duplicate_count") or 0) == 0
+        and int(result_sets[6][0].get("orphan_audit_count") or 0) == 0
     )
     payload = {"ok": ok, "result_set_count": len(result_sets)}
     json_out.parent.mkdir(parents=True, exist_ok=True)
@@ -154,8 +171,41 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.cmd == "check-junit":
+        import xml.etree.ElementTree as ET
+
         specs = [(s.split("=", 1)[0], Path(s.split("=", 1)[1])) for s in args.suite]
         ok, results, problems = evaluate_junit_reports(specs)
+        # Enforce non-empty suites, zero skips, and critical integration test presence
+        for label, xml_path in specs:
+            if not xml_path.exists():
+                continue
+            try:
+                root = ET.parse(xml_path).getroot()
+                cases = {
+                    str(tc.attrib.get("name", "")).split("[", 1)[0]
+                    for tc in root.iter("testcase")
+                }
+            except Exception as exc:
+                ok = False
+                problems.append(f"{label}: failed XML testcase inspection ({exc})")
+                continue
+            if not cases:
+                ok = False
+                problems.append(f"{label}: suite contains zero testcases")
+            if label == "test_evidence_integration":
+                missing = [t for t in EXPECTED_CRITICAL_INTEGRATION_TESTS if t not in cases]
+                if missing:
+                    ok = False
+                    problems.append(
+                        f"{label}: missing critical tests: {', '.join(missing)}"
+                    )
+        for item in results:
+            if item.tests <= 0:
+                ok = False
+                problems.append(f"{item.label}: tests count is 0")
+            if item.skipped > 0:
+                ok = False
+                problems.append(f"{item.label}: unexpected skipped={item.skipped}")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
             json.dumps(

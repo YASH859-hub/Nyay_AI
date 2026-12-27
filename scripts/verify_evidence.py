@@ -76,6 +76,8 @@ EXPECTED_EVIDENCE_COLUMNS: dict[str, list[tuple[str, str, bool]]] = {
         ("failure_code", "text", False),
         ("storage_object_written", "boolean", True),
         ("thumbnail_object_written", "boolean", True),
+        ("upload_attempt_id", "uuid", False),
+        ("processing_lease_expires_at", "timestamp with time zone", False),
         ("pending_expires_at", "timestamp with time zone", True),
         ("created_at", "timestamp with time zone", True),
         ("updated_at", "timestamp with time zone", True),
@@ -262,6 +264,33 @@ def run_offline_checks() -> dict[str, str]:
     return results
 
 
+def verify_hosted_storage_contract(
+    adapter: object,
+    *,
+    bucket: str,
+    max_file_bytes: int,
+) -> dict[str, str]:
+    """Verify private Storage bucket contract without uploading, mutating, or leaking credentials."""
+    results: dict[str, str] = {}
+    try:
+        info = adapter.inspect_bucket(bucket=bucket)  # type: ignore[attr-defined]
+        results["hosted_storage_bucket_private"] = (
+            "PASS" if (info.public is False) else "FAIL"
+        )
+        size_ok = (
+            info.file_size_limit is None or int(info.file_size_limit) >= max_file_bytes
+        )
+        allowed = set(info.allowed_mime_types or ())
+        mime_ok = (not allowed) or {"image/jpeg", "image/png", "image/webp"}.issubset(allowed)
+        results["hosted_storage_bucket_policy"] = (
+            "PASS" if (size_ok and mime_ok) else "FAIL"
+        )
+    except Exception:
+        results["hosted_storage_bucket_private"] = "FAIL"
+        results["hosted_storage_bucket_policy"] = "FAIL"
+    return results
+
+
 def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = False) -> dict[str, str]:
     results: dict[str, str] = {}
     prefix = "hosted" if is_hosted_read_only else "pg"
@@ -275,7 +304,7 @@ def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = F
                 conn.rollback()
                 return results
 
-        # Columns & nullability
+        # Columns & nullability (48 columns)
         col_rows = conn.execute(
             text(
                 "SELECT c.relname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull "
@@ -293,36 +322,129 @@ def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = F
             for col, dtype, nn in cols
         )
 
-        # Indexes
-        idx_rows = conn.execute(
+        # Exact PK/FK/UQ/CHECK constraints + semantic CHECK definitions (42 constraints)
+        con_rows = conn.execute(
             text(
-                "SELECT idx.relname, i.indisvalid AND i.indisready "
-                "FROM pg_catalog.pg_index i "
-                "JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid "
-                "JOIN pg_catalog.pg_namespace n ON n.oid = idx.relnamespace "
-                "WHERE n.nspname = 'app' AND idx.relname LIKE 'grievance_attach%'"
+                "SELECT c.relname, con.conname, con.contype, con.convalidated, con.confdeltype, "
+                "       lower(pg_catalog.pg_get_constraintdef(con.oid)) "
+                "FROM pg_catalog.pg_constraint con "
+                "JOIN pg_catalog.pg_class c ON c.oid = con.conrelid "
+                "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = 'app' "
+                "  AND c.relname IN ('grievance_attachments', 'grievance_attachment_audit')"
             )
         ).all()
-        valid_idxs = {r[0] for r in idx_rows if r[1]}
-        required_idxs = {
-            "grievance_attachments_grievance_list_idx",
-            "grievance_attachments_status_idx",
-            "grievance_attachments_assignment_idx",
-            "grievance_attachments_resolution_idx",
-            "grievance_attachments_feedback_idx",
-            "grievance_attachments_reopening_idx",
-            "grievance_attachments_uploader_idx",
-            "grievance_attachments_pending_cleanup_idx",
-            "grievance_attachments_idempotency_uidx",
-            "grievance_attachments_active_dedup_uidx",
-            "grievance_attachment_audit_att_chronology_idx",
-            "grievance_attachment_audit_grv_chronology_idx",
+        actual_cons = {(r[0], r[1]): (r[2], bool(r[3]), r[4], str(r[5])) for r in con_rows}
+        required_cons: list[tuple[str, str, str, tuple[str, ...]]] = [
+            ("grievance_attachments", "grievance_attachments_pkey", "p", ()),
+            ("grievance_attachment_audit", "grievance_attachment_audit_pkey", "p", ()),
+            ("grievance_attachments", "grievance_attachments_grievance_id_fkey", "f", ()),
+            ("grievance_attachments", "grievance_attachments_uploaded_by_fkey", "f", ()),
+            ("grievance_attachments", "grievance_attachments_assignment_id_fkey", "f", ()),
+            ("grievance_attachments", "grievance_attachments_resolution_id_fkey", "f", ()),
+            ("grievance_attachments", "grievance_attachments_feedback_id_fkey", "f", ()),
+            ("grievance_attachments", "grievance_attachments_reopening_id_fkey", "f", ()),
+            ("grievance_attachments", "grievance_attachments_deleted_by_fkey", "f", ()),
+            ("grievance_attachment_audit", "grievance_attachment_audit_attachment_id_fkey", "f", ()),
+            ("grievance_attachment_audit", "grievance_attachment_audit_grievance_id_fkey", "f", ()),
+            ("grievance_attachment_audit", "grievance_attachment_audit_attachment_grievance_fkey", "f", ()),
+            ("grievance_attachment_audit", "grievance_attachment_audit_actor_user_id_fkey", "f", ()),
+            ("grievance_attachments", "grievance_attachments_id_grievance_key", "u", ()),
+            ("grievance_attachments", "grievance_attachments_storage_object_key_key", "u", ()),
+            ("grievance_attachments", "grievance_attachments_thumbnail_object_key_key", "u", ()),
+            ("grievance_attachments", "grievance_attachments_evidence_type_check", "c", ("citizen_initial", "citizen_additional", "officer_resolution", "citizen_dispute", "citizen_reopen")),
+            ("grievance_attachments", "grievance_attachments_bucket_check", "c", ()),
+            ("grievance_attachments", "grievance_attachments_object_key_check", "c", ()),
+            ("grievance_attachments", "grievance_attachments_thumb_key_check", "c", ()),
+            ("grievance_attachments", "grievance_attachments_distinct_keys_check", "c", ()),
+            ("grievance_attachments", "grievance_attachments_source_mime_check", "c", ("image/jpeg", "image/png", "image/webp")),
+            ("grievance_attachments", "grievance_attachments_source_size_check", "c", ("20971520",)),
+            ("grievance_attachments", "grievance_attachments_source_sha256_check", "c", ()),
+            ("grievance_attachments", "grievance_attachments_mime_check", "c", ("image/webp",)),
+            ("grievance_attachments", "grievance_attachments_file_size_check", "c", ("5242880",)),
+            ("grievance_attachments", "grievance_attachments_thumb_size_check", "c", ("5242880",)),
+            ("grievance_attachments", "grievance_attachments_dimensions_check", "c", ("8192", "1024")),
+            ("grievance_attachments", "grievance_attachments_content_sha256_check", "c", ()),
+            ("grievance_attachments", "grievance_attachments_thumb_sha256_check", "c", ()),
+            ("grievance_attachments", "grievance_attachments_caption_check", "c", ("strpos", "300")),
+            ("grievance_attachments", "grievance_attachments_status_check", "c", ("pending", "ready", "linked", "failed", "delete_pending", "deleted", "expired")),
+            ("grievance_attachments", "grievance_attachments_fingerprint_check", "c", ()),
+            ("grievance_attachments", "grievance_attachments_failure_code_check", "c", ("64",)),
+            ("grievance_attachments", "grievance_attachments_timestamps_check", "c", ("processing_lease_expires_at", "pending_expires_at", "updated_at")),
+            ("grievance_attachments", "grievance_attachments_state_fields_check", "c", ("storage_object_written", "thumbnail_object_written", "finalized_at", "deleted_at")),
+            ("grievance_attachments", "grievance_attachments_workflow_scope_check", "c", ("officer_resolution", "citizen_dispute", "citizen_reopen")),
+            ("grievance_attachments", "grievance_attachments_version_check", "c", ("version >= 1",)),
+            ("grievance_attachment_audit", "grievance_attachment_audit_event_type_check", "c", ("upload_reserved", "upload_completed", "upload_failed", "evidence_linked", "evidence_deleted", "access_authorized", "access_denied", "signed_access_issued", "cleanup_completed")),
+            ("grievance_attachment_audit", "grievance_attachment_audit_actor_role_check", "c", ("citizen", "officer", "supervisor", "admin", "system")),
+            ("grievance_attachment_audit", "grievance_attachment_audit_variant_check", "c", ("thumbnail", "full")),
+            ("grievance_attachment_audit", "grievance_attachment_audit_detail_code_check", "c", ("64",)),
+        ]
+        cons_ok = True
+        for tbl, cname, ctype, tokens in required_cons:
+            got = actual_cons.get((tbl, cname))
+            if got is None or got[0] != ctype or not got[1]:
+                cons_ok = False
+                break
+            if ctype == "f" and got[2] != "r":
+                cons_ok = False
+                break
+            if any(tok not in got[3] for tok in tokens):
+                cons_ok = False
+                break
+
+        # Indexes (13 indexes, exact btree/uniqueness/keys/predicates)
+        idx_rows = conn.execute(
+            text(
+                "SELECT idx.relname, tbl.relname, am.amname, i.indisunique, i.indisvalid AND i.indisready, "
+                "       lower(COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')), "
+                "       lower(pg_catalog.pg_get_indexdef(idx.oid)) "
+                "FROM pg_catalog.pg_index i "
+                "JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid "
+                "JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid "
+                "JOIN pg_catalog.pg_namespace n ON n.oid = idx.relnamespace "
+                "JOIN pg_catalog.pg_am am ON am.oid = idx.relam "
+                "WHERE n.nspname = 'app' AND tbl.relname IN ('grievance_attachments', 'grievance_attachment_audit')"
+            )
+        ).all()
+        actual_idxs = {
+            r[0]: (r[1], r[2], bool(r[3]), bool(r[4]), str(r[5]), str(r[6]))
+            for r in idx_rows
         }
+        required_idxs: list[tuple[str, str, bool, tuple[str, ...], tuple[str, ...]]] = [
+            ("grievance_attachments_grievance_list_idx", "grievance_attachments", False, (), ()),
+            ("grievance_attachments_status_idx", "grievance_attachments", False, (), ()),
+            ("grievance_attachments_assignment_idx", "grievance_attachments", False, ("assignment_id is not null",), ()),
+            ("grievance_attachments_resolution_idx", "grievance_attachments", False, ("resolution_id is not null",), ()),
+            ("grievance_attachments_feedback_idx", "grievance_attachments", False, ("feedback_id is not null",), ()),
+            ("grievance_attachments_reopening_idx", "grievance_attachments", False, ("reopening_id is not null",), ()),
+            ("grievance_attachments_uploader_idx", "grievance_attachments", False, (), ()),
+            ("grievance_attachments_pending_cleanup_idx", "grievance_attachments", False, ("pending", "failed", "expired", "delete_pending"), ("pending_expires_at",)),
+            ("grievance_attachments_ready_cleanup_idx", "grievance_attachments", False, ("ready",), ("finalized_at",)),
+            ("grievance_attachments_idempotency_uidx", "grievance_attachments", True, ("idempotency_key is not null",), ("(uploaded_by, idempotency_key)",)),
+            ("grievance_attachments_active_dedup_uidx", "grievance_attachments", True, ("pending", "ready", "linked"), ("content_sha256",)),
+            ("grievance_attachment_audit_att_chronology_idx", "grievance_attachment_audit", False, (), ()),
+            ("grievance_attachment_audit_grv_chronology_idx", "grievance_attachment_audit", False, (), ()),
+        ]
+        idxs_ok = True
+        for iname, tbl, is_uniq, pred_tokens, def_tokens in required_idxs:
+            got = actual_idxs.get(iname)
+            if (
+                got is None
+                or got[0] != tbl
+                or got[1] != "btree"
+                or got[2] != is_uniq
+                or not got[3]
+                or any(tok not in got[4] for tok in pred_tokens)
+                or any(tok not in got[5] for tok in def_tokens)
+            ):
+                idxs_ok = False
+                break
+
         results[f"{prefix}_evidence_schema_columns_constraints_indexes"] = (
-            "PASS" if (cols_ok and required_idxs.issubset(valid_idxs)) else "FAIL"
+            "PASS" if (cols_ok and cons_ok and idxs_ok) else "FAIL"
         )
 
-        # RLS & zero client privileges & hardened triggers
+        # RLS & zero PUBLIC/anon/authenticated effective privileges & per-trigger timing/event/level contracts
         rls_rows = conn.execute(
             text(
                 "SELECT c.relname, c.relrowsecurity FROM pg_catalog.pg_class c "
@@ -337,8 +459,18 @@ def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = F
                 "SELECT EXISTS ("
                 "  SELECT 1 FROM (VALUES ('grievance_attachments'), ('grievance_attachment_audit')) AS t(tbl) "
                 "  JOIN pg_catalog.pg_roles r ON r.rolname IN ('anon', 'authenticated') "
-                "  WHERE pg_catalog.has_table_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE,DELETE') "
-                "     OR pg_catalog.has_any_column_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE')"
+                "  WHERE pg_catalog.has_table_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') "
+                "     OR pg_catalog.has_any_column_privilege(r.rolname, 'app.' || t.tbl, 'SELECT,INSERT,UPDATE,REFERENCES')"
+                ") OR EXISTS ("
+                "  SELECT 1 FROM (VALUES ('grievance_attachments'), ('grievance_attachment_audit')) AS t(tbl) "
+                "  JOIN pg_catalog.pg_class c ON c.relname = t.tbl "
+                "  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'app' "
+                "  CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) AS acl "
+                "  WHERE acl.grantee = 0"
+                ") OR EXISTS ("
+                "  SELECT 1 FROM information_schema.table_privileges tp "
+                "  WHERE tp.table_schema = 'app' AND tp.table_name IN ('grievance_attachments', 'grievance_attachment_audit') "
+                "    AND tp.grantee IN ('PUBLIC', 'anon', 'authenticated')"
                 ") OR EXISTS ("
                 "  SELECT 1 FROM pg_catalog.pg_policies pol "
                 "  WHERE pol.schemaname = 'app' AND pol.tablename IN ('grievance_attachments', 'grievance_attachment_audit') "
@@ -347,39 +479,86 @@ def verify_evidence_db_contract(engine: Engine, *, is_hosted_read_only: bool = F
             )
         ).scalar_one()
 
-        trg_cnt = conn.execute(
+        trg_rows = conn.execute(
             text(
-                "SELECT COUNT(*) FROM pg_catalog.pg_trigger tg "
+                "SELECT c.relname, tg.tgname, pn.nspname, p.proname, tg.tgenabled, tg.tgtype, p.prosecdef, "
+                "       COALESCE(p.proconfig, ARRAY[]::text[]) "
+                "FROM pg_catalog.pg_trigger tg "
                 "JOIN pg_catalog.pg_class c ON c.oid = tg.tgrelid "
                 "JOIN pg_catalog.pg_namespace nc ON nc.oid = c.relnamespace "
                 "JOIN pg_catalog.pg_proc p ON p.oid = tg.tgfoid "
+                "JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace "
                 "WHERE nc.nspname = 'app' "
                 "  AND c.relname IN ('grievance_attachments', 'grievance_attachment_audit') "
-                "  AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' "
-                "  AND NOT p.prosecdef "
-                "  AND 'search_path=pg_catalog' = ANY (COALESCE(p.proconfig, ARRAY[]::text[]))"
+                "  AND NOT tg.tgisinternal"
             )
-        ).scalar_one()
+        ).all()
+        actual_trgs = {(r[0], r[1]): (r[2], r[3], r[4], int(r[5]), bool(r[6]), list(r[7])) for r in trg_rows}
+        expected_trgs = [
+            ("grievance_attachments", "trg_grievance_attachments_integrity", "enforce_grievance_attachment_integrity", 23),
+            ("grievance_attachments", "trg_grievance_attachments_prevent_delete", "prevent_grievance_evidence_delete", 11),
+            ("grievance_attachment_audit", "trg_grievance_attachment_audit_prevent_update", "enforce_grievance_attachment_audit_append_only", 19),
+            ("grievance_attachment_audit", "trg_grievance_attachment_audit_prevent_delete", "prevent_grievance_evidence_delete", 11),
+        ]
+        trgs_ok = all(
+            (got := actual_trgs.get((tbl, tname))) is not None
+            and got[0] == "app"
+            and got[1] == fname
+            and got[2] != "D"
+            and got[3] == tgtype
+            and not got[4]
+            and "search_path=pg_catalog" in got[5]
+            for tbl, tname, fname, tgtype in expected_trgs
+        )
 
         if is_hosted_read_only:
             results["hosted_evidence_rls_triggers_and_client_privs_zero"] = (
-                "PASS" if (rls_ok and not priv_leak and int(trg_cnt) == 4) else "FAIL"
+                "PASS" if (rls_ok and not priv_leak and trgs_ok) else "FAIL"
             )
             bad_rows = conn.execute(
                 text(
-                    "SELECT COUNT(*) FROM app.grievance_attachments "
-                    "WHERE upload_status IN ('READY', 'LINKED') "
-                    "  AND (NOT storage_object_written OR NOT thumbnail_object_written)"
+                    "SELECT COUNT(*) FROM app.grievance_attachments a "
+                    "WHERE (a.upload_status IN ('READY', 'LINKED') "
+                    "       AND (NOT a.storage_object_written OR NOT a.thumbnail_object_written)) "
+                    "   OR (a.assignment_id IS NOT NULL AND NOT EXISTS ("
+                    "       SELECT 1 FROM app.grievance_assignments x WHERE x.id = a.assignment_id AND x.grievance_id = a.grievance_id)) "
+                    "   OR (a.resolution_id IS NOT NULL AND NOT EXISTS ("
+                    "       SELECT 1 FROM app.grievance_resolutions x WHERE x.id = a.resolution_id AND x.grievance_id = a.grievance_id)) "
+                    "   OR (a.feedback_id IS NOT NULL AND NOT EXISTS ("
+                    "       SELECT 1 FROM app.grievance_feedback x WHERE x.id = a.feedback_id AND x.grievance_id = a.grievance_id AND x.resolution_id = a.resolution_id)) "
+                    "   OR (a.reopening_id IS NOT NULL AND NOT EXISTS ("
+                    "       SELECT 1 FROM app.grievance_reopenings x WHERE x.id = a.reopening_id AND x.grievance_id = a.grievance_id AND x.resolution_id = a.resolution_id))"
+                )
+            ).scalar_one()
+            dup_cnt = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM ("
+                    "  SELECT 1 FROM app.grievance_attachments "
+                    "  WHERE upload_status IN ('PENDING', 'READY', 'LINKED') "
+                    "  GROUP BY grievance_id, evidence_type, "
+                    "    COALESCE(assignment_id, '00000000-0000-0000-0000-000000000000'::uuid), "
+                    "    COALESCE(resolution_id, '00000000-0000-0000-0000-000000000000'::uuid), "
+                    "    content_sha256 "
+                    "  HAVING COUNT(*) > 1"
+                    ") dupes"
+                )
+            ).scalar_one()
+            orphan_aud = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM app.grievance_attachment_audit aud "
+                    "LEFT JOIN app.grievance_attachments att "
+                    "  ON att.id = aud.attachment_id AND att.grievance_id = aud.grievance_id "
+                    "WHERE att.id IS NULL"
                 )
             ).scalar_one()
             results["hosted_evidence_orphan_and_integrity_audit"] = (
-                "PASS" if int(bad_rows) == 0 else "FAIL"
+                "PASS" if (int(bad_rows) == 0 and int(dup_cnt) == 0 and int(orphan_aud) == 0) else "FAIL"
             )
             conn.rollback()
             return results
 
         results["pg_rls_triggers_and_zero_client_privileges"] = (
-            "PASS" if (rls_ok and not priv_leak and int(trg_cnt) == 4) else "FAIL"
+            "PASS" if (rls_ok and not priv_leak and trgs_ok) else "FAIL"
         )
         conn.rollback()
 
@@ -512,14 +691,18 @@ def _run_hosted_read_only() -> dict[str, str]:
                 url, secret, bucket = s.require_evidence_storage_credentials()
                 adapter = SupabaseStorageAdapter(supabase_url=url, secret_key=secret)
                 try:
-                    info = adapter.inspect_bucket(bucket=bucket)
-                    results["hosted_storage_bucket_private"] = (
-                        "PASS" if (info.public is False) else "FAIL"
+                    results.update(
+                        verify_hosted_storage_contract(
+                            adapter,
+                            bucket=bucket,
+                            max_file_bytes=s.evidence_max_file_bytes,
+                        )
                     )
                 finally:
                     adapter.close()
             except Exception:
                 results["hosted_storage_bucket_private"] = "FAIL"
+                results["hosted_storage_bucket_policy"] = "FAIL"
         return results
     finally:
         engine.dispose()

@@ -65,3 +65,47 @@ def test_anonymous_evidence_endpoints_require_authentication_401() -> None:
         ):
             r = client.request(method, path)
             assert r.status_code == 401
+
+
+def test_verify_hosted_storage_contract_distinguishes_private_policy_and_failures() -> None:
+    from backend.app.storage.base import BucketInfo
+    from scripts.verify_evidence import verify_hosted_storage_contract
+
+    class _FakeAdapter:
+        def __init__(self, info=None, exc=None):
+            self._info = info
+            self._exc = exc
+
+        def inspect_bucket(self, *, bucket: str):
+            if self._exc is not None:
+                raise self._exc
+            return self._info
+
+    ok_res = verify_hosted_storage_contract(
+        _FakeAdapter(info=BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=5242880, allowed_mime_types=("image/jpeg", "image/png", "image/webp"))),
+        bucket="grievance-evidence",
+        max_file_bytes=5242880,
+    )
+    assert ok_res == {"hosted_storage_bucket_private": "PASS", "hosted_storage_bucket_policy": "PASS"}
+
+    pub_res = verify_hosted_storage_contract(
+        _FakeAdapter(info=BucketInfo(bucket="grievance-evidence", public=True, file_size_limit=5242880, allowed_mime_types=("image/jpeg", "image/png", "image/webp"))),
+        bucket="grievance-evidence",
+        max_file_bytes=5242880,
+    )
+    assert pub_res["hosted_storage_bucket_private"] == "FAIL"
+
+    bad_policy = verify_hosted_storage_contract(
+        _FakeAdapter(info=BucketInfo(bucket="grievance-evidence", public=False, file_size_limit=1024, allowed_mime_types=("image/jpeg",))),
+        bucket="grievance-evidence",
+        max_file_bytes=5242880,
+    )
+    assert bad_policy["hosted_storage_bucket_private"] == "PASS"
+    assert bad_policy["hosted_storage_bucket_policy"] == "FAIL"
+
+    err_res = verify_hosted_storage_contract(
+        _FakeAdapter(exc=RuntimeError("bucket unavailable")),
+        bucket="grievance-evidence",
+        max_file_bytes=5242880,
+    )
+    assert err_res == {"hosted_storage_bucket_private": "FAIL", "hosted_storage_bucket_policy": "FAIL"}

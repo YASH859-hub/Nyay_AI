@@ -214,17 +214,67 @@ class SupabaseStorageAdapter:
             etag=etag,
         )
 
-    def download_object(self, *, bucket: str, object_key: str) -> bytes:
+    def download_object(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        max_bytes: int | None = None,
+    ) -> bytes:
         path = self._encode_object_path(bucket, object_key)
         url = f"{self._storage_base}/object/authenticated/{path}"
-        resp = self._request_with_safe_retry(
-            "GET",
-            url,
-            headers=dict(self._auth_headers),
-            allow_retry=True,
-            expected_statuses=(200,),
-        )
-        return bytes(resp.content)
+        if max_bytes is None:
+            resp = self._request_with_safe_retry(
+                "GET",
+                url,
+                headers=dict(self._auth_headers),
+                allow_retry=True,
+                expected_statuses=(200,),
+            )
+            return bytes(resp.content)
+
+        if max_bytes <= 0:
+            raise ValueError("max_bytes must be a positive integer.")
+
+        attempts = 2
+        for attempt in range(attempts):
+            try:
+                with self._client.stream("GET", url, headers=dict(self._auth_headers)) as resp:
+                    if resp.is_redirect or 300 <= resp.status_code < 400:
+                        raise StorageConfigurationError(
+                            "Evidence storage endpoint returned an unexpected redirect."
+                        )
+                    if resp.status_code in _SAFE_RETRY_STATUSES and attempt + 1 < attempts:
+                        continue
+                    if resp.status_code != 200:
+                        resp.read()
+                        self._raise_mapped_http_error(resp)
+                    raw_len = resp.headers.get("content-length")
+                    if raw_len is not None:
+                        try:
+                            if int(raw_len) > max_bytes:
+                                raise StorageUnavailableError(
+                                    "Evidence object exceeds maximum permitted recovery size."
+                                )
+                        except ValueError:
+                            pass
+                    buf = bytearray()
+                    for chunk in resp.iter_bytes():
+                        if not chunk:
+                            continue
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            raise StorageUnavailableError(
+                                "Evidence object exceeds maximum permitted recovery size."
+                            )
+                    return bytes(buf)
+            except (httpx.TimeoutException, httpx.TransportError):
+                if attempt + 1 < attempts:
+                    continue
+                raise StorageUnavailableError(
+                    "Evidence storage request timed out or failed transport."
+                ) from None
+        raise StorageUnavailableError("Evidence storage request failed.")
 
     def create_signed_url(
         self,

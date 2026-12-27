@@ -27,8 +27,8 @@ All endpoints require Bearer JWT authentication (`Authorization: Bearer <token>`
 | Forbidden role / locked evidence | 403 | `EVIDENCE_ACTION_FORBIDDEN` |
 | Sensitive grievance staff restriction | 403 | `SENSITIVE_EVIDENCE_RESTRICTED` / `SENSITIVE_WORKFLOW_RESTRICTED` |
 | Out-of-scope or missing resource | 404 | `GRIEVANCE_NOT_FOUND` / `ATTACHMENT_NOT_FOUND` |
-| Duplicate key conflict / quota / duplicate image / version | 409 | `IDEMPOTENCY_CONFLICT` / `EVIDENCE_QUOTA_EXCEEDED` / `DUPLICATE_EVIDENCE` / `GRIEVANCE_VERSION_CONFLICT` |
-| File > 5 MiB | 413 | `EVIDENCE_UPLOAD_TOO_LARGE` |
+| Duplicate key conflict / active lease / quota / duplicate image / version | 409 | `IDEMPOTENCY_CONFLICT` / `EVIDENCE_QUOTA_EXCEEDED` / `DUPLICATE_EVIDENCE` / `GRIEVANCE_VERSION_CONFLICT` |
+| File > 5 MiB (enforced at ingress `Content-Length` + bounded stream read) | 413 | `EVIDENCE_UPLOAD_TOO_LARGE` |
 | SVG/GIF/HEIC/PDF/EXE/HTML/animated | 415 | `UNSUPPORTED_IMAGE_FORMAT` |
 | Corrupt, empty, oversized dimensions/pixels, bad association/caption | 422 | `INVALID_EVIDENCE_IMAGE` / `INVALID_EVIDENCE_ASSOCIATION` |
 | Feature disabled or Storage outage | 503 | `EVIDENCE_FEATURE_DISABLED` / `EVIDENCE_STORAGE_UNAVAILABLE` |

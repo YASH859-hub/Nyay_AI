@@ -6,8 +6,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import hashlib
+import hmac
 import json
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 import uuid
 
@@ -54,6 +55,7 @@ from ..storage.exceptions import (
     StorageConfigurationError,
     StorageConflictError,
     StorageObjectNotFoundError,
+    StorageUnavailableError,
 )
 from ._support import repository_pagination
 from .authorization import AuthorizationService
@@ -400,10 +402,13 @@ class EvidenceService:
 
         now = ensure_utc(self._clock())
         attachment_id: UUID | None = None
+        attempt_id: UUID = uuid.uuid4()
+        reserved_version = 1
         bucket = self._settings.evidence_storage_bucket
         image_key = ""
         thumb_key = ""
         skip_storage_upload = False
+        lease_expires_at = now + timedelta(seconds=self._settings.evidence_processing_lease_seconds)
 
         # Phase 1: Short transactional reservation & quota enforcement
         with self._open_session() as session:
@@ -506,7 +511,42 @@ class EvidenceService:
                             "Idempotency-Key references deleted evidence and cannot be reused."
                         )
 
-                    # Recover FAILED/EXPIRED/PENDING retry in place
+                    if existing_idem.upload_status == AttachmentUploadStatus.PENDING.value:
+                        if (
+                            existing_idem.processing_lease_expires_at is not None
+                            and ensure_utc(existing_idem.processing_lease_expires_at) > now
+                        ):
+                            raise IdempotencyConflictError(
+                                "An upload attempt is already in progress for this Idempotency-Key."
+                            )
+
+                    # Revalidate duplicate content and quota (excluding this reservation) before reactivating
+                    dup = ev_repo.find_active_duplicate(
+                        grievance_id=grievance.id,
+                        evidence_type=allowed_type.value,
+                        assignment_id=None,
+                        resolution_id=target_resolution_id,
+                        content_sha256=processed.content_sha256,
+                        exclude_attachment_id=existing_idem.id,
+                    )
+                    if dup is not None:
+                        raise DuplicateEvidenceError(
+                            "Duplicate photograph already exists for this grievance stage."
+                        )
+
+                    current_count = ev_repo.count_active_for_scope(
+                        grievance_id=grievance.id,
+                        evidence_type=allowed_type.value,
+                        resolution_id=target_resolution_id,
+                        exclude_attachment_id=existing_idem.id,
+                    )
+                    max_quota = self._quota_for_type(allowed_type)
+                    if current_count >= max_quota:
+                        raise EvidenceQuotaExceededError(
+                            f"Maximum limit of {max_quota} images reached for {allowed_type.value}."
+                        )
+
+                    # Recover FAILED/EXPIRED/stale-PENDING retry in place with fresh ownership lease
                     attachment_id = existing_idem.id
                     bucket = existing_idem.storage_bucket
                     image_key = existing_idem.storage_object_key
@@ -514,14 +554,16 @@ class EvidenceService:
                     skip_storage_upload = bool(
                         existing_idem.storage_object_written and existing_idem.thumbnail_object_written
                     )
-                    if existing_idem.upload_status != AttachmentUploadStatus.PENDING.value:
-                        existing_idem.upload_status = AttachmentUploadStatus.PENDING.value
-                        existing_idem.failure_code = None
-                        existing_idem.version += 1
+                    existing_idem.upload_status = AttachmentUploadStatus.PENDING.value
+                    existing_idem.failure_code = None
+                    existing_idem.upload_attempt_id = attempt_id
+                    existing_idem.processing_lease_expires_at = lease_expires_at
                     existing_idem.pending_expires_at = now + timedelta(
                         seconds=self._settings.evidence_pending_ttl_seconds
                     )
                     existing_idem.updated_at = now
+                    existing_idem.version += 1
+                    reserved_version = existing_idem.version
                     ev_repo.add_audit(
                         GrievanceAttachmentAudit(
                             attachment_id=existing_idem.id,
@@ -588,12 +630,15 @@ class EvidenceService:
                         upload_status=AttachmentUploadStatus.PENDING.value,
                         idempotency_key=idempotency_key,
                         request_fingerprint=fingerprint,
+                        upload_attempt_id=attempt_id,
+                        processing_lease_expires_at=lease_expires_at,
                         pending_expires_at=now
                         + timedelta(seconds=self._settings.evidence_pending_ttl_seconds),
                         created_at=now,
                         updated_at=now,
                         version=1,
                     )
+                    reserved_version = 1
                     ev_repo.add_attachment_and_flush(reserved)
                     ev_repo.add_audit(
                         GrievanceAttachmentAudit(
@@ -631,6 +676,8 @@ class EvidenceService:
         return self._execute_storage_and_finalize(
             storage=storage,
             attachment_id=attachment_id,
+            attempt_id=attempt_id,
+            expected_reservation_version=reserved_version,
             grievance_id=grievance_id,
             actor_user_id=current_user.user_id,
             actor_role="CITIZEN",
@@ -660,10 +707,13 @@ class EvidenceService:
 
         now = ensure_utc(self._clock())
         attachment_id: UUID | None = None
+        attempt_id: UUID = uuid.uuid4()
+        reserved_version = 1
         bucket = self._settings.evidence_storage_bucket
         image_key = ""
         thumb_key = ""
         skip_storage_upload = False
+        lease_expires_at = now + timedelta(seconds=self._settings.evidence_processing_lease_seconds)
 
         with self._open_session() as session:
             ev_repo = EvidenceRepository(session)
@@ -756,6 +806,41 @@ class EvidenceService:
                             "Idempotency-Key references deleted evidence and cannot be reused."
                         )
 
+                    if existing_idem.upload_status == AttachmentUploadStatus.PENDING.value:
+                        if (
+                            existing_idem.processing_lease_expires_at is not None
+                            and ensure_utc(existing_idem.processing_lease_expires_at) > now
+                        ):
+                            raise IdempotencyConflictError(
+                                "An upload attempt is already in progress for this Idempotency-Key."
+                            )
+
+                    # Revalidate duplicate content and assignment quota (excluding this reservation)
+                    dup = ev_repo.find_active_duplicate(
+                        grievance_id=grievance.id,
+                        evidence_type=EvidenceType.OFFICER_RESOLUTION.value,
+                        assignment_id=active_assignment.id,
+                        resolution_id=None,
+                        content_sha256=processed.content_sha256,
+                        exclude_attachment_id=existing_idem.id,
+                    )
+                    if dup is not None:
+                        raise DuplicateEvidenceError(
+                            "Duplicate resolution photograph already exists for this assignment."
+                        )
+
+                    current_count = ev_repo.count_active_for_scope(
+                        grievance_id=grievance.id,
+                        evidence_type=EvidenceType.OFFICER_RESOLUTION.value,
+                        assignment_id=active_assignment.id,
+                        exclude_attachment_id=existing_idem.id,
+                    )
+                    max_quota = self._settings.evidence_max_resolution_images
+                    if current_count >= max_quota:
+                        raise EvidenceQuotaExceededError(
+                            f"Maximum limit of {max_quota} resolution images reached for this assignment."
+                        )
+
                     attachment_id = existing_idem.id
                     bucket = existing_idem.storage_bucket
                     image_key = existing_idem.storage_object_key
@@ -763,14 +848,16 @@ class EvidenceService:
                     skip_storage_upload = bool(
                         existing_idem.storage_object_written and existing_idem.thumbnail_object_written
                     )
-                    if existing_idem.upload_status != AttachmentUploadStatus.PENDING.value:
-                        existing_idem.upload_status = AttachmentUploadStatus.PENDING.value
-                        existing_idem.failure_code = None
-                        existing_idem.version += 1
+                    existing_idem.upload_status = AttachmentUploadStatus.PENDING.value
+                    existing_idem.failure_code = None
+                    existing_idem.upload_attempt_id = attempt_id
+                    existing_idem.processing_lease_expires_at = lease_expires_at
                     existing_idem.pending_expires_at = now + timedelta(
                         seconds=self._settings.evidence_pending_ttl_seconds
                     )
                     existing_idem.updated_at = now
+                    existing_idem.version += 1
+                    reserved_version = existing_idem.version
                     ev_repo.add_audit(
                         GrievanceAttachmentAudit(
                             attachment_id=existing_idem.id,
@@ -837,12 +924,15 @@ class EvidenceService:
                         upload_status=AttachmentUploadStatus.PENDING.value,
                         idempotency_key=idempotency_key,
                         request_fingerprint=fingerprint,
+                        upload_attempt_id=attempt_id,
+                        processing_lease_expires_at=lease_expires_at,
                         pending_expires_at=now
                         + timedelta(seconds=self._settings.evidence_pending_ttl_seconds),
                         created_at=now,
                         updated_at=now,
                         version=1,
                     )
+                    reserved_version = 1
                     ev_repo.add_attachment_and_flush(reserved)
                     ev_repo.add_audit(
                         GrievanceAttachmentAudit(
@@ -882,6 +972,8 @@ class EvidenceService:
         return self._execute_storage_and_finalize(
             storage=storage,
             attachment_id=attachment_id,
+            attempt_id=attempt_id,
+            expected_reservation_version=reserved_version,
             grievance_id=grievance_id,
             actor_user_id=current_user.user_id,
             actor_role="OFFICER",
@@ -893,11 +985,47 @@ class EvidenceService:
             is_officer=True,
         )
 
+    @staticmethod
+    def _verify_existing_object_integrity(
+        storage: EvidenceStoragePort,
+        *,
+        bucket: str,
+        object_key: str,
+        expected_sha256: str,
+        expected_size_bytes: int,
+    ) -> Literal["OK", "MISSING", "MISMATCH", "UNAVAILABLE"]:
+        """Download bounded object bytes and verify exact byte length + SHA-256 (never ETag)."""
+        try:
+            data = storage.download_object(
+                bucket=bucket,
+                object_key=object_key,
+                max_bytes=expected_size_bytes,
+            )
+        except StorageObjectNotFoundError:
+            return "MISSING"
+        except StorageUnavailableError as exc:
+            if "exceeds maximum" in str(exc).casefold():
+                return "MISMATCH"
+            return "UNAVAILABLE"
+        except EvidenceStorageError:
+            return "UNAVAILABLE"
+        except Exception:
+            return "UNAVAILABLE"
+
+        if len(data) != expected_size_bytes:
+            return "MISMATCH"
+        actual_sha256 = hashlib.sha256(data).hexdigest()
+        if not hmac.compare_digest(actual_sha256, expected_sha256):
+            return "MISMATCH"
+        return "OK"
+
     def _execute_storage_and_finalize(
         self,
         *,
         storage: EvidenceStoragePort,
         attachment_id: UUID,
+        attempt_id: UUID,
+        expected_reservation_version: int,
         grievance_id: UUID,
         actor_user_id: UUID,
         actor_role: str,
@@ -909,10 +1037,89 @@ class EvidenceService:
         is_officer: bool,
     ) -> EvidenceUploadResult:
         """Execute Storage HTTP uploads outside DB locks, then revalidate and finalize in PG."""
-        full_written = skip_storage_upload
-        thumb_written = skip_storage_upload
+        full_written = False
+        thumb_written = False
+        uploaded_full_this_attempt = False
+        uploaded_thumb_this_attempt = False
 
-        if not skip_storage_upload:
+        if skip_storage_upload:
+            img_state = self._verify_existing_object_integrity(
+                storage,
+                bucket=bucket,
+                object_key=image_key,
+                expected_sha256=processed.content_sha256,
+                expected_size_bytes=processed.file_size_bytes,
+            )
+            if img_state == "OK":
+                full_written = True
+            elif img_state == "MISMATCH":
+                self._mark_upload_failed(
+                    attachment_id=attachment_id,
+                    attempt_id=attempt_id,
+                    grievance_id=grievance_id,
+                    actor_user_id=actor_user_id,
+                    actor_role=actor_role,
+                    full_written=True,
+                    thumb_written=True,
+                    failure_code="STORAGE_OBJECT_INTEGRITY_MISMATCH",
+                )
+                raise EvidenceStorageUnavailableError(
+                    "Stored evidence object failed integrity verification; manual investigation required."
+                )
+            elif img_state == "UNAVAILABLE":
+                self._mark_upload_failed(
+                    attachment_id=attachment_id,
+                    attempt_id=attempt_id,
+                    grievance_id=grievance_id,
+                    actor_user_id=actor_user_id,
+                    actor_role=actor_role,
+                    full_written=True,
+                    thumb_written=True,
+                    failure_code="STORAGE_INTEGRITY_CHECK_FAILED",
+                )
+                raise EvidenceStorageUnavailableError(
+                    "Unable to verify stored evidence object integrity; retry later with the same Idempotency-Key."
+                )
+
+            thm_state = self._verify_existing_object_integrity(
+                storage,
+                bucket=bucket,
+                object_key=thumb_key,
+                expected_sha256=processed.thumbnail_sha256,
+                expected_size_bytes=processed.thumbnail_size_bytes,
+            )
+            if thm_state == "OK":
+                thumb_written = True
+            elif thm_state == "MISMATCH":
+                self._mark_upload_failed(
+                    attachment_id=attachment_id,
+                    attempt_id=attempt_id,
+                    grievance_id=grievance_id,
+                    actor_user_id=actor_user_id,
+                    actor_role=actor_role,
+                    full_written=full_written,
+                    thumb_written=True,
+                    failure_code="STORAGE_OBJECT_INTEGRITY_MISMATCH",
+                )
+                raise EvidenceStorageUnavailableError(
+                    "Stored thumbnail object failed integrity verification; manual investigation required."
+                )
+            elif thm_state == "UNAVAILABLE":
+                self._mark_upload_failed(
+                    attachment_id=attachment_id,
+                    attempt_id=attempt_id,
+                    grievance_id=grievance_id,
+                    actor_user_id=actor_user_id,
+                    actor_role=actor_role,
+                    full_written=full_written,
+                    thumb_written=True,
+                    failure_code="STORAGE_INTEGRITY_CHECK_FAILED",
+                )
+                raise EvidenceStorageUnavailableError(
+                    "Unable to verify stored thumbnail object integrity; retry later with the same Idempotency-Key."
+                )
+
+        if not full_written or not thumb_written:
             try:
                 if not full_written:
                     try:
@@ -924,12 +1131,55 @@ class EvidenceService:
                             upsert=False,
                         )
                         full_written = True
+                        uploaded_full_this_attempt = True
                     except StorageConflictError:
-                        # Ambiguous previous partial attempt with identical attachment UUID: verify object exists.
-                        if storage.object_exists(bucket=bucket, object_key=image_key):
+                        verify_state = self._verify_existing_object_integrity(
+                            storage,
+                            bucket=bucket,
+                            object_key=image_key,
+                            expected_sha256=processed.content_sha256,
+                            expected_size_bytes=processed.file_size_bytes,
+                        )
+                        if verify_state == "OK":
                             full_written = True
+                        elif verify_state == "MISSING":
+                            storage.upload_object(
+                                bucket=bucket,
+                                object_key=image_key,
+                                content=processed.image_bytes,
+                                content_type=processed.mime_type,
+                                upsert=False,
+                            )
+                            full_written = True
+                            uploaded_full_this_attempt = True
+                        elif verify_state == "MISMATCH":
+                            self._mark_upload_failed(
+                                attachment_id=attachment_id,
+                                attempt_id=attempt_id,
+                                grievance_id=grievance_id,
+                                actor_user_id=actor_user_id,
+                                actor_role=actor_role,
+                                full_written=True,
+                                thumb_written=thumb_written,
+                                failure_code="STORAGE_OBJECT_INTEGRITY_MISMATCH",
+                            )
+                            raise EvidenceStorageUnavailableError(
+                                "Existing evidence object failed integrity verification; refusing overwrite or deletion."
+                            ) from None
                         else:
-                            raise
+                            self._mark_upload_failed(
+                                attachment_id=attachment_id,
+                                attempt_id=attempt_id,
+                                grievance_id=grievance_id,
+                                actor_user_id=actor_user_id,
+                                actor_role=actor_role,
+                                full_written=True,
+                                thumb_written=thumb_written,
+                                failure_code="STORAGE_INTEGRITY_CHECK_FAILED",
+                            )
+                            raise EvidenceStorageUnavailableError(
+                                "Unable to verify existing evidence object integrity; retry later with the same Idempotency-Key."
+                            ) from None
                 if not thumb_written:
                     try:
                         storage.upload_object(
@@ -940,14 +1190,60 @@ class EvidenceService:
                             upsert=False,
                         )
                         thumb_written = True
+                        uploaded_thumb_this_attempt = True
                     except StorageConflictError:
-                        if storage.object_exists(bucket=bucket, object_key=thumb_key):
+                        verify_state = self._verify_existing_object_integrity(
+                            storage,
+                            bucket=bucket,
+                            object_key=thumb_key,
+                            expected_sha256=processed.thumbnail_sha256,
+                            expected_size_bytes=processed.thumbnail_size_bytes,
+                        )
+                        if verify_state == "OK":
                             thumb_written = True
+                        elif verify_state == "MISSING":
+                            storage.upload_object(
+                                bucket=bucket,
+                                object_key=thumb_key,
+                                content=processed.thumbnail_bytes,
+                                content_type=processed.mime_type,
+                                upsert=False,
+                            )
+                            thumb_written = True
+                            uploaded_thumb_this_attempt = True
+                        elif verify_state == "MISMATCH":
+                            self._mark_upload_failed(
+                                attachment_id=attachment_id,
+                                attempt_id=attempt_id,
+                                grievance_id=grievance_id,
+                                actor_user_id=actor_user_id,
+                                actor_role=actor_role,
+                                full_written=full_written,
+                                thumb_written=True,
+                                failure_code="STORAGE_OBJECT_INTEGRITY_MISMATCH",
+                            )
+                            raise EvidenceStorageUnavailableError(
+                                "Existing thumbnail object failed integrity verification; refusing overwrite or deletion."
+                            ) from None
                         else:
-                            raise
+                            self._mark_upload_failed(
+                                attachment_id=attachment_id,
+                                attempt_id=attempt_id,
+                                grievance_id=grievance_id,
+                                actor_user_id=actor_user_id,
+                                actor_role=actor_role,
+                                full_written=full_written,
+                                thumb_written=True,
+                                failure_code="STORAGE_INTEGRITY_CHECK_FAILED",
+                            )
+                            raise EvidenceStorageUnavailableError(
+                                "Unable to verify existing thumbnail object integrity; retry later with the same Idempotency-Key."
+                            ) from None
+            except EvidenceStorageUnavailableError:
+                raise
             except (EvidenceStorageError, Exception) as exc:
                 failure_code = getattr(exc, "code", "STORAGE_UPLOAD_FAILED")[:64]
-                if full_written and not thumb_written:
+                if uploaded_full_this_attempt and not thumb_written:
                     try:
                         if storage.delete_object(bucket=bucket, object_key=image_key):
                             full_written = False
@@ -955,6 +1251,7 @@ class EvidenceService:
                         pass
                 self._mark_upload_failed(
                     attachment_id=attachment_id,
+                    attempt_id=attempt_id,
                     grievance_id=grievance_id,
                     actor_user_id=actor_user_id,
                     actor_role=actor_role,
@@ -966,7 +1263,7 @@ class EvidenceService:
                     "Evidence upload to private storage failed; retry safely with the same Idempotency-Key."
                 ) from None
 
-        # Phase 3: Revalidate auth & workflow state BEFORE finalization (locks attachment + grievance)
+        # Phase 3: Revalidate ownership, auth & workflow state BEFORE finalization (locks grievance -> attachment)
         now_fin = ensure_utc(self._clock())
         compensated_delete_needed = False
         try:
@@ -977,6 +1274,24 @@ class EvidenceService:
                 if grievance is None or att is None:
                     raise GrievanceNotFoundError("Attachment reservation was not found.")
 
+                if att.upload_status in {
+                    AttachmentUploadStatus.READY.value,
+                    AttachmentUploadStatus.LINKED.value,
+                }:
+                    resp = _attachment_to_response(att)
+                    ev_repo.rollback()
+                    return EvidenceUploadResult(attachment=resp, idempotent_replay=True)
+
+                if (
+                    att.upload_status != AttachmentUploadStatus.PENDING.value
+                    or att.upload_attempt_id != attempt_id
+                    or att.version != expected_reservation_version
+                ):
+                    ev_repo.rollback()
+                    raise IdempotencyConflictError(
+                        "Upload reservation ownership changed; stale attempt aborted without modifying evidence."
+                    )
+
                 auth_ok = True
                 fail_detail = "AUTH_STATE_CHANGED_DURING_UPLOAD"
                 if is_officer:
@@ -985,10 +1300,19 @@ class EvidenceService:
                         actor_user_id, grievance.department_id
                     )
                     active_asgn = ev_repo.get_active_assignment(grievance.id)
-                    if (
+                    is_sensitive, identity_hiding = self._effective_sensitivity(session, grievance)
+                    restricted, _ = get_workflow_restriction(
+                        is_sensitive=is_sensitive,
+                        identity_hiding=identity_hiding,
+                    )
+                    if restricted:
+                        auth_ok = False
+                        fail_detail = "SENSITIVE_WORKFLOW_RESTRICTED"
+                    elif (
                         actor_db is None
                         or not actor_db.membership_active
                         or not actor_db.profile_active
+                        or actor_db.platform_role != PlatformRole.STAFF.value
                         or actor_db.department_role != DepartmentRole.OFFICER.value
                         or active_asgn is None
                         or active_asgn.id != att.assignment_id
@@ -1019,10 +1343,13 @@ class EvidenceService:
                         auth_ok = False
 
                 if not auth_ok:
-                    compensated_delete_needed = True
+                    compensated_delete_needed = bool(
+                        uploaded_full_this_attempt or uploaded_thumb_this_attempt
+                    )
                     att.storage_object_written = full_written
                     att.thumbnail_object_written = thumb_written
                     att.upload_status = AttachmentUploadStatus.FAILED.value
+                    att.processing_lease_expires_at = None
                     att.failure_code = fail_detail
                     att.updated_at = now_fin
                     att.version += 1
@@ -1044,6 +1371,7 @@ class EvidenceService:
 
                 att.storage_object_written = True
                 att.thumbnail_object_written = True
+                att.processing_lease_expires_at = None
                 att.failure_code = None
                 att.finalized_at = now_fin
                 att.updated_at = now_fin
@@ -1097,17 +1425,19 @@ class EvidenceService:
                 self._best_effort_cleanup_objects(
                     storage=storage,
                     attachment_id=attachment_id,
+                    attempt_id=attempt_id,
                     grievance_id=grievance_id,
                     bucket=bucket,
                     image_key=image_key,
                     thumb_key=thumb_key,
                 )
             raise
-        except GrievanceNotFoundError:
+        except (GrievanceNotFoundError, IdempotencyConflictError):
             raise
         except (RepositoryValidationError, RepositoryIntegrityError, RepositoryDatabaseError, SQLAlchemyError):
             self._mark_upload_failed(
                 attachment_id=attachment_id,
+                attempt_id=attempt_id,
                 grievance_id=grievance_id,
                 actor_user_id=actor_user_id,
                 actor_role=actor_role,
@@ -1124,11 +1454,28 @@ class EvidenceService:
         *,
         storage: EvidenceStoragePort,
         attachment_id: UUID,
+        attempt_id: UUID,
         grievance_id: UUID,
         bucket: str,
         image_key: str,
         thumb_key: str,
     ) -> None:
+        # Verify this attempt still owns the failed reservation before deleting storage objects
+        try:
+            with self._open_session() as session:
+                ev_repo = EvidenceRepository(session)
+                att = ev_repo.get_by_id(attachment_id)
+                if (
+                    att is None
+                    or att.upload_attempt_id != attempt_id
+                    or att.upload_status != AttachmentUploadStatus.FAILED.value
+                ):
+                    ev_repo.rollback()
+                    return
+                ev_repo.rollback()
+        except Exception:
+            return
+
         img_deleted = False
         thumb_deleted = False
         try:
@@ -1145,7 +1492,11 @@ class EvidenceService:
             with self._open_session() as session:
                 ev_repo = EvidenceRepository(session)
                 att = ev_repo.get_by_id_for_update(attachment_id)
-                if att is not None and att.upload_status == AttachmentUploadStatus.FAILED.value:
+                if (
+                    att is not None
+                    and att.upload_attempt_id == attempt_id
+                    and att.upload_status == AttachmentUploadStatus.FAILED.value
+                ):
                     if img_deleted:
                         att.storage_object_written = False
                     if thumb_deleted:
@@ -1159,6 +1510,7 @@ class EvidenceService:
         self,
         *,
         attachment_id: UUID,
+        attempt_id: UUID,
         grievance_id: UUID,
         actor_user_id: UUID,
         actor_role: str,
@@ -1171,14 +1523,21 @@ class EvidenceService:
             with self._open_session() as session:
                 ev_repo = EvidenceRepository(session)
                 att = ev_repo.get_by_id_for_update(attachment_id)
-                if att is None or att.upload_status in {
-                    AttachmentUploadStatus.READY.value,
-                    AttachmentUploadStatus.LINKED.value,
-                }:
+                if (
+                    att is None
+                    or att.upload_attempt_id != attempt_id
+                    or att.upload_status in {
+                        AttachmentUploadStatus.READY.value,
+                        AttachmentUploadStatus.LINKED.value,
+                        AttachmentUploadStatus.DELETE_PENDING.value,
+                        AttachmentUploadStatus.DELETED.value,
+                    }
+                ):
                     ev_repo.rollback()
                     return
                 att.storage_object_written = full_written
                 att.thumbnail_object_written = thumb_written
+                att.processing_lease_expires_at = None
                 att.failure_code = failure_code[:64]
                 if att.upload_status != AttachmentUploadStatus.FAILED.value:
                     att.upload_status = AttachmentUploadStatus.FAILED.value
@@ -1389,15 +1748,80 @@ class EvidenceService:
                 "Evidence storage failed to issue temporary access URL."
             ) from None
 
+        # Revalidate attachment status, caller auth, and sensitivity before releasing signed URL (E2)
         with self._open_session() as session:
             ev_repo = EvidenceRepository(session)
+            att_now = ev_repo.get_by_id(attachment_id)
+            if att_now is None or att_now.upload_status not in {
+                AttachmentUploadStatus.READY.value,
+                AttachmentUploadStatus.LINKED.value,
+            }:
+                ev_repo.rollback()
+                raise EvidenceNotFoundError("Attachment was not found.")
+            grv_now = ev_repo.get_grievance_by_id(att_now.grievance_id)
+            if grv_now is None:
+                ev_repo.rollback()
+                raise EvidenceNotFoundError("Attachment was not found.")
+            try:
+                actor_role_now, _, is_staff_now = self._resolve_read_actor(
+                    session, current_user, grv_now, ev_repo
+                )
+            except (AuthorizationError, GrievanceNotFoundError):
+                ev_repo.add_audit(
+                    GrievanceAttachmentAudit(
+                        attachment_id=attachment_id,
+                        grievance_id=grievance_id,
+                        event_type=EvidenceAuditEventType.ACCESS_DENIED.value,
+                        actor_user_id=current_user.user_id,
+                        actor_role=actor_role,
+                        variant=variant.value,
+                        detail_code="ACCESS_REVOKED_BEFORE_RELEASE",
+                        occurred_at=now,
+                    )
+                )
+                ev_repo.commit()
+                raise EvidenceNotFoundError("Attachment was not found.") from None
+            if att_now.upload_status == AttachmentUploadStatus.READY.value and att_now.uploaded_by != current_user.user_id:
+                ev_repo.add_audit(
+                    GrievanceAttachmentAudit(
+                        attachment_id=attachment_id,
+                        grievance_id=grievance_id,
+                        event_type=EvidenceAuditEventType.ACCESS_DENIED.value,
+                        actor_user_id=current_user.user_id,
+                        actor_role=actor_role_now,
+                        variant=variant.value,
+                        detail_code="UNLINKED_EVIDENCE_FORBIDDEN",
+                        occurred_at=now,
+                    )
+                )
+                ev_repo.commit()
+                raise EvidenceForbiddenError("Unfinalized evidence cannot be accessed by another actor.")
+            is_sensitive_now, identity_hiding_now = self._effective_sensitivity(session, grv_now)
+            if is_staff_now and (is_sensitive_now or identity_hiding_now):
+                ev_repo.add_audit(
+                    GrievanceAttachmentAudit(
+                        attachment_id=attachment_id,
+                        grievance_id=grievance_id,
+                        event_type=EvidenceAuditEventType.ACCESS_DENIED.value,
+                        actor_user_id=current_user.user_id,
+                        actor_role=actor_role_now,
+                        variant=variant.value,
+                        detail_code="SENSITIVE_EVIDENCE_RESTRICTED",
+                        occurred_at=now,
+                    )
+                )
+                ev_repo.commit()
+                raise SensitiveEvidenceRestrictedError(
+                    "Unredacted photographic evidence access is restricted for sensitive grievances."
+                )
+
             ev_repo.add_audit(
                 GrievanceAttachmentAudit(
                     attachment_id=attachment_id,
                     grievance_id=grievance_id,
                     event_type=EvidenceAuditEventType.ACCESS_AUTHORIZED.value,
                     actor_user_id=current_user.user_id,
-                    actor_role=actor_role,
+                    actor_role=actor_role_now,
                     variant=variant.value,
                     detail_code="ACCESS_GRANTED",
                     occurred_at=now,
@@ -1409,7 +1833,7 @@ class EvidenceService:
                     grievance_id=grievance_id,
                     event_type=EvidenceAuditEventType.SIGNED_ACCESS_ISSUED.value,
                     actor_user_id=current_user.user_id,
-                    actor_role=actor_role,
+                    actor_role=actor_role_now,
                     variant=variant.value,
                     detail_code=f"TTL_{ttl}",
                     occurred_at=now,
@@ -1440,16 +1864,20 @@ class EvidenceService:
         grievance_id: UUID
         actor_role: str
 
-        # Phase 1: Authorize, lock, and mark DELETE_PENDING
+        # Phase 1: Global lock order (grievance -> attachment), authorize, and mark DELETE_PENDING
         with self._open_session() as session:
             ev_repo = EvidenceRepository(session)
             try:
-                att = ev_repo.get_by_id_for_update(attachment_id)
-                if att is None:
+                att_lookup = ev_repo.get_by_id(attachment_id)
+                if att_lookup is None:
                     raise EvidenceNotFoundError("Attachment not found.")
 
-                grievance = ev_repo.lock_grievance_for_update(att.grievance_id)
+                grievance = ev_repo.lock_grievance_for_update(att_lookup.grievance_id)
                 if grievance is None:
+                    raise EvidenceNotFoundError("Attachment not found.")
+
+                att = ev_repo.get_by_id_for_update(attachment_id)
+                if att is None:
                     raise EvidenceNotFoundError("Attachment not found.")
 
                 if current_user.platform_role == PlatformRole.CITIZEN:
@@ -1480,6 +1908,15 @@ class EvidenceService:
                 if att.upload_status == AttachmentUploadStatus.DELETED.value:
                     raise EvidenceNotFoundError("Attachment not found.")
 
+                if (
+                    att.upload_status == AttachmentUploadStatus.PENDING.value
+                    and att.processing_lease_expires_at is not None
+                    and ensure_utc(att.processing_lease_expires_at) > now
+                ):
+                    raise IdempotencyConflictError(
+                        "Cannot delete attachment while an active upload attempt is in progress."
+                    )
+
                 if att.upload_status == AttachmentUploadStatus.LINKED.value:
                     if att.evidence_type in {
                         EvidenceType.OFFICER_RESOLUTION.value,
@@ -1505,36 +1942,71 @@ class EvidenceService:
 
                 if att.upload_status != AttachmentUploadStatus.DELETE_PENDING.value:
                     att.upload_status = AttachmentUploadStatus.DELETE_PENDING.value
+                    att.processing_lease_expires_at = None
                     att.deleted_by = current_user.user_id
                     att.updated_at = now
                     att.version += 1
                     ev_repo.commit()
                 else:
                     ev_repo.rollback()
-            except (EvidenceNotFoundError, EvidenceForbiddenError):
+            except (EvidenceNotFoundError, EvidenceForbiddenError, IdempotencyConflictError):
                 ev_repo.rollback()
                 raise
             except (RepositoryValidationError, RepositoryIntegrityError, RepositoryDatabaseError, SQLAlchemyError) as exc:
                 ev_repo.rollback()
                 raise self._translate_repo_error(exc) from None
 
-        # Phase 2: Delete Storage objects outside DB transaction
+        # Phase 2: Delete Storage objects individually outside DB transaction
+        img_deleted = False
+        thumb_deleted = False
+        storage_failed = False
         try:
             storage.delete_object(bucket=bucket, object_key=image_key)
-            storage.delete_object(bucket=bucket, object_key=thumb_key)
+            img_deleted = True
         except EvidenceStorageError:
+            storage_failed = True
+        try:
+            storage.delete_object(bucket=bucket, object_key=thumb_key)
+            thumb_deleted = True
+        except EvidenceStorageError:
+            storage_failed = True
+
+        if storage_failed:
+            try:
+                with self._open_session() as session:
+                    ev_repo = EvidenceRepository(session)
+                    att = ev_repo.get_by_id_for_update(attachment_id)
+                    if att is not None and att.upload_status == AttachmentUploadStatus.DELETE_PENDING.value:
+                        if img_deleted:
+                            att.storage_object_written = False
+                        if thumb_deleted:
+                            att.thumbnail_object_written = False
+                        att.updated_at = now
+                        ev_repo.commit()
+            except Exception:
+                pass
             raise EvidenceStorageUnavailableError(
                 "Private storage cleanup failed; deletion remains queued for recovery."
             ) from None
 
-        # Phase 3: Finalize DELETED state + audit row
+        # Phase 3: Finalize DELETED state + single audit row
         with self._open_session() as session:
             ev_repo = EvidenceRepository(session)
             att = ev_repo.get_by_id_for_update(attachment_id)
             if att is None:
                 raise EvidenceNotFoundError("Attachment not found.")
+            if att.upload_status == AttachmentUploadStatus.DELETED.value:
+                deleted_at = ensure_utc(att.deleted_at) if att.deleted_at is not None else now
+                ev_repo.rollback()
+                return AttachmentDeleteResponse(
+                    attachment_id=att.id,
+                    grievance_id=att.grievance_id,
+                    upload_status=AttachmentUploadStatus.DELETED,
+                    deleted_at=deleted_at,
+                )
             att.storage_object_written = False
             att.thumbnail_object_written = False
+            att.processing_lease_expires_at = None
             att.upload_status = AttachmentUploadStatus.DELETED.value
             att.deleted_at = now
             att.updated_at = now
@@ -1689,15 +2161,29 @@ class EvidenceService:
         *,
         confirm_delete: bool = False,
         batch_size: int | None = None,
+        ready_retention_seconds: int | None = None,
     ) -> dict[str, int]:
-        """Dry-run by default; with confirm_delete=True reconciles expired/failed/pending-delete objects."""
+        """Dry-run by default; reconciles expired, failed, delete-pending, and abandoned READY objects."""
         now = ensure_utc(self._clock())
         limit = batch_size or self._settings.evidence_cleanup_batch_size
-        candidates_info: list[tuple[UUID, UUID, str, str, str]] = []
+        retention = (
+            ready_retention_seconds
+            if ready_retention_seconds is not None
+            else self._settings.evidence_ready_retention_seconds
+        )
+        ready_expired_before = now - timedelta(seconds=retention)
+        candidates_info: list[tuple[UUID, UUID, str, str, str, bool, bool]] = []
+        skipped_active = 0
+        expired_marked = 0
 
         with self._open_session() as session:
             ev_repo = EvidenceRepository(session)
-            candidates = ev_repo.list_cleanup_candidates(expired_before=now, limit=limit)
+            candidates = ev_repo.list_cleanup_candidates(
+                expired_before=now,
+                ready_expired_before=ready_expired_before,
+                limit=limit,
+            )
+            skipped_active = ev_repo.count_active_processing_leases(now=now)
             if not confirm_delete:
                 count = len(candidates)
                 ev_repo.rollback()
@@ -1706,18 +2192,30 @@ class EvidenceService:
                     "expired_marked": 0,
                     "deleted_count": 0,
                     "storage_errors": 0,
+                    "skipped_active": skipped_active,
                 }
 
             for att in candidates:
-                if att.upload_status == AttachmentUploadStatus.PENDING.value:
-                    att.upload_status = AttachmentUploadStatus.EXPIRED.value
-                    att.version += 1
                 if att.upload_status != AttachmentUploadStatus.DELETE_PENDING.value:
+                    if att.upload_status in {
+                        AttachmentUploadStatus.PENDING.value,
+                        AttachmentUploadStatus.READY.value,
+                    }:
+                        expired_marked += 1
                     att.upload_status = AttachmentUploadStatus.DELETE_PENDING.value
+                    att.processing_lease_expires_at = None
                     att.version += 1
-                att.updated_at = now
+                    att.updated_at = now
                 candidates_info.append(
-                    (att.id, att.grievance_id, att.storage_bucket, att.storage_object_key, att.thumbnail_object_key)
+                    (
+                        att.id,
+                        att.grievance_id,
+                        att.storage_bucket,
+                        att.storage_object_key,
+                        att.thumbnail_object_key,
+                        bool(att.storage_object_written),
+                        bool(att.thumbnail_object_written),
+                    )
                 )
             ev_repo.commit()
 
@@ -1725,22 +2223,49 @@ class EvidenceService:
         deleted_count = 0
         storage_errors = 0
 
-        for att_id, grv_id, bucket, img_key, thm_key in candidates_info:
-            try:
-                storage.delete_object(bucket=bucket, object_key=img_key)
-                storage.delete_object(bucket=bucket, object_key=thm_key)
-            except EvidenceStorageError:
+        for att_id, grv_id, bucket, img_key, thm_key, img_written, thm_written in candidates_info:
+            img_deleted = not img_written
+            thumb_deleted = not thm_written
+            row_error = False
+
+            if img_written:
+                try:
+                    storage.delete_object(bucket=bucket, object_key=img_key)
+                    img_deleted = True
+                except EvidenceStorageError:
+                    row_error = True
+            if thm_written:
+                try:
+                    storage.delete_object(bucket=bucket, object_key=thm_key)
+                    thumb_deleted = True
+                except EvidenceStorageError:
+                    row_error = True
+
+            if row_error:
                 storage_errors += 1
+                with self._open_session() as session:
+                    ev_repo = EvidenceRepository(session)
+                    att = ev_repo.get_by_id_for_update(att_id)
+                    if att is not None and att.upload_status == AttachmentUploadStatus.DELETE_PENDING.value:
+                        if img_deleted:
+                            att.storage_object_written = False
+                        if thumb_deleted:
+                            att.thumbnail_object_written = False
+                        att.updated_at = now
+                        ev_repo.commit()
+                    else:
+                        ev_repo.rollback()
                 continue
 
             with self._open_session() as session:
                 ev_repo = EvidenceRepository(session)
                 att = ev_repo.get_by_id_for_update(att_id)
-                if att is None:
+                if att is None or att.upload_status != AttachmentUploadStatus.DELETE_PENDING.value:
                     ev_repo.rollback()
                     continue
                 att.storage_object_written = False
                 att.thumbnail_object_written = False
+                att.processing_lease_expires_at = None
                 att.upload_status = AttachmentUploadStatus.DELETED.value
                 att.deleted_at = now
                 att.updated_at = now
@@ -1761,7 +2286,8 @@ class EvidenceService:
 
         return {
             "candidates_found": len(candidates_info),
-            "expired_marked": len(candidates_info),
+            "expired_marked": expired_marked,
             "deleted_count": deleted_count,
             "storage_errors": storage_errors,
+            "skipped_active": skipped_active,
         }
