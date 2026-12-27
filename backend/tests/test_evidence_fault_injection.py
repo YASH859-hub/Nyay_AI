@@ -1,0 +1,240 @@
+"""Live PostgreSQL 17 fault-injection tests for Migration 011 schema, RLS & trigger contracts."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+import os
+import uuid
+
+import pytest
+from sqlalchemy import text
+
+from backend.app.storage.base import generate_opaque_object_keys
+from backend.tests.evidence_db_support import (
+    cleanup_isolated_grievance_database,
+    provision_isolated_phase6_3_database,
+    validate_disposable_grievance_bootstrap,
+)
+from scripts.ci.verify_phase_5a_postgres import CI_CITIZEN_ID
+from scripts.ci.verify_phase_5b_postgres import (
+    CI_WORKFLOW_GRIEVANCE_ID,
+    seed_workflow_preservation_fixture,
+)
+from scripts.verify_evidence import verify_evidence_db_contract
+
+pytestmark = pytest.mark.integration
+
+
+def _open_db():
+    if os.getenv("RUN_DB_INTEGRATION_TESTS", "").lower() != "true":
+        pytest.skip("Set RUN_DB_INTEGRATION_TESTS=true for PostgreSQL fault-injection tests.")
+    bootstrap = validate_disposable_grievance_bootstrap()
+    isolated = None
+    try:
+        isolated = provision_isolated_phase6_3_database(bootstrap)
+        seed_workflow_preservation_fixture(isolated.engine)
+        return bootstrap, isolated
+    except BaseException:
+        try:
+            if isolated is not None:
+                cleanup_isolated_grievance_database(bootstrap, isolated)
+        finally:
+            bootstrap.engine.dispose()
+        raise
+
+
+def test_fault_rls_disabled_client_grants_and_index_drift_detected() -> None:
+    bootstrap, isolated = _open_db()
+    primary_exc: BaseException | None = None
+    try:
+        base = verify_evidence_db_contract(isolated.engine)
+        assert base["pg_rls_triggers_and_zero_client_privileges"] == "PASS"
+        assert base["pg_evidence_schema_columns_constraints_indexes"] == "PASS"
+
+        # 1. Disabled RLS
+        with isolated.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE app.grievance_attachments DISABLE ROW LEVEL SECURITY"))
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_rls_triggers_and_zero_client_privileges"] == "FAIL"
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app.grievance_attachments ENABLE ROW LEVEL SECURITY"))
+
+        # 2. Unauthorized anon table grant & authenticated column grant
+        with isolated.engine.begin() as conn:
+            conn.execute(text("GRANT USAGE ON SCHEMA app TO anon, authenticated"))
+            conn.execute(text("GRANT SELECT ON TABLE app.grievance_attachments TO anon"))
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_rls_triggers_and_zero_client_privileges"] == "FAIL"
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("REVOKE ALL ON TABLE app.grievance_attachments FROM anon"))
+                conn.execute(text("REVOKE USAGE ON SCHEMA app FROM anon"))
+
+        with isolated.engine.begin() as conn:
+            conn.execute(text("GRANT SELECT (storage_object_key) ON TABLE app.grievance_attachments TO authenticated"))
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_rls_triggers_and_zero_client_privileges"] == "FAIL"
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("REVOKE ALL ON TABLE app.grievance_attachments FROM authenticated"))
+                conn.execute(text("REVOKE USAGE ON SCHEMA app FROM authenticated"))
+
+        # 3. Missing index detected
+        with isolated.engine.begin() as conn:
+            conn.execute(text("DROP INDEX app.grievance_attachments_pending_cleanup_idx"))
+        try:
+            assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "FAIL"
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS grievance_attachments_pending_cleanup_idx "
+                        "ON app.grievance_attachments (pending_expires_at, id) "
+                        "WHERE upload_status IN ('PENDING', 'FAILED', 'EXPIRED', 'DELETE_PENDING')"
+                    )
+                )
+
+        assert verify_evidence_db_contract(isolated.engine)["pg_rls_triggers_and_zero_client_privileges"] == "PASS"
+        assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "PASS"
+    except BaseException as exc:
+        primary_exc = exc
+        raise
+    finally:
+        try:
+            cleanup_isolated_grievance_database(bootstrap, isolated)
+        except BaseException:
+            if primary_exc is None:
+                raise
+        finally:
+            bootstrap.engine.dispose()
+
+
+def test_fault_cross_grievance_links_delete_and_audit_immutability_rejected_by_triggers() -> None:
+    bootstrap, isolated = _open_db()
+    primary_exc: BaseException | None = None
+    try:
+        now = datetime.now(UTC)
+        g2_id = uuid.uuid4()
+        att_id = uuid.uuid4()
+        ik, tk = generate_opaque_object_keys(att_id)
+
+        with isolated.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO app.grievances ("
+                    "id, tracking_number, citizen_id, title, description, original_language, "
+                    "category_id, department_id, taluka_name, status, priority, sla_days, sla_due_at, "
+                    "is_sensitive, identity_hiding, auto_resolution_allowed, submission_channel, "
+                    "submitted_at, created_at, updated_at, version"
+                    ") VALUES ("
+                    ":gid, :trk, :cid, 'Fault second grievance', 'Second grievance isolating cross-links.', "
+                    "'en', 'C001', 'D001', 'Hadgaon', 'SUBMITTED', 'HIGH', 5, :due, false, false, true, 'WEB', :sub, :sub, :sub, 1)"
+                ),
+                {
+                    "gid": g2_id,
+                    "trk": f"NYAY-2026-FI63{uuid.uuid4().hex[:8].upper()}",
+                    "cid": CI_CITIZEN_ID,
+                    "due": now + timedelta(days=5),
+                    "sub": now,
+                },
+            )
+
+        # Cross-grievance assignment link rejected
+        wrong_asgn = uuid.uuid4()
+        with isolated.engine.connect() as conn:
+            asgn_id = conn.execute(
+                text("SELECT id FROM app.grievance_assignments WHERE grievance_id = :gid LIMIT 1"),
+                {"gid": CI_WORKFLOW_GRIEVANCE_ID},
+            ).scalar_one()
+        with pytest.raises(Exception):
+            with isolated.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO app.grievance_attachments ("
+                        "id, grievance_id, uploaded_by, evidence_type, assignment_id, storage_bucket, storage_object_key, "
+                        "thumbnail_object_key, source_mime_type, source_size_bytes, source_sha256, "
+                        "mime_type, file_size_bytes, thumbnail_size_bytes, width, height, thumbnail_width, thumbnail_height, "
+                        "content_sha256, thumbnail_sha256, upload_status, request_fingerprint, pending_expires_at, created_at, updated_at"
+                        ") VALUES ("
+                        ":aid, :gid, :uid, 'OFFICER_RESOLUTION', :asgn, 'grievance-evidence', :ik, :tk, "
+                        "'image/jpeg', 100, :h1, 'image/webp', 80, 40, 100, 100, 50, 50, :h2, :h3, "
+                        "'PENDING', :fp, :exp, :sub, :sub)"
+                    ),
+                    {
+                        "aid": wrong_asgn,
+                        "gid": g2_id,
+                        "uid": CI_CITIZEN_ID,
+                        "asgn": asgn_id,
+                        "ik": ik,
+                        "tk": tk,
+                        "h1": "a" * 64,
+                        "h2": "b" * 64,
+                        "h3": "c" * 64,
+                        "fp": "d" * 64,
+                        "exp": now + timedelta(minutes=30),
+                        "sub": now,
+                    },
+                )
+
+        # Valid insert + verify physical DELETE & audit UPDATE/DELETE blocked
+        with isolated.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO app.grievance_attachments ("
+                    "id, grievance_id, uploaded_by, evidence_type, storage_bucket, storage_object_key, "
+                    "thumbnail_object_key, source_mime_type, source_size_bytes, source_sha256, "
+                    "mime_type, file_size_bytes, thumbnail_size_bytes, width, height, thumbnail_width, thumbnail_height, "
+                    "content_sha256, thumbnail_sha256, upload_status, request_fingerprint, "
+                    "storage_object_written, thumbnail_object_written, pending_expires_at, finalized_at, created_at, updated_at"
+                    ") VALUES ("
+                    ":aid, :gid, :uid, 'CITIZEN_INITIAL', 'grievance-evidence', :ik, :tk, "
+                    "'image/jpeg', 100, :h1, 'image/webp', 80, 40, 100, 100, 50, 50, :h2, :h3, "
+                    "'LINKED', :fp, true, true, :exp, :sub, :sub, :sub)"
+                ),
+                {
+                    "aid": att_id,
+                    "gid": g2_id,
+                    "uid": CI_CITIZEN_ID,
+                    "ik": ik,
+                    "tk": tk,
+                    "h1": "e" * 64,
+                    "h2": "f" * 64,
+                    "h3": "1" * 64,
+                    "fp": "2" * 64,
+                    "exp": now + timedelta(minutes=30),
+                    "sub": now,
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO app.grievance_attachment_audit ("
+                    "attachment_id, grievance_id, event_type, actor_user_id, actor_role, detail_code, occurred_at"
+                    ") VALUES (:aid, :gid, 'EVIDENCE_LINKED', :uid, 'CITIZEN', 'SEED', :sub)"
+                ),
+                {"aid": att_id, "gid": g2_id, "uid": CI_CITIZEN_ID, "sub": now},
+            )
+
+        with pytest.raises(Exception):
+            with isolated.engine.begin() as conn:
+                conn.execute(text("DELETE FROM app.grievance_attachments WHERE id = :aid"), {"aid": att_id})
+        with pytest.raises(Exception):
+            with isolated.engine.begin() as conn:
+                conn.execute(text("UPDATE app.grievance_attachment_audit SET detail_code = 'MUTATED' WHERE attachment_id = :aid"), {"aid": att_id})
+        with pytest.raises(Exception):
+            with isolated.engine.begin() as conn:
+                conn.execute(text("DELETE FROM app.grievance_attachment_audit WHERE attachment_id = :aid"), {"aid": att_id})
+        with pytest.raises(Exception):
+            with isolated.engine.begin() as conn:
+                conn.execute(text("UPDATE app.grievance_attachments SET content_sha256 = :bad WHERE id = :aid"), {"bad": "9" * 64, "aid": att_id})
+    except BaseException as exc:
+        primary_exc = exc
+        raise
+    finally:
+        try:
+            cleanup_isolated_grievance_database(bootstrap, isolated)
+        except BaseException:
+            if primary_exc is None:
+                raise
+        finally:
+            bootstrap.engine.dispose()

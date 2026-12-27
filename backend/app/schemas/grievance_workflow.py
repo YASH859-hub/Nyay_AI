@@ -170,6 +170,10 @@ class GrievanceResolveRequest(BaseModel):
         max_length=2000,
         repr=False,
     )
+    resolution_attachment_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=5,
+    )
 
     @field_validator("expected_version", mode="before")
     @classmethod

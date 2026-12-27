@@ -119,6 +119,46 @@ class SensitiveWorkflowRestrictedError(GrievanceApplicationError):
     error_code = "SENSITIVE_WORKFLOW_RESTRICTED"
 
 
+class EvidenceFeatureDisabledError(GrievanceApplicationError):
+    status_code = 503
+    error_code = "EVIDENCE_FEATURE_DISABLED"
+
+
+class EvidenceStorageUnavailableError(GrievanceApplicationError):
+    status_code = 503
+    error_code = "EVIDENCE_STORAGE_UNAVAILABLE"
+
+
+class EvidenceNotFoundError(GrievanceApplicationError):
+    status_code = 404
+    error_code = "ATTACHMENT_NOT_FOUND"
+
+
+class EvidenceForbiddenError(GrievanceApplicationError):
+    status_code = 403
+    error_code = "EVIDENCE_ACTION_FORBIDDEN"
+
+
+class SensitiveEvidenceRestrictedError(GrievanceApplicationError):
+    status_code = 403
+    error_code = "SENSITIVE_EVIDENCE_RESTRICTED"
+
+
+class EvidenceQuotaExceededError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "EVIDENCE_QUOTA_EXCEEDED"
+
+
+class DuplicateEvidenceError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "DUPLICATE_EVIDENCE"
+
+
+class InvalidEvidenceAssociationError(GrievanceApplicationError):
+    status_code = 422
+    error_code = "INVALID_EVIDENCE_ASSOCIATION"
+
+
 class ResolutionNotAvailableError(GrievanceApplicationError):
     status_code = 409
     error_code = "RESOLUTION_NOT_AVAILABLE"

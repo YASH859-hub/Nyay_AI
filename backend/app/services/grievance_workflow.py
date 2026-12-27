@@ -35,6 +35,7 @@ from ..repositories.pagination import (
 )
 from ..schemas.auth import AuthenticatedUserContext
 from ..schemas.common import PaginatedResponse, PaginationParams
+from ..schemas.evidence import EvidenceType
 from ..schemas.grievance import (
     GrievancePriority,
     GrievanceStatus,
@@ -59,13 +60,16 @@ from ..schemas.grievance_workflow import (
 from ..schemas.identity import DepartmentRole, PreferredLanguage
 from ._support import repository_pagination
 from .authorization import AuthorizationError, AuthorizationService
+from .evidence import link_prepared_attachments_in_tx
 from .exceptions import (
     AssignmentConflictError,
     AssignmentRequiredError,
+    EvidenceQuotaExceededError,
     GrievanceNotFoundError,
     GrievanceUnavailableError,
     GrievanceVersionConflictError,
     IdempotencyConflictError,
+    InvalidEvidenceAssociationError,
     InvalidStatusTransitionError,
     OfficerNotEligibleError,
     ResolutionAlreadyExistsError,
@@ -1196,14 +1200,26 @@ class GrievanceWorkflowService:
                     "Only an assigned department OFFICER may resolve a grievance."
                 )
 
+            resolve_payload: dict[str, object] = {
+                "public_resolution_summary": payload.public_resolution_summary,
+                "internal_resolution_notes": payload.internal_resolution_notes,
+            }
+            if payload.resolution_attachment_ids:
+                if len(set(payload.resolution_attachment_ids)) != len(
+                    payload.resolution_attachment_ids
+                ):
+                    raise InvalidEvidenceAssociationError(
+                        "Duplicate resolution_attachment_ids are not permitted."
+                    )
+                resolve_payload["resolution_attachment_ids"] = sorted(
+                    str(item) for item in payload.resolution_attachment_ids
+                )
+
             fingerprint = compute_workflow_request_fingerprint(
                 action=WorkflowAction.RESOLVE,
                 grievance_id=grievance_id,
                 expected_version=payload.expected_version,
-                payload={
-                    "public_resolution_summary": payload.public_resolution_summary,
-                    "internal_resolution_notes": payload.internal_resolution_notes,
-                },
+                payload=resolve_payload,
             )
             existing_req = self._workflow.get_workflow_request_by_idempotency_key(
                 actor_user_id=actor_db.user_id,
@@ -1289,6 +1305,19 @@ class GrievanceWorkflowService:
                 created_at=now,
             )
             self._workflow.add_and_flush(resolution)
+
+            if payload.resolution_attachment_ids:
+                link_prepared_attachments_in_tx(
+                    self._workflow.session,
+                    grievance_id=grievance.id,
+                    actor_user_id=actor_db.user_id,
+                    actor_role=actor_db.department_role,
+                    evidence_type=EvidenceType.OFFICER_RESOLUTION,
+                    attachment_ids=payload.resolution_attachment_ids,
+                    assignment_id=active_assignment.id,
+                    resolution_id=resolution.id,
+                    occurred_at=now,
+                )
 
             active_assignment.is_active = False
             active_assignment.ended_at = now
@@ -1382,6 +1411,8 @@ class GrievanceWorkflowService:
             AssignmentRequiredError,
             ResolutionAlreadyExistsError,
             InvalidStatusTransitionError,
+            InvalidEvidenceAssociationError,
+            EvidenceQuotaExceededError,
         ):
             self._workflow.rollback()
             raise

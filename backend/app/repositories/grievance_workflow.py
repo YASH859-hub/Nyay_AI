@@ -147,6 +147,10 @@ class GrievanceWorkflowRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
+    @property
+    def session(self) -> Session:
+        return self._session
+
     def workflow_tables_present(self) -> bool:
         """Return True iff all four Migration 007 workflow tables exist in the bound DB."""
         bind = self._session.get_bind()

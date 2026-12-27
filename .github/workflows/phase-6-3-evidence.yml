@@ -1,0 +1,318 @@
+name: Phase 6.3 Evidence Storage & PostgreSQL Integration
+
+on:
+  push:
+    branches:
+      - dev/yash
+      - develop
+  pull_request:
+    branches:
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase-6-3-evidence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-integration:
+    name: Phase 6.3 - PostgreSQL 17 & Evidence Integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: nyay_grievance_test
+          POSTGRES_USER: nyay_grievance_test
+          POSTGRES_PASSWORD: nyay_ci_grievance_disposable_only
+        ports:
+          - 54331:5432
+        options: >-
+          --health-cmd="pg_isready -U nyay_grievance_test -d nyay_grievance_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      TEST_DISPOSABLE_MUTATION: "true"
+      TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
+      TEST_DATABASE_URL: "postgresql+psycopg://nyay_grievance_test:nyay_ci_grievance_disposable_only@127.0.0.1:54331/nyay_grievance_test"
+      RUN_DB_INTEGRATION_TESTS: "true"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies and verify Pillow
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+          python -m pip check
+          python -c "import importlib.metadata as md; assert md.version('pillow') == '12.2.0'; print('Pillow pinned OK')"
+
+      - name: Verify PostgreSQL client tools and pre-marker preflight
+        id: preflight
+        run: |
+          mkdir -p "${{ runner.temp }}/phase63"
+          if ! command -v psql >/dev/null 2>&1 || ! command -v pg_isready >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          psql --version
+          pg_isready -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test
+          python -m scripts.ci.verify_phase_6_3_postgres preflight --stage pre-marker
+
+      - name: Bootstrap disposable DB and apply prerequisite Migrations 004-010
+        id: bootstrap
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_grievance_test.sql
+          python -m scripts.ci.verify_phase_6_3_postgres preflight --stage post-marker
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_phase_6_test.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/004_identity_schema.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/005_history_embeddings.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/006_grievance_foundation.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/007_grievance_workflow.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/008_grievance_feedback.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/009_ai_checkpoints.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/010_notification_outbox.sql
+          python -m scripts.ci.verify_phase_6_3_postgres preflight --stage phase63-ready
+
+      - name: Capture pre-011 fingerprint BASELINE A
+        id: baseline_a
+        run: |
+          python -m scripts.ci.verify_phase_6_3_postgres capture-fingerprint --output "${{ runner.temp }}/phase63/baseline_a.json" --scope pre-011
+
+      - name: Apply Migration 011 twice, verify rollback guard & reinstall, and run initial SQL audit
+        id: migration_011
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/011_grievance_evidence.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/011_grievance_evidence.sql
+          python -m scripts.ci.verify_phase_6_3_postgres rollback-reinstall
+          python -m scripts.ci.verify_phase_6_3_postgres verify-sql --sql-file scripts/sql/verification/phase_6_3_evidence.sql --output "${{ runner.temp }}/phase63/sql_initial.json"
+          python -m scripts.ci.verify_phase_6_3_postgres compare-fingerprint --baseline "${{ runner.temp }}/phase63/baseline_a.json" --label post-011-lifecycle --scope pre-011
+
+      - name: Seed preservation fixture, capture BASELINE B, and test populated 011 reapply & rollback refusal
+        id: baseline_b
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          python -m scripts.ci.verify_phase_6_3_postgres seed-preservation
+          python -m scripts.ci.verify_phase_6_3_postgres capture-fingerprint --output "${{ runner.temp }}/phase63/baseline_b.json" --scope full
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/011_grievance_evidence.sql
+          python -m scripts.ci.verify_phase_6_3_postgres rollback-populated-refusal
+          python -m scripts.ci.verify_phase_6_3_postgres compare-fingerprint --baseline "${{ runner.temp }}/phase63/baseline_b.json" --label post-populated-011-reapply --scope full
+
+      - name: Run Phase 6.3 PostgreSQL 17 integration tests
+        id: pytest_integration
+        run: |
+          python -m pytest -vv -rs backend/tests/test_evidence_integration.py --junitxml="${{ runner.temp }}/phase63/junit_integration.xml"
+
+      - name: Run Phase 6.3 database fault-injection tests
+        id: pytest_fault
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
+        run: |
+          python -m pytest -vv -rs backend/tests/test_evidence_fault_injection.py --junitxml="${{ runner.temp }}/phase63/junit_fault.xml"
+
+      - name: Run Phase 6.3 offline unit & verifier suites
+        id: pytest_unit
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
+        run: |
+          python -m pytest -vv -rs backend/tests/test_evidence_image_processing.py backend/tests/test_evidence_storage_and_config.py backend/tests/test_evidence_service_and_api.py backend/tests/test_evidence_verifier.py backend/tests/test_evidence_ci_hardening.py --junitxml="${{ runner.temp }}/phase63/junit_unit.xml"
+
+      - name: Run Phase 6.3 docker verifier twice
+        id: docker_verifier
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
+        run: |
+          python -m scripts.verify_evidence --docker
+          python -m scripts.verify_evidence --docker
+
+      - name: Validate pytest JUnit accounting, final SQL audit & BASELINE B preservation
+        id: junit_and_final
+        if: ${{ !cancelled() && steps.baseline_b.outcome == 'success' }}
+        run: |
+          python -m scripts.ci.verify_phase_6_3_postgres check-junit \
+            --suite "test_evidence_integration=${{ runner.temp }}/phase63/junit_integration.xml" \
+            --suite "test_evidence_fault_injection=${{ runner.temp }}/phase63/junit_fault.xml" \
+            --suite "test_evidence_unit=${{ runner.temp }}/phase63/junit_unit.xml" \
+            --output "${{ runner.temp }}/phase63/junit_summary.json"
+          python -m scripts.ci.verify_phase_6_3_postgres verify-sql --sql-file scripts/sql/verification/phase_6_3_evidence.sql --output "${{ runner.temp }}/phase63/sql_final.json"
+          python -m scripts.ci.verify_phase_6_3_postgres compare-fingerprint \
+            --baseline "${{ runner.temp }}/phase63/baseline_b.json" \
+            --label final-preservation \
+            --scope full \
+            --result-file "${{ runner.temp }}/phase63/preservation.json"
+
+      - name: Publish sanitized verification summary
+        if: always()
+        run: |
+          python -m scripts.ci.verify_phase_6_3_postgres write-summary \
+            --suite "test_evidence_integration=${{ runner.temp }}/phase63/junit_integration.xml" \
+            --suite "test_evidence_fault_injection=${{ runner.temp }}/phase63/junit_fault.xml" \
+            --suite "test_evidence_unit=${{ runner.temp }}/phase63/junit_unit.xml" \
+            --stage "PG Client & Preflight=${{ steps.preflight.outcome }}" \
+            --stage "Bootstrap & Migrations 004-010=${{ steps.bootstrap.outcome }}" \
+            --stage "Pre-011 Fingerprint=${{ steps.baseline_a.outcome }}" \
+            --stage "Migration 011 Lifecycle=${{ steps.migration_011.outcome }}" \
+            --stage "Populated 011 & Rollback Refusal=${{ steps.baseline_b.outcome }}" \
+            --stage "Pytest Integration=${{ steps.pytest_integration.outcome }}" \
+            --stage "Pytest Fault Injection=${{ steps.pytest_fault.outcome }}" \
+            --stage "Pytest Evidence Unit=${{ steps.pytest_unit.outcome }}" \
+            --stage "verify_evidence --docker x2=${{ steps.docker_verifier.outcome }}" \
+            --stage "JUnit & Final Audit & Preservation=${{ steps.junit_and_final.outcome }}"
+
+      - name: Upload sanitized Phase 6.3 PG evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase-6-3-postgres-evidence
+          path: |
+            ${{ runner.temp }}/phase63/sql_initial.json
+            ${{ runner.temp }}/phase63/sql_final.json
+            ${{ runner.temp }}/phase63/junit_summary.json
+            ${{ runner.temp }}/phase63/junit_integration.xml
+            ${{ runner.temp }}/phase63/junit_fault.xml
+            ${{ runner.temp }}/phase63/junit_unit.xml
+            ${{ runner.temp }}/phase63/preservation.json
+          if-no-files-found: ignore
+
+  storage-integration:
+    name: Phase 6.3 - Isolated Real Supabase Storage Integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      RUN_REAL_STORAGE_TESTS: "true"
+      TEST_STORAGE_BUCKET: "grievance-evidence-ci"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+          python -m pip check
+
+      - name: Setup isolated Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          version: "2.22.0"
+
+      - name: Start isolated disposable local Supabase Storage stack
+        id: start_supabase
+        run: |
+          mkdir -p "${{ runner.temp }}/supa-ci" "${{ runner.temp }}/phase63-storage"
+          supabase --workdir "${{ runner.temp }}/supa-ci" init --force
+          supabase --workdir "${{ runner.temp }}/supa-ci" start -x studio,realtime,inbucket,imgproxy,edge-runtime,logflare,vector,supavisor
+          supabase --workdir "${{ runner.temp }}/supa-ci" status -o env > "${{ runner.temp }}/supa-ci/status.env"
+          python - << 'PY'
+          import os
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          env_lines = Path(os.environ["RUNNER_TEMP"], "supa-ci", "status.env").read_text().splitlines()
+          parsed = {}
+          for line in env_lines:
+              if "=" in line:
+                  k, v = line.split("=", 1)
+                  parsed[k.strip()] = v.strip().strip('"')
+
+          api_url = parsed["API_URL"]
+          db_url = parsed["DB_URL"]
+          if urlsplit(api_url).hostname not in {"127.0.0.1", "localhost"}:
+              raise RuntimeError(f"Non-local API_URL refused: {api_url}")
+          if urlsplit(db_url).hostname not in {"127.0.0.1", "localhost"}:
+              raise RuntimeError(f"Non-local DB_URL refused: {db_url}")
+
+          if db_url.startswith("postgresql://"):
+              sa_db_url = db_url.replace("postgresql://", "postgresql+psycopg://", 1)
+          else:
+              sa_db_url = db_url
+
+          with Path(os.environ["GITHUB_ENV"]).open("a") as fh:
+              fh.write(f"TEST_STORAGE_URL={api_url}\n")
+              fh.write(f"TEST_STORAGE_SECRET_KEY={parsed['SERVICE_ROLE_KEY']}\n")
+              fh.write(f"TEST_STORAGE_ANON_KEY={parsed['ANON_KEY']}\n")
+              fh.write(f"TEST_STORAGE_DATABASE_URL={sa_db_url}\n")
+              fh.write(f"RAW_SUPA_DB_URL={db_url}\n")
+          print("Local isolated Supabase Storage endpoints verified cleanly.")
+          PY
+
+      - name: Bootstrap local Supabase Postgres with Migrations 004-011
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          for f in \
+            scripts/sql/test/init_grievance_test.sql \
+            scripts/sql/test/init_phase_6_test.sql \
+            scripts/sql/migrations/004_identity_schema.sql \
+            scripts/sql/migrations/005_history_embeddings.sql \
+            scripts/sql/migrations/006_grievance_foundation.sql \
+            scripts/sql/migrations/007_grievance_workflow.sql \
+            scripts/sql/migrations/008_grievance_feedback.sql \
+            scripts/sql/migrations/009_ai_checkpoints.sql \
+            scripts/sql/migrations/010_notification_outbox.sql \
+            scripts/sql/migrations/011_grievance_evidence.sql
+          do
+            psql "$RAW_SUPA_DB_URL" -v ON_ERROR_STOP=1 --no-psqlrc -f "$f"
+          done
+
+      - name: Execute real isolated Supabase Storage integration suite
+        run: |
+          python -m pytest -vv -rs backend/tests/test_evidence_storage_integration.py --junitxml="${{ runner.temp }}/phase63-storage/junit_storage.xml"
+          python -m scripts.ci.verify_phase_6_3_postgres check-junit \
+            --suite "test_evidence_storage_integration=${{ runner.temp }}/phase63-storage/junit_storage.xml" \
+            --output "${{ runner.temp }}/phase63-storage/junit_summary.json"
+
+      - name: Stop isolated Supabase Storage stack cleanly
+        if: always()
+        run: |
+          if [ -d "${{ runner.temp }}/supa-ci" ]; then
+            supabase --workdir "${{ runner.temp }}/supa-ci" stop --no-backup || true
+          fi
+
+      - name: Upload sanitized Storage integration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase-6-3-storage-evidence
+          path: |
+            ${{ runner.temp }}/phase63-storage/junit_storage.xml
+            ${{ runner.temp }}/phase63-storage/junit_summary.json
+          if-no-files-found: ignore

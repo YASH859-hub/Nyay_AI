@@ -1,6 +1,7 @@
 from .category import CategoryRepository, CategoryWithDepartment
 from .department import DepartmentRepository, DepartmentSummary, DepartmentWithCategories
 from .embedding import HistoricalEmbeddingRepository
+from .evidence import EvidenceRepository
 from .filters import CategoryFilters, HistoricalGrievanceFilters
 from .grievance import (
     CitizenGrievanceFilters,
@@ -55,6 +56,7 @@ __all__ = [
     "DepartmentRepository",
     "DepartmentWorkloadRow",
     "EligibleOfficerRow",
+    "EvidenceRepository",
     "FeedbackProjectionRow",
     "GrievanceEventProjectionRow",
     "GrievanceEventRepository",

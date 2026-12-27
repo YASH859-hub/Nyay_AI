@@ -170,6 +170,13 @@ async def request_validation_handler(
             "public_resolution_summary",
             "internal_resolution_notes",
             "due_within_24_hours",
+            "file",
+            "caption",
+            "variant",
+            "evidence_type",
+            "resolution_attachment_ids",
+            "dispute_attachment_ids",
+            "reopen_attachment_ids",
         }
         if field not in allowed_fields:
             field = "request"

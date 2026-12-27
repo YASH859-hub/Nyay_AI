@@ -1,0 +1,27 @@
+# Phase 6.3 — Testing & Verification Guide
+
+## 1. Offline Verification (Windows Local Environment)
+
+Isolate environment variables (no hosted Supabase, no Docker required):
+```powershell
+$env:RUN_DB_INTEGRATION_TESTS='false'
+$env:RUN_HOSTED_AUTH_TESTS='false'
+$env:TEST_DISPOSABLE_MUTATION='false'
+$env:HF_HUB_OFFLINE='1'
+$env:TRANSFORMERS_OFFLINE='1'
+.\.venv\Scripts\python.exe -m pytest backend/tests -m "not integration" -k "evidence or attachment or image_processing or storage" -q -rs
+.\.venv\Scripts\python.exe -m scripts.verify_evidence --offline
+```
+
+## 2. Offline Suite Coverage
+
+- `test_evidence_image_processing.py`: JPEG/PNG/WEBP decode, EXIF/GPS stripping, orientation transpose, aspect-preserving resize (`2560` / `480`), SHA-256 verification, animated WebP/APNG, SVG/GIF/HEIC/PDF/HTML/EXE, corrupt/truncated/empty, size/pixel/dimension caps, Marathi/Hindi captions & `<script>` XSS rejection.
+- `test_evidence_storage_and_config.py`: `Settings` limits, opaque keys, traversal rejection, `sb_secret_` vs JWT headers, HTTP redirect blocking, timeouts, `401/403/404/409/500` sanitization, signed URL redaction.
+- `test_evidence_service_and_api.py`: Complete citizen/officer/dispute/reopen flow, full RBAC matrix (unrelated citizen `404`, wrong department `404`, reassignment revocation `404`, sensitive case `403` + audit redaction), atomic rollback on invalid association, idempotency, quotas, duplicate detection, notification outbox zero leakage, disabled `503` vs enabled `201/200`.
+- `test_evidence_verifier.py` & `test_evidence_ci_hardening.py`: Verifier CLI, dry-run cleanup worker, OpenAPI parity, workflow YAML audit, backward-compatible idempotency fingerprints.
+
+## 3. GitHub Actions CI Verification
+
+`.github/workflows/phase-6-3-evidence.yml` executes two independent jobs:
+1. **`postgres-integration`** (`pgvector/pgvector:pg17` port `54331`): Runs Migrations `004`–`011`, double-reapply & rollback guard tests, `phase_6_3_evidence.sql`, `test_evidence_integration.py`, `test_evidence_fault_injection.py`, `verify_evidence --docker` x2, JUnit accounting, and `BASELINE A`/`BASELINE B` row-digest preservation.
+2. **`storage-integration`** (`supabase/setup-cli@v3` `v2.22.0` isolated local stack): Starts isolated local Supabase Postgres + Kong + Storage API on `127.0.0.1`, verifies loopback-only origins, creates a private bucket, tests real Storage upload/download/SHA-256/anonymous-deny/authenticated-deny/signed-URL-fetch/TTL-expiry/overwrite-409/delete, plus authenticated FastAPI end-to-end evidence lifecycle against real Storage & Postgres.
