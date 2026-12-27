@@ -29,17 +29,27 @@ from scripts import run_notification_dispatcher as disp_cli
 from scripts.ci import verify_phase_6_4_compose_bootstrap as p64_mod
 from scripts.ci.verify_phase_6_4_compose_bootstrap import (
     ALL_EMBEDDED_PYTHON_PROBES,
+    COMPOSE_PROJECT_LABEL_KEY,
+    DISPOSABLE_PHASE_LABEL_KEY,
+    DISPOSABLE_PHASE_LABEL_VALUE,
+    DISPOSABLE_RUN_LABEL_KEY,
     EXTRA_FINGERPRINT_TABLES,
     PRESERVATION_GRIEVANCE_EVENT_INSERT_SQL,
+    STRIPPED_DOCKER_OVERRIDE_ENVS,
     UnsafeComposeIsolationError,
     build_isolated_subprocess_env,
     capture_full_fingerprints_from_connection,
     generate_local_disposable_project,
+    generate_run_token,
+    inspect_and_verify_disposable_resources,
+    resolve_and_pin_local_docker_endpoint,
+    run_ci_fallback_cleanup,
     safe_destructive_compose_cleanup,
     sanitize_diagnostic,
     validate_disposable_compose_project,
+    validate_local_docker_endpoint,
+    validate_rendered_disposable_compose_config,
     verify_no_preexisting_project_resources,
-    verify_owned_project_volumes,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -631,63 +641,80 @@ def test_fix08_strict_project_allowlist_and_mocked_destructive_cleanup_guards(
                 env={"NYAY_ALLOW_LOCAL_DESTRUCTIVE_COMPOSE_TEST": "true"},
             )
 
-    # 2. Subprocess env strips dangerous Docker/Compose redirect variables
+    # 2. Subprocess env strips ALL 10 dangerous Docker/Compose redirect variables
     clean_env = build_isolated_subprocess_env(
         {
             "PATH": "/usr/bin",
+            "DOCKER_HOST": "tcp://remote.example:2375",
+            "DOCKER_CONTEXT": "prod-context",
+            "DOCKER_TLS_VERIFY": "1",
+            "DOCKER_CERT_PATH": "/tmp/certs",
+            "DOCKER_CONFIG": "/tmp/docker-cfg",
             "COMPOSE_PROJECT_NAME": "nyay-saathi-notifications-local",
             "COMPOSE_FILE": "/evil/compose.yml",
-            "DOCKER_CONTEXT": "prod-context",
             "COMPOSE_PROFILES": "all",
+            "COMPOSE_ENV_FILES": "/evil/.env",
+            "COMPOSE_PATH_SEPARATOR": ";",
         },
         {"POSTGRES_HOST_PORT": "54343"},
     )
-    for stripped in ("COMPOSE_PROJECT_NAME", "COMPOSE_FILE", "DOCKER_CONTEXT", "COMPOSE_PROFILES"):
+    for stripped in STRIPPED_DOCKER_OVERRIDE_ENVS:
         assert stripped not in clean_env
 
-    # 3. Mocked subprocess proves rejected projects & unowned volumes NEVER invoke `down -v`
+    # 3. Mocked subprocess proves rejected projects & unowned volumes NEVER invoke destructive Docker commands
     calls: list[list[str]] = []
+    valid_token = generate_run_token()
 
     def _recording_run(cmd, **_kwargs):
         calls.append(list(cmd))
         if cmd[:3] == ["docker", "ps", "-a"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="existing-container-id\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"existing-cid\t{local_proj}-postgres-1\n", stderr="")
         if cmd[:3] == ["docker", "volume", "ls"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="foreign_vol\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{local_proj}_nyay_notifications_pg_data\n", stderr="")
+        if cmd[:3] == ["docker", "network", "ls"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if cmd[:3] == ["docker", "volume", "inspect"]:
             return subprocess.CompletedProcess(
                 cmd,
                 0,
                 stdout=json.dumps(
-                    [{"Name": "foreign_vol", "Labels": {"com.docker.compose.project": "nyay-saathi-notifications-local"}}]
+                    [
+                        {
+                            "Name": f"{local_proj}_nyay_notifications_pg_data",
+                            "Labels": {COMPOSE_PROJECT_LABEL_KEY: "nyay-saathi-notifications-local"},
+                        }
+                    ]
                 ),
                 stderr="",
             )
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(p64_mod.subprocess, "run", _recording_run)
-    local_env = {"NYAY_ALLOW_LOCAL_DESTRUCTIVE_COMPOSE_TEST": "true"}
+    local_env = {
+        "NYAY_ALLOW_LOCAL_DESTRUCTIVE_COMPOSE_TEST": "true",
+        "DOCKER_HOST": "unix:///var/run/docker.sock",
+    }
 
     # Rejected project -> ZERO subprocess calls at all
     with pytest.raises(UnsafeComposeIsolationError):
-        safe_destructive_compose_cleanup("nyay-saathi-notifications-local", local_env, ownership_verified=True, run_token="tok")
+        safe_destructive_compose_cleanup("nyay-saathi-notifications-local", local_env, run_token=valid_token)
     assert calls == []
 
-    # Unverified ownership -> ZERO subprocess calls at all
+    # Invalid run token -> ZERO subprocess calls at all
     with pytest.raises(UnsafeComposeIsolationError):
-        safe_destructive_compose_cleanup(local_proj, local_env, ownership_verified=False, run_token="tok")
+        safe_destructive_compose_cleanup(local_proj, local_env, run_token="not-a-valid-token")
     assert calls == []
 
-    # Pre-existing resources detected -> refuses BEFORE any compose up or down -v
+    # Pre-existing resources detected -> refuses BEFORE any compose up or destructive removal
     with pytest.raises(UnsafeComposeIsolationError):
         verify_no_preexisting_project_resources(local_proj, local_env)
-    assert not any("down" in c for c in calls)
+    assert not any(c[:2] == ["docker", "rm"] or c[:3] in (["docker", "volume", "rm"], ["docker", "network", "rm"]) or "down" in c for c in calls)
 
-    # Foreign volume label -> refuses BEFORE any `down -v`
+    # Foreign volume label -> refuses BEFORE any destructive command
     calls.clear()
     with pytest.raises(UnsafeComposeIsolationError):
-        safe_destructive_compose_cleanup(local_proj, local_env, ownership_verified=True, run_token="tok")
-    assert not any("down" in c for c in calls)
+        safe_destructive_compose_cleanup(local_proj, local_env, run_token=valid_token)
+    assert not any(c[:2] == ["docker", "rm"] or c[:3] in (["docker", "volume", "rm"], ["docker", "network", "rm"]) or "down" in c for c in calls)
 
     # 4. Sanitizer redacts passwords, URLs with userinfo, and secrets
     sanitized = sanitize_diagnostic(
@@ -704,9 +731,11 @@ def test_compose_renders_cleanly_when_docker_cli_available() -> None:
     if docker_bin is None:
         pytest.skip("docker CLI not available in PATH")
 
+    run_token = generate_run_token()
     env = build_isolated_subprocess_env(
         dict(os.environ),
         {
+            "NYAY_DISPOSABLE_RUN_ID": run_token,
             "N8N_EVENT_SECRET": "offline-test-event-secret-01",
             "N8N_CALLBACK_SECRET": "offline-test-callback-secret-02",
             "N8N_WEBHOOK_HEADER_VALUE": "offline-test-webhook-key-03",
@@ -714,7 +743,17 @@ def test_compose_renders_cleanly_when_docker_cli_available() -> None:
         },
     )
     proc = subprocess.run(
-        [docker_bin, "compose", "-f", str(_COMPOSE_PATH), "config"],
+        [
+            docker_bin,
+            "compose",
+            "-p",
+            "nyay_local_p64_0123456789abcdef",
+            "-f",
+            str(_COMPOSE_PATH),
+            "-f",
+            str(_REPO_ROOT / "scripts" / "ci" / "docker-compose.notifications.ownership.yml"),
+            "config",
+        ],
         cwd=str(_REPO_ROOT),
         env=env,
         capture_output=True,
@@ -741,11 +780,18 @@ def test_compose_renders_cleanly_when_docker_cli_available() -> None:
     assert db_init["environment"]["PGUSER"] == "nyay_grievance_test"
     assert db_init["environment"]["PGDATABASE"] == "nyay_grievance_test"
     assert db_init["environment"]["PGSSLMODE"] == "require"
+    assert db_init["labels"][DISPOSABLE_PHASE_LABEL_KEY] == DISPOSABLE_PHASE_LABEL_VALUE
+    assert db_init["labels"][DISPOSABLE_RUN_LABEL_KEY] == run_token
     assert "ssl=on" in rendered["services"]["postgres"]["command"]
     assert rendered["services"]["backend"]["environment"]["NYAY_IGNORE_ENV_FILE"] == "true"
     assert rendered["services"]["notification-dispatcher"]["environment"]["NYAY_NOTIFICATION_COMPOSE_LOCAL"] == "true"
     sim_targets = {v["target"]: v.get("read_only") for v in rendered["services"]["notification-simulator"]["volumes"]}
     assert sim_targets["/workspace/automation/n8n/templates"] is True
+    for vol_key in ("nyay_notifications_pg_data", "nyay_notifications_pg_tls", "nyay_simulator_sqlite", "nyay_n8n_data"):
+        vol_labels = rendered["volumes"][vol_key]["labels"]
+        assert vol_labels[DISPOSABLE_PHASE_LABEL_KEY] == DISPOSABLE_PHASE_LABEL_VALUE
+        assert vol_labels[DISPOSABLE_RUN_LABEL_KEY] == run_token
+    assert rendered["networks"]["default"]["labels"][DISPOSABLE_RUN_LABEL_KEY] == run_token
 
 
 def test_phase64_ci_workflow_contract() -> None:
@@ -755,7 +801,481 @@ def test_phase64_ci_workflow_contract() -> None:
     assert wf["permissions"] == {"contents": "read"}
     assert "continue-on-error" not in wf_raw
     assert "verify_phase_6_4_compose_bootstrap" in wf_raw
-    assert "safe_destructive_compose_cleanup" in wf_raw
+    assert "--fallback-cleanup" in wf_raw
+    assert "docker-compose.notifications.ownership.yml" in wf_raw
     assert "preservation.json" in wf_raw
     assert "tls.json" in wf_raw
     assert "secrets." not in wf_raw
+
+
+# ---------------------------------------------------------------------------
+# Phase 6.4 FIX-08 Deep Behavioral Cleanup Ownership Regression Suite (TEST-01..TEST-16)
+# ---------------------------------------------------------------------------
+
+
+def _is_destructive_docker_cmd(cmd: list[str]) -> bool:
+    if cmd[:2] == ["docker", "rm"]:
+        return True
+    if cmd[:3] in (["docker", "volume", "rm"], ["docker", "network", "rm"]):
+        return True
+    if cmd[:2] == ["docker", "compose"] and ("down" in cmd or "rm" in cmd):
+        return True
+    return False
+
+
+class _MockDockerDaemon:
+    """In-memory mock Docker Engine for deterministic behavioral ownership & cleanup testing."""
+
+    def __init__(
+        self,
+        *,
+        context_host: str = "unix:///var/run/docker.sock",
+        containers: list[dict[str, object]] | None = None,
+        volumes: list[dict[str, object]] | None = None,
+        networks: list[dict[str, object]] | None = None,
+        fail_rm: bool = False,
+    ) -> None:
+        self.context_host = context_host
+        self.containers: dict[str, dict[str, object]] = {str(c["Id"]): dict(c) for c in (containers or [])}
+        self.volumes: dict[str, dict[str, object]] = {str(v["Name"]): dict(v) for v in (volumes or [])}
+        self.networks: dict[str, dict[str, object]] = {str(n["Id"]): dict(n) for n in (networks or [])}
+        self.fail_rm = fail_rm
+        self.calls: list[list[str]] = []
+
+    @property
+    def destructive_calls(self) -> list[list[str]]:
+        return [c for c in self.calls if _is_destructive_docker_cmd(c)]
+
+    def run(self, cmd: list[str], **_kwargs) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(cmd))
+        if cmd[:3] == ["docker", "context", "inspect"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{self.context_host}\n", stderr="")
+
+        if cmd[:3] == ["docker", "ps", "-a"]:
+            # Support --filter label=k=v and --filter volume=name
+            flt = None
+            if "--filter" in cmd:
+                flt = cmd[cmd.index("--filter") + 1]
+            fmt = cmd[cmd.index("--format") + 1] if "--format" in cmd else "{{.ID}}"
+            matched: list[dict[str, object]] = []
+            for c in self.containers.values():
+                labels = ((c.get("Config") or {}).get("Labels")) or {}  # type: ignore[union-attr]
+                if flt is None:
+                    matched.append(c)
+                elif flt.startswith("label="):
+                    k, v = flt[len("label=") :].split("=", 1)
+                    if labels.get(k) == v:
+                        matched.append(c)
+                elif flt.startswith("volume="):
+                    vname = flt[len("volume=") :]
+                    mounts = c.get("Mounts") or []
+                    if any(str(m.get("Name", "")) == vname for m in mounts):  # type: ignore[union-attr]
+                        matched.append(c)
+            lines = []
+            for c in matched:
+                if "{{.Names}}" in fmt:
+                    lines.append(f"{c['Id']}\t{str(c['Name']).lstrip('/')}")
+                else:
+                    lines.append(str(c["Id"]))
+            return subprocess.CompletedProcess(cmd, 0, stdout="\n".join(lines) + ("\n" if lines else ""), stderr="")
+
+        if cmd[:3] == ["docker", "volume", "ls"]:
+            flt = cmd[cmd.index("--filter") + 1] if "--filter" in cmd else None
+            names: list[str] = []
+            for v in self.volumes.values():
+                labels = v.get("Labels") or {}
+                if flt is None:
+                    names.append(str(v["Name"]))
+                elif flt.startswith("label="):
+                    k, val = flt[len("label=") :].split("=", 1)
+                    if isinstance(labels, dict) and labels.get(k) == val:
+                        names.append(str(v["Name"]))
+            return subprocess.CompletedProcess(cmd, 0, stdout="\n".join(names) + ("\n" if names else ""), stderr="")
+
+        if cmd[:3] == ["docker", "network", "ls"]:
+            flt = cmd[cmd.index("--filter") + 1] if "--filter" in cmd else None
+            fmt = cmd[cmd.index("--format") + 1] if "--format" in cmd else "{{.ID}}"
+            lines = []
+            for n in self.networks.values():
+                labels = n.get("Labels") or {}
+                ok = True
+                if flt and flt.startswith("label="):
+                    k, val = flt[len("label=") :].split("=", 1)
+                    ok = isinstance(labels, dict) and labels.get(k) == val
+                if ok:
+                    lines.append(f"{n['Id']}\t{n['Name']}" if "{{.Name}}" in fmt else str(n["Id"]))
+            return subprocess.CompletedProcess(cmd, 0, stdout="\n".join(lines) + ("\n" if lines else ""), stderr="")
+
+        if cmd[:3] == ["docker", "volume", "inspect"]:
+            objs = [self.volumes[n] for n in cmd[3:] if n in self.volumes]
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(objs), stderr="")
+
+        if cmd[:3] == ["docker", "container", "inspect"]:
+            objs = [self.containers[cid] for cid in cmd[3:] if cid in self.containers]
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(objs), stderr="")
+
+        if cmd[:3] == ["docker", "network", "inspect"]:
+            objs = [self.networks[nid] for nid in cmd[3:] if nid in self.networks]
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(objs), stderr="")
+
+        if cmd[:2] == ["docker", "rm"]:
+            if self.fail_rm:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="simulated docker rm failure")
+            for cid in cmd[3:]:
+                self.containers.pop(cid, None)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        if cmd[:3] == ["docker", "volume", "rm"]:
+            if self.fail_rm:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="simulated volume rm failure")
+            for vname in cmd[3:]:
+                self.volumes.pop(vname, None)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        if cmd[:3] == ["docker", "network", "rm"]:
+            if self.fail_rm:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="simulated network rm failure")
+            for nid in cmd[3:]:
+                self.networks.pop(nid, None)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        raise AssertionError(f"Unexpected mocked docker command: {cmd}")
+
+
+def _owned_labels(project: str, run_token: str) -> dict[str, str]:
+    return {
+        COMPOSE_PROJECT_LABEL_KEY: project,
+        DISPOSABLE_PHASE_LABEL_KEY: DISPOSABLE_PHASE_LABEL_VALUE,
+        DISPOSABLE_RUN_LABEL_KEY: run_token,
+    }
+
+
+def _make_owned_stack(project: str, run_token: str) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
+    labels = _owned_labels(project, run_token)
+    vols = [
+        {"Name": f"{project}_nyay_notifications_pg_data", "Labels": dict(labels)},
+        {"Name": f"{project}_nyay_notifications_pg_tls", "Labels": dict(labels)},
+    ]
+    containers = [
+        {
+            "Id": "cid_pg_001",
+            "Name": f"/{project}-postgres-1",
+            "Config": {"Labels": dict(labels)},
+            "Mounts": [
+                {"Type": "volume", "Name": f"{project}_nyay_notifications_pg_data"},
+                {"Type": "volume", "Name": f"{project}_nyay_notifications_pg_tls"},
+            ],
+        }
+    ]
+    networks = [
+        {
+            "Id": "nid_default_001",
+            "Name": f"{project}_default",
+            "Labels": dict(labels),
+            "Containers": {"cid_pg_001": {"Name": f"{project}-postgres-1"}},
+        }
+    ]
+    return containers, vols, networks
+
+
+def test_fix08_t01_t13_t14_valid_owned_partial_and_empty_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST-01 (valid owned stack), TEST-13 (already cleaned no-op), TEST-14 (partial stack cleanup)."""
+    project = generate_local_disposable_project()
+    run_token = generate_run_token()
+    env = {
+        "NYAY_ALLOW_LOCAL_DESTRUCTIVE_COMPOSE_TEST": "true",
+        "DOCKER_HOST": "unix:///var/run/docker.sock",
+    }
+
+    # TEST-01 + TEST-14: Partial owned stack (2 of 4 volumes + 1 container + 1 network)
+    containers, vols, nets = _make_owned_stack(project, run_token)
+    # Include an unrelated developer volume in the daemon to confirm it is NEVER touched
+    vols_with_dev = vols + [
+        {
+            "Name": "nyay-saathi-notifications-local_nyay_n8n_data",
+            "Labels": {COMPOSE_PROJECT_LABEL_KEY: "nyay-saathi-notifications-local"},
+        }
+    ]
+    daemon = _MockDockerDaemon(containers=containers, volumes=vols_with_dev, networks=nets)
+    monkeypatch.setattr(p64_mod.subprocess, "run", daemon.run)
+
+    removed = safe_destructive_compose_cleanup(project, env, run_token=run_token)
+    assert removed.container_ids == ("cid_pg_001",)
+    assert set(removed.volume_names) == {
+        f"{project}_nyay_notifications_pg_data",
+        f"{project}_nyay_notifications_pg_tls",
+    }
+    assert removed.network_ids == ("nid_default_001",)
+    assert "nyay-saathi-notifications-local_nyay_n8n_data" in daemon.volumes
+    assert not any("--remove-orphans" in c for c in daemon.destructive_calls)
+
+    # TEST-13: Repeated cleanup with no remaining resources is a clean no-op with ZERO destructive calls
+    daemon.calls.clear()
+    noop = safe_destructive_compose_cleanup(project, env, run_token=run_token)
+    assert noop.is_empty
+    assert daemon.destructive_calls == []
+
+
+def test_fix08_t02_t03_t04_wrong_missing_or_mismatched_run_ownership_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TEST-02 (wrong run token), TEST-03 (missing ownership label), TEST-04 (ownership file mismatch)."""
+    project = generate_local_disposable_project()
+    run_token = generate_run_token()
+    other_token = generate_run_token()
+    env = {
+        "NYAY_ALLOW_LOCAL_DESTRUCTIVE_COMPOSE_TEST": "true",
+        "DOCKER_HOST": "unix:///var/run/docker.sock",
+    }
+
+    # TEST-02: Wrong per-run label on resources
+    c, v, n = _make_owned_stack(project, other_token)
+    d2 = _MockDockerDaemon(containers=c, volumes=v, networks=n)
+    monkeypatch.setattr(p64_mod.subprocess, "run", d2.run)
+    with pytest.raises(UnsafeComposeIsolationError, match="per-run ownership"):
+        safe_destructive_compose_cleanup(project, env, run_token=run_token)
+    assert d2.destructive_calls == []
+
+    # TEST-03: Missing disposable run label
+    c3, v3, n3 = _make_owned_stack(project, run_token)
+    del v3[0]["Labels"][DISPOSABLE_RUN_LABEL_KEY]  # type: ignore[index]
+    d3 = _MockDockerDaemon(containers=c3, volumes=v3, networks=n3)
+    monkeypatch.setattr(p64_mod.subprocess, "run", d3.run)
+    with pytest.raises(UnsafeComposeIsolationError, match="per-run ownership"):
+        safe_destructive_compose_cleanup(project, env, run_token=run_token)
+    assert d3.destructive_calls == []
+
+    # TEST-04: Ownership file run_token mismatches requested token
+    c4, v4, n4 = _make_owned_stack(project, run_token)
+    d4 = _MockDockerDaemon(containers=c4, volumes=v4, networks=n4)
+    monkeypatch.setattr(p64_mod.subprocess, "run", d4.run)
+    own_file = tmp_path / "ownership.json"
+    own_file.write_text(
+        json.dumps({"project": project, "phase": "6.4", "run_token": other_token}),
+        encoding="utf-8",
+    )
+    with pytest.raises(UnsafeComposeIsolationError, match="Ownership file run token"):
+        safe_destructive_compose_cleanup(project, env, run_token=run_token, ownership_file=own_file)
+    assert d4.destructive_calls == []
+
+
+def test_fix08_t05_t06_t07_t08_foreign_external_and_unlabeled_resources_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TEST-05 (foreign volume w/ expected name), TEST-06 (foreign container/network), TEST-07 (external vol), TEST-08 (pre-existing unlabeled)."""
+    project = generate_local_disposable_project()
+    run_token = generate_run_token()
+    env = {
+        "NYAY_ALLOW_LOCAL_DESTRUCTIVE_COMPOSE_TEST": "true",
+        "DOCKER_HOST": "unix:///var/run/docker.sock",
+        "NYAY_DISPOSABLE_RUN_ID": run_token,
+    }
+
+    # TEST-05: Foreign volume carrying expected project volume name
+    c5, v5, n5 = _make_owned_stack(project, run_token)
+    v5[0]["Labels"] = {COMPOSE_PROJECT_LABEL_KEY: "nyay-saathi-notifications-local"}
+    d5 = _MockDockerDaemon(containers=c5, volumes=v5, networks=n5)
+    monkeypatch.setattr(p64_mod.subprocess, "run", d5.run)
+    with pytest.raises(UnsafeComposeIsolationError):
+        safe_destructive_compose_cleanup(project, env, run_token=run_token)
+    assert d5.destructive_calls == []
+
+    # TEST-06a: Unrelated container mounting a disposable volume
+    c6, v6, n6 = _make_owned_stack(project, run_token)
+    c6.append(
+        {
+            "Id": "cid_unrelated_999",
+            "Name": "/dev-unrelated-app",
+            "Config": {"Labels": {COMPOSE_PROJECT_LABEL_KEY: "other-project"}},
+            "Mounts": [{"Type": "volume", "Name": f"{project}_nyay_notifications_pg_data"}],
+        }
+    )
+    d6a = _MockDockerDaemon(containers=c6, volumes=v6, networks=n6)
+    monkeypatch.setattr(p64_mod.subprocess, "run", d6a.run)
+    with pytest.raises(UnsafeComposeIsolationError, match="unrelated container"):
+        safe_destructive_compose_cleanup(project, env, run_token=run_token)
+    assert d6a.destructive_calls == []
+
+    # TEST-06b: Foreign network label / unrelated attached container
+    c6b, v6b, n6b = _make_owned_stack(project, run_token)
+    n6b[0]["Containers"]["cid_foreign_777"] = {"Name": "foreign-container"}  # type: ignore[index]
+    d6b = _MockDockerDaemon(containers=c6b, volumes=v6b, networks=n6b)
+    monkeypatch.setattr(p64_mod.subprocess, "run", d6b.run)
+    with pytest.raises(UnsafeComposeIsolationError, match="unrelated attached container"):
+        safe_destructive_compose_cleanup(project, env, run_token=run_token)
+    assert d6b.destructive_calls == []
+
+    # TEST-07a: Container referencing an external/shared volume not in verified disposable volumes
+    c7, v7, n7 = _make_owned_stack(project, run_token)
+    c7[0]["Mounts"].append({"Type": "volume", "Name": "shared_external_data"})  # type: ignore[union-attr]
+    d7 = _MockDockerDaemon(containers=c7, volumes=v7, networks=n7)
+    monkeypatch.setattr(p64_mod.subprocess, "run", d7.run)
+    with pytest.raises(UnsafeComposeIsolationError, match="unverified or external volume"):
+        safe_destructive_compose_cleanup(project, env, run_token=run_token)
+    assert d7.destructive_calls == []
+
+    # TEST-07b: Rendered Compose config declaring external: true volume is rejected before startup
+    bad_rendered = {
+        "name": project,
+        "services": {s: {"labels": _owned_labels(project, run_token)} for s in p64_mod.EXPECTED_DISPOSABLE_SERVICES},
+        "volumes": {
+            "nyay_notifications_pg_data": {"name": f"{project}_nyay_notifications_pg_data", "external": True, "labels": _owned_labels(project, run_token)},
+            "nyay_notifications_pg_tls": {"name": f"{project}_nyay_notifications_pg_tls", "labels": _owned_labels(project, run_token)},
+            "nyay_simulator_sqlite": {"name": f"{project}_nyay_simulator_sqlite", "labels": _owned_labels(project, run_token)},
+            "nyay_n8n_data": {"name": f"{project}_nyay_n8n_data", "labels": _owned_labels(project, run_token)},
+        },
+        "networks": {"default": {"name": f"{project}_default", "labels": _owned_labels(project, run_token)}},
+    }
+    monkeypatch.setattr(
+        p64_mod.subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=yaml.safe_dump(bad_rendered), stderr=""),
+    )
+    with pytest.raises(UnsafeComposeIsolationError, match="external or shared volume"):
+        validate_rendered_disposable_compose_config(project, env, run_token=run_token)
+
+    # TEST-08: Pre-existing UNLABELED volume with expected name rejects startup with ZERO destructive calls
+    d8 = _MockDockerDaemon(
+        volumes=[{"Name": f"{project}_nyay_notifications_pg_data", "Labels": None}],
+    )
+    monkeypatch.setattr(p64_mod.subprocess, "run", d8.run)
+    with pytest.raises(UnsafeComposeIsolationError, match="pre-existing Docker resources"):
+        verify_no_preexisting_project_resources(project, env)
+    assert d8.destructive_calls == []
+
+
+def test_fix08_t09_t10_t11_t12_remote_docker_host_context_dev_project_and_opt_in_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TEST-09 (remote DOCKER_HOST), TEST-10 (remote context), TEST-11 (dev project), TEST-12 (missing opt-in)."""
+    # TEST-09: Remote DOCKER_HOST stripped from subprocess env & rejected by endpoint validator
+    isolated = build_isolated_subprocess_env(
+        {"DOCKER_HOST": "tcp://remote-prod.example:2375", "DOCKER_CONTEXT": "prod"},
+        {},
+    )
+    assert "DOCKER_HOST" not in isolated and "DOCKER_CONTEXT" not in isolated
+    for bad_ep in ("tcp://127.0.0.1:2375", "ssh://ops@prod-box", "https://docker.example:2376", "unix:///var/run/../docker.sock"):
+        with pytest.raises(UnsafeComposeIsolationError):
+            validate_local_docker_endpoint(bad_ep)
+    assert validate_local_docker_endpoint("unix:///var/run/docker.sock") == "unix:///var/run/docker.sock"
+    assert validate_local_docker_endpoint("npipe:////./pipe/dockerDesktopLinuxEngine") == "npipe:////./pipe/dockerDesktopLinuxEngine"
+
+    # TEST-10: Active Docker context pointing to remote daemon is rejected with zero destructive calls
+    remote_daemon = _MockDockerDaemon(context_host="ssh://ops@remote-docker.example")
+    monkeypatch.setattr(p64_mod.subprocess, "run", remote_daemon.run)
+    with pytest.raises(UnsafeComposeIsolationError, match="non-local or unapproved Docker daemon"):
+        resolve_and_pin_local_docker_endpoint({"PATH": "/usr/bin"})
+    assert remote_daemon.destructive_calls == []
+
+    # TEST-11 & TEST-12: Developer project name and missing local opt-in both reject with zero calls
+    local_proj = generate_local_disposable_project()
+    run_token = generate_run_token()
+    daemon = _MockDockerDaemon()
+    monkeypatch.setattr(p64_mod.subprocess, "run", daemon.run)
+    with pytest.raises(UnsafeComposeIsolationError):
+        safe_destructive_compose_cleanup("nyay-saathi-notifications-local", {"NYAY_ALLOW_LOCAL_DESTRUCTIVE_COMPOSE_TEST": "true", "DOCKER_HOST": "unix:///var/run/docker.sock"}, run_token=run_token)
+    with pytest.raises(UnsafeComposeIsolationError):
+        safe_destructive_compose_cleanup(local_proj, {"DOCKER_HOST": "unix:///var/run/docker.sock"}, run_token=run_token)
+    assert daemon.calls == []
+
+
+def test_fix08_t15_primary_failure_remains_visible_when_cleanup_also_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TEST-15: If a test stage fails AND cleanup fails, primary exception surfaces and report records both."""
+    project = generate_local_disposable_project()
+    monkeypatch.setenv("NYAY_ALLOW_LOCAL_DESTRUCTIVE_COMPOSE_TEST", "true")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(p64_mod, "resolve_and_pin_local_docker_endpoint", lambda _e: "unix:///var/run/docker.sock")
+    monkeypatch.setattr(p64_mod, "validate_rendered_disposable_compose_config", lambda *_a, **_kw: {})
+    monkeypatch.setattr(p64_mod, "verify_no_preexisting_project_resources", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        p64_mod,
+        "_run_compose",
+        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("PRIMARY_TEST01_FAILURE")),
+    )
+    monkeypatch.setattr(
+        p64_mod,
+        "safe_destructive_compose_cleanup",
+        lambda *_a, **_kw: (_ for _ in ()).throw(UnsafeComposeIsolationError("CLEANUP_OWNERSHIP_FAILURE")),
+    )
+
+    report_path = tmp_path / "report.json"
+    with pytest.raises(RuntimeError, match="PRIMARY_TEST01_FAILURE"):
+        p64_mod.run_suite(
+            project=project,
+            pg_port=54343,
+            backend_port=18000,
+            n8n_port=15678,
+            output_path=report_path,
+        )
+
+    rep = json.loads(report_path.read_text(encoding="utf-8"))
+    assert rep["overall"] == "FAIL"
+    assert rep["tests"]["TEST-01_fresh_startup"] == "FAIL"
+    assert rep["tests"]["TEST-02_second_initialization"] == "NOT RUN"
+    assert rep["failure"]["error_type"] == "RuntimeError"
+    assert "PRIMARY_TEST01_FAILURE" in rep["failure"]["detail"]
+    assert rep["cleanup_error"]["error_type"] == "UnsafeComposeIsolationError"
+    assert "CLEANUP_OWNERSHIP_FAILURE" in rep["cleanup_error"]["detail"]
+
+
+def test_fix08_t16_fallback_github_actions_cleanup_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TEST-16: GitHub Actions fallback cleanup validates ownership metadata, run ID/attempt, and Docker labels."""
+    project = "nyay_ci_p64_555001_1"
+    run_token = generate_run_token()
+    ci_env = {
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_RUN_ID": "555001",
+        "GITHUB_RUN_ATTEMPT": "1",
+    }
+    own_file = tmp_path / "ownership.json"
+
+    # 1. Missing ownership file -> safe skip, zero Docker calls
+    d_skip = _MockDockerDaemon()
+    monkeypatch.setattr(p64_mod.subprocess, "run", d_skip.run)
+    assert run_ci_fallback_cleanup(project=project, ownership_file=own_file, base_env=ci_env) == "SKIPPED_NO_OWNERSHIP_FILE"
+    assert d_skip.calls == []
+
+    # 2. Ownership file with mismatched GitHub run ID -> rejected, zero destructive calls
+    own_file.write_text(
+        json.dumps(
+            {
+                "project": project,
+                "phase": "6.4",
+                "run_token": run_token,
+                "github_run_id": "999999",
+                "github_run_attempt": "1",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(UnsafeComposeIsolationError, match="GitHub Actions run identity"):
+        run_ci_fallback_cleanup(project=project, ownership_file=own_file, base_env=ci_env)
+    assert d_skip.destructive_calls == []
+
+    # 3. Valid ownership file + verified owned Docker resources -> removes ONLY verified resources
+    own_file.write_text(
+        json.dumps(
+            {
+                "project": project,
+                "phase": "6.4",
+                "run_token": run_token,
+                "github_run_id": "555001",
+                "github_run_attempt": "1",
+            }
+        ),
+        encoding="utf-8",
+    )
+    c, v, n = _make_owned_stack(project, run_token)
+    d_ok = _MockDockerDaemon(containers=c, volumes=v, networks=n)
+    monkeypatch.setattr(p64_mod.subprocess, "run", d_ok.run)
+    assert run_ci_fallback_cleanup(project=project, ownership_file=own_file, base_env=ci_env) == "CLEANED_VERIFIED_RESOURCES"
+    assert d_ok.containers == {} and d_ok.volumes == {} and d_ok.networks == {}
+
+    # 4. Second fallback cleanup after removal -> idempotent NO_REMAINING_RESOURCES with zero destructive calls
+    d_ok.calls.clear()
+    assert run_ci_fallback_cleanup(project=project, ownership_file=own_file, base_env=ci_env) == "NO_REMAINING_RESOURCES"
+    assert d_ok.destructive_calls == []

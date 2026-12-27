@@ -1,9 +1,10 @@
 """Isolated Docker Compose + PostgreSQL 17 TLS & Bootstrap Reliability Verifier (Phase 6.4).
 
-Exercises TEST-01 through TEST-10 against a strictly allowlisted, freshly owned
-disposable Compose project with unique volumes and non-conflicting loopback ports.
-Never uses hosted Supabase credentials and never modifies developer volumes in
-`nyay-saathi-notifications-local` or any pre-existing project.
+Exercises TEST-01 through TEST-10 against a strictly allowlisted, per-run labeled
+disposable Compose project with unique volumes, verified local Docker endpoint,
+and non-conflicting loopback ports. Never uses hosted Supabase credentials and
+never modifies developer volumes in `nyay-saathi-notifications-local` or any
+pre-existing project.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import hashlib
 import json
@@ -20,12 +22,14 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 import uuid
 
 import httpx
 from sqlalchemy import create_engine, text
+import yaml
 
 from backend.app.automation.events import signature
 from backend.app.core.exceptions import InvalidDatabaseUrlError
@@ -37,10 +41,44 @@ from scripts.ci.verify_phase_6_2_postgres import evaluate_notification_sql_file
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _COMPOSE_FILE = _REPO_ROOT / "docker-compose.notifications.yml"
+_OWNERSHIP_OVERRIDE_FILE = _REPO_ROOT / "scripts" / "ci" / "docker-compose.notifications.ownership.yml"
 _AUDIT_010_SQL = _REPO_ROOT / "scripts" / "sql" / "verification" / "phase_6_2_notifications.sql"
+
+DISPOSABLE_PHASE_LABEL_KEY = "com.nyay-saathi.disposable.phase"
+DISPOSABLE_PHASE_LABEL_VALUE = "6.4"
+DISPOSABLE_RUN_LABEL_KEY = "com.nyay-saathi.disposable.run"
+COMPOSE_PROJECT_LABEL_KEY = "com.docker.compose.project"
+
+EXPECTED_DISPOSABLE_SERVICES = frozenset(
+    {
+        "postgres-tls-init",
+        "postgres",
+        "db-init",
+        "backend",
+        "notification-dispatcher",
+        "sla-monitor",
+        "notification-simulator",
+        "n8n",
+    }
+)
+EXPECTED_DISPOSABLE_VOLUME_KEYS = frozenset(
+    {
+        "nyay_notifications_pg_data",
+        "nyay_notifications_pg_tls",
+        "nyay_simulator_sqlite",
+        "nyay_n8n_data",
+    }
+)
 
 _CI_PROJECT_RE = re.compile(r"^nyay_ci_p64_[0-9]+_[0-9]+$")
 _LOCAL_PROJECT_RE = re.compile(r"^nyay_local_p64_[0-9a-f]{12,32}$")
+_RUN_TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
+_LOCAL_UNIX_SOCKET_RE = re.compile(r"^unix:///[^\s?#]+$")
+_LOCAL_WIN_NPIPE_RE = re.compile(
+    r"^npipe:////\./pipe/(docker_engine|dockerDesktopLinuxEngine)$",
+    re.IGNORECASE,
+)
+
 _RESERVED_PROJECT_NAMES = frozenset(
     {
         "nyay-saathi-notifications-local",
@@ -49,13 +87,17 @@ _RESERVED_PROJECT_NAMES = frozenset(
         "default",
     }
 )
-_STRIPPED_DOCKER_OVERRIDE_ENVS = (
+STRIPPED_DOCKER_OVERRIDE_ENVS = (
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_CERT_PATH",
+    "DOCKER_CONFIG",
     "COMPOSE_PROJECT_NAME",
     "COMPOSE_FILE",
     "COMPOSE_PROFILES",
     "COMPOSE_ENV_FILES",
     "COMPOSE_PATH_SEPARATOR",
-    "DOCKER_CONTEXT",
 )
 _ALL_TEST_KEYS = (
     "TEST-01_fresh_startup",
@@ -287,7 +329,6 @@ ALL_EMBEDDED_PYTHON_PROBES: dict[str, str] = {
     "SIMULATOR_INBOX_VERIFY_SCRIPT": SIMULATOR_INBOX_VERIFY_SCRIPT,
 }
 
-# Authoritative Migration 006 grievance_events INSERT contract
 PRESERVATION_GRIEVANCE_EVENT_INSERT_SQL = (
     "INSERT INTO app.grievance_events ("
     "id, grievance_id, event_type, previous_status, new_status, "
@@ -299,12 +340,41 @@ PRESERVATION_GRIEVANCE_EVENT_INSERT_SQL = (
 
 
 class UnsafeComposeIsolationError(RuntimeError):
-    """Raised whenever a Compose project fails strict isolation or ownership checks."""
+    """Raised whenever a Compose project, endpoint, or resource fails strict ownership checks."""
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedDisposableResources:
+    """Explicit identities of live Docker resources positively verified for one disposable run."""
+
+    project: str
+    run_token: str
+    container_ids: tuple[str, ...]
+    volume_names: tuple[str, ...]
+    network_ids: tuple[str, ...]
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.container_ids or self.volume_names or self.network_ids)
 
 
 def generate_local_disposable_project() -> str:
     """Generate a fresh, allowlisted disposable local Phase 6.4 project identifier."""
     return f"nyay_local_p64_{secrets.token_hex(8)}"
+
+
+def generate_run_token() -> str:
+    """Generate a correlation-only 32-hex-char per-run ownership identifier."""
+    return secrets.token_hex(16)
+
+
+def validate_run_token(run_token: str) -> str:
+    """Validate the per-run ownership marker format (correlation-only 32 lowercase hex chars)."""
+    if not isinstance(run_token, str) or not _RUN_TOKEN_RE.fullmatch(run_token):
+        raise UnsafeComposeIsolationError(
+            "Per-run ownership identifier must be a 32-character lowercase hexadecimal correlation token."
+        )
+    return run_token
 
 
 def sanitize_diagnostic(text_value: str, *, secrets_to_redact: tuple[str, ...] = ()) -> str:
@@ -318,13 +388,58 @@ def sanitize_diagnostic(text_value: str, *, secrets_to_redact: tuple[str, ...] =
     return cleaned[-1500:]
 
 
-def build_isolated_subprocess_env(base_env: dict[str, str], overrides: dict[str, str]) -> dict[str, str]:
+def validate_local_docker_endpoint(endpoint: str) -> str:
+    """Allow ONLY verified local Unix sockets or approved Windows Docker Desktop named pipes."""
+    if not isinstance(endpoint, str):
+        raise UnsafeComposeIsolationError("Docker endpoint must be a string.")
+    cleaned = endpoint.strip()
+    if not cleaned or ".." in cleaned or any(ch.isspace() for ch in cleaned):
+        raise UnsafeComposeIsolationError("Refusing invalid or empty Docker daemon endpoint.")
+    if _LOCAL_UNIX_SOCKET_RE.fullmatch(cleaned) or _LOCAL_WIN_NPIPE_RE.fullmatch(cleaned):
+        return cleaned
+    raise UnsafeComposeIsolationError(
+        "Refusing non-local or unapproved Docker daemon endpoint (remote TCP/SSH targets prohibited)."
+    )
+
+
+def build_isolated_subprocess_env(
+    base_env: dict[str, str],
+    overrides: dict[str, str],
+    *,
+    pinned_docker_host: str | None = None,
+) -> dict[str, str]:
     """Return a clean subprocess environment stripped of Docker/Compose redirect variables."""
     env = dict(base_env)
-    for var in _STRIPPED_DOCKER_OVERRIDE_ENVS:
+    for var in STRIPPED_DOCKER_OVERRIDE_ENVS:
         env.pop(var, None)
     env.update(overrides)
+    if pinned_docker_host is not None:
+        env["DOCKER_HOST"] = validate_local_docker_endpoint(pinned_docker_host)
     return env
+
+
+def resolve_and_pin_local_docker_endpoint(base_env: dict[str, str]) -> str:
+    """Inspect the active local Docker CLI context without mutating global config and validate it."""
+    # Use a stripped environment so inherited DOCKER_HOST/DOCKER_CONTEXT cannot redirect inspection.
+    probe_env = build_isolated_subprocess_env(base_env, {})
+    proc = subprocess.run(
+        ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+        cwd=str(_REPO_ROOT),
+        env=probe_env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise UnsafeComposeIsolationError(
+            "Unable to verify active local Docker daemon context endpoint: "
+            f"{sanitize_diagnostic(proc.stderr or proc.stdout)}"
+        )
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if len(lines) != 1:
+        raise UnsafeComposeIsolationError("Unexpected output while inspecting active Docker context endpoint.")
+    return validate_local_docker_endpoint(lines[0])
 
 
 def validate_disposable_compose_project(
@@ -370,6 +485,23 @@ def validate_disposable_compose_project(
     return project
 
 
+def _expected_volume_names(project: str) -> frozenset[str]:
+    return frozenset(f"{project}_{vol_key}" for vol_key in EXPECTED_DISPOSABLE_VOLUME_KEYS)
+
+
+def _expected_network_name(project: str) -> str:
+    return f"{project}_default"
+
+
+def _assert_pinned_local_endpoint_in_env(env: dict[str, str]) -> str:
+    pinned = env.get("DOCKER_HOST", "")
+    if not pinned:
+        raise UnsafeComposeIsolationError("DOCKER_HOST must be pinned to a validated local endpoint.")
+    if env.get("DOCKER_CONTEXT"):
+        raise UnsafeComposeIsolationError("DOCKER_CONTEXT must not be set alongside a pinned local endpoint.")
+    return validate_local_docker_endpoint(pinned)
+
+
 def _run_docker(
     env: dict[str, str],
     args: list[str],
@@ -378,6 +510,7 @@ def _run_docker(
     timeout: int = 60,
     secrets_to_redact: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
+    _assert_pinned_local_endpoint_in_env(env)
     proc = subprocess.run(
         ["docker", *args],
         cwd=str(_REPO_ROOT),
@@ -400,12 +533,27 @@ def _run_compose(
     env: dict[str, str],
     args: list[str],
     *,
+    env_file: Path | None = None,
     check: bool = True,
     timeout: int = 300,
     secrets_to_redact: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
     validate_disposable_compose_project(project, env=env)
-    cmd = ["docker", "compose", "-p", project, "-f", str(_COMPOSE_FILE), *args]
+    _assert_pinned_local_endpoint_in_env(env)
+    validate_run_token(env.get("NYAY_DISPOSABLE_RUN_ID", ""))
+    cmd = [
+        "docker",
+        "compose",
+        "-p",
+        project,
+        "-f",
+        str(_COMPOSE_FILE),
+        "-f",
+        str(_OWNERSHIP_OVERRIDE_FILE),
+    ]
+    if env_file is not None:
+        cmd.extend(["--env-file", str(env_file)])
+    cmd.extend(args)
     proc = subprocess.run(
         cmd,
         cwd=str(_REPO_ROOT),
@@ -423,72 +571,403 @@ def _run_compose(
     return proc
 
 
-def verify_no_preexisting_project_resources(project: str, env: dict[str, str]) -> None:
-    """Refuse execution if ANY container, volume, or network already exists for `project`."""
+def validate_rendered_disposable_compose_config(
+    project: str,
+    env: dict[str, str],
+    *,
+    run_token: str,
+    env_file: Path | None = None,
+    secrets_to_redact: tuple[str, ...] = (),
+) -> dict[str, object]:
+    """Render Compose config with ownership override and reject external/shared/unlabeled resources."""
     validate_disposable_compose_project(project, env=env)
-    label_filter = f"label=com.docker.compose.project={project}"
-    existing_containers = _run_docker(env, ["ps", "-a", "--filter", label_filter, "--format", "{{.ID}}"]).stdout.strip()
-    existing_volumes = _run_docker(env, ["volume", "ls", "--filter", label_filter, "--format", "{{.Name}}"]).stdout.strip()
-    existing_networks = _run_docker(env, ["network", "ls", "--filter", label_filter, "--format", "{{.ID}}"]).stdout.strip()
-    if existing_containers or existing_volumes or existing_networks:
+    validate_run_token(run_token)
+    proc = _run_compose(
+        project,
+        env,
+        ["config"],
+        env_file=env_file,
+        check=True,
+        timeout=60,
+        secrets_to_redact=secrets_to_redact,
+    )
+    rendered = yaml.safe_load(proc.stdout)
+    if not isinstance(rendered, dict):
+        raise UnsafeComposeIsolationError("Rendered Compose configuration is invalid.")
+    if rendered.get("name") != project:
+        raise UnsafeComposeIsolationError(f"Rendered Compose project name mismatch: {rendered.get('name')!r}")
+
+    services = rendered.get("services") or {}
+    if set(services.keys()) != EXPECTED_DISPOSABLE_SERVICES:
+        raise UnsafeComposeIsolationError("Rendered Compose services do not match approved disposable set.")
+    for svc_name, svc_cfg in services.items():
+        labels = (svc_cfg or {}).get("labels") or {}
+        if (
+            labels.get(DISPOSABLE_PHASE_LABEL_KEY) != DISPOSABLE_PHASE_LABEL_VALUE
+            or labels.get(DISPOSABLE_RUN_LABEL_KEY) != run_token
+        ):
+            raise UnsafeComposeIsolationError(f"Service {svc_name!r} missing required per-run ownership labels.")
+
+    volumes = rendered.get("volumes") or {}
+    if set(volumes.keys()) != EXPECTED_DISPOSABLE_VOLUME_KEYS:
+        raise UnsafeComposeIsolationError("Rendered Compose volumes do not match approved disposable set.")
+    expected_vols = _expected_volume_names(project)
+    for vol_key, vol_cfg in volumes.items():
+        cfg = vol_cfg or {}
+        if cfg.get("external"):
+            raise UnsafeComposeIsolationError(f"Refusing external or shared volume {vol_key!r}.")
+        if cfg.get("name") not in expected_vols:
+            raise UnsafeComposeIsolationError(f"Unexpected rendered volume name for {vol_key!r}: {cfg.get('name')!r}")
+        labels = cfg.get("labels") or {}
+        if (
+            labels.get(DISPOSABLE_PHASE_LABEL_KEY) != DISPOSABLE_PHASE_LABEL_VALUE
+            or labels.get(DISPOSABLE_RUN_LABEL_KEY) != run_token
+        ):
+            raise UnsafeComposeIsolationError(f"Volume {vol_key!r} missing required per-run ownership labels.")
+
+    networks = rendered.get("networks") or {}
+    if "default" not in networks:
+        raise UnsafeComposeIsolationError("Rendered Compose configuration missing default network.")
+    net_cfg = networks["default"] or {}
+    if net_cfg.get("external"):
+        raise UnsafeComposeIsolationError("Refusing external or shared Compose network.")
+    if net_cfg.get("name") != _expected_network_name(project):
+        raise UnsafeComposeIsolationError(f"Unexpected rendered network name: {net_cfg.get('name')!r}")
+    net_labels = net_cfg.get("labels") or {}
+    if (
+        net_labels.get(DISPOSABLE_PHASE_LABEL_KEY) != DISPOSABLE_PHASE_LABEL_VALUE
+        or net_labels.get(DISPOSABLE_RUN_LABEL_KEY) != run_token
+    ):
+        raise UnsafeComposeIsolationError("Compose default network missing required per-run ownership labels.")
+    return rendered
+
+
+def _discover_candidate_resources(project: str, env: dict[str, str]) -> tuple[list[str], list[str], list[str]]:
+    """Discover containers, volumes, and networks matching EITHER project labels OR expected names."""
+    label_filter = f"label={COMPOSE_PROJECT_LABEL_KEY}={project}"
+    expected_vols = _expected_volume_names(project)
+    expected_net = _expected_network_name(project)
+    prefix_dash = f"{project}-"
+    prefix_under = f"{project}_"
+
+    # Containers by label AND by name prefix (catches unlabeled pre-existing containers)
+    c_labeled = _run_docker(env, ["ps", "-a", "--no-trunc", "--filter", label_filter, "--format", "{{.ID}}"]).stdout
+    c_all = _run_docker(env, ["ps", "-a", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}"]).stdout
+    container_ids: set[str] = {line.strip() for line in c_labeled.splitlines() if line.strip()}
+    for line in c_all.splitlines():
+        if "\t" not in line:
+            continue
+        cid, cname = line.split("\t", 1)
+        clean_name = cname.strip().lstrip("/")
+        if clean_name.startswith(prefix_dash) or clean_name.startswith(prefix_under):
+            if cid.strip():
+                container_ids.add(cid.strip())
+
+    # Volumes by label AND by exact/prefix name (catches unlabeled pre-existing volumes)
+    v_labeled = _run_docker(env, ["volume", "ls", "--filter", label_filter, "--format", "{{.Name}}"]).stdout
+    v_all = _run_docker(env, ["volume", "ls", "--format", "{{.Name}}"]).stdout
+    volume_names: set[str] = {line.strip() for line in v_labeled.splitlines() if line.strip()}
+    for line in v_all.splitlines():
+        vname = line.strip()
+        if vname in expected_vols or vname.startswith(prefix_under):
+            volume_names.add(vname)
+
+    # Networks by label AND by exact/prefix name (catches unlabeled pre-existing networks)
+    n_labeled = _run_docker(env, ["network", "ls", "--no-trunc", "--filter", label_filter, "--format", "{{.ID}}"]).stdout
+    n_all = _run_docker(env, ["network", "ls", "--no-trunc", "--format", "{{.ID}}\t{{.Name}}"]).stdout
+    network_ids: set[str] = {line.strip() for line in n_labeled.splitlines() if line.strip()}
+    for line in n_all.splitlines():
+        if "\t" not in line:
+            continue
+        nid, nname = line.split("\t", 1)
+        clean_net = nname.strip()
+        if clean_net == expected_net or clean_net.startswith(prefix_under):
+            if nid.strip():
+                network_ids.add(nid.strip())
+
+    return sorted(container_ids), sorted(volume_names), sorted(network_ids)
+
+
+def verify_no_preexisting_project_resources(project: str, env: dict[str, str]) -> None:
+    """Refuse startup if ANY container, volume, or network (labeled OR unlabeled) already exists."""
+    validate_disposable_compose_project(project, env=env)
+    containers, volumes, networks = _discover_candidate_resources(project, env)
+    if containers or volumes or networks:
         raise UnsafeComposeIsolationError(
-            f"Refusing to overwrite or clean up pre-existing Docker resources for project {project!r}."
+            f"Refusing to start or overwrite pre-existing Docker resources for project {project!r} "
+            f"(containers={len(containers)}, volumes={len(volumes)}, networks={len(networks)})."
         )
 
 
-def verify_owned_project_volumes(project: str, env: dict[str, str]) -> list[str]:
-    """Verify every volume associated with `project` is exclusively labeled for `project`."""
+def _assert_exact_ownership_labels(
+    kind: str,
+    ident: str,
+    labels: dict[str, object],
+    *,
+    project: str,
+    run_token: str,
+) -> None:
+    if labels.get(COMPOSE_PROJECT_LABEL_KEY) != project:
+        raise UnsafeComposeIsolationError(
+            f"Refusing cleanup: {kind} {ident!r} has mismatched Compose project label."
+        )
+    if labels.get(DISPOSABLE_PHASE_LABEL_KEY) != DISPOSABLE_PHASE_LABEL_VALUE:
+        raise UnsafeComposeIsolationError(
+            f"Refusing cleanup: {kind} {ident!r} missing required disposable phase label."
+        )
+    if labels.get(DISPOSABLE_RUN_LABEL_KEY) != run_token:
+        raise UnsafeComposeIsolationError(
+            f"Refusing cleanup: {kind} {ident!r} has missing or mismatched per-run ownership label."
+        )
+
+
+def inspect_and_verify_disposable_resources(
+    project: str,
+    env: dict[str, str],
+    *,
+    run_token: str,
+) -> VerifiedDisposableResources:
+    """Positively verify exact per-run ownership of EVERY container, volume, and network before deletion."""
     validate_disposable_compose_project(project, env=env)
-    label_filter = f"label=com.docker.compose.project={project}"
-    raw_vols = _run_docker(env, ["volume", "ls", "--filter", label_filter, "--format", "{{.Name}}"]).stdout.strip()
-    vol_names = [v.strip() for v in raw_vols.splitlines() if v.strip()]
-    if not vol_names:
-        return []
-    insp = _run_docker(env, ["volume", "inspect", *vol_names])
-    inspected = json.loads(insp.stdout)
-    for vol in inspected:
-        name = str(vol.get("Name", ""))
-        labels = vol.get("Labels") or {}
-        owner_proj = str(labels.get("com.docker.compose.project", ""))
-        if owner_proj != project or not name.startswith(f"{project}_"):
-            raise UnsafeComposeIsolationError(
-                f"Refusing destructive cleanup: volume {name!r} is not exclusively owned by {project!r}."
-            )
-    return vol_names
+    validate_run_token(run_token)
+    _assert_pinned_local_endpoint_in_env(env)
+
+    candidate_containers, candidate_volumes, candidate_networks = _discover_candidate_resources(project, env)
+    if not (candidate_containers or candidate_volumes or candidate_networks):
+        return VerifiedDisposableResources(
+            project=project,
+            run_token=run_token,
+            container_ids=(),
+            volume_names=(),
+            network_ids=(),
+        )
+
+    expected_vols = _expected_volume_names(project)
+    expected_net = _expected_network_name(project)
+    prefix_dash = f"{project}-"
+    prefix_under = f"{project}_"
+
+    # 1. Inspect & verify every candidate volume
+    verified_volumes: list[str] = []
+    if candidate_volumes:
+        vol_raw = _run_docker(env, ["volume", "inspect", *candidate_volumes]).stdout
+        vol_objs = json.loads(vol_raw)
+        if not isinstance(vol_objs, list) or len(vol_objs) != len(candidate_volumes):
+            raise UnsafeComposeIsolationError("Docker volume inspection count mismatch; refusing cleanup.")
+        for vol in vol_objs:
+            vname = str(vol.get("Name", ""))
+            if vname not in expected_vols:
+                raise UnsafeComposeIsolationError(
+                    f"Refusing cleanup: unexpected or external volume name {vname!r}."
+                )
+            labels = vol.get("Labels") or {}
+            if not isinstance(labels, dict):
+                raise UnsafeComposeIsolationError(f"Refusing cleanup: volume {vname!r} has invalid labels.")
+            _assert_exact_ownership_labels("volume", vname, labels, project=project, run_token=run_token)
+            verified_volumes.append(vname)
+    verified_vol_set = set(verified_volumes)
+
+    # 2. Inspect & verify every candidate container (and reject external/foreign volume mounts)
+    verified_containers: list[str] = []
+    if candidate_containers:
+        c_raw = _run_docker(env, ["container", "inspect", *candidate_containers]).stdout
+        c_objs = json.loads(c_raw)
+        if not isinstance(c_objs, list) or len(c_objs) != len(candidate_containers):
+            raise UnsafeComposeIsolationError("Docker container inspection count mismatch; refusing cleanup.")
+        for cobj in c_objs:
+            cid = str(cobj.get("Id", ""))
+            cname = str(cobj.get("Name", "")).lstrip("/")
+            if not (cname.startswith(prefix_dash) or cname.startswith(prefix_under)):
+                raise UnsafeComposeIsolationError(
+                    f"Refusing cleanup: container {cname!r} does not match project prefix."
+                )
+            labels = ((cobj.get("Config") or {}).get("Labels")) or {}
+            if not isinstance(labels, dict):
+                raise UnsafeComposeIsolationError(f"Refusing cleanup: container {cname!r} has invalid labels.")
+            _assert_exact_ownership_labels("container", cname, labels, project=project, run_token=run_token)
+            for mount in cobj.get("Mounts") or []:
+                if str(mount.get("Type", "")).lower() == "volume":
+                    mname = str(mount.get("Name", ""))
+                    if mname not in verified_vol_set:
+                        raise UnsafeComposeIsolationError(
+                            f"Refusing cleanup: container {cname!r} references unverified or external volume {mname!r}."
+                        )
+            verified_containers.append(cid)
+    verified_container_set = set(verified_containers)
+
+    # 3. Ensure NO unrelated container uses any verified disposable volume
+    for vname in verified_volumes:
+        users_raw = _run_docker(
+            env,
+            ["ps", "-a", "--no-trunc", "--filter", f"volume={vname}", "--format", "{{.ID}}"],
+        ).stdout
+        for user_cid in (u.strip() for u in users_raw.splitlines() if u.strip()):
+            if user_cid not in verified_container_set:
+                raise UnsafeComposeIsolationError(
+                    f"Refusing cleanup: volume {vname!r} is referenced by an unrelated container."
+                )
+
+    # 4. Inspect & verify every candidate network (and reject unrelated attached containers)
+    verified_networks: list[str] = []
+    if candidate_networks:
+        n_raw = _run_docker(env, ["network", "inspect", *candidate_networks]).stdout
+        n_objs = json.loads(n_raw)
+        if not isinstance(n_objs, list) or len(n_objs) != len(candidate_networks):
+            raise UnsafeComposeIsolationError("Docker network inspection count mismatch; refusing cleanup.")
+        for nobj in n_objs:
+            nid = str(nobj.get("Id", ""))
+            nname = str(nobj.get("Name", ""))
+            if nname != expected_net:
+                raise UnsafeComposeIsolationError(f"Refusing cleanup: unexpected network {nname!r}.")
+            labels = nobj.get("Labels") or {}
+            if not isinstance(labels, dict):
+                raise UnsafeComposeIsolationError(f"Refusing cleanup: network {nname!r} has invalid labels.")
+            _assert_exact_ownership_labels("network", nname, labels, project=project, run_token=run_token)
+            attached = nobj.get("Containers") or {}
+            if isinstance(attached, dict):
+                for attached_cid in attached.keys():
+                    if str(attached_cid) not in verified_container_set:
+                        raise UnsafeComposeIsolationError(
+                            f"Refusing cleanup: network {nname!r} has an unrelated attached container."
+                        )
+            verified_networks.append(nid)
+
+    return VerifiedDisposableResources(
+        project=project,
+        run_token=run_token,
+        container_ids=tuple(verified_containers),
+        volume_names=tuple(verified_volumes),
+        network_ids=tuple(verified_networks),
+    )
+
+
+def verify_ownership_metadata_file(
+    ownership_file: Path,
+    *,
+    expected_project: str,
+    env: dict[str, str],
+) -> str:
+    """Validate ownership metadata file against current project/CI execution identity and return run_token."""
+    if not ownership_file.is_file():
+        raise UnsafeComposeIsolationError("Ownership metadata file is missing.")
+    try:
+        meta = json.loads(ownership_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise UnsafeComposeIsolationError(f"Invalid ownership metadata file: {type(exc).__name__}") from None
+    if not isinstance(meta, dict):
+        raise UnsafeComposeIsolationError("Ownership metadata file must contain a JSON object.")
+    if meta.get("project") != expected_project:
+        raise UnsafeComposeIsolationError("Ownership metadata project does not match expected project.")
+    if meta.get("phase") != DISPOSABLE_PHASE_LABEL_VALUE:
+        raise UnsafeComposeIsolationError("Ownership metadata phase mismatch.")
+    run_token = validate_run_token(str(meta.get("run_token", "")))
+
+    if env.get("GITHUB_ACTIONS", "").strip().lower() == "true":
+        expected_run_id = env.get("GITHUB_RUN_ID", "").strip()
+        expected_attempt = env.get("GITHUB_RUN_ATTEMPT", "1").strip() or "1"
+        if meta.get("github_run_id") != expected_run_id or meta.get("github_run_attempt") != expected_attempt:
+            raise UnsafeComposeIsolationError("Ownership metadata does not match current GitHub Actions run identity.")
+    return run_token
 
 
 def safe_destructive_compose_cleanup(
     project: str,
     env: dict[str, str],
     *,
-    ownership_verified: bool,
     run_token: str,
+    ownership_file: Path | None = None,
     secrets_to_redact: tuple[str, ...] = (),
-) -> None:
-    """Tear down ONLY a verified, run-owned disposable Phase 6.4 project."""
+) -> VerifiedDisposableResources:
+    """Positively verify per-run ownership of every resource, then remove ONLY verified identities."""
     validate_disposable_compose_project(project, env=env)
-    if not ownership_verified or not run_token:
-        raise UnsafeComposeIsolationError(
-            "Refusing destructive Compose cleanup without verified per-run project ownership."
+    validated_token = validate_run_token(run_token)
+    if ownership_file is not None:
+        file_token = verify_ownership_metadata_file(ownership_file, expected_project=project, env=env)
+        if file_token != validated_token:
+            raise UnsafeComposeIsolationError("Ownership file run token does not match requested cleanup token.")
+
+    verified = inspect_and_verify_disposable_resources(project, env, run_token=validated_token)
+    if verified.is_empty:
+        return verified
+
+    # Explicitly delete ONLY verified resource identities (no broad --remove-orphans)
+    if verified.container_ids:
+        _run_docker(
+            env,
+            ["rm", "-f", *verified.container_ids],
+            check=True,
+            timeout=120,
+            secrets_to_redact=secrets_to_redact,
         )
-    verify_owned_project_volumes(project, env)
-    _run_compose(
-        project,
-        env,
-        ["down", "-v", "--remove-orphans"],
-        check=True,
-        timeout=120,
-        secrets_to_redact=secrets_to_redact,
+    if verified.volume_names:
+        _run_docker(
+            env,
+            ["volume", "rm", *verified.volume_names],
+            check=True,
+            timeout=120,
+            secrets_to_redact=secrets_to_redact,
+        )
+    if verified.network_ids:
+        _run_docker(
+            env,
+            ["network", "rm", *verified.network_ids],
+            check=True,
+            timeout=120,
+            secrets_to_redact=secrets_to_redact,
+        )
+
+    # Confirm zero resources belonging to this run remain
+    remaining = inspect_and_verify_disposable_resources(project, env, run_token=validated_token)
+    if not remaining.is_empty:
+        raise RuntimeError(
+            "Disposable resources remained after verified cleanup "
+            f"(containers={len(remaining.container_ids)}, volumes={len(remaining.volume_names)}, "
+            f"networks={len(remaining.network_ids)})."
+        )
+    return verified
+
+
+def run_ci_fallback_cleanup(
+    *,
+    project: str,
+    ownership_file: Path,
+    base_env: dict[str, str] | None = None,
+) -> str:
+    """Hardened fallback cleanup entrypoint used by GitHub Actions `if: always()` step."""
+    raw_env = dict(os.environ) if base_env is None else dict(base_env)
+    validate_disposable_compose_project(project, env=raw_env)
+    if not ownership_file.is_file():
+        return "SKIPPED_NO_OWNERSHIP_FILE"
+    run_token = verify_ownership_metadata_file(ownership_file, expected_project=project, env=raw_env)
+    pinned_host = resolve_and_pin_local_docker_endpoint(raw_env)
+    isolated_env = build_isolated_subprocess_env(
+        raw_env,
+        {"NYAY_DISPOSABLE_RUN_ID": run_token},
+        pinned_docker_host=pinned_host,
     )
+    removed = safe_destructive_compose_cleanup(
+        project,
+        isolated_env,
+        run_token=run_token,
+        ownership_file=ownership_file,
+    )
+    return "NO_REMAINING_RESOURCES" if removed.is_empty else "CLEANED_VERIFIED_RESOURCES"
 
 
-def _wait_postgres_healthy(project: str, env: dict[str, str], *, timeout: int = 90) -> None:
+def _wait_postgres_healthy(
+    project: str,
+    env: dict[str, str],
+    *,
+    env_file: Path | None = None,
+    timeout: int = 90,
+) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         proc = _run_compose(
             project,
             env,
             ["ps", "--format", "json", "postgres"],
+            env_file=env_file,
             check=False,
             timeout=20,
         )
@@ -525,6 +1004,7 @@ def _wait_exec_ready(
     service: str,
     python_script: str,
     *,
+    env_file: Path | None = None,
     timeout: int = 180,
     secrets_to_redact: tuple[str, ...] = (),
 ) -> None:
@@ -535,6 +1015,7 @@ def _wait_exec_ready(
             project,
             env,
             ["exec", "-T", service, "python", "-c", python_script],
+            env_file=env_file,
             check=False,
             timeout=20,
             secrets_to_redact=secrets_to_redact,
@@ -602,9 +1083,8 @@ def _seed_controlled_preservation_fixtures(db_url: str) -> dict[str, str]:
     engine = create_engine(normalize_database_url(db_url), pool_pre_ping=True)
     try:
         with engine.begin() as conn:
-            # Single authoritative PostgreSQL timestamp for coherent ordering across all rows
             db_now: datetime = conn.execute(text("SELECT pg_catalog.now()")).scalar_one()
-            due_at = db_now + timedelta(days=5)  # Outside 24h warning window -> sla-monitor will not mutate it
+            due_at = db_now + timedelta(days=5)
 
             conn.execute(
                 text(
@@ -782,6 +1262,7 @@ def _run_db_init_against_db(
     env: dict[str, str],
     target_db: str,
     *,
+    env_file: Path | None = None,
     check: bool = False,
     secrets_to_redact: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
@@ -789,6 +1270,7 @@ def _run_db_init_against_db(
         project,
         env,
         ["run", "--rm", "-e", f"PGDATABASE={target_db}", "db-init"],
+        env_file=env_file,
         check=check,
         timeout=180,
         secrets_to_redact=secrets_to_redact,
@@ -813,9 +1295,15 @@ def run_suite(
     n8n_enc_key = "ci-p64-disposable-n8n-enc-key-04"
     secrets_tuple = (pg_pass, event_secret, callback_secret, webhook_key, n8n_enc_key)
 
+    base_env = dict(os.environ)
+    validate_disposable_compose_project(project, env=base_env)
+    pinned_docker_host = resolve_and_pin_local_docker_endpoint(base_env)
+    run_token = generate_run_token()
+
     env = build_isolated_subprocess_env(
-        dict(os.environ),
+        base_env,
         {
+            "NYAY_DISPOSABLE_RUN_ID": run_token,
             "POSTGRES_USER": pg_user,
             "POSTGRES_DB": pg_db,
             "POSTGRES_PASSWORD": pg_pass,
@@ -828,527 +1316,636 @@ def run_suite(
             "N8N_WEBHOOK_HEADER_VALUE": webhook_key,
             "N8N_ENCRYPTION_KEY": n8n_enc_key,
         },
+        pinned_docker_host=pinned_docker_host,
     )
 
-    # Validate allowlist + local opt-in + zero pre-existing resources BEFORE any mutation
-    validate_disposable_compose_project(project, env=env)
-    verify_no_preexisting_project_resources(project, env)
+    # Empty temp env-file blocks automatic Compose loading of any stray root .env file
+    with tempfile.TemporaryDirectory(prefix="nyay-p64-env-") as temp_dir:
+        empty_env_file = Path(temp_dir) / "empty.env"
+        empty_env_file.write_text("", encoding="utf-8")
 
-    run_token = secrets.token_hex(16)
-    ownership_verified = False
-    host_db_url = f"postgresql+psycopg://{pg_user}:{pg_pass}@127.0.0.1:{pg_port}/{pg_db}?sslmode=require"
+        # Validate rendered Compose config (reject external/shared/unlabeled resources) & zero pre-existing collisions
+        validate_rendered_disposable_compose_config(
+            project,
+            env,
+            run_token=run_token,
+            env_file=empty_env_file,
+            secrets_to_redact=secrets_tuple,
+        )
+        verify_no_preexisting_project_resources(project, env)
 
-    report: dict[str, object] = {
-        "project": project,
-        "generated_at": datetime.now(UTC).isoformat(),
-        "overall": "FAIL",
-        "tests": {k: "NOT RUN" for k in _ALL_TEST_KEYS},
-        "failure": None,
-        "cleanup_error": None,
-    }
-    tests: dict[str, str] = report["tests"]  # type: ignore[assignment]
-    preservation_artifact: dict[str, object] = {"project": project, "comparisons": {}}
-    tls_artifact: dict[str, object] = {"project": project}
+        host_db_url = f"postgresql+psycopg://{pg_user}:{pg_pass}@127.0.0.1:{pg_port}/{pg_db}?sslmode=require"
+        report: dict[str, object] = {
+            "project": project,
+            "run_token": run_token,
+            "generated_at": datetime.now(UTC).isoformat(),
+            "overall": "FAIL",
+            "tests": {k: "NOT RUN" for k in _ALL_TEST_KEYS},
+            "ownership_verified": False,
+            "cleanup_verified": False,
+            "failure": None,
+            "cleanup_error": None,
+        }
+        tests: dict[str, str] = report["tests"]  # type: ignore[assignment]
+        preservation_artifact: dict[str, object] = {"project": project, "comparisons": {}}
+        tls_artifact: dict[str, object] = {"project": project}
 
-    def _run_stage(stage_key: str, fn: Callable[[], None]) -> None:
-        try:
-            fn()
-            tests[stage_key] = "PASS"
-        except BaseException as exc:
-            tests[stage_key] = "FAIL"
-            report["failure"] = {
-                "stage": stage_key,
-                "error_type": type(exc).__name__,
-                "detail": sanitize_diagnostic(str(exc), secrets_to_redact=secrets_tuple),
-            }
-            raise
+        def _run_stage(stage_key: str, fn: Callable[[], None]) -> None:
+            try:
+                fn()
+                tests[stage_key] = "PASS"
+            except BaseException as exc:
+                tests[stage_key] = "FAIL"
+                report["failure"] = {
+                    "stage": stage_key,
+                    "error_type": type(exc).__name__,
+                    "detail": sanitize_diagnostic(str(exc), secrets_to_redact=secrets_tuple),
+                }
+                raise
 
-    primary_exc: BaseException | None = None
-    fp_before: dict[str, object] = {}
+        primary_exc: BaseException | None = None
+        fp_before: dict[str, object] = {}
 
-    try:
-        # Mark ownership ONLY after proving zero pre-existing project resources existed
-        ownership_verified = True
         if ownership_file is not None:
             ownership_file.parent.mkdir(parents=True, exist_ok=True)
-            ownership_file.write_text(
-                json.dumps({"project": project, "run_token": run_token}, indent=2),
-                encoding="utf-8",
-            )
-
-        # TEST-01: Fresh startup (TLS init + postgres + db-init)
-        def _test_01() -> None:
-            _run_compose(project, env, ["up", "-d", "postgres"], secrets_to_redact=secrets_tuple)
-            _wait_postgres_healthy(project, env)
-            init1 = _run_compose(project, env, ["run", "--rm", "db-init"], check=True, secrets_to_redact=secrets_tuple)
-            assert "fresh disposable database detected" in init1.stdout
-            assert "complete database contract verified (PASS)" in init1.stdout
-            eng = create_engine(normalize_database_url(host_db_url))
-            try:
-                sql_audit = evaluate_notification_sql_file(eng, _AUDIT_010_SQL)
-                assert sql_audit["overall_ready"] is True, f"Phase 6.2 SQL audit failed: {sql_audit}"
-            finally:
-                eng.dispose()
-
-        _run_stage("TEST-01_fresh_startup", _test_01)
-
-        # TEST-02: Immediate second initialization (read-only verification)
-        def _test_02() -> None:
-            init2 = _run_compose(project, env, ["run", "--rm", "db-init"], check=True, secrets_to_redact=secrets_tuple)
-            assert "existing database detected; skipping bootstrap and migrations 004-010" in init2.stdout
-            assert "complete database contract verified (PASS)" in init2.stdout
-
-        _run_stage("TEST-02_second_initialization", _test_02)
-
-        # TEST-03: Populated database preservation with canonical BEFORE/AFTER fingerprints
-        def _test_03() -> None:
-            nonlocal fp_before
-            _seed_controlled_preservation_fixtures(host_db_url)
-            fp_before = _capture_full_fingerprints(host_db_url)
-            init3 = _run_compose(project, env, ["run", "--rm", "db-init"], check=True, secrets_to_redact=secrets_tuple)
-            assert "existing database detected" in init3.stdout
-            fp_after_init = _capture_full_fingerprints(host_db_url)
-            assert fp_before == fp_after_init, "Fingerprints drifted after re-running db-init!"
-            preservation_artifact["before"] = fp_before
-            preservation_artifact["comparisons"]["after_reinit"] = {"matched": True, "counts": fp_after_init["counts"]}  # type: ignore[index]
-
-        _run_stage("TEST-03_populated_preservation", _test_03)
-
-        # TEST-04: PostgreSQL restart with existing disposable volume
-        def _test_04() -> None:
-            _run_compose(project, env, ["restart", "postgres"], secrets_to_redact=secrets_tuple)
-            _wait_postgres_healthy(project, env)
-            init4 = _run_compose(project, env, ["run", "--rm", "db-init"], check=True, secrets_to_redact=secrets_tuple)
-            assert "existing database detected" in init4.stdout
-            fp_after_restart = _capture_full_fingerprints(host_db_url)
-            assert fp_before == fp_after_restart, "Fingerprints drifted after PostgreSQL restart!"
-            preservation_artifact["comparisons"]["after_postgres_restart"] = {  # type: ignore[index]
-                "matched": True,
-                "counts": fp_after_restart["counts"],
+            ownership_payload: dict[str, str] = {
+                "project": project,
+                "phase": DISPOSABLE_PHASE_LABEL_VALUE,
+                "run_token": run_token,
             }
+            if base_env.get("GITHUB_ACTIONS", "").strip().lower() == "true":
+                ownership_payload["github_run_id"] = base_env.get("GITHUB_RUN_ID", "").strip()
+                ownership_payload["github_run_attempt"] = base_env.get("GITHUB_RUN_ATTEMPT", "1").strip() or "1"
+            ownership_file.write_text(json.dumps(ownership_payload, indent=2, sort_keys=True), encoding="utf-8")
 
-        _run_stage("TEST-04_postgres_restart", _test_04)
+        try:
+            # TEST-01: Fresh startup (TLS init + postgres + db-init) + live ownership label audit
+            def _test_01() -> None:
+                _run_compose(
+                    project,
+                    env,
+                    ["up", "-d", "postgres"],
+                    env_file=empty_env_file,
+                    secrets_to_redact=secrets_tuple,
+                )
+                _wait_postgres_healthy(project, env, env_file=empty_env_file)
+                init1 = _run_compose(
+                    project,
+                    env,
+                    ["run", "--rm", "db-init"],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+                assert "fresh disposable database detected" in init1.stdout
+                assert "complete database contract verified (PASS)" in init1.stdout
+                verified_live = inspect_and_verify_disposable_resources(project, env, run_token=run_token)
+                assert verified_live.container_ids and verified_live.volume_names and verified_live.network_ids
+                report["ownership_verified"] = True
+                eng = create_engine(normalize_database_url(host_db_url))
+                try:
+                    sql_audit = evaluate_notification_sql_file(eng, _AUDIT_010_SQL)
+                    assert sql_audit["overall_ready"] is True, f"Phase 6.2 SQL audit failed: {sql_audit}"
+                finally:
+                    eng.dispose()
 
-        # TEST-05: Complete Compose recreation (down WITHOUT -v, up -d) + verified n8n persistence
-        def _test_05() -> None:
-            _run_compose(project, env, ["up", "-d"], secrets_to_redact=secrets_tuple)
-            h1 = _wait_http_200(f"http://127.0.0.1:{backend_port}/api/v1/health/database")
-            assert h1.json()["status"] == "healthy"
-            _wait_http_200(f"http://127.0.0.1:{n8n_port}/healthz")
+            _run_stage("TEST-01_fresh_startup", _test_01)
 
-            # Write controlled synthetic n8n persistence marker and verify n8n database/config exist
-            n8n_marker = f"nyay-p64-n8n-persist-{run_token}"
-            _run_compose(
-                project,
-                env,
-                [
-                    "exec",
-                    "-T",
-                    "n8n",
-                    "sh",
-                    "-eu",
-                    "-c",
-                    f"test -s /home/node/.n8n/database.sqlite && printf '%s' '{n8n_marker}' > /home/node/.n8n/.nyay_p64_marker",
-                ],
-                check=True,
-                secrets_to_redact=secrets_tuple,
-            )
+            # TEST-02: Immediate second initialization (read-only verification)
+            def _test_02() -> None:
+                init2 = _run_compose(
+                    project,
+                    env,
+                    ["run", "--rm", "db-init"],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+                assert "existing database detected; skipping bootstrap and migrations 004-010" in init2.stdout
+                assert "complete database contract verified (PASS)" in init2.stdout
 
-            # Stop without deleting volumes (NEVER -v!) and recreate full stack
-            _run_compose(project, env, ["down", "--remove-orphans"], secrets_to_redact=secrets_tuple)
-            _run_compose(project, env, ["up", "-d"], secrets_to_redact=secrets_tuple)
-            _wait_postgres_healthy(project, env)
-            h2 = _wait_http_200(f"http://127.0.0.1:{backend_port}/api/v1/health/database")
-            assert h2.json()["status"] == "healthy"
-            _wait_http_200(f"http://127.0.0.1:{n8n_port}/healthz")
+            _run_stage("TEST-02_second_initialization", _test_02)
 
-            # Verify n8n volume marker & sqlite persisted across recreation
-            persisted_marker = _run_compose(
-                project,
-                env,
-                [
-                    "exec",
-                    "-T",
-                    "n8n",
-                    "sh",
-                    "-eu",
-                    "-c",
-                    "test -s /home/node/.n8n/database.sqlite && cat /home/node/.n8n/.nyay_p64_marker",
-                ],
-                check=True,
-                secrets_to_redact=secrets_tuple,
-            ).stdout.strip()
-            assert persisted_marker == n8n_marker, "n8n volume marker did not persist across Compose recreation!"
+            # TEST-03: Populated database preservation with canonical BEFORE/AFTER fingerprints
+            def _test_03() -> None:
+                nonlocal fp_before
+                _seed_controlled_preservation_fixtures(host_db_url)
+                fp_before = _capture_full_fingerprints(host_db_url)
+                init3 = _run_compose(
+                    project,
+                    env,
+                    ["run", "--rm", "db-init"],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+                assert "existing database detected" in init3.stdout
+                fp_after_init = _capture_full_fingerprints(host_db_url)
+                assert fp_before == fp_after_init, "Fingerprints drifted after re-running db-init!"
+                preservation_artifact["before"] = fp_before
+                preservation_artifact["comparisons"]["after_reinit"] = {"matched": True, "counts": fp_after_init["counts"]}  # type: ignore[index]
 
-            fp_after_recreate = _capture_full_fingerprints(host_db_url)
-            assert fp_before == fp_after_recreate, "Fingerprints drifted after full Compose recreation!"
-            preservation_artifact["comparisons"]["after_compose_recreation"] = {  # type: ignore[index]
-                "matched": True,
-                "counts": fp_after_recreate["counts"],
-                "n8n_volume_persisted": True,
-            }
+            _run_stage("TEST-03_populated_preservation", _test_03)
 
-        _run_stage("TEST-05_compose_recreation", _test_05)
+            # TEST-04: PostgreSQL restart with existing disposable volume
+            def _test_04() -> None:
+                _run_compose(
+                    project,
+                    env,
+                    ["restart", "postgres"],
+                    env_file=empty_env_file,
+                    secrets_to_redact=secrets_tuple,
+                )
+                _wait_postgres_healthy(project, env, env_file=empty_env_file)
+                init4 = _run_compose(
+                    project,
+                    env,
+                    ["run", "--rm", "db-init"],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+                assert "existing database detected" in init4.stdout
+                fp_after_restart = _capture_full_fingerprints(host_db_url)
+                assert fp_before == fp_after_restart, "Fingerprints drifted after PostgreSQL restart!"
+                preservation_artifact["comparisons"]["after_postgres_restart"] = {  # type: ignore[index]
+                    "matched": True,
+                    "counts": fp_after_restart["counts"],
+                }
 
-        # TEST-06: TLS verification (host + backend container + normalize_database_url strictness)
-        def _test_06() -> None:
-            eng_tls = create_engine(normalize_database_url(host_db_url))
-            try:
-                with eng_tls.connect() as conn:
-                    ssl_row = conn.execute(
-                        text(
-                            "SELECT ssl, version, cipher FROM pg_catalog.pg_stat_ssl "
-                            "WHERE pid = pg_catalog.pg_backend_pid()"
+            _run_stage("TEST-04_postgres_restart", _test_04)
+
+            # TEST-05: Complete Compose recreation (down WITHOUT -v, up -d) + verified n8n persistence
+            def _test_05() -> None:
+                _run_compose(
+                    project,
+                    env,
+                    ["up", "-d"],
+                    env_file=empty_env_file,
+                    secrets_to_redact=secrets_tuple,
+                )
+                h1 = _wait_http_200(f"http://127.0.0.1:{backend_port}/api/v1/health/database")
+                assert h1.json()["status"] == "healthy"
+                _wait_http_200(f"http://127.0.0.1:{n8n_port}/healthz")
+
+                n8n_marker = f"nyay-p64-n8n-persist-{run_token}"
+                _run_compose(
+                    project,
+                    env,
+                    [
+                        "exec",
+                        "-T",
+                        "n8n",
+                        "sh",
+                        "-eu",
+                        "-c",
+                        f"test -s /home/node/.n8n/database.sqlite && printf '%s' '{n8n_marker}' > /home/node/.n8n/.nyay_p64_marker",
+                    ],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+
+                # Stop containers without deleting volumes (NEVER -v, no --remove-orphans) and recreate with same run_token
+                _run_compose(
+                    project,
+                    env,
+                    ["down"],
+                    env_file=empty_env_file,
+                    secrets_to_redact=secrets_tuple,
+                )
+                _run_compose(
+                    project,
+                    env,
+                    ["up", "-d"],
+                    env_file=empty_env_file,
+                    secrets_to_redact=secrets_tuple,
+                )
+                _wait_postgres_healthy(project, env, env_file=empty_env_file)
+                h2 = _wait_http_200(f"http://127.0.0.1:{backend_port}/api/v1/health/database")
+                assert h2.json()["status"] == "healthy"
+                _wait_http_200(f"http://127.0.0.1:{n8n_port}/healthz")
+
+                persisted_marker = _run_compose(
+                    project,
+                    env,
+                    [
+                        "exec",
+                        "-T",
+                        "n8n",
+                        "sh",
+                        "-eu",
+                        "-c",
+                        "test -s /home/node/.n8n/database.sqlite && cat /home/node/.n8n/.nyay_p64_marker",
+                    ],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                ).stdout.strip()
+                assert persisted_marker == n8n_marker, "n8n volume marker did not persist across Compose recreation!"
+
+                # Verify every recreated container, volume, and network still carries exact per-run ownership
+                verified_recreated = inspect_and_verify_disposable_resources(project, env, run_token=run_token)
+                assert len(verified_recreated.volume_names) == len(EXPECTED_DISPOSABLE_VOLUME_KEYS)
+
+                fp_after_recreate = _capture_full_fingerprints(host_db_url)
+                assert fp_before == fp_after_recreate, "Fingerprints drifted after full Compose recreation!"
+                preservation_artifact["comparisons"]["after_compose_recreation"] = {  # type: ignore[index]
+                    "matched": True,
+                    "counts": fp_after_recreate["counts"],
+                    "n8n_volume_persisted": True,
+                }
+
+            _run_stage("TEST-05_compose_recreation", _test_05)
+
+            # TEST-06: TLS verification (host + backend container + normalize_database_url strictness)
+            def _test_06() -> None:
+                eng_tls = create_engine(normalize_database_url(host_db_url))
+                try:
+                    with eng_tls.connect() as conn:
+                        ssl_row = conn.execute(
+                            text(
+                                "SELECT ssl, version, cipher FROM pg_catalog.pg_stat_ssl "
+                                "WHERE pid = pg_catalog.pg_backend_pid()"
+                            )
+                        ).one()
+                        assert ssl_row[0] is True and ssl_row[1] and ssl_row[2]
+                        host_tls_info = {
+                            "ssl": bool(ssl_row[0]),
+                            "version": str(ssl_row[1]),
+                            "cipher": str(ssl_row[2]),
+                        }
+                finally:
+                    eng_tls.dispose()
+
+                in_container = _run_compose(
+                    project,
+                    env,
+                    ["exec", "-T", "backend", "python", "-c", BACKEND_TLS_PROBE_SCRIPT],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+                backend_tls_info = json.loads(in_container.stdout.strip().splitlines()[-1])
+                assert backend_tls_info["ssl"] is True and backend_tls_info["version"] and backend_tls_info["cipher"]
+
+                try:
+                    normalize_database_url("postgresql+psycopg://u:p@postgres:5432/nyay_grievance_test?sslmode=disable")
+                    raise AssertionError("normalize_database_url unexpectedly allowed sslmode=disable on postgres!")
+                except InvalidDatabaseUrlError:
+                    pass
+
+                tls_artifact["host_connection"] = host_tls_info
+                tls_artifact["backend_container_connection"] = backend_tls_info
+                tls_artifact["remote_sslmode_disable_rejected"] = True
+                report["tls"] = tls_artifact
+
+            _run_stage("TEST-06_tls_verification", _test_06)
+
+            # TEST-07: Missing / invalid environment marker rejected safely
+            def _test_07() -> None:
+                bad_marker_db = "nyay_grievance_test_badmarker"
+                _create_isolated_sub_db(host_db_url, bad_marker_db)
+                try:
+                    _run_db_init_against_db(
+                        project,
+                        env,
+                        bad_marker_db,
+                        env_file=empty_env_file,
+                        check=True,
+                        secrets_to_redact=secrets_tuple,
+                    )
+                    bad_marker_url = (
+                        f"postgresql+psycopg://{pg_user}:{pg_pass}@127.0.0.1:{pg_port}/{bad_marker_db}?sslmode=require"
+                    )
+                    em = create_engine(normalize_database_url(bad_marker_url))
+                    try:
+                        with em.begin() as conn:
+                            conn.execute(text("DELETE FROM app.test_environment_marker"))
+                    finally:
+                        em.dispose()
+                    res_bad_marker = _run_db_init_against_db(
+                        project,
+                        env,
+                        bad_marker_db,
+                        env_file=empty_env_file,
+                        check=False,
+                        secrets_to_redact=secrets_tuple,
+                    )
+                    assert res_bad_marker.returncode != 0
+                    assert "marker" in (res_bad_marker.stderr + res_bad_marker.stdout).lower()
+                finally:
+                    _drop_isolated_sub_db(host_db_url, bad_marker_db)
+
+            _run_stage("TEST-07_missing_marker_rejected", _test_07)
+
+            # TEST-08: Incomplete migration (missing notification table) rejected safely
+            def _test_08() -> None:
+                partial_db = "nyay_grievance_test_partial"
+                _create_isolated_sub_db(host_db_url, partial_db)
+                try:
+                    _run_db_init_against_db(
+                        project,
+                        env,
+                        partial_db,
+                        env_file=empty_env_file,
+                        check=True,
+                        secrets_to_redact=secrets_tuple,
+                    )
+                    partial_url = (
+                        f"postgresql+psycopg://{pg_user}:{pg_pass}@127.0.0.1:{pg_port}/{partial_db}?sslmode=require"
+                    )
+                    ep = create_engine(normalize_database_url(partial_url))
+                    try:
+                        with ep.begin() as conn:
+                            conn.execute(text("DROP TABLE app.sla_alert_claims"))
+                    finally:
+                        ep.dispose()
+                    res_partial = _run_db_init_against_db(
+                        project,
+                        env,
+                        partial_db,
+                        env_file=empty_env_file,
+                        check=False,
+                        secrets_to_redact=secrets_tuple,
+                    )
+                    assert res_partial.returncode != 0
+                    assert "sla_alert_claims" in (res_partial.stderr + res_partial.stdout)
+                finally:
+                    _drop_isolated_sub_db(host_db_url, partial_db)
+
+            _run_stage("TEST-08_incomplete_migration_rejected", _test_08)
+
+            # TEST-09: Concurrent initialization serialized safely by session advisory lock
+            def _test_09() -> None:
+                conc_db = "nyay_grievance_test_concurrent"
+                _create_isolated_sub_db(host_db_url, conc_db)
+                try:
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        f1 = pool.submit(
+                            _run_db_init_against_db,
+                            project,
+                            env,
+                            conc_db,
+                            env_file=empty_env_file,
+                            check=False,
+                            secrets_to_redact=secrets_tuple,
                         )
-                    ).one()
-                    assert ssl_row[0] is True and ssl_row[1] and ssl_row[2]
-                    host_tls_info = {
-                        "ssl": bool(ssl_row[0]),
-                        "version": str(ssl_row[1]),
-                        "cipher": str(ssl_row[2]),
-                    }
-            finally:
-                eng_tls.dispose()
-
-            in_container = _run_compose(
-                project,
-                env,
-                ["exec", "-T", "backend", "python", "-c", BACKEND_TLS_PROBE_SCRIPT],
-                check=True,
-                secrets_to_redact=secrets_tuple,
-            )
-            backend_tls_info = json.loads(in_container.stdout.strip().splitlines()[-1])
-            assert backend_tls_info["ssl"] is True and backend_tls_info["version"] and backend_tls_info["cipher"]
-
-            try:
-                normalize_database_url("postgresql+psycopg://u:p@postgres:5432/nyay_grievance_test?sslmode=disable")
-                raise AssertionError("normalize_database_url unexpectedly allowed sslmode=disable on postgres!")
-            except InvalidDatabaseUrlError:
-                pass
-
-            tls_artifact["host_connection"] = host_tls_info
-            tls_artifact["backend_container_connection"] = backend_tls_info
-            tls_artifact["remote_sslmode_disable_rejected"] = True
-            report["tls"] = tls_artifact
-
-        _run_stage("TEST-06_tls_verification", _test_06)
-
-        # TEST-07: Missing / invalid environment marker rejected safely
-        def _test_07() -> None:
-            bad_marker_db = "nyay_grievance_test_badmarker"
-            _create_isolated_sub_db(host_db_url, bad_marker_db)
-            try:
-                _run_db_init_against_db(project, env, bad_marker_db, check=True, secrets_to_redact=secrets_tuple)
-                bad_marker_url = (
-                    f"postgresql+psycopg://{pg_user}:{pg_pass}@127.0.0.1:{pg_port}/{bad_marker_db}?sslmode=require"
-                )
-                em = create_engine(normalize_database_url(bad_marker_url))
-                try:
-                    with em.begin() as conn:
-                        conn.execute(text("DELETE FROM app.test_environment_marker"))
-                finally:
-                    em.dispose()
-                res_bad_marker = _run_db_init_against_db(
-                    project, env, bad_marker_db, check=False, secrets_to_redact=secrets_tuple
-                )
-                assert res_bad_marker.returncode != 0
-                assert "marker" in (res_bad_marker.stderr + res_bad_marker.stdout).lower()
-            finally:
-                _drop_isolated_sub_db(host_db_url, bad_marker_db)
-
-        _run_stage("TEST-07_missing_marker_rejected", _test_07)
-
-        # TEST-08: Incomplete migration (missing notification table) rejected safely
-        def _test_08() -> None:
-            partial_db = "nyay_grievance_test_partial"
-            _create_isolated_sub_db(host_db_url, partial_db)
-            try:
-                _run_db_init_against_db(project, env, partial_db, check=True, secrets_to_redact=secrets_tuple)
-                partial_url = (
-                    f"postgresql+psycopg://{pg_user}:{pg_pass}@127.0.0.1:{pg_port}/{partial_db}?sslmode=require"
-                )
-                ep = create_engine(normalize_database_url(partial_url))
-                try:
-                    with ep.begin() as conn:
-                        conn.execute(text("DROP TABLE app.sla_alert_claims"))
-                finally:
-                    ep.dispose()
-                res_partial = _run_db_init_against_db(
-                    project, env, partial_db, check=False, secrets_to_redact=secrets_tuple
-                )
-                assert res_partial.returncode != 0
-                assert "sla_alert_claims" in (res_partial.stderr + res_partial.stdout)
-            finally:
-                _drop_isolated_sub_db(host_db_url, partial_db)
-
-        _run_stage("TEST-08_incomplete_migration_rejected", _test_08)
-
-        # TEST-09: Concurrent initialization serialized safely by session advisory lock
-        def _test_09() -> None:
-            conc_db = "nyay_grievance_test_concurrent"
-            _create_isolated_sub_db(host_db_url, conc_db)
-            try:
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    f1 = pool.submit(
-                        _run_db_init_against_db,
-                        project,
-                        env,
-                        conc_db,
-                        check=False,
-                        secrets_to_redact=secrets_tuple,
+                        f2 = pool.submit(
+                            _run_db_init_against_db,
+                            project,
+                            env,
+                            conc_db,
+                            env_file=empty_env_file,
+                            check=False,
+                            secrets_to_redact=secrets_tuple,
+                        )
+                        r1 = f1.result(timeout=180)
+                        r2 = f2.result(timeout=180)
+                    assert r1.returncode == 0 and r2.returncode == 0, (
+                        f"Concurrent init failed: rc=({r1.returncode},{r2.returncode})"
                     )
-                    f2 = pool.submit(
-                        _run_db_init_against_db,
-                        project,
-                        env,
-                        conc_db,
-                        check=False,
-                        secrets_to_redact=secrets_tuple,
-                    )
-                    r1 = f1.result(timeout=180)
-                    r2 = f2.result(timeout=180)
-                assert r1.returncode == 0 and r2.returncode == 0, (
-                    f"Concurrent init failed: rc=({r1.returncode},{r2.returncode})"
-                )
-                modes = [
-                    "fresh" if "fresh disposable database detected" in r.stdout else "existing"
-                    for r in (r1, r2)
-                ]
-                assert sorted(modes) == ["existing", "fresh"], f"Expected one fresh + one existing, got {modes}"
-            finally:
-                _drop_isolated_sub_db(host_db_url, conc_db)
+                    modes = [
+                        "fresh" if "fresh disposable database detected" in r.stdout else "existing"
+                        for r in (r1, r2)
+                    ]
+                    assert sorted(modes) == ["existing", "fresh"], f"Expected one fresh + one existing, got {modes}"
+                finally:
+                    _drop_isolated_sub_db(host_db_url, conc_db)
 
-        _run_stage("TEST-09_concurrent_initialization", _test_09)
+            _run_stage("TEST-09_concurrent_initialization", _test_09)
 
-        # TEST-10: Complete notification regression (synthetic enqueue, simulator templates, callbacks, workers)
-        def _test_10() -> None:
-            _wait_exec_ready(
-                project,
-                env,
-                "notification-dispatcher",
-                DISPATCHER_READY_PROBE_SCRIPT,
-                secrets_to_redact=secrets_tuple,
-            )
-            _wait_exec_ready(
-                project,
-                env,
-                "sla-monitor",
-                SLA_READY_PROBE_SCRIPT,
-                secrets_to_redact=secrets_tuple,
-            )
-
-            # 10a. Live documented --enqueue-synthetic inside notification-dispatcher (FIX-07)
-            enq = _run_compose(
-                project,
-                env,
-                [
-                    "exec",
-                    "-T",
+            # TEST-10: Complete notification regression (synthetic enqueue, simulator templates, callbacks, workers)
+            def _test_10() -> None:
+                _wait_exec_ready(
+                    project,
+                    env,
                     "notification-dispatcher",
-                    "python",
-                    "-m",
-                    "scripts.run_notification_dispatcher",
-                    "--enqueue-synthetic",
-                    "--alias",
-                    "citizen-demo",
-                    "--locale",
-                    "mr",
-                    "--template",
-                    "grievance_registered",
-                ],
-                check=True,
-                secrets_to_redact=secrets_tuple,
-            )
-            m_evt = re.search(r"event_id=(\S+)", enq.stdout)
-            assert m_evt is not None and m_evt.group(1) != "none", f"Missing synthetic event_id in: {enq.stdout}"
-            syn_event_id = m_evt.group(1)
+                    DISPATCHER_READY_PROBE_SCRIPT,
+                    env_file=empty_env_file,
+                    secrets_to_redact=secrets_tuple,
+                )
+                _wait_exec_ready(
+                    project,
+                    env,
+                    "sla-monitor",
+                    SLA_READY_PROBE_SCRIPT,
+                    env_file=empty_env_file,
+                    secrets_to_redact=secrets_tuple,
+                )
 
-            eng_syn = create_engine(normalize_database_url(host_db_url))
-            try:
-                with eng_syn.connect() as conn:
-                    outbox_cnt = int(
-                        conn.execute(
-                            text("SELECT COUNT(*) FROM app.notification_outbox WHERE event_id = :eid"),
-                            {"eid": syn_event_id},
-                        ).scalar_one()
-                    )
-                    deliv_channels = sorted(
+                enq = _run_compose(
+                    project,
+                    env,
+                    [
+                        "exec",
+                        "-T",
+                        "notification-dispatcher",
+                        "python",
+                        "-m",
+                        "scripts.run_notification_dispatcher",
+                        "--enqueue-synthetic",
+                        "--alias",
+                        "citizen-demo",
+                        "--locale",
+                        "mr",
+                        "--template",
+                        "grievance_registered",
+                    ],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+                m_evt = re.search(r"event_id=(\S+)", enq.stdout)
+                assert m_evt is not None and m_evt.group(1) != "none", f"Missing synthetic event_id in: {enq.stdout}"
+                syn_event_id = m_evt.group(1)
+
+                eng_syn = create_engine(normalize_database_url(host_db_url))
+                try:
+                    with eng_syn.connect() as conn:
+                        outbox_cnt = int(
+                            conn.execute(
+                                text("SELECT COUNT(*) FROM app.notification_outbox WHERE event_id = :eid"),
+                                {"eid": syn_event_id},
+                            ).scalar_one()
+                        )
+                        deliv_channels = sorted(
+                            conn.execute(
+                                text(
+                                    "SELECT d.channel FROM app.notification_deliveries d "
+                                    "JOIN app.notification_outbox o ON o.id = d.outbox_id "
+                                    "WHERE o.event_id = :eid"
+                                ),
+                                {"eid": syn_event_id},
+                            ).scalars().all()
+                        )
+                        assert outbox_cnt == 1, f"Expected 1 synthetic outbox row, got {outbox_cnt}"
+                        assert deliv_channels == ["email", "sms", "whatsapp"], f"Unexpected channels: {deliv_channels}"
+                finally:
+                    eng_syn.dispose()
+
+                sim_probe = _run_compose(
+                    project,
+                    env,
+                    ["exec", "-T", "notification-dispatcher", "python", "-c", SIMULATOR_MULTILINGUAL_PROBE_SCRIPT],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+                assert "SIMULATOR_MULTILINGUAL_OK" in sim_probe.stdout
+
+                inbox_probe = _run_compose(
+                    project,
+                    env,
+                    ["exec", "-T", "notification-simulator", "python", "-c", SIMULATOR_INBOX_VERIFY_SCRIPT],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+                assert "SIMULATOR_INBOX_VERIFIED" in inbox_probe.stdout
+
+                dlv_test_id = f"dlv-p64-cb-{uuid.uuid4().hex[:10]}"
+                evt_test_id = f"evt-p64-cb-{uuid.uuid4().hex[:10]}"
+                ak_test = f"p64:cb:{uuid.uuid4().hex[:14]}"
+                payload_cb = json.dumps(
+                    {
+                        "action_key": ak_test,
+                        "alias": "citizen-demo",
+                        "channel": "sms",
+                        "delivery_id": dlv_test_id,
+                        "event_id": evt_test_id,
+                        "locale": "mr",
+                        "template": "grievance_registered",
+                        "trace_id": "trc-p64-cb-001",
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                phash_cb = hashlib.sha256(payload_cb.encode("utf-8")).hexdigest()
+
+                eng_cb = create_engine(normalize_database_url(host_db_url))
+                try:
+                    with eng_cb.begin() as conn:
+                        db_now_cb: datetime = conn.execute(text("SELECT pg_catalog.now()")).scalar_one()
+                        ob_id = uuid.uuid4()
                         conn.execute(
                             text(
-                                "SELECT d.channel FROM app.notification_deliveries d "
-                                "JOIN app.notification_outbox o ON o.id = d.outbox_id "
-                                "WHERE o.event_id = :eid"
+                                "INSERT INTO app.notification_outbox ("
+                                "id, event_id, action_key, event_type, recipient_alias, preferred_language, "
+                                "template, trace_id, is_sensitive_masked, created_at, updated_at"
+                                ") VALUES ("
+                                ":oid, :eid, :ak, 'GRIEVANCE_REGISTERED', 'citizen-demo', 'mr', "
+                                "'grievance_registered', 'trc-p64-cb-001', false, :now, :now)"
                             ),
-                            {"eid": syn_event_id},
-                        ).scalars().all()
-                    )
-                    assert outbox_cnt == 1, f"Expected 1 synthetic outbox row, got {outbox_cnt}"
-                    assert deliv_channels == ["email", "sms", "whatsapp"], f"Unexpected channels: {deliv_channels}"
-            finally:
-                eng_syn.dispose()
-
-            # 10b. Multilingual simulator template rendering, replay, bad-sig 401, mismatch 422 (FIX-06)
-            sim_probe = _run_compose(
-                project,
-                env,
-                ["exec", "-T", "notification-dispatcher", "python", "-c", SIMULATOR_MULTILINGUAL_PROBE_SCRIPT],
-                check=True,
-                secrets_to_redact=secrets_tuple,
-            )
-            assert "SIMULATOR_MULTILINGUAL_OK" in sim_probe.stdout
-
-            inbox_probe = _run_compose(
-                project,
-                env,
-                ["exec", "-T", "notification-simulator", "python", "-c", SIMULATOR_INBOX_VERIFY_SCRIPT],
-                check=True,
-                secrets_to_redact=secrets_tuple,
-            )
-            assert "SIMULATOR_INBOX_VERIFIED" in inbox_probe.stdout
-
-            # 10c. Callback authentication, valid acceptance, and duplicate replay protection (FIX-04 timestamps)
-            dlv_test_id = f"dlv-p64-cb-{uuid.uuid4().hex[:10]}"
-            evt_test_id = f"evt-p64-cb-{uuid.uuid4().hex[:10]}"
-            ak_test = f"p64:cb:{uuid.uuid4().hex[:14]}"
-            payload_cb = json.dumps(
-                {
-                    "action_key": ak_test,
-                    "alias": "citizen-demo",
-                    "channel": "sms",
-                    "delivery_id": dlv_test_id,
-                    "event_id": evt_test_id,
-                    "locale": "mr",
-                    "template": "grievance_registered",
-                    "trace_id": "trc-p64-cb-001",
-                },
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            phash_cb = hashlib.sha256(payload_cb.encode("utf-8")).hexdigest()
-
-            eng_cb = create_engine(normalize_database_url(host_db_url))
-            try:
-                with eng_cb.begin() as conn:
-                    db_now_cb: datetime = conn.execute(text("SELECT pg_catalog.now()")).scalar_one()
-                    ob_id = uuid.uuid4()
-                    conn.execute(
-                        text(
-                            "INSERT INTO app.notification_outbox ("
-                            "id, event_id, action_key, event_type, recipient_alias, preferred_language, "
-                            "template, trace_id, is_sensitive_masked, created_at, updated_at"
-                            ") VALUES ("
-                            ":oid, :eid, :ak, 'GRIEVANCE_REGISTERED', 'citizen-demo', 'mr', "
-                            "'grievance_registered', 'trc-p64-cb-001', false, :now, :now)"
-                        ),
-                        {"oid": ob_id, "eid": evt_test_id, "ak": ak_test, "now": db_now_cb},
-                    )
-                    conn.execute(
-                        text(
-                            "INSERT INTO app.notification_deliveries ("
-                            "id, delivery_id, outbox_id, channel, canonical_payload, payload_hash, "
-                            "status, attempt_count, max_attempts, last_attempt_at, created_at, updated_at"
-                            ") VALUES ("
-                            ":pk, :did, :oid, 'sms', :pl, :ph, 'AWAITING_CALLBACK', 1, 5, :now, :now, :now)"
-                        ),
-                        {
-                            "pk": uuid.uuid4(),
-                            "did": dlv_test_id,
-                            "oid": ob_id,
-                            "pl": payload_cb,
-                            "ph": phash_cb,
-                            "now": db_now_cb,
-                        },
-                    )
-                    conn.execute(
-                        text(
-                            "INSERT INTO app.notification_delivery_attempts ("
-                            "id, delivery_id, attempt_number, started_at, result_status, http_status, created_at"
-                            ") VALUES (:aid, :did, 1, :now, 'AWAITING_CALLBACK', 200, :now)"
-                        ),
-                        {"aid": uuid.uuid4(), "did": dlv_test_id, "now": db_now_cb},
-                    )
-            finally:
-                eng_cb.dispose()
-
-            now_ts = int(time.time())
-            inner_cb = json.dumps(
-                {"delivery_id": dlv_test_id, "status": "delivered", "replay": False},
-                separators=(",", ":"),
-            )
-            bad_resp = httpx.post(
-                f"http://127.0.0.1:{backend_port}/api/v1/callbacks/n8n",
-                json={"payload": inner_cb, "timestamp": now_ts, "signature": "0" * 64},
-                timeout=10.0,
-            )
-            assert bad_resp.status_code == 401, f"Expected 401 on invalid callback signature, got {bad_resp.status_code}"
-
-            good_sig = signature(inner_cb.encode("utf-8"), now_ts, callback_secret)
-            ok_resp = httpx.post(
-                f"http://127.0.0.1:{backend_port}/api/v1/callbacks/n8n",
-                json={"payload": inner_cb, "timestamp": now_ts, "signature": good_sig},
-                timeout=10.0,
-            )
-            assert ok_resp.status_code == 200, f"Expected 200 on valid callback, got {ok_resp.status_code}"
-
-            dup_resp = httpx.post(
-                f"http://127.0.0.1:{backend_port}/api/v1/callbacks/n8n",
-                json={"payload": inner_cb, "timestamp": now_ts, "signature": good_sig},
-                timeout=10.0,
-            )
-            assert dup_resp.status_code == 200
-
-            # 10d. Dispatcher & SLA monitor --once runs cleanly without duplicating delivered rows
-            _run_compose(
-                project,
-                env,
-                ["exec", "-T", "notification-dispatcher", "python", "-m", "scripts.run_notification_dispatcher", "--once"],
-                check=True,
-                secrets_to_redact=secrets_tuple,
-            )
-            _run_compose(
-                project,
-                env,
-                ["exec", "-T", "sla-monitor", "python", "-m", "scripts.run_sla_monitor", "--once"],
-                check=True,
-                secrets_to_redact=secrets_tuple,
-            )
-
-            eng_v = create_engine(normalize_database_url(host_db_url))
-            try:
-                with eng_v.connect() as conn:
-                    st = conn.execute(
-                        text("SELECT status, attempt_count FROM app.notification_deliveries WHERE delivery_id = :did"),
-                        {"did": dlv_test_id},
-                    ).one()
-                    assert st[0] == "DELIVERED" and int(st[1]) == 1
-                    rc_cnt = int(
+                            {"oid": ob_id, "eid": evt_test_id, "ak": ak_test, "now": db_now_cb},
+                        )
                         conn.execute(
-                            text("SELECT COUNT(*) FROM app.notification_callback_receipts WHERE delivery_id = :did"),
-                            {"did": dlv_test_id},
-                        ).scalar_one()
-                    )
-                    assert rc_cnt == 1
-                    sla_cnt = int(conn.execute(text("SELECT COUNT(*) FROM app.sla_alert_claims")).scalar_one())
-                    assert sla_cnt == 1, f"Expected 1 preserved SLA claim without duplicates, got {sla_cnt}"
-            finally:
-                eng_v.dispose()
+                            text(
+                                "INSERT INTO app.notification_deliveries ("
+                                "id, delivery_id, outbox_id, channel, canonical_payload, payload_hash, "
+                                "status, attempt_count, max_attempts, last_attempt_at, created_at, updated_at"
+                                ") VALUES ("
+                                ":pk, :did, :oid, 'sms', :pl, :ph, 'AWAITING_CALLBACK', 1, 5, :now, :now, :now)"
+                            ),
+                            {
+                                "pk": uuid.uuid4(),
+                                "did": dlv_test_id,
+                                "oid": ob_id,
+                                "pl": payload_cb,
+                                "ph": phash_cb,
+                                "now": db_now_cb,
+                            },
+                        )
+                        conn.execute(
+                            text(
+                                "INSERT INTO app.notification_delivery_attempts ("
+                                "id, delivery_id, attempt_number, started_at, result_status, http_status, created_at"
+                                ") VALUES (:aid, :did, 1, :now, 'AWAITING_CALLBACK', 200, :now)"
+                            ),
+                            {"aid": uuid.uuid4(), "did": dlv_test_id, "now": db_now_cb},
+                        )
+                finally:
+                    eng_cb.dispose()
 
-        _run_stage("TEST-10_notification_regression", _test_10)
-        report["overall"] = "PASS"
-    except BaseException as exc:
-        primary_exc = exc
-        report["overall"] = "FAIL"
-    finally:
-        # Teardown ONLY when per-run isolation & ownership were verified
-        if ownership_verified:
+                now_ts = int(time.time())
+                inner_cb = json.dumps(
+                    {"delivery_id": dlv_test_id, "status": "delivered", "replay": False},
+                    separators=(",", ":"),
+                )
+                bad_resp = httpx.post(
+                    f"http://127.0.0.1:{backend_port}/api/v1/callbacks/n8n",
+                    json={"payload": inner_cb, "timestamp": now_ts, "signature": "0" * 64},
+                    timeout=10.0,
+                )
+                assert bad_resp.status_code == 401, f"Expected 401 on invalid callback signature, got {bad_resp.status_code}"
+
+                good_sig = signature(inner_cb.encode("utf-8"), now_ts, callback_secret)
+                ok_resp = httpx.post(
+                    f"http://127.0.0.1:{backend_port}/api/v1/callbacks/n8n",
+                    json={"payload": inner_cb, "timestamp": now_ts, "signature": good_sig},
+                    timeout=10.0,
+                )
+                assert ok_resp.status_code == 200, f"Expected 200 on valid callback, got {ok_resp.status_code}"
+
+                dup_resp = httpx.post(
+                    f"http://127.0.0.1:{backend_port}/api/v1/callbacks/n8n",
+                    json={"payload": inner_cb, "timestamp": now_ts, "signature": good_sig},
+                    timeout=10.0,
+                )
+                assert dup_resp.status_code == 200
+
+                _run_compose(
+                    project,
+                    env,
+                    ["exec", "-T", "notification-dispatcher", "python", "-m", "scripts.run_notification_dispatcher", "--once"],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+                _run_compose(
+                    project,
+                    env,
+                    ["exec", "-T", "sla-monitor", "python", "-m", "scripts.run_sla_monitor", "--once"],
+                    env_file=empty_env_file,
+                    check=True,
+                    secrets_to_redact=secrets_tuple,
+                )
+
+                eng_v = create_engine(normalize_database_url(host_db_url))
+                try:
+                    with eng_v.connect() as conn:
+                        st = conn.execute(
+                            text("SELECT status, attempt_count FROM app.notification_deliveries WHERE delivery_id = :did"),
+                            {"did": dlv_test_id},
+                        ).one()
+                        assert st[0] == "DELIVERED" and int(st[1]) == 1
+                        rc_cnt = int(
+                            conn.execute(
+                                text("SELECT COUNT(*) FROM app.notification_callback_receipts WHERE delivery_id = :did"),
+                                {"did": dlv_test_id},
+                            ).scalar_one()
+                        )
+                        assert rc_cnt == 1
+                        sla_cnt = int(conn.execute(text("SELECT COUNT(*) FROM app.sla_alert_claims")).scalar_one())
+                        assert sla_cnt == 1, f"Expected 1 preserved SLA claim without duplicates, got {sla_cnt}"
+                finally:
+                    eng_v.dispose()
+
+            _run_stage("TEST-10_notification_regression", _test_10)
+            report["overall"] = "PASS"
+        except BaseException as exc:
+            primary_exc = exc
+            report["overall"] = "FAIL"
+        finally:
             try:
                 safe_destructive_compose_cleanup(
                     project,
                     env,
-                    ownership_verified=ownership_verified,
                     run_token=run_token,
+                    ownership_file=ownership_file,
                     secrets_to_redact=secrets_tuple,
                 )
+                report["cleanup_verified"] = True
             except BaseException as cleanup_exc:
                 report["cleanup_error"] = {
                     "error_type": type(cleanup_exc).__name__,
@@ -1358,21 +1955,21 @@ def run_suite(
                     report["overall"] = "FAIL"
                     primary_exc = cleanup_exc
 
-        if output_path is not None:
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-            (output_path.parent / "preservation.json").write_text(
-                json.dumps(preservation_artifact, indent=2, sort_keys=True),
-                encoding="utf-8",
-            )
-            (output_path.parent / "tls.json").write_text(
-                json.dumps(tls_artifact, indent=2, sort_keys=True),
-                encoding="utf-8",
-            )
+            if output_path is not None:
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                output_path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+                (output_path.parent / "preservation.json").write_text(
+                    json.dumps(preservation_artifact, indent=2, sort_keys=True),
+                    encoding="utf-8",
+                )
+                (output_path.parent / "tls.json").write_text(
+                    json.dumps(tls_artifact, indent=2, sort_keys=True),
+                    encoding="utf-8",
+                )
 
-    if primary_exc is not None:
-        raise primary_exc
-    return report
+        if primary_exc is not None:
+            raise primary_exc
+        return report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1383,7 +1980,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n8n-port", type=int, default=15678)
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--ownership-file", type=Path, default=None)
+    parser.add_argument(
+        "--fallback-cleanup",
+        action="store_true",
+        help="Run hardened per-run ownership-verified fallback cleanup only.",
+    )
     args = parser.parse_args(argv)
+
+    if args.fallback_cleanup:
+        if not args.project or args.ownership_file is None:
+            print("--fallback-cleanup requires --project and --ownership-file.", file=sys.stderr)
+            return 2
+        try:
+            outcome = run_ci_fallback_cleanup(project=args.project, ownership_file=args.ownership_file)
+            print(json.dumps({"cleanup_outcome": outcome, "project": args.project}, indent=2))
+            return 0
+        except Exception as exc:
+            print(
+                json.dumps(
+                    {
+                        "cleanup_outcome": "FAILED",
+                        "error_type": type(exc).__name__,
+                        "detail": sanitize_diagnostic(str(exc)),
+                    },
+                    indent=2,
+                ),
+                file=sys.stderr,
+            )
+            return 1
 
     project = args.project or generate_local_disposable_project()
     try:
@@ -1413,6 +2037,8 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(
             {
                 "overall": report["overall"],
+                "ownership_verified": report.get("ownership_verified"),
+                "cleanup_verified": report.get("cleanup_verified"),
                 "tests": report["tests"],
                 "tls": report.get("tls"),
                 "cleanup_error": report.get("cleanup_error"),

@@ -51,15 +51,21 @@ jobs:
       - name: Validate rendered Docker Compose configuration
         id: compose_config
         env:
+          NYAY_DISPOSABLE_RUN_ID: "0123456789abcdef0123456789abcdef"
           N8N_EVENT_SECRET: ci-p64-disposable-event-secret-01
           N8N_CALLBACK_SECRET: ci-p64-disposable-callback-secret-02
           N8N_WEBHOOK_HEADER_VALUE: ci-p64-disposable-webhook-key-03
           N8N_ENCRYPTION_KEY: ci-p64-disposable-n8n-enc-key-04
         run: |
-          unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES DOCKER_CONTEXT
+          unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG
+          unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES COMPOSE_PATH_SEPARATOR
           docker --version
           docker compose version
-          docker compose -f docker-compose.notifications.yml config -q
+          docker compose -f docker-compose.notifications.yml --env-file /dev/null config -q
+          docker compose -p "${COMPOSE_TEST_PROJECT}" \
+            -f docker-compose.notifications.yml \
+            -f scripts/ci/docker-compose.notifications.ownership.yml \
+            --env-file /dev/null config -q
 
       - name: Run Phase 6.4 offline Compose & bootstrap contract tests
         id: pytest_offline
@@ -78,46 +84,17 @@ jobs:
             --output "${{ runner.temp }}/phase64/report.json" \
             --ownership-file "${{ runner.temp }}/phase64/ownership.json"
 
-      - name: Hardened cleanup of isolated CI Compose resources
+      - name: Hardened per-run ownership fallback cleanup
         id: ci_cleanup
         if: always()
-        env:
-          N8N_EVENT_SECRET: ci-p64-disposable-event-secret-01
-          N8N_CALLBACK_SECRET: ci-p64-disposable-callback-secret-02
-          N8N_WEBHOOK_HEADER_VALUE: ci-p64-disposable-webhook-key-03
-          N8N_ENCRYPTION_KEY: ci-p64-disposable-n8n-enc-key-04
         run: |
           set -eu
-          unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES DOCKER_CONTEXT
-          python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import sys
-          from scripts.ci.verify_phase_6_4_compose_bootstrap import (
-              build_isolated_subprocess_env,
-              safe_destructive_compose_cleanup,
-              validate_disposable_compose_project,
-          )
-
-          project = os.environ["COMPOSE_TEST_PROJECT"]
-          ownership_path = Path(os.environ["RUNNER_TEMP"]) / "phase64" / "ownership.json"
-          if not ownership_path.is_file():
-              print("No ownership marker found; skipping destructive cleanup safely.")
-              sys.exit(0)
-          meta = json.loads(ownership_path.read_text(encoding="utf-8"))
-          if meta.get("project") != project or not meta.get("run_token"):
-              raise SystemExit("Ownership marker mismatch; refusing destructive cleanup.")
-          env = build_isolated_subprocess_env(dict(os.environ), {})
-          validate_disposable_compose_project(project, env=env)
-          safe_destructive_compose_cleanup(
-              project,
-              env,
-              ownership_verified=True,
-              run_token=str(meta["run_token"]),
-          )
-          print("Verified isolated CI Compose cleanup complete.")
-          PY
+          unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG
+          unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES COMPOSE_PATH_SEPARATOR
+          python -m scripts.ci.verify_phase_6_4_compose_bootstrap \
+            --fallback-cleanup \
+            --project "${COMPOSE_TEST_PROJECT}" \
+            --ownership-file "${{ runner.temp }}/phase64/ownership.json"
 
       - name: Publish sanitized Phase 6.4 summary
         if: always()
@@ -138,12 +115,22 @@ jobs:
               f"| Compose Config Validation | ${{ steps.compose_config.outcome }} |",
               f"| Offline Contract Tests | ${{ steps.pytest_offline.outcome }} |",
               f"| Live Compose TEST-01..TEST-10 | ${{ steps.live_compose.outcome }} |",
-              f"| Isolated CI Cleanup | ${{ steps.ci_cleanup.outcome }} |",
+              f"| Isolated CI Fallback Cleanup | ${{ steps.ci_cleanup.outcome }} |",
               "",
           ]
           if report_path.is_file():
               rep = json.loads(report_path.read_text(encoding="utf-8"))
-              lines.extend(["### Per-Test Results", "", "| Test | Status |", "| :--- | :--- |"])
+              lines.extend(
+                  [
+                      f"- **Ownership Labels Verified**: `{rep.get('ownership_verified')}`",
+                      f"- **Post-Run Cleanup Verified**: `{rep.get('cleanup_verified')}`",
+                      "",
+                      "### Per-Test Results",
+                      "",
+                      "| Test | Status |",
+                      "| :--- | :--- |",
+                  ]
+              )
               for k, v in rep.get("tests", {}).items():
                   lines.append(f"| `{k}` | **{v}** |")
               if rep.get("failure"):
