@@ -1051,7 +1051,7 @@ BEGIN
                 'grievance_attachments',
                 'grievance_attachments_workflow_scope_check',
                 'CHECK ((evidence_type = ANY (ARRAY[''CITIZEN_INITIAL'', ''CITIZEN_ADDITIONAL'']) AND assignment_id IS NULL AND resolution_id IS NULL AND feedback_id IS NULL AND reopening_id IS NULL) OR (evidence_type = ''OFFICER_RESOLUTION'' AND assignment_id IS NOT NULL AND feedback_id IS NULL AND reopening_id IS NULL AND (upload_status <> ''LINKED'' OR resolution_id IS NOT NULL)) OR (evidence_type = ''CITIZEN_DISPUTE'' AND assignment_id IS NULL AND resolution_id IS NOT NULL AND (upload_status <> ''LINKED'' OR (feedback_id IS NOT NULL AND reopening_id IS NOT NULL))) OR (evidence_type = ''CITIZEN_REOPEN'' AND assignment_id IS NULL AND resolution_id IS NOT NULL AND feedback_id IS NULL AND (upload_status <> ''LINKED'' OR reopening_id IS NOT NULL)))',
-                'CHECK (evidence_type = ANY (ARRAY[''CITIZEN_INITIAL'', ''CITIZEN_ADDITIONAL'']) AND assignment_id IS NULL AND resolution_id IS NULL AND feedback_id IS NULL AND reopening_id IS NULL OR evidence_type = ''OFFICER_RESOLUTION'' AND assignment_id IS NOT NULL AND feedback_id IS NULL AND reopening_id IS NULL AND (upload_status <> ''LINKED'' OR resolution_id IS NOT NULL) OR evidence_type = ''CITIZEN_DISPUTE'' AND assignment_id IS NULL AND resolution_id IS NOT NULL AND (upload_status <> ''LINKED'' OR feedback_id IS NOT NULL AND reopening_id IS NOT NULL) OR evidence_type = ''CITIZEN_REOPEN'' AND assignment_id IS NULL AND resolution_id IS NOT NULL AND feedback_id IS NULL AND (upload_status <> ''LINKED'' OR reopening_id IS NOT NULL))'
+                'CHECK ((evidence_type = ANY (ARRAY[''CITIZEN_INITIAL'', ''CITIZEN_ADDITIONAL''])) AND assignment_id IS NULL AND resolution_id IS NULL AND feedback_id IS NULL AND reopening_id IS NULL OR evidence_type = ''OFFICER_RESOLUTION'' AND assignment_id IS NOT NULL AND feedback_id IS NULL AND reopening_id IS NULL AND (upload_status <> ''LINKED'' OR resolution_id IS NOT NULL) OR evidence_type = ''CITIZEN_DISPUTE'' AND assignment_id IS NULL AND resolution_id IS NOT NULL AND (upload_status <> ''LINKED'' OR feedback_id IS NOT NULL AND reopening_id IS NOT NULL) OR evidence_type = ''CITIZEN_REOPEN'' AND assignment_id IS NULL AND resolution_id IS NOT NULL AND feedback_id IS NULL AND (upload_status <> ''LINKED'' OR reopening_id IS NOT NULL))'
             ),
             (
                 'grievance_attachments',
@@ -1074,7 +1074,7 @@ BEGIN
             (
                 'grievance_attachment_audit',
                 'grievance_attachment_audit_variant_check',
-                'CHECK (variant IS NULL OR variant = ANY (ARRAY[''thumbnail'', ''full'']))',
+                'CHECK (variant IS NULL OR (variant = ANY (ARRAY[''thumbnail'', ''full''])))',
                 'CHECK (variant IS NULL OR variant = ANY (ARRAY[''thumbnail'', ''full'']))'
             ),
             (

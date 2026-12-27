@@ -158,7 +158,7 @@ def test_fault_rls_disabled_client_grants_and_index_drift_detected() -> None:
             conn.execute(
                 text(
                     "ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_timestamps_check "
-                    "CHECK (updated_at >= created_at AND pending_expires_at >= created_at AND processing_lease_expires_at IS NULL OR processing_lease_expires_at >= created_at)"
+                    "CHECK (updated_at >= created_at AND pending_expires_at >= created_at AND processing_lease_expires_at IS NULL OR processing_lease_expires_at >= created_at AND (finalized_at IS NULL OR finalized_at >= created_at) AND (deleted_at IS NULL OR deleted_at >= created_at))"
                 )
             )
         try:
@@ -170,9 +170,12 @@ def test_fault_rls_disabled_client_grants_and_index_drift_detected() -> None:
                 conn.execute(
                     text(
                         "ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_timestamps_check "
-                        "CHECK (updated_at >= created_at AND pending_expires_at >= created_at AND (processing_lease_expires_at IS NULL OR processing_lease_expires_at >= created_at))"
+                        "CHECK (updated_at >= created_at AND pending_expires_at >= created_at AND (processing_lease_expires_at IS NULL OR processing_lease_expires_at >= created_at) AND (finalized_at IS NULL OR finalized_at >= created_at) AND (deleted_at IS NULL OR deleted_at >= created_at))"
                     )
                 )
+
+        assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "PASS"
+        _assert_sql_audit_passes()
 
         # 4a-v. FIX-05 altered quoted literal case MUST FAIL
         with isolated.engine.begin() as conn:
@@ -180,7 +183,7 @@ def test_fault_rls_disabled_client_grants_and_index_drift_detected() -> None:
             conn.execute(
                 text(
                     "ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_status_check "
-                    "CHECK (upload_status IN ('PENDING', 'READY', 'linked', 'FAILED', 'EXPIRED', 'DELETE_PENDING', 'DELETED'))"
+                    "CHECK (upload_status IN ('PENDING', 'READY', 'linked', 'FAILED', 'DELETE_PENDING', 'DELETED', 'EXPIRED'))"
                 )
             )
         try:
@@ -192,9 +195,12 @@ def test_fault_rls_disabled_client_grants_and_index_drift_detected() -> None:
                 conn.execute(
                     text(
                         "ALTER TABLE app.grievance_attachments ADD CONSTRAINT grievance_attachments_status_check "
-                        "CHECK (upload_status IN ('PENDING', 'READY', 'LINKED', 'FAILED', 'EXPIRED', 'DELETE_PENDING', 'DELETED'))"
+                        "CHECK (upload_status IN ('PENDING', 'READY', 'LINKED', 'FAILED', 'DELETE_PENDING', 'DELETED', 'EXPIRED'))"
                     )
                 )
+
+        assert verify_evidence_db_contract(isolated.engine)["pg_evidence_schema_columns_constraints_indexes"] == "PASS"
+        _assert_sql_audit_passes()
 
         # 4a-vi. FIX-05 altered regex case class MUST FAIL
         with isolated.engine.begin() as conn:
