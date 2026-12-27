@@ -675,3 +675,30 @@ def test_fix11_fault_injection_tests_split_and_use_make_url() -> None:
     assert "DatabaseNotConfiguredError" in fi_src
     assert "make_url(" in fi_src
     assert '.replace(":5432/", ":6543/")' not in fi_src
+
+
+def test_phase62_synthetic_tracking_numbers_match_migration_006_constraint() -> None:
+    """Validate every Phase 6.2 synthetic NYAY-YYYY-XXXXXXXXXXXX tracking generator matches migration 006."""
+    import re
+    import uuid as uuid_mod
+
+    pattern = re.compile(r"^NYAY-[0-9]{4}-[A-Z0-9]{12}$")
+    sources = {
+        "test_notification_integration.py": (_REPO_ROOT / "backend" / "tests" / "test_notification_integration.py").read_text(encoding="utf-8"),
+        "verify_notifications.py": (_REPO_ROOT / "scripts" / "verify_notifications.py").read_text(encoding="utf-8"),
+    }
+    evaluated = 0
+    for filename, src in sources.items():
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.JoinedStr) and node.values:
+                first = node.values[0]
+                if isinstance(first, ast.Constant) and isinstance(first.value, str) and first.value.startswith("NYAY-"):
+                    expr_src = ast.unparse(node)
+                    for idx in (0, 1, 2):
+                        candidate = eval(expr_src, {"uuid": uuid_mod}, {"idx": idx})  # noqa: S307
+                        assert pattern.fullmatch(candidate), (
+                            f"{filename} tracking generator {expr_src!r} produced invalid {candidate!r}"
+                        )
+                        evaluated += 1
+    assert evaluated >= 9

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 import json
 import os
+import re
 import threading
 import uuid
 
@@ -596,6 +597,8 @@ def test_pg_sla_claim_returning_atomicity_concurrency_and_rollback(phase6_2_pg_d
     try:
         # 1. H2: Repository insert_sla_claim_if_absent returns True once, False on duplicate, & obeys rollback
         single_gid = uuid.uuid4()
+        single_trk = f"NYAY-2026-H2CL{uuid.uuid4().hex[:8].upper()}"
+        assert re.fullmatch(r"^NYAY-[0-9]{4}-[A-Z0-9]{12}$", single_trk)
         with isolated.engine.begin() as conn:
             conn.execute(
                 text(
@@ -613,7 +616,7 @@ def test_pg_sla_claim_returning_atomicity_concurrency_and_rollback(phase6_2_pg_d
                 ),
                 {
                     "gid": single_gid,
-                    "trk": f"NYAY-2026-H2CL{uuid.uuid4().hex[:8].upper()}",
+                    "trk": single_trk,
                     "cid": CI_CITIZEN_ID,
                     "due": four_days_due,
                     "sub": base_time,
@@ -701,6 +704,8 @@ def test_pg_sla_claim_returning_atomicity_concurrency_and_rollback(phase6_2_pg_d
         target_gids: list[uuid.UUID] = [single_gid]
         for idx in range(3):
             extra_gid = uuid.uuid4()
+            extra_trk = f"NYAY-2026-H3C{idx}{uuid.uuid4().hex[:8].upper()}"
+            assert re.fullmatch(r"^NYAY-[0-9]{4}-[A-Z0-9]{12}$", extra_trk)
             target_gids.append(extra_gid)
             with isolated.engine.begin() as conn:
                 conn.execute(
@@ -719,7 +724,7 @@ def test_pg_sla_claim_returning_atomicity_concurrency_and_rollback(phase6_2_pg_d
                     ),
                     {
                         "gid": extra_gid,
-                        "trk": f"NYAY-2026-H3C{idx}{uuid.uuid4().hex[:7].upper()}",
+                        "trk": extra_trk,
                         "cid": CI_CITIZEN_ID,
                         "title": f"H3 concurrent SLA grievance #{idx + 1}",
                         "due": four_days_due,
