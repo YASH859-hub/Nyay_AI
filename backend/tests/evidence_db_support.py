@@ -90,6 +90,9 @@ def ensure_evidence_runtime_role(
     role_ident = _quote_ident(role_name)
     with engine.begin() as conn:
         conn.exec_driver_sql(
+            f"GRANT EXECUTE ON FUNCTION app.is_valid_grievance_event_metadata(text, jsonb) TO {role_ident}"
+        )
+        conn.exec_driver_sql(
             f"GRANT SELECT, INSERT, UPDATE ON TABLE app.grievance_attachments TO {role_ident}"
         )
         conn.exec_driver_sql(

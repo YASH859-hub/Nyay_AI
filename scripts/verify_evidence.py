@@ -397,7 +397,7 @@ def _run_docker_checks() -> dict[str, str]:
         CI_CITIZEN_ID,
         seed_workflow_preservation_fixture,
     )
-    from scripts.ci.verify_phase_5a_postgres import CI_GRIEVANCE_ID
+    from scripts.ci.verify_phase_5a_postgres import CI_REGULAR_GRIEVANCE_ID
 
     results = run_offline_checks()
     bootstrap = validate_disposable_grievance_bootstrap()
@@ -478,7 +478,7 @@ def _run_docker_checks() -> dict[str, str]:
                         "INSERT INTO app.grievance_attachment_audit (attachment_id, grievance_id, event_type, actor_role) "
                         "VALUES (:aid, :wrong_gid, 'UPLOAD_RESERVED', 'CITIZEN')"
                     ),
-                    {"aid": att_id, "wrong_gid": CI_GRIEVANCE_ID},
+                    {"aid": att_id, "wrong_gid": CI_REGULAR_GRIEVANCE_ID},
                 )
             ok_trigger = False
         except Exception:

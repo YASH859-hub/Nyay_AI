@@ -257,7 +257,9 @@ def test_collect_phase6_3_table_fingerprints_returns_int_counts_and_hex_digests(
     assert d2["grievance_attachment_audit"] == d1["grievance_attachment_audit"]
 
 
-def test_phase63_ci_write_summary_and_check_junit_with_real_xml(tmp_path: Path, capsys) -> None:
+def test_phase63_ci_write_summary_and_check_junit_with_real_xml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
     from scripts.ci.verify_phase_6_3_postgres import main as ci_main
 
     xml_path = tmp_path / "junit_integration.xml"
@@ -271,6 +273,7 @@ def test_phase63_ci_write_summary_and_check_junit_with_real_xml(tmp_path: Path, 
     assert rc_chk == 0
     assert '"ok": true' in out_json.read_text(encoding="utf-8").lower()
 
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     rc_sum = ci_main(
         [
             "write-summary",
@@ -284,3 +287,65 @@ def test_phase63_ci_write_summary_and_check_junit_with_real_xml(tmp_path: Path, 
     out_md = capsys.readouterr().out
     assert "| test_evidence_integration | 2 | 2 | 0 | 0 | 0 |" in out_md
     assert "| Pytest Integration | success |" in out_md
+
+    summary_file = tmp_path / "step_summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_file))
+    rc_sum_file = ci_main(
+        [
+            "write-summary",
+            "--suite",
+            f"test_evidence_integration={xml_path}",
+            "--stage",
+            "Pytest Integration=success",
+        ]
+    )
+    assert rc_sum_file == 0
+    file_md = summary_file.read_text(encoding="utf-8")
+    assert "| test_evidence_integration | 2 | 2 | 0 | 0 | 0 |" in file_md
+
+
+def test_evidence_runtime_role_grants_function_execute_and_verifier_uses_valid_ci_grievance_id() -> None:
+    from backend.tests import evidence_db_support
+    from scripts.ci import verify_phase_5a_postgres
+
+    assert hasattr(verify_phase_5a_postgres, "CI_REGULAR_GRIEVANCE_ID")
+    verify_ev_src = (_REPO_ROOT / "scripts" / "verify_evidence.py").read_text(encoding="utf-8")
+    assert "CI_GRIEVANCE_ID" not in verify_ev_src
+    assert "CI_REGULAR_GRIEVANCE_ID" in verify_ev_src
+
+    executed_sql: list[str] = []
+
+    class _Res:
+        def scalar_one_or_none(self):
+            return None
+
+    class _Conn:
+        def exec_driver_sql(self, sql: str) -> None:
+            executed_sql.append(sql)
+
+        def execute(self, *_args, **_kwargs):
+            return _Res()
+
+    class _Tx:
+        def __enter__(self):
+            return _Conn()
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+    class _Engine:
+        def begin(self):
+            return _Tx()
+
+    fake_engine = _Engine()
+    orig = evidence_db_support.ensure_notification_runtime_role
+    try:
+        evidence_db_support.ensure_notification_runtime_role = lambda *_args, **_kwargs: None  # type: ignore[assignment]
+        evidence_db_support.ensure_evidence_runtime_role(fake_engine)  # type: ignore[arg-type]
+    finally:
+        evidence_db_support.ensure_notification_runtime_role = orig  # type: ignore[assignment]
+
+    joined = "\n".join(executed_sql)
+    assert "GRANT EXECUTE ON FUNCTION app.is_valid_grievance_event_metadata(text, jsonb)" in joined
+    assert "CREATE POLICY evidence_runtime_grievances ON app.grievances" in joined
+    assert "CREATE POLICY evidence_runtime_grievance_events ON app.grievance_events" in joined
