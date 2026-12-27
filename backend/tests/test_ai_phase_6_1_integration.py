@@ -275,10 +275,12 @@ def test_pg_checkpoint_redaction_and_citizen_privacy_isolation(phase6_1_pg_db) -
     _, isolated = phase6_1_pg_db
     rt_settings = _runtime_settings(isolated)
     assert isinstance(rt_settings.database_url, SecretStr)
+    close_postgres_checkpointer()
     checkpointer = get_postgres_checkpointer(rt_settings)
     rt_engine = _runtime_engine(rt_settings)
     SessionLocal = sessionmaker(bind=rt_engine, expire_on_commit=False)
     created_threads: list[str] = []
+    primary_exc: BaseException | None = None
 
     try:
         citizen = _citizen_user()
@@ -368,106 +370,141 @@ def test_pg_checkpoint_redaction_and_citizen_privacy_isolation(phase6_1_pg_db) -
                 for forbidden in ("CI6HIST", "R1_ROUTINE", "SUPERVISOR_CLUSTER_REVIEW"):
                     assert forbidden not in r1.text
 
-            # Wrong citizen caller must be denied before confirmation/resume
-            with pytest.raises(AuthorizationError):
-                service.confirm_citizen_intake(
-                    other_citizen,
-                    thread_id=tid,
-                    payload=AIIntakeConfirmRequest(confirmed=True),
+                # Capture checkpoint snapshot before unauthorized Citizen B attempts
+                tup_before_unauth = checkpointer.get_tuple(
+                    {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
                 )
+                assert tup_before_unauth is not None
 
-            r2 = service.confirm_citizen_intake(
-                citizen,
-                thread_id=tid,
-                payload=AIIntakeConfirmRequest(
-                    confirmed=True,
-                    clarifications=AIConfirmationClarifications(
-                        location_description="School gate pg.citizen.canary@example.org 9876501234",
+                # Wrong citizen caller must be denied at both service & HTTP boundaries
+                with pytest.raises(AuthorizationError):
+                    service.confirm_citizen_intake(
+                        other_citizen,
+                        thread_id=tid,
+                        payload=AIIntakeConfirmRequest(confirmed=True),
+                    )
+                app.dependency_overrides[auth_dependencies.get_current_user] = lambda: other_citizen
+                app.dependency_overrides[auth_dependencies.require_citizen_released] = lambda: other_citizen
+                try:
+                    unauth_http = client.post(
+                        f"/api/v1/ai/intake/{tid}/confirm",
+                        json={"confirmed": True},
+                    )
+                    assert unauth_http.status_code == 403
+                finally:
+                    app.dependency_overrides[auth_dependencies.get_current_user] = lambda: citizen
+                    app.dependency_overrides[auth_dependencies.require_citizen_released] = lambda: citizen
+
+                # Verify unauthorized attempt did not mutate Citizen A's persisted checkpoint
+                tup_after_unauth = checkpointer.get_tuple(
+                    {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
+                )
+                assert tup_after_unauth is not None
+                assert tup_after_unauth.checkpoint["id"] == tup_before_unauth.checkpoint["id"]
+
+                # Citizen A remains capable of confirming the same thread inside active lifespan
+                r2 = service.confirm_citizen_intake(
+                    citizen,
+                    thread_id=tid,
+                    payload=AIIntakeConfirmRequest(
+                        confirmed=True,
+                        clarifications=AIConfirmationClarifications(
+                            location_description="School gate pg.citizen.canary@example.org 9876501234",
+                        ),
                     ),
-                ),
-            )
-            assert r2.status == "COMPLETED"
-            assert r2.submission_ready is True
+                )
+                assert r2.status == "COMPLETED"
+                assert r2.submission_ready is True
 
-            # B. Invalid-hint clarification flow -> CLARIFICATION_REQUIRED -> location-only stays CLARIFICATION_REQUIRED -> supply C003+Nanded -> COMPLETED
-            clarify_service = AIOrchestrationService(
-                master_port=master_adapter,
-                llm_client=_SpyLLM(
-                    {
-                        "title": "नांदेड पाणी पुरवठा बंद आहे",
-                        "category_id": None,
-                        "taluka_name": None,
-                        "preferred_language": "mr",
-                        "location_description": None,
-                        "survival_risk_signal": False,
-                        "confidence": 0.45,
-                        "clarification_questions": ["Please confirm category and taluka."],
-                    }
-                ),
-                retrieval_port=retrieval_adapter,
-                incident_port=incident_adapter,
-                grievance_repository=grievance_repo,
-                history_repository=history_repo,
-                checkpointer=checkpointer,
-            )
-            c1 = clarify_service.analyze_citizen_intake(
-                citizen,
-                AIIntakeAnalyzeRequest(
-                    raw_text=raw_canary_text,
-                    locale=PreferredLanguage.MARATHI,
-                    category_id_hint="INVALID-CAT-sk-pgCanarySecretKey123456",
-                    taluka_hint="InvalidTaluka-9876501234",
-                ),
-            )
-            clarify_tid = c1.thread_id
-            created_threads.append(clarify_tid)
-            assert c1.status == "CLARIFICATION_REQUIRED"
-            assert c1.draft is not None
-            assert c1.draft.category_id is None
-            assert c1.draft.taluka_name is None
-
-            c2 = clarify_service.confirm_citizen_intake(
-                citizen,
-                thread_id=clarify_tid,
-                payload=AIIntakeConfirmRequest(
-                    confirmed=True,
-                    clarifications=AIConfirmationClarifications(
-                        location_description="Near ward tank",
+                # B. Invalid-hint clarification flow -> CLARIFICATION_REQUIRED -> location-only stays CLARIFICATION_REQUIRED -> supply C003+Nanded -> COMPLETED
+                clarify_service = AIOrchestrationService(
+                    master_port=master_adapter,
+                    llm_client=_SpyLLM(
+                        {
+                            "title": "नांदेड पाणी पुरवठा बंद आहे",
+                            "category_id": None,
+                            "taluka_name": None,
+                            "preferred_language": "mr",
+                            "location_description": None,
+                            "survival_risk_signal": False,
+                            "confidence": 0.45,
+                            "clarification_questions": ["Please confirm category and taluka."],
+                        }
                     ),
-                ),
-            )
-            assert c2.status == "CLARIFICATION_REQUIRED"
-            assert c2.submission_ready is False
-
-            c3 = clarify_service.confirm_citizen_intake(
-                citizen,
-                thread_id=clarify_tid,
-                payload=AIIntakeConfirmRequest(
-                    confirmed=True,
-                    clarifications=AIConfirmationClarifications(
-                        category_id="C003",
-                        taluka_name="Nanded",
+                    retrieval_port=retrieval_adapter,
+                    incident_port=incident_adapter,
+                    grievance_repository=grievance_repo,
+                    history_repository=history_repo,
+                    checkpointer=checkpointer,
+                )
+                c1 = clarify_service.analyze_citizen_intake(
+                    citizen,
+                    AIIntakeAnalyzeRequest(
+                        raw_text=raw_canary_text,
+                        locale=PreferredLanguage.MARATHI,
+                        category_id_hint="INVALID-CAT-sk-pgCanarySecretKey123456",
+                        taluka_hint="InvalidTaluka-9876501234",
                     ),
-                ),
-            )
-            assert c3.status == "COMPLETED"
-            assert c3.submission_ready is True
+                )
+                clarify_tid = c1.thread_id
+                created_threads.append(clarify_tid)
+                assert c1.status == "CLARIFICATION_REQUIRED"
+                assert c1.draft is not None
+                assert c1.draft.category_id is None
+                assert c1.draft.taluka_name is None
 
-        # Both raw AND deserialized PG17 checkpoint inspection must contain ZERO PII or secret canaries
-        for inspected_tid in (tid, clarify_tid):
-            _assert_no_canary_in_pg_checkpoint(isolated, checkpointer, inspected_tid)
+                c2 = clarify_service.confirm_citizen_intake(
+                    citizen,
+                    thread_id=clarify_tid,
+                    payload=AIIntakeConfirmRequest(
+                        confirmed=True,
+                        clarifications=AIConfirmationClarifications(
+                            location_description="Near ward tank",
+                        ),
+                    ),
+                )
+                assert c2.status == "CLARIFICATION_REQUIRED"
+                assert c2.submission_ready is False
+
+                c3 = clarify_service.confirm_citizen_intake(
+                    citizen,
+                    thread_id=clarify_tid,
+                    payload=AIIntakeConfirmRequest(
+                        confirmed=True,
+                        clarifications=AIConfirmationClarifications(
+                            category_id="C003",
+                            taluka_name="Nanded",
+                        ),
+                    ),
+                )
+                assert c3.status == "COMPLETED"
+                assert c3.submission_ready is True
+
+                # Both raw AND deserialized PG17 checkpoint inspection while checkpointer pool is active
+                for inspected_tid in (tid, clarify_tid):
+                    _assert_no_canary_in_pg_checkpoint(isolated, checkpointer, inspected_tid)
+    except BaseException as exc:
+        primary_exc = exc
+        raise
     finally:
         try:
             app.dependency_overrides.clear()
         finally:
             try:
                 close_postgres_checkpointer()
+            except BaseException:
+                if primary_exc is None:
+                    raise
             finally:
                 try:
                     rt_engine.dispose()
                 finally:
-                    _delete_threads(isolated.engine, created_threads)
-                    _assert_cleanup_empty(isolated.engine, created_threads)
+                    try:
+                        _delete_threads(isolated.engine, created_threads)
+                        _assert_cleanup_empty(isolated.engine, created_threads)
+                    except BaseException:
+                        if primary_exc is None:
+                            raise
 
 
 def test_pg_survival_risk_incident_metadata_retrieval_scores_prediction_and_session_release(

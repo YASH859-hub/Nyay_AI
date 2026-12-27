@@ -7,8 +7,11 @@ import uuid
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 
+import backend.app.intelligence.orchestration.checkpointer as checkpointer_mod
 from backend.app.core.config import Settings
+from backend.app.core.exceptions import DatabaseNotConfiguredError
 from backend.app.intelligence.orchestration import (
     close_postgres_checkpointer,
     get_postgres_checkpointer,
@@ -214,31 +217,117 @@ def test_fault_unexpected_migration_version_and_restricted_nobypassrls_role_reje
                     bootstrap.engine.dispose()
 
 
-def test_fault_transaction_pooler_port_and_client_column_grant_rejected() -> None:
+def test_fault_transaction_pooler_port_rejected_before_connect(monkeypatch) -> None:
     bootstrap, isolated = _open_isolated_db()
+    primary_exc: BaseException | None = None
     try:
-        # 1. Transaction pooler port 6543 rejected pre-connect
-        pooler_url = build_role_database_url(
-            isolated.url,
-            username=LEAST_PRIVILEGED_RUNTIME_ROLE,
-            password=LEAST_PRIVILEGED_RUNTIME_PASSWORD,
-        ).replace(":5432/", ":6543/")
-        if ":6543/" not in pooler_url:
-            pooler_url = f"postgresql+psycopg://{LEAST_PRIVILEGED_RUNTIME_ROLE}:{LEAST_PRIVILEGED_RUNTIME_PASSWORD}@localhost:6543/nyay_test"
-        close_postgres_checkpointer()
-        with pytest.raises(ServiceUnavailableError):
-            get_postgres_checkpointer(Settings(_env_file=None, database_url=pooler_url))
+        pooler_url = (
+            make_url(
+                build_role_database_url(
+                    isolated.url,
+                    username=LEAST_PRIVILEGED_RUNTIME_ROLE,
+                    password=LEAST_PRIVILEGED_RUNTIME_PASSWORD,
+                )
+            )
+            .set(port=6543)
+            .render_as_string(hide_password=False)
+        )
+        pool_calls = 0
 
-        # 2. Unexpected client-role column privilege triggers FAIL
-        with isolated.engine.begin() as conn:
-            conn.execute(text("GRANT USAGE ON SCHEMA app TO anon"))
-            conn.execute(text("GRANT INSERT (thread_id) ON TABLE app.checkpoints TO anon"))
-        assert verify_checkpoint_db_contract(isolated.engine)["pg_rls_and_client_privileges_restricted"] == "FAIL"
+        def _forbid_pool(*_args, **_kwargs):
+            nonlocal pool_calls
+            pool_calls += 1
+            raise AssertionError("ConnectionPool must not be opened for transaction pooler port 6543")
+
+        monkeypatch.setattr(checkpointer_mod, "ConnectionPool", _forbid_pool)
+        close_postgres_checkpointer()
+        with pytest.raises(DatabaseNotConfiguredError) as exc_info:
+            get_postgres_checkpointer(Settings(_env_file=None, database_url=pooler_url))
+        assert pool_calls == 0
+        assert checkpointer_mod._CHECKPOINT_POOL is None
+        assert LEAST_PRIVILEGED_RUNTIME_PASSWORD not in str(exc_info.value)
+        assert "6543" in str(exc_info.value)
+    except BaseException as exc:
+        primary_exc = exc
+        raise
     finally:
         try:
             close_postgres_checkpointer()
+        except BaseException:
+            if primary_exc is None:
+                raise
         finally:
             try:
                 cleanup_isolated_grievance_database(bootstrap, isolated)
+            except BaseException:
+                if primary_exc is None:
+                    raise
+            finally:
+                bootstrap.engine.dispose()
+
+
+def test_fault_unexpected_client_column_grant_rejected() -> None:
+    bootstrap, isolated = _open_isolated_db()
+    primary_exc: BaseException | None = None
+    try:
+        assert (
+            verify_checkpoint_db_contract(isolated.engine)["pg_rls_and_client_privileges_restricted"]
+            == "PASS"
+        )
+
+        # 1. Unauthorized anon column privilege triggers FAIL (restored cleanly afterward)
+        with isolated.engine.begin() as conn:
+            conn.execute(text("GRANT USAGE ON SCHEMA app TO anon"))
+            conn.execute(text("GRANT INSERT (thread_id) ON TABLE app.checkpoints TO anon"))
+        try:
+            assert (
+                verify_checkpoint_db_contract(isolated.engine)[
+                    "pg_rls_and_client_privileges_restricted"
+                ]
+                == "FAIL"
+            )
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("REVOKE ALL ON TABLE app.checkpoints FROM anon"))
+                conn.execute(text("REVOKE USAGE ON SCHEMA app FROM anon"))
+        assert (
+            verify_checkpoint_db_contract(isolated.engine)["pg_rls_and_client_privileges_restricted"]
+            == "PASS"
+        )
+
+        # 2. Unauthorized authenticated column privilege triggers FAIL (restored cleanly afterward)
+        with isolated.engine.begin() as conn:
+            conn.execute(text("GRANT USAGE ON SCHEMA app TO authenticated"))
+            conn.execute(text("GRANT SELECT (thread_id) ON TABLE app.checkpoints TO authenticated"))
+        try:
+            assert (
+                verify_checkpoint_db_contract(isolated.engine)[
+                    "pg_rls_and_client_privileges_restricted"
+                ]
+                == "FAIL"
+            )
+        finally:
+            with isolated.engine.begin() as conn:
+                conn.execute(text("REVOKE ALL ON TABLE app.checkpoints FROM authenticated"))
+                conn.execute(text("REVOKE USAGE ON SCHEMA app FROM authenticated"))
+        assert (
+            verify_checkpoint_db_contract(isolated.engine)["pg_rls_and_client_privileges_restricted"]
+            == "PASS"
+        )
+    except BaseException as exc:
+        primary_exc = exc
+        raise
+    finally:
+        try:
+            close_postgres_checkpointer()
+        except BaseException:
+            if primary_exc is None:
+                raise
+        finally:
+            try:
+                cleanup_isolated_grievance_database(bootstrap, isolated)
+            except BaseException:
+                if primary_exc is None:
+                    raise
             finally:
                 bootstrap.engine.dispose()

@@ -113,7 +113,17 @@ def test_verify_checkpoint_schema_audit_sql_avoids_pg_reserved_notnull_and_check
     assert "runtime_rls_ok" in audit_sql
 
 
-def test_transaction_pooler_port_6543_rejected_without_leaking_credentials():
+def test_transaction_pooler_port_6543_rejected_without_leaking_credentials(monkeypatch):
+    import backend.app.intelligence.orchestration.checkpointer as checkpointer_mod
+
+    pool_calls = 0
+
+    def _forbid_pool(*_args, **_kwargs):
+        nonlocal pool_calls
+        pool_calls += 1
+        raise AssertionError("ConnectionPool must never be invoked for transaction pooler port 6543")
+
+    monkeypatch.setattr(checkpointer_mod, "ConnectionPool", _forbid_pool)
     close_postgres_checkpointer()
     try:
         with pytest.raises(DatabaseNotConfiguredError) as exc_info:
@@ -123,6 +133,8 @@ def test_transaction_pooler_port_6543_rejected_without_leaking_credentials():
                     database_url="postgresql+psycopg://postgres.proj:SecretPoolPwd99@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
                 )
             )
+        assert pool_calls == 0
+        assert checkpointer_mod._CHECKPOINT_POOL is None
         assert "SecretPoolPwd99" not in str(exc_info.value)
         assert "6543" in str(exc_info.value)
     finally:

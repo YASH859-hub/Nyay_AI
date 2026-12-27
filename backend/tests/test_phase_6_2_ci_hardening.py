@@ -622,3 +622,56 @@ def test_section_k_workflows_collect_independent_diagnostics_without_masking_fai
         assert "junit_integration.xml" in raw
         assert "junit_fault.xml" in raw
         assert "junit_unit.xml" in raw
+
+
+def test_fix10_lifespan_closes_checkpointer_only_on_exit_and_phase61_stays_inside_lifespan(monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from backend.app.main import app
+
+    lifecycle_events: list[str] = []
+    monkeypatch.setattr("backend.app.main.close_postgres_checkpointer", lambda: lifecycle_events.append("close_ckpt"))
+    monkeypatch.setattr("backend.app.main.dispose_engine", lambda: lifecycle_events.append("dispose_engine"))
+
+    with TestClient(app) as client:
+        resp = client.get("/health")
+        assert resp.status_code == 200
+        assert lifecycle_events == []
+    assert lifecycle_events == ["close_ckpt", "dispose_engine"]
+
+    # Confirm test_pg_checkpoint_redaction_and_citizen_privacy_isolation keeps confirm/inspect inside `with TestClient(app)`
+    tree = ast.parse(_PHASE_6_1_INT_PATH.read_text(encoding="utf-8"))
+    target_fn = next(
+        n
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef)
+        and n.name == "test_pg_checkpoint_redaction_and_citizen_privacy_isolation"
+    )
+    with_nodes = [
+        n
+        for n in ast.walk(target_fn)
+        if isinstance(n, ast.With)
+        and any(
+            isinstance(item.context_expr, ast.Call)
+            and isinstance(item.context_expr.func, ast.Name)
+            and item.context_expr.func.id == "TestClient"
+            for item in n.items
+        )
+    ]
+    assert len(with_nodes) == 1
+    with_src = ast.unparse(with_nodes[0])
+    assert "confirm_citizen_intake" in with_src
+    assert "clarify_service" in with_src
+    assert "_assert_no_canary_in_pg_checkpoint" in with_src
+
+
+def test_fix11_fault_injection_tests_split_and_use_make_url() -> None:
+    fi_src = (_REPO_ROOT / "backend" / "tests" / "test_ai_phase_6_1_fault_injection.py").read_text(encoding="utf-8")
+    tree = ast.parse(fi_src)
+    fn_names = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
+    assert "test_fault_transaction_pooler_port_rejected_before_connect" in fn_names
+    assert "test_fault_unexpected_client_column_grant_rejected" in fn_names
+    assert "test_fault_transaction_pooler_port_and_client_column_grant_rejected" not in fn_names
+    assert "DatabaseNotConfiguredError" in fi_src
+    assert "make_url(" in fi_src
+    assert '.replace(":5432/", ":6543/")' not in fi_src

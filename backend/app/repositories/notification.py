@@ -384,6 +384,7 @@ class NotificationRepository:
         claimed_at: datetime.datetime,
     ) -> bool:
         """Atomically insert SLA claim row; return False on duplicate conflict."""
+        self._session.flush()
         stmt = (
             pg_insert(SlaAlertClaim)
             .values(
@@ -396,10 +397,10 @@ class NotificationRepository:
             .on_conflict_do_nothing(
                 constraint="sla_alert_claims_unique_key"
             )
+            .returning(SlaAlertClaim.id)
         )
-        res = self._session.execute(stmt)
-        self._session.flush()
-        return (res.rowcount or 0) == 1
+        result = self._session.execute(stmt)
+        return result.scalar_one_or_none() is not None
 
 
 class PostgresAlertStore:

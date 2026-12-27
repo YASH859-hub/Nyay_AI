@@ -581,3 +581,264 @@ def test_pg_lease_fencing_and_stale_callback_protection(phase6_2_pg_db) -> None:
             assert ack_ok.status == "delivered"
     finally:
         rt_engine.dispose()
+
+
+def test_pg_sla_claim_returning_atomicity_concurrency_and_rollback(phase6_2_pg_db) -> None:
+    """H2/H3/H4 PG17: verify RETURNING id claim detection, 4-grievance concurrent race, and savepoint rollback."""
+    _, isolated = phase6_2_pg_db
+    rt_engine = _runtime_engine(isolated)
+    RtSessionLocal = sessionmaker(bind=rt_engine, expire_on_commit=False)
+    settings = _settings()
+    base_time = datetime(2026, 4, 20, 10, 0, tzinfo=UTC)
+    four_days_due = base_time + timedelta(days=5)  # C001 has 5-day SLA
+    monitor_clock = four_days_due - timedelta(hours=6)
+
+    try:
+        # 1. H2: Repository insert_sla_claim_if_absent returns True once, False on duplicate, & obeys rollback
+        single_gid = uuid.uuid4()
+        with isolated.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO app.grievances ("
+                    "id, tracking_number, citizen_id, title, description, original_language, "
+                    "category_id, department_id, taluka_name, location_description, "
+                    "status, priority, sla_days, sla_due_at, "
+                    "is_sensitive, identity_hiding, auto_resolution_allowed, submission_channel, "
+                    "submitted_at, created_at, updated_at, version"
+                    ") VALUES ("
+                    ":gid, :trk, :cid, 'H2 single SLA claim check', "
+                    "'Deterministic synthetic grievance verifying PostgreSQL RETURNING claim.', 'en', "
+                    "'C001', 'D001', 'Hadgaon', 'Main square', "
+                    "'SUBMITTED', 'MEDIUM', 5, :due, false, false, true, 'WEB', :sub, :sub, :sub, 1)"
+                ),
+                {
+                    "gid": single_gid,
+                    "trk": f"NYAY-2026-H2CL{uuid.uuid4().hex[:8].upper()}",
+                    "cid": CI_CITIZEN_ID,
+                    "due": four_days_due,
+                    "sub": base_time,
+                },
+            )
+
+        with RtSessionLocal() as sess:
+            repo = NotificationRepository(sess)
+            ob = NotificationOutboxService(
+                sess, enabled=True, settings=settings, clock=lambda: monitor_clock
+            ).enqueue_intent(
+                action_key=f"h2:claim:{single_gid.hex}",
+                grievance_id=single_gid,
+                source_event_id=None,
+                event_type="SLA_WARNING",
+                recipient_alias="supervisor-demo",
+                preferred_language="en",
+                template="sla_warning",
+                is_sensitive_masked=False,
+            )
+            assert ob is not None
+            first_inserted = repo.insert_sla_claim_if_absent(
+                grievance_id=single_gid,
+                deadline_at=four_days_due,
+                threshold="warning",
+                outbox_id=ob.id,
+                claimed_at=monitor_clock,
+            )
+            dup_inserted = repo.insert_sla_claim_if_absent(
+                grievance_id=single_gid,
+                deadline_at=four_days_due,
+                threshold="warning",
+                outbox_id=ob.id,
+                claimed_at=monitor_clock,
+            )
+            assert first_inserted is True
+            assert dup_inserted is False
+            sess.rollback()
+
+        with isolated.engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT COUNT(*) FROM app.sla_alert_claims WHERE grievance_id = :gid"),
+                    {"gid": single_gid},
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                conn.execute(
+                    text("SELECT COUNT(*) FROM app.notification_outbox WHERE grievance_id = :gid"),
+                    {"gid": single_gid},
+                ).scalar_one()
+                == 0
+            )
+
+        # 2. H4: Fault between outbox enqueue and claim insertion leaves 0 orphan outbox rows
+        with RtSessionLocal() as sess:
+            sp = sess.begin_nested()
+            ob_fault = NotificationOutboxService(
+                sess, enabled=True, settings=settings, clock=lambda: monitor_clock
+            ).enqueue_intent(
+                action_key=f"h4:fault:{single_gid.hex}",
+                grievance_id=single_gid,
+                source_event_id=None,
+                event_type="SLA_WARNING",
+                recipient_alias="supervisor-demo",
+                preferred_language="en",
+                template="sla_warning",
+                is_sensitive_masked=False,
+            )
+            assert ob_fault is not None
+            sp.rollback()
+            sess.commit()
+
+        with isolated.engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT COUNT(*) FROM app.notification_outbox WHERE grievance_id = :gid"),
+                    {"gid": single_gid},
+                ).scalar_one()
+                == 0
+            )
+
+        # 3. H3: Four eligible C001 grievances evaluated concurrently by two workers with Barrier(2)
+        target_gids: list[uuid.UUID] = [single_gid]
+        for idx in range(3):
+            extra_gid = uuid.uuid4()
+            target_gids.append(extra_gid)
+            with isolated.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO app.grievances ("
+                        "id, tracking_number, citizen_id, title, description, original_language, "
+                        "category_id, department_id, taluka_name, location_description, "
+                        "status, priority, sla_days, sla_due_at, "
+                        "is_sensitive, identity_hiding, auto_resolution_allowed, submission_channel, "
+                        "submitted_at, created_at, updated_at, version"
+                        ") VALUES ("
+                        ":gid, :trk, :cid, :title, "
+                        "'Concurrent 4-grievance SLA regression test case in Hadgaon.', 'en', "
+                        "'C001', 'D001', 'Hadgaon', 'Main chowk', "
+                        "'IN_PROGRESS', 'MEDIUM', 5, :due, false, false, true, 'WEB', :sub, :sub, :sub, 1)"
+                    ),
+                    {
+                        "gid": extra_gid,
+                        "trk": f"NYAY-2026-H3C{idx}{uuid.uuid4().hex[:7].upper()}",
+                        "cid": CI_CITIZEN_ID,
+                        "title": f"H3 concurrent SLA grievance #{idx + 1}",
+                        "due": four_days_due,
+                        "sub": base_time,
+                    },
+                )
+
+        # Identify ALL eligible grievances (our 4 + any pre-seeded fixture grievances eligible at monitor_clock)
+        with isolated.engine.connect() as conn:
+            all_rows = conn.execute(
+                text("SELECT id, submitted_at, sla_days, sla_due_at, status FROM app.grievances")
+            ).mappings().all()
+        warn_window = timedelta(hours=settings.sla_monitor_warning_hours)
+        expected_eligible_gids = {
+            r["id"]
+            for r in all_rows
+            if r["status"] not in {"RESOLVED", "CLOSED"}
+            and int(r["sla_days"]) > 0
+            and assess_deadline(
+                submitted_at=r["submitted_at"],
+                sla_days=int(r["sla_days"]),
+                now=monitor_clock,
+                warning_window=warn_window,
+            ).alert
+            != Alert.NONE
+        }
+        assert set(target_gids).issubset(expected_eligible_gids)
+
+        barrier = threading.Barrier(2)
+
+        def _run_concurrent_sla():
+            mon = ScheduledSlaMonitor(
+                RtSessionLocal,
+                settings=settings,
+                clock=lambda: monitor_clock,
+                enabled=True,
+            )
+            barrier.wait(timeout=10)
+            return mon.run_once()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_run_concurrent_sla)
+            f2 = pool.submit(_run_concurrent_sla)
+            r1, r2 = f1.result(), f2.result()
+
+        assert (r1.claims_created + r2.claims_created) == len(expected_eligible_gids)
+        assert (r1.outbox_enqueued + r2.outbox_enqueued) == len(expected_eligible_gids)
+        assert (r1.skipped_duplicates + r2.skipped_duplicates) >= len(expected_eligible_gids)
+
+        with isolated.engine.connect() as conn:
+            target_claims = conn.execute(
+                text(
+                    "SELECT grievance_id, outbox_id, deadline_at, threshold "
+                    "FROM app.sla_alert_claims WHERE grievance_id = ANY(:gids)"
+                ),
+                {"gids": target_gids},
+            ).mappings().all()
+            assert len(target_claims) == 4
+            assert {c["grievance_id"] for c in target_claims} == set(target_gids)
+            assert all(c["threshold"] == "warning" and c["deadline_at"] == four_days_due for c in target_claims)
+
+            target_outbox_ids = conn.execute(
+                text(
+                    "SELECT id FROM app.notification_outbox "
+                    "WHERE grievance_id = ANY(:gids) AND event_type = 'SLA_WARNING'"
+                ),
+                {"gids": target_gids},
+            ).scalars().all()
+            assert len(target_outbox_ids) == 4
+            assert {c["outbox_id"] for c in target_claims} == set(target_outbox_ids)
+
+            delivery_channels = conn.execute(
+                text(
+                    "SELECT channel, COUNT(*) AS cnt "
+                    "FROM app.notification_deliveries WHERE outbox_id = ANY(:oids) "
+                    "GROUP BY channel"
+                ),
+                {"oids": list(target_outbox_ids)},
+            ).mappings().all()
+            assert {d["channel"]: int(d["cnt"]) for d in delivery_channels} == {
+                "email": 4,
+                "sms": 4,
+                "whatsapp": 4,
+            }
+
+            # Zero orphan claims / outbox events
+            orphan_claims = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM app.sla_alert_claims c "
+                    "LEFT JOIN app.notification_outbox o ON o.id = c.outbox_id "
+                    "WHERE o.id IS NULL"
+                )
+            ).scalar_one()
+            assert int(orphan_claims) == 0
+
+            # Re-run creates zero additional alerts & immutable fields remain untouched
+            r3 = ScheduledSlaMonitor(
+                RtSessionLocal,
+                settings=settings,
+                clock=lambda: monitor_clock,
+                enabled=True,
+            ).run_once()
+            assert r3.claims_created == 0
+            assert r3.outbox_enqueued == 0
+            assert r3.skipped_duplicates >= len(expected_eligible_gids)
+
+            preserved_rows = conn.execute(
+                text(
+                    "SELECT submitted_at, sla_days, sla_due_at "
+                    "FROM app.grievances WHERE id = ANY(:gids)"
+                ),
+                {"gids": target_gids},
+            ).mappings().all()
+            assert len(preserved_rows) == 4
+            assert all(
+                p["submitted_at"] == base_time
+                and int(p["sla_days"]) == 5
+                and p["sla_due_at"] == four_days_due
+                for p in preserved_rows
+            )
+    finally:
+        rt_engine.dispose()
