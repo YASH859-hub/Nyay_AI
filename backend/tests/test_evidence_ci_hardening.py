@@ -349,3 +349,8 @@ def test_evidence_runtime_role_grants_function_execute_and_verifier_uses_valid_c
     assert "GRANT EXECUTE ON FUNCTION app.is_valid_grievance_event_metadata(text, jsonb)" in joined
     assert "CREATE POLICY evidence_runtime_grievances ON app.grievances" in joined
     assert "CREATE POLICY evidence_runtime_grievance_events ON app.grievance_events" in joined
+    assert "GRANT SELECT, UPDATE ON TABLE app.profiles" in joined
+    assert "GRANT SELECT, UPDATE ON TABLE app.department_memberships" in joined
+    assert "CREATE POLICY evidence_runtime_profiles_lock ON app.profiles" in joined
+    assert "FOR UPDATE TO \"nyay_evidence_runtime\" USING (true) WITH CHECK (true)" in joined
+    assert "CREATE POLICY evidence_runtime_department_memberships_lock ON app.department_memberships" in joined

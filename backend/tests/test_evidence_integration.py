@@ -156,7 +156,12 @@ def test_pg_full_evidence_lifecycle_workflow_dispute_reopen_and_audit(phase6_3_p
                 text(
                     "INSERT INTO app.profiles (id, display_name, taluka_name, preferred_language, platform_role, is_active) "
                     "VALUES (:uid, 'Evidence Officer Two', 'Hadgaon', 'en', 'STAFF', true) "
-                    "ON CONFLICT (id) DO UPDATE SET platform_role = 'STAFF', is_active = true"
+                    "ON CONFLICT (id) DO UPDATE SET "
+                    "display_name = EXCLUDED.display_name, "
+                    "taluka_name = EXCLUDED.taluka_name, "
+                    "preferred_language = EXCLUDED.preferred_language, "
+                    "platform_role = 'STAFF', "
+                    "is_active = true"
                 ),
                 {"uid": off2_id},
             )

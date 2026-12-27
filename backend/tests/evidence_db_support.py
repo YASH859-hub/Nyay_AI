@@ -142,6 +142,26 @@ def ensure_evidence_runtime_role(
                     f"FOR ALL TO {role_ident} USING (true) WITH CHECK (true)"
                 )
 
+        # Workflow & feedback repositories issue SELECT ... FOR UPDATE on profiles and department_memberships.
+        # In PostgreSQL 17, FOR UPDATE requires UPDATE privilege and an UPDATE/ALL RLS policy.
+        for lock_tbl in ("profiles", "department_memberships"):
+            conn.exec_driver_sql(
+                f"GRANT SELECT, UPDATE ON TABLE app.{lock_tbl} TO {role_ident}"
+            )
+            pol_name = f"evidence_runtime_{lock_tbl}_lock"
+            exists = conn.execute(
+                text(
+                    "SELECT 1 FROM pg_catalog.pg_policies "
+                    "WHERE schemaname = 'app' AND tablename = :t AND policyname = :p"
+                ),
+                {"t": lock_tbl, "p": pol_name},
+            ).scalar_one_or_none()
+            if exists is None:
+                conn.exec_driver_sql(
+                    f"CREATE POLICY {pol_name} ON app.{lock_tbl} "
+                    f"FOR UPDATE TO {role_ident} USING (true) WITH CHECK (true)"
+                )
+
 
 def provision_isolated_phase6_3_database(
     bootstrap: BootstrapGrievanceDatabase,
