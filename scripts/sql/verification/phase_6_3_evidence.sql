@@ -2,7 +2,7 @@
 -- NYAY SAATHI
 -- PHASE 6.3 — READ-ONLY EVIDENCE INFRASTRUCTURE VERIFICATION (MIGRATION 011)
 -- Compatible with PostgreSQL 17 and Supabase SQL Editor.
--- Executes strictly inside a READ ONLY transaction; emits zero
+-- Executes strictly inside a READ ONLY transaction and emits zero
 -- PII, private object keys, captions, or signed URLs.
 -- ============================================================
 

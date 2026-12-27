@@ -72,22 +72,27 @@ def _collect_all_fingerprints(conn, *, scope: str) -> tuple[dict[str, int], dict
 
 def evaluate_evidence_sql_file(engine: Engine, sql_path: Path, json_out: Path) -> int:
     raw_sql = sql_path.read_text(encoding="utf-8")
-    if "BEGIN TRANSACTION READ ONLY;" not in raw_sql:
-        raise RuntimeError("Evidence SQL verification file must enforce READ ONLY.")
+    if "BEGIN TRANSACTION READ ONLY;" not in raw_sql or "COMMIT;" not in raw_sql:
+        raise RuntimeError("Evidence SQL verification file must enforce BEGIN TRANSACTION READ ONLY.")
 
-    statements = [s.strip() for s in raw_sql.split(";") if s.strip()]
-    with engine.connect() as conn:
-        result_sets: list[list[dict[str, object]]] = []
-        for stmt in statements:
-            if stmt.upper().startswith(("BEGIN", "COMMIT")):
-                continue
-            res = conn.execute(text(stmt))
-            if res.returns_rows:
-                result_sets.append([dict(r) for r in res.mappings().all()])
-        conn.rollback()
+    raw_conn = engine.raw_connection()
+    result_sets: list[list[dict[str, object]]] = []
+    try:
+        raw_conn.autocommit = True
+        with raw_conn.cursor() as cur:
+            cur.execute(raw_sql)
+            while True:
+                if cur.description is not None:
+                    cols = [desc[0] for desc in cur.description]
+                    rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+                    result_sets.append(rows)
+                if not cur.nextset():
+                    break
+    finally:
+        raw_conn.close()
 
     ok = (
-        len(result_sets) >= 7
+        len(result_sets) == 7
         and all(bool(r.get("passed")) for r in result_sets[0])
         and len(result_sets[1]) == EXPECTED_EVIDENCE_COLUMN_COUNT
         and all(bool(r.get("contract_ok")) for r in result_sets[1])

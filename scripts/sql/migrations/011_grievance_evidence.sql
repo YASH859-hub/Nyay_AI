@@ -177,8 +177,8 @@ CREATE TABLE IF NOT EXISTS app.grievance_attachments (
             OR (
                 pg_catalog.length(pg_catalog.btrim(caption)) BETWEEN 1 AND 300
                 AND caption = pg_catalog.btrim(caption)
-                AND pg_catalog.position('<' IN caption) = 0
-                AND pg_catalog.position('>' IN caption) = 0
+                AND pg_catalog.strpos(caption, '<') = 0
+                AND pg_catalog.strpos(caption, '>') = 0
             )
         ),
     CONSTRAINT grievance_attachments_status_check
