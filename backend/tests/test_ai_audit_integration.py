@@ -12,7 +12,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 import pytest
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
 from sqlalchemy.orm import sessionmaker
 
 from backend.app.core.exceptions import AuthorizationError
@@ -78,6 +78,11 @@ def _libpq_conninfo(sqlalchemy_url: str) -> str:
     return sqlalchemy_url.replace("postgresql+psycopg://", "postgresql://", 1)
 
 
+def _extract_pg_sqlstate(exc: DBAPIError) -> str | None:
+    orig = getattr(exc, "orig", None)
+    return getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+
+
 def test_pg_migration_012_idempotency_constraints_fks_immutability_and_client_isolation() -> None:
     bootstrap = _require_disposable_bootstrap()
     isolated = provision_isolated_phase65_database(bootstrap)
@@ -100,19 +105,78 @@ def test_pg_migration_012_idempotency_constraints_fks_immutability_and_client_is
             c2, d2 = collect_phase65_table_fingerprints(conn)
         assert c1 == c2 and d1 == d2
 
-        # 2. Immutability: UPDATE, DELETE, and TRUNCATE must be rejected on BOTH tables!
-        for stmt in (
-            f"UPDATE app.ai_execution_runs SET workflow_track = 'OFFICER_COPILOT' WHERE id = '{run.id}'",
-            f"DELETE FROM app.ai_execution_runs WHERE id = '{run.id}'",
-            "TRUNCATE TABLE app.ai_execution_runs",
-            f"UPDATE app.ai_execution_events SET outcome = 'FAILED' WHERE run_id = '{run.id}'",
-            f"DELETE FROM app.ai_execution_events WHERE run_id = '{run.id}'",
-            "TRUNCATE TABLE app.ai_execution_events",
+        # 2. Capture pre-mutation fingerprint, then verify FK TRUNCATE protection and
+        #    append-only immutability triggers on BOTH tables in independent rolled-back txs.
+        with isolated.engine.connect() as conn:
+            c_before, d_before = collect_phase65_table_fingerprints(conn)
+
+        # 2a. Independent TRUNCATE of parent table is blocked first by PostgreSQL FK protection (0A000)
+        with pytest.raises(DBAPIError) as fk_trunc_exc:
+            with isolated.engine.begin() as conn:
+                conn.exec_driver_sql("TRUNCATE TABLE app.ai_execution_runs")
+        assert _extract_pg_sqlstate(fk_trunc_exc.value) == "0A000"
+        fk_trunc_msg = str(fk_trunc_exc.value).lower()
+        assert "foreign key" in fk_trunc_msg
+        assert "ai_execution_events" in fk_trunc_msg or "ai_execution_runs" in fk_trunc_msg
+
+        # 2b. Joint TRUNCATE (satisfying FK scope without CASCADE) reaches parent BEFORE TRUNCATE trigger (P0001)
+        with pytest.raises(DBAPIError) as parent_trunc_exc:
+            with isolated.engine.begin() as conn:
+                conn.exec_driver_sql(
+                    "TRUNCATE TABLE app.ai_execution_runs, app.ai_execution_events"
+                )
+        assert _extract_pg_sqlstate(parent_trunc_exc.value) == "P0001"
+        parent_trunc_msg = str(parent_trunc_exc.value).lower()
+        assert "append-only" in parent_trunc_msg
+        assert "app.ai_execution_runs" in parent_trunc_msg
+        assert "truncate" in parent_trunc_msg
+
+        # 2c. Independent TRUNCATE of child table hits child BEFORE TRUNCATE trigger (P0001)
+        with pytest.raises(DBAPIError) as child_trunc_exc:
+            with isolated.engine.begin() as conn:
+                conn.exec_driver_sql("TRUNCATE TABLE app.ai_execution_events")
+        assert _extract_pg_sqlstate(child_trunc_exc.value) == "P0001"
+        child_trunc_msg = str(child_trunc_exc.value).lower()
+        assert "append-only" in child_trunc_msg
+        assert "app.ai_execution_events" in child_trunc_msg
+        assert "truncate" in child_trunc_msg
+
+        # 2d. UPDATE and DELETE immutability triggers reject mutations on BOTH tables (P0001)
+        for expected_table, expected_op, stmt in (
+            (
+                "app.ai_execution_runs",
+                "update",
+                f"UPDATE app.ai_execution_runs SET workflow_track = 'OFFICER_COPILOT' WHERE id = '{run.id}'",
+            ),
+            (
+                "app.ai_execution_runs",
+                "delete",
+                f"DELETE FROM app.ai_execution_runs WHERE id = '{run.id}'",
+            ),
+            (
+                "app.ai_execution_events",
+                "update",
+                f"UPDATE app.ai_execution_events SET outcome = 'FAILED' WHERE run_id = '{run.id}'",
+            ),
+            (
+                "app.ai_execution_events",
+                "delete",
+                f"DELETE FROM app.ai_execution_events WHERE run_id = '{run.id}'",
+            ),
         ):
-            with pytest.raises(Exception) as exc_info:
+            with pytest.raises(DBAPIError) as mut_exc:
                 with isolated.engine.begin() as conn:
                     conn.exec_driver_sql(stmt)
-            assert "append-only" in str(exc_info.value).lower() or "prohibited" in str(exc_info.value).lower()
+            assert _extract_pg_sqlstate(mut_exc.value) == "P0001"
+            mut_msg = str(mut_exc.value).lower()
+            assert "append-only" in mut_msg
+            assert expected_table in mut_msg
+            assert expected_op in mut_msg
+
+        # Verify complete data preservation after all rejected mutation attempts
+        with isolated.engine.connect() as conn:
+            c_after_mut, d_after_mut = collect_phase65_table_fingerprints(conn)
+        assert c_after_mut == c_before and d_after_mut == d_before
 
         # 3. FK and CHECK constraints reject bad rows
         with pytest.raises(IntegrityError):
@@ -145,7 +209,7 @@ def test_pg_migration_012_idempotency_constraints_fks_immutability_and_client_is
                     ),
                     {"id": uuid.uuid4(), "rid": run.id},
                 )
-        with pytest.raises(Exception):
+        with pytest.raises(DBAPIError) as bad_arr_exc:
             with isolated.engine.begin() as conn:
                 conn.execute(
                     text(
@@ -155,6 +219,13 @@ def test_pg_migration_012_idempotency_constraints_fks_immutability_and_client_is
                     ),
                     {"id": uuid.uuid4(), "rid": run.id},
                 )
+        assert _extract_pg_sqlstate(bad_arr_exc.value) == "P0001"
+        assert "evidence_summary_codes" in str(bad_arr_exc.value).lower()
+
+        # Verify complete data preservation after all rejected constraint/trigger inserts too
+        with isolated.engine.connect() as conn:
+            c_final, d_final = collect_phase65_table_fingerprints(conn)
+        assert c_final == c_before and d_final == d_before
 
         # 4. anon and authenticated have ZERO table or column privileges
         with isolated.engine.connect() as conn:
