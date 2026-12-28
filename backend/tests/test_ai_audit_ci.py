@@ -525,3 +525,217 @@ def test_phase_6_5_sql_forbids_schema_qualified_special_expressions_and_preserve
     assert "SECURITY INVOKER" in mig_sql
     assert "SET search_path = pg_catalog" in mig_sql
     assert "SECURITY DEFINER" not in mig_sql
+
+
+# ---------------------------------------------------------------------------
+# 19. Real compute_canonical_rows_digest & collect_phase65_table_fingerprints
+#     offline regression tests (ZERO mocking of digest computation!)
+# ---------------------------------------------------------------------------
+class _FakeAuditConn:
+    """Minimal connection double returning deterministic rows for app.ai_execution_* queries."""
+
+    def __init__(
+        self,
+        *,
+        present_tables: set[str],
+        rows_by_table: dict[str, list[tuple[Any, ...]]] | None = None,
+    ) -> None:
+        self._present = set(present_tables)
+        self._rows = rows_by_table or {}
+        self.executed_queries: list[str] = []
+
+    def execute(self, stmt: Any, params: dict[str, Any] | None = None):
+        sql = str(stmt)
+        self.executed_queries.append(sql)
+
+        class _Result:
+            def __init__(self, scalar_val: Any = None, all_rows: list[tuple[Any, ...]] | None = None) -> None:
+                self._scalar = scalar_val
+                self._rows = all_rows if all_rows is not None else []
+
+            def scalar_one_or_none(self) -> Any:
+                return self._scalar
+
+            def scalar_one(self) -> Any:
+                return self._scalar
+
+            def all(self) -> list[tuple[Any, ...]]:
+                return list(self._rows)
+
+        if "to_regclass" in sql:
+            rel = (params or {}).get("rel")
+            return _Result(scalar_val=rel if rel in self._present else None)
+        if "FROM app.ai_execution_runs" in sql:
+            return _Result(all_rows=self._rows.get("ai_execution_runs", []))
+        if "FROM app.ai_execution_events" in sql:
+            return _Result(all_rows=self._rows.get("ai_execution_events", []))
+        raise AssertionError(f"Unexpected SQL in _FakeAuditConn: {sql}")
+
+
+def test_collect_phase65_table_fingerprints_uses_real_digest_for_missing_empty_and_populated_tables() -> None:
+    """Verify real compute_canonical_rows_digest contract across:
+    1. Missing audit tables
+    2. Empty audit tables
+    3. Populated audit tables
+    4. Exact integer row counts
+    5. Exact 64-char hex SHA-256 digests
+    6. Repeated fingerprint consistency
+    7. JSON serialization/deserialization round-trip equality
+    8. Content changes with unchanged row counts
+    9. Migration 012 populated-table reapplication comparison
+    10. Shared vs full fingerprint comparison scopes
+    """
+    from datetime import UTC, datetime
+    import uuid
+
+    from backend.tests.ai_audit_db_support import (
+        PHASE_6_5_FINGERPRINT_TABLES,
+        collect_phase65_table_fingerprints,
+    )
+
+    sha256_re = re.compile(r"^[0-9a-f]{64}$")
+
+    # Verify deterministic SQL ordering is preserved on both queries
+    assert "ORDER BY id" in PHASE_6_5_FINGERPRINT_TABLES["ai_execution_runs"][0]
+    assert "ORDER BY run_id, sequence_number, id" in PHASE_6_5_FINGERPRINT_TABLES["ai_execution_events"][0]
+
+    # 1. Missing audit tables (pre-Migration 012 BASELINE A)
+    missing_conn = _FakeAuditConn(present_tables=set())
+    c_missing, d_missing = collect_phase65_table_fingerprints(missing_conn)  # type: ignore[arg-type]
+    assert c_missing == {}
+    assert d_missing == {}
+
+    # 2. Empty audit tables (immediately after fresh Migration 012)
+    both_tables = {"app.ai_execution_runs", "app.ai_execution_events"}
+    empty_conn = _FakeAuditConn(
+        present_tables=both_tables,
+        rows_by_table={"ai_execution_runs": [], "ai_execution_events": []},
+    )
+    c_empty, d_empty = collect_phase65_table_fingerprints(empty_conn)  # type: ignore[arg-type]
+    assert c_empty == {"ai_execution_runs": 0, "ai_execution_events": 0}
+    assert all(isinstance(v, int) for v in c_empty.values())
+    assert set(d_empty.keys()) == {"ai_execution_runs", "ai_execution_events"}
+    assert all(sha256_re.fullmatch(v) for v in d_empty.values())
+
+    # 3-6. Populated audit tables: exact counts, 64-char SHA-256 digests, repeated consistency
+    run_id = uuid.UUID("65000000-0000-4000-8000-000000000001")
+    ev_id = uuid.UUID("65000000-0000-4000-8000-000000000002")
+    ts = datetime(2026, 12, 28, 12, 0, 0, tzinfo=UTC)
+    run_row = (
+        run_id,
+        "trace-ci-phase65-sentinel-0001",
+        "thread-ci-phase65-sentinel-0001",
+        "AI_SYSTEM",
+        "CITIZEN",
+        "INTAKE_DRAFT",
+        None,
+        "nyay-langgraph-v9.6.5",
+        "nyay-master-policy-v9",
+        ts,
+    )
+    event_row = (
+        ev_id,
+        run_id,
+        "step:1:A01:intake_extract",
+        1,
+        "AI_SYSTEM",
+        "A01",
+        "AGENT_COMPLETED",
+        "intake_extract",
+        "OK",
+        None,
+        ["R1_DEFAULT"],
+        0,
+        ["EVIDENCE_ABSENT"],
+        0.92,
+        False,
+        True,
+        False,
+        30,
+        "qwen3:8b",
+        None,
+        120,
+        45,
+        ts,
+    )
+    pop_conn_1 = _FakeAuditConn(
+        present_tables=both_tables,
+        rows_by_table={"ai_execution_runs": [run_row], "ai_execution_events": [event_row]},
+    )
+    pop_conn_2 = _FakeAuditConn(
+        present_tables=both_tables,
+        rows_by_table={"ai_execution_runs": [run_row], "ai_execution_events": [event_row]},
+    )
+    c_pop_1, d_pop_1 = collect_phase65_table_fingerprints(pop_conn_1)  # type: ignore[arg-type]
+    c_pop_2, d_pop_2 = collect_phase65_table_fingerprints(pop_conn_2)  # type: ignore[arg-type]
+    assert c_pop_1 == {"ai_execution_runs": 1, "ai_execution_events": 1}
+    assert c_pop_1 == c_pop_2
+    assert d_pop_1 == d_pop_2
+    assert all(sha256_re.fullmatch(v) for v in d_pop_1.values())
+    assert d_pop_1["ai_execution_runs"] != d_empty["ai_execution_runs"]
+    assert d_pop_1["ai_execution_events"] != d_empty["ai_execution_events"]
+
+    # 7. JSON serialization/deserialization round-trip equality
+    fp_baseline_b = {
+        "database": "nyay_grievance_test",
+        "counts": {
+            "checkpoints": 1,
+            "grievance_history_embeddings": 5,
+            **c_pop_1,
+        },
+        "digests": {
+            "checkpoints": "0" * 64,
+            "grievance_history_embeddings": "1" * 64,
+            **d_pop_1,
+        },
+        "phase5a_posture": "p5a",
+        "phase6_posture": "p6",
+        "phase65_posture": "p65",
+    }
+    fp_roundtrip = json.loads(json.dumps(fp_baseline_b, sort_keys=True))
+    assert fp_roundtrip == fp_baseline_b
+
+    # 9. Migration 012 populated-table reapplication comparison (unchanged -> zero diffs)
+    assert phase65_ci.compare_phase65_ci_fingerprints(fp_baseline_b, fp_roundtrip, scope="full") == []
+
+    # 8. Content change with UNCHANGED row count must produce a different digest & fail full comparison
+    mutated_event_row = list(event_row)
+    mutated_event_row[8] = "FALLBACK"  # outcome mutated while row count stays 1!
+    mut_conn = _FakeAuditConn(
+        present_tables=both_tables,
+        rows_by_table={
+            "ai_execution_runs": [run_row],
+            "ai_execution_events": [tuple(mutated_event_row)],
+        },
+    )
+    c_mut, d_mut = collect_phase65_table_fingerprints(mut_conn)  # type: ignore[arg-type]
+    assert c_mut == c_pop_1  # row count unchanged!
+    assert d_mut["ai_execution_events"] != d_pop_1["ai_execution_events"]
+
+    fp_mutated = {
+        **fp_baseline_b,
+        "counts": {**fp_baseline_b["counts"], **c_mut},
+        "digests": {**fp_baseline_b["digests"], **d_mut},
+    }
+    full_diffs = phase65_ci.compare_phase65_ci_fingerprints(fp_baseline_b, fp_mutated, scope="full")
+    assert "digest_changed:ai_execution_events" in full_diffs
+
+    # 10. Shared vs full scope: pre-012 BASELINE A vs post-012 (tables added) passes shared scope
+    fp_baseline_a = {
+        "database": "nyay_grievance_test",
+        "counts": {"checkpoints": 1, "grievance_history_embeddings": 5, **c_missing},
+        "digests": {"checkpoints": "0" * 64, "grievance_history_embeddings": "1" * 64, **d_missing},
+        "phase5a_posture": "p5a",
+        "phase6_posture": "p6",
+        "phase65_posture": "pre012",
+    }
+    fp_post_012 = {
+        "database": "nyay_grievance_test",
+        "counts": {"checkpoints": 1, "grievance_history_embeddings": 5, **c_empty},
+        "digests": {"checkpoints": "0" * 64, "grievance_history_embeddings": "1" * 64, **d_empty},
+        "phase5a_posture": "p5a",
+        "phase6_posture": "p6",
+        "phase65_posture": "post012",
+    }
+    assert phase65_ci.compare_phase65_ci_fingerprints(fp_baseline_a, fp_post_012, scope="shared") == []
+    assert phase65_ci.compare_phase65_ci_fingerprints(fp_baseline_a, fp_post_012, scope="full") != []

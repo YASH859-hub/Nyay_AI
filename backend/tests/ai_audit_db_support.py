@@ -203,16 +203,15 @@ def collect_phase65_table_fingerprints(
             conn.execute(
                 text("SELECT pg_catalog.to_regclass(:rel)"),
                 {"rel": f"app.{table_name}"},
-            ).scalar_one()
+            ).scalar_one_or_none()
             is not None
         )
         if not present:
             continue
         rows = conn.execute(text(query_sql)).all()
-        counts[table_name] = len(rows)
-        digests[table_name] = compute_canonical_rows_digest(
+        counts[table_name], digests[table_name] = compute_canonical_rows_digest(
             table_name=f"app.{table_name}",
-            column_csv=col_csv,
+            columns=col_csv.split(","),
             rows=rows,
         )
     return counts, digests
