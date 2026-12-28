@@ -291,6 +291,8 @@ def prepare_initial_checkpoint_state(
     days_window: int = 14,
     citizen_confirmed: bool | None = None,
     requires_confirmation: bool = True,
+    audit_run_id: str | None = None,
+    logical_trace_id: str | None = None,
 ) -> dict[str, Any]:
     """Build sanitized, master-canonicalized LangGraph initial state prior to checkpointing."""
     vc = sanitize_verified_case_for_checkpoint(verified_case, master_port=master_port)
@@ -312,9 +314,13 @@ def prepare_initial_checkpoint_state(
     safe_locale = canonicalize_locale(locale)
 
     return {
-        "trace_id": trace_id,
+        "trace_id": logical_trace_id or trace_id,
+        "logical_trace_id": logical_trace_id or trace_id,
+        "audit_run_id": audit_run_id,
         "track": track_value,
         "caller_scope": caller_scope_dump,
+        "a01_already_extracted": False,
+        "a01_preextracted_llm_metrics": None,
         "raw_text": safe_raw,
         "locale": safe_locale,
         "title": safe_title,

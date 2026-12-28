@@ -10,8 +10,29 @@ from ..orchestration.redaction import redact_text
 from ..orchestration.state import NyaySaathiGraphState
 
 
-def next_step_index(state: NyaySaathiGraphState) -> int:
-    return len(state.get("trace") or ()) + 1
+def next_step_index(state: NyaySaathiGraphState | dict[str, Any]) -> int:
+    """Compute strictly monotonic next step_index without duplicating prior indices."""
+    trace = state.get("trace") or ()
+    highest = 0
+    for item in trace:
+        if isinstance(item, dict):
+            raw_idx = item.get("step_index")
+            if isinstance(raw_idx, int) and raw_idx > highest:
+                highest = raw_idx
+    return highest + 1
+
+
+def append_local_trace(
+    local_state: dict[str, Any],
+    new_entries: list[dict[str, Any]],
+    collector: list[dict[str, Any]],
+) -> None:
+    """Advance local_state['trace'] and collector so nested agent calls get monotonic step_index."""
+    if not new_entries:
+        return
+    existing = list(local_state.get("trace") or ())
+    local_state["trace"] = [*existing, *new_entries]
+    collector.extend(new_entries)
 
 
 def resolve_caller_scope(

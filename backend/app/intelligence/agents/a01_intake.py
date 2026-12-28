@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from typing import Annotated, Any
 
 from pydantic import (
@@ -377,6 +378,9 @@ def run_a01_intake(
     prior_locale = _parse_explicit_locale(prior_a01.get("preferred_language"))
 
     llm_output: _LLMIntakeSchema | None = None
+    is_revalidation = bool(state.get("a01_already_extracted")) or (
+        llm_client is None and bool(prior_a01)
+    )
     model_name = (
         llm_client.model_name
         if llm_client is not None
@@ -387,7 +391,14 @@ def run_a01_intake(
     else:
         fallback_used = llm_client is None
 
+    llm_metrics_dict: dict[str, Any] | None = (
+        dict(state["a01_preextracted_llm_metrics"])
+        if isinstance(state.get("a01_preextracted_llm_metrics"), dict)
+        else None
+    )
+
     if llm_client is not None and has_meaningful_desc:
+        llm_started = time.monotonic()
         try:
             llm_output = llm_client.extract_structured(
                 system_prompt=_build_intake_system_prompt(master_port),
@@ -395,9 +406,64 @@ def run_a01_intake(
                 schema=_LLMIntakeSchema,
             )
             fallback_used = False
-        except (LLMUnavailableError, LLMOutputValidationError, ValidationError):
+            llm_elapsed_ms = max(0, int((time.monotonic() - llm_started) * 1000))
+            consume_fn = getattr(llm_client, "consume_last_metrics", None)
+            observed = consume_fn() if callable(consume_fn) else None
+            if observed is not None:
+                llm_metrics_dict = {
+                    "model_name": observed.model_name or llm_client.model_name,
+                    "model_version": observed.model_version,
+                    "duration_ms": (
+                        observed.duration_ms
+                        if observed.duration_ms is not None
+                        else llm_elapsed_ms
+                    ),
+                    "input_token_count": observed.input_token_count,
+                    "output_token_count": observed.output_token_count,
+                    "fallback_used": False,
+                    "reason_code": observed.reason_code,
+                    "invoked_llm": True,
+                }
+            else:
+                llm_metrics_dict = {
+                    "model_name": llm_client.model_name,
+                    "model_version": None,
+                    "duration_ms": llm_elapsed_ms,
+                    "input_token_count": None,
+                    "output_token_count": None,
+                    "fallback_used": False,
+                    "reason_code": None,
+                    "invoked_llm": True,
+                }
+        except (LLMUnavailableError, LLMOutputValidationError, ValidationError) as exc:
             fallback_used = True
             llm_output = None
+            llm_elapsed_ms = max(0, int((time.monotonic() - llm_started) * 1000))
+            consume_fn = getattr(llm_client, "consume_last_metrics", None)
+            observed = consume_fn() if callable(consume_fn) else None
+            fallback_reason = (
+                observed.reason_code
+                if observed is not None and observed.reason_code
+                else type(exc).__name__
+            )
+            llm_metrics_dict = {
+                "model_name": (
+                    observed.model_name
+                    if observed is not None and observed.model_name
+                    else llm_client.model_name
+                ),
+                "model_version": observed.model_version if observed is not None else None,
+                "duration_ms": (
+                    observed.duration_ms
+                    if observed is not None and observed.duration_ms is not None
+                    else llm_elapsed_ms
+                ),
+                "input_token_count": observed.input_token_count if observed is not None else None,
+                "output_token_count": observed.output_token_count if observed is not None else None,
+                "fallback_used": True,
+                "reason_code": fallback_reason,
+                "invoked_llm": True,
+            }
 
     # FIX-02 language precedence:
     # 1. Explicit validated citizen locale
@@ -617,24 +683,27 @@ def run_a01_intake(
         fallback_used=fallback_used,
     )
 
+    action_name = "intake_revalidate" if is_revalidation else "intake_extract"
     outcome = (
         "FALLBACK"
-        if fallback_used
+        if (fallback_used and not is_revalidation)
         else ("CLARIFICATION_REQUIRED" if extraction.needs_clarification else "OK")
     )
     trace_entry = make_trace_entry(
         state,
         agent_id=AgentId.A01,
-        action="intake_extract",
+        action=action_name,
         outcome=outcome,
         summary=(
             f"locale={final_locale.value}; missing={','.join(missing) or 'none'}; "
-            f"fallback={fallback_used}; risk_conflict={risk_conflict}"
+            f"fallback={fallback_used}; revalidation={is_revalidation}; risk_conflict={risk_conflict}"
         ),
     )
 
     return {
         "a01": extraction.model_dump(mode="json"),
+        "a01_already_extracted": True,
+        "a01_preextracted_llm_metrics": llm_metrics_dict,
         "raw_text": redacted_desc,
         "locale": final_locale.value,
         "requires_clarification": extraction.needs_clarification,

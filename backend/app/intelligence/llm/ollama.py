@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from typing import TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
 from ...core.config import Settings
+from ..observability.base import ModelGenerationMetrics
 from .base import LLMOutputValidationError, LLMUnavailableError
 
 TModel = TypeVar("TModel", bound=BaseModel)
@@ -46,10 +49,17 @@ class OllamaQwenClient:
         self._model = model.strip()
         self._timeout_seconds = float(timeout_seconds)
         self._transport = transport
+        self._metrics_local = threading.local()
 
     @property
     def model_name(self) -> str:
         return self._model
+
+    def consume_last_metrics(self) -> ModelGenerationMetrics | None:
+        """Return and clear the genuine metrics observed on the last call in this thread."""
+        metrics = getattr(self._metrics_local, "last_metrics", None)
+        self._metrics_local.last_metrics = None
+        return metrics
 
     def extract_structured(
         self,
@@ -58,6 +68,8 @@ class OllamaQwenClient:
         user_prompt: str,
         schema: type[TModel],
     ) -> TModel:
+        started = time.monotonic()
+        self._metrics_local.last_metrics = None
         payload = {
             "model": self._model,
             "stream": False,
@@ -79,25 +91,85 @@ class OllamaQwenClient:
             ) as client:
                 response = client.post("/api/chat", json=payload)
         except httpx.HTTPError as exc:
+            elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
+            self._metrics_local.last_metrics = ModelGenerationMetrics(
+                model_name=self._model,
+                duration_ms=elapsed_ms,
+                input_token_count=None,
+                output_token_count=None,
+                fallback_used=True,
+                reason_code="OLLAMA_UNREACHABLE",
+            )
             raise LLMUnavailableError("Local LLM service is unreachable.") from exc
 
+        elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
         if response.status_code >= 500:
+            self._metrics_local.last_metrics = ModelGenerationMetrics(
+                model_name=self._model,
+                duration_ms=elapsed_ms,
+                input_token_count=None,
+                output_token_count=None,
+                fallback_used=True,
+                reason_code=f"OLLAMA_HTTP_{response.status_code}",
+            )
             raise LLMUnavailableError(
                 f"Local LLM service returned server error HTTP {response.status_code}."
             )
         if response.status_code >= 400:
+            self._metrics_local.last_metrics = ModelGenerationMetrics(
+                model_name=self._model,
+                duration_ms=elapsed_ms,
+                input_token_count=None,
+                output_token_count=None,
+                fallback_used=True,
+                reason_code=f"OLLAMA_HTTP_{response.status_code}",
+            )
             raise LLMOutputValidationError(
                 f"Local LLM rejected extraction request (HTTP {response.status_code})."
             )
 
         try:
             body = response.json()
+            raw_in = body.get("prompt_eval_count") if isinstance(body, dict) else None
+            raw_out = body.get("eval_count") if isinstance(body, dict) else None
+            in_tok = (
+                raw_in
+                if isinstance(raw_in, int) and not isinstance(raw_in, bool) and raw_in >= 0
+                else None
+            )
+            out_tok = (
+                raw_out
+                if isinstance(raw_out, int) and not isinstance(raw_out, bool) and raw_out >= 0
+                else None
+            )
+            observed_model = (
+                str(body.get("model")).strip()
+                if isinstance(body, dict) and isinstance(body.get("model"), str) and body.get("model").strip()
+                else self._model
+            )
             raw_text = body["message"]["content"]
             if not isinstance(raw_text, str) or not raw_text.strip():
                 raise ValueError("Empty LLM message content.")
             json_text = _extract_json_object(raw_text)
-            return schema.model_validate_json(json_text)
+            parsed = schema.model_validate_json(json_text)
+            self._metrics_local.last_metrics = ModelGenerationMetrics(
+                model_name=observed_model,
+                duration_ms=elapsed_ms,
+                input_token_count=in_tok,
+                output_token_count=out_tok,
+                fallback_used=False,
+                reason_code=None,
+            )
+            return parsed
         except (ValueError, KeyError, TypeError, json.JSONDecodeError, ValidationError) as exc:
+            self._metrics_local.last_metrics = ModelGenerationMetrics(
+                model_name=self._model,
+                duration_ms=elapsed_ms,
+                input_token_count=None,
+                output_token_count=None,
+                fallback_used=True,
+                reason_code="OLLAMA_SCHEMA_VALIDATION_FAILED",
+            )
             raise LLMOutputValidationError(
                 "Local LLM response failed strict JSON schema validation."
             ) from exc
@@ -108,10 +180,16 @@ class DisabledLLMClient:
 
     def __init__(self, reason: str = "llm_provider_disabled") -> None:
         self._reason = reason
+        self._metrics_local = threading.local()
 
     @property
     def model_name(self) -> str:
         return "disabled"
+
+    def consume_last_metrics(self) -> ModelGenerationMetrics | None:
+        metrics = getattr(self._metrics_local, "last_metrics", None)
+        self._metrics_local.last_metrics = None
+        return metrics
 
     def extract_structured(
         self,
@@ -120,6 +198,14 @@ class DisabledLLMClient:
         user_prompt: str,
         schema: type[TModel],
     ) -> TModel:
+        self._metrics_local.last_metrics = ModelGenerationMetrics(
+            model_name="disabled",
+            duration_ms=0,
+            input_token_count=None,
+            output_token_count=None,
+            fallback_used=True,
+            reason_code=self._reason,
+        )
         raise LLMUnavailableError(f"Structured LLM disabled ({self._reason}).")
 
 

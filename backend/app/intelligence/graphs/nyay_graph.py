@@ -17,7 +17,7 @@ from ..agents import (
     run_a05_triage_sla,
     run_a06_resolution,
 )
-from ..agents.common import make_trace_entry, resolve_caller_scope
+from ..agents.common import append_local_trace, make_trace_entry, resolve_caller_scope
 from ..llm.base import StructuredLLMClient
 from ..orchestration.contracts import (
     Agent03EvidencePackage,
@@ -306,6 +306,8 @@ def build_nyay_saathi_graph(
                 updated_state["locale"] = clarifications["locale"]
 
         # Always re-validate intake slots (preserving prior corrected fields) & recheck current master.
+        extra_traces: list[dict[str, Any]] = []
+        updated_state["a01_already_extracted"] = True
         a01_recheck = run_a01_intake(
             updated_state,  # type: ignore[arg-type]
             master_port=master_port,
@@ -316,6 +318,7 @@ def build_nyay_saathi_graph(
         updated_state["locale"] = a01_recheck["locale"]
         updated_state["requires_clarification"] = a01_recheck["requires_clarification"]
         updated_state["risk_conflict_detected"] = a01_recheck["risk_conflict_detected"]
+        append_local_trace(updated_state, list(a01_recheck.get("trace") or ()), extra_traces)
 
         a02_recheck = run_a02_policy(
             updated_state,  # type: ignore[arg-type]
@@ -325,6 +328,7 @@ def build_nyay_saathi_graph(
         updated_state["human_review_required"] = a02_recheck["human_review_required"]
         updated_state["survival_risk_detected"] = a02_recheck["survival_risk_detected"]
         updated_state["risk_conflict_detected"] = a02_recheck["risk_conflict_detected"]
+        append_local_trace(updated_state, list(a02_recheck.get("trace") or ()), extra_traces)
 
         a01_after = updated_state.get("a01") or {}
         a02_after = updated_state.get("a02") or {}
@@ -349,7 +353,6 @@ def build_nyay_saathi_graph(
         )
         still_missing = bool(updated_state.get("requires_clarification", False)) or master_unresolved
 
-        extra_traces: list[dict[str, Any]] = []
         track = WorkflowTrack(state.get("track") or WorkflowTrack.INTAKE_DRAFT)
 
         # FIX-11: Re-check department authorization BEFORE any downstream retrieval or matching.
@@ -381,7 +384,7 @@ def build_nyay_saathi_graph(
                 "confirmation_payload": _build_confirmation_payload(updated_state),
                 "submission_ready": False,
                 "halted_reason": "DEPARTMENT_SCOPE_DENIED",
-                "trace": [denied_trace],
+                "trace": [*extra_traces, denied_trace],
             }
 
         # Clear stale evidence/incidents when category becomes unresolved (never leave stale refs!).
@@ -407,14 +410,14 @@ def build_nyay_saathi_graph(
                     retrieval_port=retrieval_port,
                 )
                 updated_state["a03"] = a03_recheck["a03"]
-                extra_traces.extend(a03_recheck["trace"])
+                append_local_trace(updated_state, list(a03_recheck.get("trace") or ()), extra_traces)
             updated_state["a04"] = None
             a04_recheck = run_a04_incidents(
                 updated_state,  # type: ignore[arg-type]
                 incident_port=incident_port,
             )
             updated_state["a04"] = a04_recheck["a04"]
-            extra_traces.extend(a04_recheck["trace"])
+            append_local_trace(updated_state, list(a04_recheck.get("trace") or ()), extra_traces)
 
             if (
                 material_edit
@@ -425,7 +428,7 @@ def build_nyay_saathi_graph(
             ):
                 a05_recheck = run_a05_triage_sla(updated_state)  # type: ignore[arg-type]
                 updated_state["a05"] = a05_recheck.get("a05")
-                extra_traces.extend(a05_recheck["trace"])
+                append_local_trace(updated_state, list(a05_recheck.get("trace") or ()), extra_traces)
 
             if (
                 material_edit
@@ -436,7 +439,7 @@ def build_nyay_saathi_graph(
             ):
                 a06_recheck = run_a06_resolution(updated_state)  # type: ignore[arg-type]
                 updated_state["a06"] = a06_recheck.get("a06")
-                extra_traces.extend(a06_recheck["trace"])
+                append_local_trace(updated_state, list(a06_recheck.get("trace") or ()), extra_traces)
 
         refreshed_payload = _build_confirmation_payload(updated_state)
         persisted_core = {

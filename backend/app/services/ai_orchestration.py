@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager, contextmanager
+import time
 from typing import Literal
 import uuid
 
@@ -15,6 +16,13 @@ from ..core.exceptions import AuthorizationError, DatabaseNotConfiguredError
 from ..database.session import get_session_factory
 from ..intelligence.agents.a01_intake import run_a01_intake
 from ..intelligence.llm.base import StructuredLLMClient
+from ..intelligence.observability import (
+    AIObservabilityPort,
+    NoOpObservabilityAdapter,
+    ORCHESTRATION_VERSION,
+    POLICY_VERSION,
+)
+from ..intelligence.observability.privacy import sanitize_reason_code, sanitize_trace_id
 from ..intelligence.orchestration import (
     AgentId,
     CallerScope,
@@ -58,6 +66,7 @@ from ..schemas.ai import (
 )
 from ..schemas.auth import AuthenticatedUserContext
 from ..schemas.identity import PlatformRole, PreferredLanguage
+from ..services.ai_audit import AIAuditServiceProtocol, NoOpAIAuditService
 from ..services.embedding import HistoricalEmbeddingService
 from ..services.exceptions import (
     ResourceNotFoundError,
@@ -302,6 +311,8 @@ class AIOrchestrationService:
         feedback_repository: GrievanceFeedbackRepository | None = None,
         history_repository: HistoricalGrievanceRepository | None = None,
         checkpointer: BaseCheckpointSaver | None = None,
+        audit_service: AIAuditServiceProtocol | None = None,
+        observability: AIObservabilityPort | None = None,
     ) -> None:
         resolved_checkpointer = (
             checkpointer
@@ -313,12 +324,16 @@ class AIOrchestrationService:
         self._workflow_repository = workflow_repository
         self._feedback_repository = feedback_repository
         self._history_repository = history_repository
+        self._audit = audit_service if audit_service is not None else NoOpAIAuditService()
+        self._obs = observability if observability is not None else NoOpObservabilityAdapter()
         self._orchestrator = NyaySaathiOrchestrator(
             master_port=master_port,
             llm_client=llm_client,
             retrieval_port=retrieval_port,
             incident_port=incident_port,
             checkpointer=resolved_checkpointer,
+            audit_service=self._audit,
+            observability=self._obs,
         )
 
     def _load_verified_case(
@@ -462,6 +477,11 @@ class AIOrchestrationService:
         payload: AIIntakeAnalyzeRequest,
     ) -> CitizenAIIntakeResponse:
         if current_user.platform_role != PlatformRole.CITIZEN:
+            self._orchestrator._record_standalone_denial(
+                initiating_role=current_user.platform_role.value,
+                action="citizen_intake_auth",
+                reason_code="CITIZEN_ROLE_REQUIRED",
+            )
             raise AuthorizationError("Only active citizens can start citizen intake drafts.")
         scope = _derive_server_caller_scope(current_user)
         result = self._orchestrator.start_workflow(
@@ -487,8 +507,18 @@ class AIOrchestrationService:
         payload: AIIntakeConfirmRequest,
     ) -> CitizenAIIntakeResponse:
         if not current_user.is_active:
+            self._orchestrator._record_standalone_denial(
+                initiating_role=current_user.platform_role.value,
+                action="citizen_confirm_auth",
+                reason_code="INACTIVE_CALLER",
+            )
             raise AuthorizationError("Deactivated users cannot resume citizen intake workflows.")
         if current_user.platform_role != PlatformRole.CITIZEN:
+            self._orchestrator._record_standalone_denial(
+                initiating_role=current_user.platform_role.value,
+                action="citizen_confirm_auth",
+                reason_code="CITIZEN_ROLE_REQUIRED",
+            )
             raise AuthorizationError("Only active citizens can confirm citizen intake drafts.")
         clarifications = (
             payload.clarifications.model_dump(exclude_none=True)
@@ -514,6 +544,12 @@ class AIOrchestrationService:
         payload: AICopilotAnalyzeRequest,
     ) -> AIOrchestrationResponse:
         if current_user.platform_role == PlatformRole.CITIZEN:
+            self._orchestrator._record_standalone_denial(
+                initiating_role=current_user.platform_role.value,
+                action="staff_copilot_auth",
+                reason_code="STAFF_ROLE_REQUIRED",
+                grievance_id=str(payload.existing_grievance_id) if payload.existing_grievance_id else None,
+            )
             raise AuthorizationError("Staff copilot workflows are restricted to staff or administrators.")
         scope = _derive_server_caller_scope(
             current_user,
@@ -550,6 +586,11 @@ class AIOrchestrationService:
             current_user.platform_role != PlatformRole.ADMIN
             and category.responsible_department_id not in current_user.department_ids()
         ):
+            self._orchestrator._record_standalone_denial(
+                initiating_role=scope.role,
+                action="staff_copilot_department_auth",
+                reason_code="DEPARTMENT_SCOPE_DENIED",
+            )
             raise AuthorizationError(
                 "Caller is not authorized for the requested category's department."
             )
@@ -595,9 +636,13 @@ def execute_citizen_intake_released(
     embedding_model_version: str | None = None,
     embedder: object | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
+    audit_service: AIAuditServiceProtocol | None = None,
+    observability: AIObservabilityPort | None = None,
 ) -> CitizenAIIntakeResponse:
     """Execute intake with DB sessions closed before Ollama/embedding work (`5D`/`FIX-07`) and live ports attached."""
     factory = session_factory or get_session_factory()
+    active_audit = audit_service if audit_service is not None else NoOpAIAuditService()
+    active_obs = observability if observability is not None else NoOpObservabilityAdapter()
 
     # Phase 1: Snapshot master catalogue quickly and release DB session BEFORE Ollama HTTP latency.
     with _readonly_session(factory) as snap_session:
@@ -607,112 +652,185 @@ def execute_citizen_intake_released(
             TalukaRepository(snap_session),
         )
 
-    # Phase 2: Sanitize/canonicalize pre-checkpoint state & run Agent A01 with zero DB connections open.
+    # Phase 1.5: Start logical AI_SYSTEM audit run in a short write tx & close BEFORE Ollama/E5!
     scope = _derive_server_caller_scope(current_user)
-    a01_state = prepare_initial_checkpoint_state(
-        trace_id=scope.trace_id,
-        track_value=WorkflowTrack.INTAKE_DRAFT.value,
-        caller_scope_dump=scope.model_dump(mode="json"),
-        master_port=master_snapshot,
-        raw_text=payload.raw_text,
-        locale=payload.locale.value if payload.locale is not None else None,
-        title=payload.title,
-        category_id_hint=payload.category_id_hint,
-        taluka_hint=payload.taluka_hint,
-        location_description=payload.location_description,
-        survival_risk_hint=payload.survival_risk_hint,
-        top_k=payload.top_k,
-        days_window=14,
-        requires_confirmation=True,
+    thread_id = uuid.uuid4().hex
+    logical_trace_id = sanitize_trace_id(scope.trace_id)
+    run_rec = (
+        active_audit.start_run(
+            trace_id=logical_trace_id,
+            initiating_role=scope.role,
+            workflow_track=WorkflowTrack.INTAKE_DRAFT.value,
+            logical_run_key=thread_id,
+            grievance_id=None,
+            orchestration_version=ORCHESTRATION_VERSION,
+            policy_version=POLICY_VERSION,
+        )
+        if active_audit.enabled
+        else None
     )
-    a01_result = run_a01_intake(
-        a01_state,  # type: ignore[arg-type]
-        master_port=master_snapshot,
-        llm_client=llm_client,
+    audit_run_id = run_rec.id if run_rec is not None else None
+    trace_handle = active_obs.start_trace(
+        trace_id=logical_trace_id,
+        workflow_track=WorkflowTrack.INTAKE_DRAFT.value,
+        initiating_role=scope.role,
+        logical_run_key=thread_id,
+        grievance_id=None,
+        orchestration_version=ORCHESTRATION_VERSION,
+        policy_version=POLICY_VERSION,
     )
-    extracted = a01_result["a01"]
+    segment_started = time.monotonic()
 
-    # Phase 2.5 (FIX-07): Compute E5 query vector outside any DB transaction so slow model init/encoding
-    # never holds a PostgreSQL connection.
-    embedder_kwargs = (
-        {"model_version": embedding_model_version}
-        if embedding_model_version
-        else {}
-    )
-    active_embedder = (
-        embedder
-        if embedder is not None
-        else get_shared_e5_embedder(**embedder_kwargs)
-    )
-    precomputed_query_text = redact_text(
-        extracted.get("description_redacted") or a01_state["raw_text"]
-    )
-    cached_vector: list[float] | None = None
-    if precomputed_query_text:
-        embed_fn = getattr(active_embedder, "embed_query", None)
-        if callable(embed_fn):
-            try:
-                cached_vector = list(embed_fn(precomputed_query_text, sanitize=True))
-            except Exception:
-                cached_vector = None
-
-    class _PrecomputedQueryEmbedder:
-        def embed_query(self, text_value: str, *, sanitize: bool = True):
-            if cached_vector is not None and text_value == precomputed_query_text:
-                return cached_vector
-            return active_embedder.embed_query(text_value, sanitize=sanitize)  # type: ignore[attr-defined]
-
-    # Phase 3: Open fresh short-lived read-only DB session for live A02 master recheck + A03/A04 search.
-    with _readonly_session(factory) as live_session:
-        live_master = RepositoryPolicyMasterAdapter(
-            CategoryRepository(live_session),
-            DepartmentRepository(live_session),
-            TalukaRepository(live_session),
-        )
-        retrieval_port = PgVectorRetrievalSearchAdapter(
-            HistoricalEmbeddingService(HistoricalEmbeddingRepository(live_session)),
-            history_repository=HistoricalGrievanceRepository(live_session),
-            embedder=_PrecomputedQueryEmbedder(),  # type: ignore[arg-type]
-            **embedder_kwargs,
-        )
-        incident_port = GrievanceIncidentSearchAdapter(
-            GrievanceRepository(live_session)
-        )
-        resolved_cp = checkpointer if checkpointer is not None else get_postgres_checkpointer()
-        orchestrator = NyaySaathiOrchestrator(
-            master_port=live_master,
-            llm_client=None,  # Already extracted above; A01 merges/preserves extracted fields deterministically!
-            retrieval_port=retrieval_port,
-            incident_port=incident_port,
-            checkpointer=resolved_cp,
-        )
-        thread_id = uuid.uuid4().hex
-        config = {"configurable": {"thread_id": thread_id}}
-        initial_state = prepare_initial_checkpoint_state(
-            trace_id=scope.trace_id,
+    try:
+        # Phase 2: Sanitize/canonicalize pre-checkpoint state & run Agent A01 with zero DB connections open.
+        a01_state = prepare_initial_checkpoint_state(
+            trace_id=logical_trace_id,
+            logical_trace_id=logical_trace_id,
+            audit_run_id=str(audit_run_id) if audit_run_id is not None else None,
             track_value=WorkflowTrack.INTAKE_DRAFT.value,
             caller_scope_dump=scope.model_dump(mode="json"),
-            master_port=live_master,
-            raw_text=str(extracted.get("description_redacted") or a01_state["raw_text"]),
+            master_port=master_snapshot,
+            raw_text=payload.raw_text,
             locale=payload.locale.value if payload.locale is not None else None,
-            title=extracted.get("title") or a01_state.get("title"),
-            category_id_hint=extracted.get("category_id") or a01_state.get("category_id_hint"),
-            taluka_hint=extracted.get("taluka_name") or a01_state.get("taluka_hint"),
-            location_description=extracted.get("location_description_redacted") or a01_state.get("location_description"),
+            title=payload.title,
+            category_id_hint=payload.category_id_hint,
+            taluka_hint=payload.taluka_hint,
+            location_description=payload.location_description,
             survival_risk_hint=payload.survival_risk_hint,
             top_k=payload.top_k,
             days_window=14,
             requires_confirmation=True,
         )
-        initial_state["a01"] = extracted
-        initial_state["category_hint_invalid"] = bool(a01_state.get("category_hint_invalid", False))
-        initial_state["taluka_hint_invalid"] = bool(a01_state.get("taluka_hint_invalid", False))
-        initial_state["risk_conflict_detected"] = bool(a01_result.get("risk_conflict_detected", False))
-        initial_state["survival_risk_detected"] = bool(
-            a01_result.get("risk_conflict_detected", False)
-            or extracted.get("survival_risk_signal") is True
-            or payload.survival_risk_hint is True
+        a01_result = run_a01_intake(
+            a01_state,  # type: ignore[arg-type]
+            master_port=master_snapshot,
+            llm_client=llm_client,
         )
-        output = orchestrator._graph.invoke(initial_state, config=config)
-        run_result = orchestrator._to_result(thread_id=thread_id, raw_output=output)
+        extracted = a01_result["a01"]
+        initial_a01_trace = list(a01_result.get("trace") or ())
+        initial_llm_metrics = a01_result.get("a01_preextracted_llm_metrics")
+
+        # Phase 2.5 (FIX-07): Compute E5 query vector outside any DB transaction so slow model init/encoding
+        # never holds a PostgreSQL connection.
+        embedder_kwargs = (
+            {"model_version": embedding_model_version}
+            if embedding_model_version
+            else {}
+        )
+        active_embedder = (
+            embedder
+            if embedder is not None
+            else get_shared_e5_embedder(**embedder_kwargs)
+        )
+        precomputed_query_text = redact_text(
+            extracted.get("description_redacted") or a01_state["raw_text"]
+        )
+        cached_vector: list[float] | None = None
+        if precomputed_query_text:
+            embed_fn = getattr(active_embedder, "embed_query", None)
+            if callable(embed_fn):
+                try:
+                    cached_vector = list(embed_fn(precomputed_query_text, sanitize=True))
+                except Exception:
+                    cached_vector = None
+
+        class _PrecomputedQueryEmbedder:
+            def embed_query(self, text_value: str, *, sanitize: bool = True):
+                if cached_vector is not None and text_value == precomputed_query_text:
+                    return cached_vector
+                return active_embedder.embed_query(text_value, sanitize=sanitize)  # type: ignore[attr-defined]
+
+        # Phase 3: Open fresh short-lived read-only DB session for live A02 master recheck + A03/A04 search.
+        with _readonly_session(factory) as live_session:
+            live_master = RepositoryPolicyMasterAdapter(
+                CategoryRepository(live_session),
+                DepartmentRepository(live_session),
+                TalukaRepository(live_session),
+            )
+            retrieval_port = PgVectorRetrievalSearchAdapter(
+                HistoricalEmbeddingService(HistoricalEmbeddingRepository(live_session)),
+                history_repository=HistoricalGrievanceRepository(live_session),
+                embedder=_PrecomputedQueryEmbedder(),  # type: ignore[arg-type]
+                **embedder_kwargs,
+            )
+            incident_port = GrievanceIncidentSearchAdapter(
+                GrievanceRepository(live_session)
+            )
+            resolved_cp = checkpointer if checkpointer is not None else get_postgres_checkpointer()
+            orchestrator = NyaySaathiOrchestrator(
+                master_port=live_master,
+                llm_client=None,  # Already extracted above; A01 deterministically revalidates without a 2nd LLM call!
+                retrieval_port=retrieval_port,
+                incident_port=incident_port,
+                checkpointer=resolved_cp,
+                audit_service=active_audit,
+                observability=active_obs,
+            )
+            config = {"configurable": {"thread_id": thread_id}}
+            initial_state = prepare_initial_checkpoint_state(
+                trace_id=logical_trace_id,
+                logical_trace_id=logical_trace_id,
+                audit_run_id=str(audit_run_id) if audit_run_id is not None else None,
+                track_value=WorkflowTrack.INTAKE_DRAFT.value,
+                caller_scope_dump=scope.model_dump(mode="json"),
+                master_port=live_master,
+                raw_text=str(extracted.get("description_redacted") or a01_state["raw_text"]),
+                locale=payload.locale.value if payload.locale is not None else None,
+                title=extracted.get("title") or a01_state.get("title"),
+                category_id_hint=extracted.get("category_id") or a01_state.get("category_id_hint"),
+                taluka_hint=extracted.get("taluka_name") or a01_state.get("taluka_hint"),
+                location_description=extracted.get("location_description_redacted") or a01_state.get("location_description"),
+                survival_risk_hint=payload.survival_risk_hint,
+                top_k=payload.top_k,
+                days_window=14,
+                requires_confirmation=True,
+            )
+            # FIX-01: Preserve initial A01 LLM extraction trace & metrics while marking graph-side A01 as revalidation.
+            initial_state["a01"] = extracted
+            initial_state["a01_already_extracted"] = True
+            initial_state["a01_preextracted_llm_metrics"] = initial_llm_metrics
+            initial_state["trace"] = initial_a01_trace
+            initial_state["category_hint_invalid"] = bool(a01_state.get("category_hint_invalid", False))
+            initial_state["taluka_hint_invalid"] = bool(a01_state.get("taluka_hint_invalid", False))
+            initial_state["risk_conflict_detected"] = bool(a01_result.get("risk_conflict_detected", False))
+            initial_state["survival_risk_detected"] = bool(
+                a01_result.get("risk_conflict_detected", False)
+                or extracted.get("survival_risk_signal") is True
+                or payload.survival_risk_hint is True
+            )
+            output = orchestrator._graph.invoke(initial_state, config=config)
+            run_result = orchestrator._to_result(thread_id=thread_id, raw_output=output)
+
+        # Phase 4: Persist mandatory AI_SYSTEM audit events in short write tx AFTER live_session closed,
+        # and close fail-open Langfuse observations BEFORE returning to confirmation wait!
+        orchestrator.finalize_segment_telemetry(
+            audit_run_id=audit_run_id,
+            trace_handle=trace_handle,
+            raw_output=output,
+            result=run_result,
+            prev_trace_count=0,
+            segment_started_monotonic=segment_started,
+        )
         return _project_citizen_response(run_result)
+    except Exception as exc:
+        err_code = sanitize_reason_code(type(exc).__name__) or "INTAKE_WORKFLOW_ERROR"
+        elapsed_ms = max(0, int((time.monotonic() - segment_started) * 1000))
+        if active_audit.enabled and audit_run_id is not None:
+            try:
+                active_audit.fail_run(
+                    run_id=audit_run_id,
+                    event_key=f"lifecycle:fail:{err_code}",
+                    reason_code=err_code,
+                    duration_ms=elapsed_ms,
+                )
+            except Exception:
+                pass
+        active_obs.record_failure(trace_handle, reason_code=err_code)
+        active_obs.finish_trace(
+            trace_handle,
+            status="FAILED",
+            submission_ready=False,
+            human_review_required=True,
+            reason_code=err_code,
+        )
+        raise

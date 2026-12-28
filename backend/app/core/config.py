@@ -144,6 +144,16 @@ class Settings(BaseSettings):
     ai_incident_days_window: int = Field(default=14, ge=1, le=90)
     ai_checkpoint_pool_max_size: int = Field(default=2, ge=1, le=10)
     ai_checkpoint_pool_timeout_seconds: float = Field(default=10.0, gt=0.0, le=30.0)
+    ai_audit_enabled: bool = False
+    langfuse_enabled: bool = False
+    langfuse_public_key: SecretStr | None = Field(default=None, repr=False)
+    langfuse_secret_key: SecretStr | None = Field(default=None, repr=False)
+    langfuse_base_url: str | None = Field(default=None, repr=False)
+    langfuse_environment: str = "development"
+    langfuse_sample_rate: float = Field(default=1.0, ge=0.0, le=1.0)
+    langfuse_timeout_seconds: float = Field(default=5.0, gt=0.0, le=30.0)
+    langfuse_flush_at: int = Field(default=20, ge=1, le=200)
+    langfuse_flush_interval_seconds: float = Field(default=2.0, gt=0.0, le=30.0)
 
     notifications_enabled: bool = False
     notification_dispatcher_enabled: bool = False
@@ -327,6 +337,25 @@ class Settings(BaseSettings):
             raise ValueError("NOTIFICATION_CHANNELS must not be empty.")
         return cleaned
 
+    @field_validator("langfuse_base_url")
+    @classmethod
+    def validate_langfuse_base_url(cls, value: str | None) -> str | None:
+        return _validate_http_url(
+            value,
+            field_name="LANGFUSE_BASE_URL",
+            allow_loopback_http=True,
+        )
+
+    @field_validator("langfuse_environment")
+    @classmethod
+    def validate_langfuse_environment(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or len(cleaned) > 64 or any(ch.isspace() for ch in cleaned):
+            raise ValueError(
+                "LANGFUSE_ENVIRONMENT must be a nonblank identifier (1-64 chars, no whitespace)."
+            )
+        return cleaned
+
     @field_validator("evidence_storage_bucket")
     @classmethod
     def validate_evidence_storage_bucket(cls, value: str) -> str:
@@ -353,6 +382,7 @@ class Settings(BaseSettings):
                 ("SUPABASE_URL", self.supabase_url),
                 ("SUPABASE_JWT_ISSUER", self.supabase_jwt_issuer),
                 ("SUPABASE_JWKS_URL", self.supabase_jwks_url),
+                ("LANGFUSE_BASE_URL", self.langfuse_base_url),
             ):
                 if url_value is not None and not url_value.startswith("https://"):
                     raise ValueError(f"{field_name} must use HTTPS in production.")
@@ -378,6 +408,15 @@ class Settings(BaseSettings):
                 "EVIDENCE_NORMALIZED_MAX_EDGE must be <= EVIDENCE_MAX_DIMENSION."
             )
         return self
+
+    def langfuse_is_configured(self) -> bool:
+        """Return True iff Langfuse is enabled and has nonblank public/secret keys and base URL."""
+        if not self.langfuse_enabled:
+            return False
+        pub = self.langfuse_public_key.get_secret_value().strip() if self.langfuse_public_key else ""
+        sec = self.langfuse_secret_key.get_secret_value().strip() if self.langfuse_secret_key else ""
+        url = (self.langfuse_base_url or "").strip()
+        return bool(pub and sec and url)
 
     def require_evidence_storage_credentials(self) -> tuple[str, str, str]:
         """Return (supabase_url, secret_key, bucket) or fail closed with ValueError."""
