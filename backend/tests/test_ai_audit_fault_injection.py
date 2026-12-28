@@ -61,6 +61,7 @@ def test_fault_migration_012_rejects_unrestricted_jsonb_column_and_missing_schem
         assert "constraint" in str(exc_con.value).lower() or "drift" in str(exc_con.value).lower()
     finally:
         cleanup_isolated_grievance_database(bootstrap, isolated)
+        bootstrap.engine.dispose()
 
 
 def test_fault_mandatory_audit_service_fails_closed_when_migration_012_absent() -> None:
@@ -86,3 +87,4 @@ def test_fault_mandatory_audit_service_fails_closed_when_migration_012_absent() 
         assert "postgresql://" not in err_msg
     finally:
         cleanup_isolated_grievance_database(bootstrap, isolated)
+        bootstrap.engine.dispose()

@@ -575,49 +575,52 @@ def run_docker_verification() -> list[CheckResult]:
 
     results = run_offline_verification()
     bootstrap = validate_disposable_grievance_bootstrap()
-    # Read-only audit of the bootstrap CI database itself (if 012 already applied)
-    with bootstrap.engine.connect() as conn:
-        results.extend(audit_postgres_schema_readonly(conn))
-
-    # Isolated live mutation check (cleaned up completely so bootstrap DB is untouched!)
-    isolated = provision_isolated_phase65_database(bootstrap)
-    rt_url = build_role_database_url(
-        isolated.database_url,
-        username=AI_AUDIT_RUNTIME_ROLE,
-        password=AI_AUDIT_RUNTIME_PASSWORD,
-    )
-    rt_engine = create_engine(rt_url, pool_pre_ping=True, future=True)
     try:
-        rt_factory = sessionmaker(bind=rt_engine, autoflush=False, autocommit=False)
-        svc = AIAuditService(session_factory=rt_factory)
-        run = svc.start_run(
-            trace_id=f"trace-docker-{uuid.uuid4().hex[:10]}",
-            initiating_role="CITIZEN",
-            workflow_track="INTAKE_DRAFT",
-            logical_run_key=f"thread-docker-{uuid.uuid4().hex[:10]}",
+        # Read-only audit of the bootstrap CI database itself (if 012 already applied)
+        with bootstrap.engine.connect() as conn:
+            results.extend(audit_postgres_schema_readonly(conn))
+
+        # Isolated live mutation check (cleaned up completely so bootstrap DB is untouched!)
+        isolated = provision_isolated_phase65_database(bootstrap)
+        rt_url = build_role_database_url(
+            isolated.url,
+            username=AI_AUDIT_RUNTIME_ROLE,
+            password=AI_AUDIT_RUNTIME_PASSWORD,
         )
-        ev = svc.record_agent_event(
-            run_id=run.id,
-            event_key="step:1:A01:intake_extract",
-            agent_id="A01",
-            action="intake_extract",
-            outcome="OK",
-            model_name="qwen3:8b",
-            input_token_count=100,
-            output_token_count=30,
-            duration_ms=25,
-        )
-        results.append(
-            CheckResult(
-                "DATABASE",
-                "disposable_pg17_least_privileged_write_and_cleanup",
-                ev.sequence_number == 2,
-                f"run_events={len(svc.list_events(run.id))}",
+        rt_engine = create_engine(rt_url, pool_pre_ping=True, future=True)
+        try:
+            rt_factory = sessionmaker(bind=rt_engine, autoflush=False, autocommit=False)
+            svc = AIAuditService(session_factory=rt_factory)
+            run = svc.start_run(
+                trace_id=f"trace-docker-{uuid.uuid4().hex[:10]}",
+                initiating_role="CITIZEN",
+                workflow_track="INTAKE_DRAFT",
+                logical_run_key=f"thread-docker-{uuid.uuid4().hex[:10]}",
             )
-        )
+            ev = svc.record_agent_event(
+                run_id=run.id,
+                event_key="step:1:A01:intake_extract",
+                agent_id="A01",
+                action="intake_extract",
+                outcome="OK",
+                model_name="qwen3:8b",
+                input_token_count=100,
+                output_token_count=30,
+                duration_ms=25,
+            )
+            results.append(
+                CheckResult(
+                    "DATABASE",
+                    "disposable_pg17_least_privileged_write_and_cleanup",
+                    ev.sequence_number == 2,
+                    f"run_events={len(svc.list_events(run.id))}",
+                )
+            )
+        finally:
+            rt_engine.dispose()
+            cleanup_isolated_grievance_database(bootstrap, isolated)
     finally:
-        rt_engine.dispose()
-        cleanup_isolated_grievance_database(bootstrap, isolated)
+        bootstrap.engine.dispose()
     return results
 
 

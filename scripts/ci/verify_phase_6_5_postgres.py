@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
+import sys
 from typing import Any
-import uuid
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -21,6 +21,7 @@ from backend.tests.ai_audit_db_support import (
     ensure_ai_audit_runtime_role,
 )
 from scripts.ci.verify_phase_5a_postgres import (
+    JUnitSuiteResult,
     _sha256_digest,
     evaluate_junit_reports,
     validate_ci_environment,
@@ -37,8 +38,45 @@ from scripts.verify_ai_audit import audit_postgres_schema_readonly
 CI_PHASE65_SENTINEL_TRACE_ID = "trace-ci-phase65-sentinel-0001"
 CI_PHASE65_SENTINEL_RUN_KEY = "thread-ci-phase65-sentinel-0001"
 
+SUPPORTED_PREFLIGHT_STAGES = (
+    "pre-marker",
+    "post-marker",
+    "identity-ready",
+    "phase65-ready",
+)
+
+
+def parse_suite_specs(raw_suites: list[str]) -> list[tuple[str, Path]]:
+    """Parse and validate `label=path` suite arguments into `(label, Path)` pairs."""
+    specs: list[tuple[str, Path]] = []
+    for raw in raw_suites:
+        if "=" not in raw:
+            raise ValueError(f"Expected 'label=path' for --suite, got {raw!r}.")
+        label, path_str = raw.split("=", 1)
+        cleaned_label = label.strip()
+        cleaned_path = path_str.strip()
+        if not cleaned_label or not cleaned_path:
+            raise ValueError(f"Both label and path must be non-empty in --suite {raw!r}.")
+        specs.append((cleaned_label, Path(cleaned_path)))
+    return specs
+
+
+def parse_stage_pairs(raw_stages: list[str]) -> list[tuple[str, str]]:
+    """Parse `stage_name=outcome` pairs safely for summary rendering."""
+    pairs: list[tuple[str, str]] = []
+    for raw in raw_stages:
+        if "=" in raw:
+            name, outcome = raw.split("=", 1)
+            pairs.append((name.strip() or "Unnamed Stage", outcome.strip() or "unknown"))
+        elif raw.strip():
+            pairs.append((raw.strip(), "unknown"))
+    return pairs
+
 
 def validate_phase65_stage(engine: Engine, *, stage: str) -> dict[str, Any]:
+    """Validate pre-marker, post-marker, identity-ready, or phase65-ready DB state."""
+    if stage not in SUPPORTED_PREFLIGHT_STAGES:
+        raise ValueError(f"Unsupported Phase 6.5 preflight stage: {stage!r}")
     if stage == "phase65-ready":
         info = validate_phase6_stage(engine, stage="phase6-ready")
         with engine.connect() as conn:
@@ -57,7 +95,9 @@ def validate_phase65_stage(engine: Engine, *, stage: str) -> dict[str, Any]:
                 is None
             ]
             if missing:
-                raise RuntimeError(f"Missing Phase 6.5 prerequisite tables: {', '.join(missing)}")
+                raise RuntimeError(
+                    f"Missing Phase 6.5 prerequisite tables: {', '.join(missing)}"
+                )
         info["stage"] = "phase65-ready"
         return info
     with engine.connect() as conn:
@@ -100,10 +140,16 @@ def compare_phase65_ci_fingerprints(
         return diffs
     if baseline.get("phase65_posture") != current.get("phase65_posture"):
         diffs.append("phase65_posture_changed")
+    base_counts = baseline.get("counts", {})
+    curr_counts = current.get("counts", {})
+    base_digests = baseline.get("digests", {})
+    curr_digests = current.get("digests", {})
     for tbl in ("ai_execution_runs", "ai_execution_events"):
-        if baseline["counts"].get(tbl) != current["counts"].get(tbl):
-            diffs.append(f"count_changed:{tbl}:{baseline['counts'].get(tbl)}->{current['counts'].get(tbl)}")
-        if baseline["digests"].get(tbl) != current["digests"].get(tbl):
+        if base_counts.get(tbl) != curr_counts.get(tbl):
+            diffs.append(
+                f"count_changed:{tbl}:{base_counts.get(tbl)}->{curr_counts.get(tbl)}"
+            )
+        if base_digests.get(tbl) != curr_digests.get(tbl):
             diffs.append(f"digest_changed:{tbl}")
     return diffs
 
@@ -130,15 +176,76 @@ def seed_phase65_preservation_fixture(engine: Engine) -> dict[str, Any]:
         output_token_count=45,
         duration_ms=30,
     )
-    return {"sentinel_run_id": str(run.id), "trace_id": CI_PHASE65_SENTINEL_TRACE_ID}
+    return {
+        "sentinel_run_id": str(run.id),
+        "trace_id": CI_PHASE65_SENTINEL_TRACE_ID,
+    }
 
 
-def main(argv: list[str] | None = None) -> int:
+def render_phase65_step_summary(
+    *,
+    stage_pairs: list[tuple[str, str]],
+    junit_ok: bool | None,
+    junit_results: list[JUnitSuiteResult],
+    junit_problems: list[str],
+) -> str:
+    """Render sanitized Markdown step summary (safe even after early preflight failures)."""
+    lines = [
+        "## Phase 6.5 — AI_SYSTEM Audit & Langfuse PostgreSQL 17 Summary",
+        "",
+        f"- **Generated (UTC)**: `{datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}`",
+        "- **Database Target**: Disposable PostgreSQL 17 + pgvector (`nyay_grievance_test`, port `54331`)",
+        "- **Hosted Supabase Connection**: `NONE`",
+        "- **Live Production Langfuse Connection**: `NONE`",
+        "",
+        "### Verification Stages",
+        "",
+        "| Stage | Outcome |",
+        "| --- | --- |",
+    ]
+    if stage_pairs:
+        for name, outcome in stage_pairs:
+            lines.append(f"| {name} | `{outcome}` |")
+    else:
+        lines.append("| _(no stage outcomes provided)_ | `unknown` |")
+
+    lines.extend(["", "### Pytest Suite Accounting (JUnit XML)", ""])
+    if junit_results:
+        lines.extend(
+            [
+                "| Suite | Total | Passed | Failed | Errors | Skipped | Status |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
+            ]
+        )
+        for item in junit_results:
+            status = "PASS" if item.ok else "FAIL"
+            lines.append(
+                f"| `{item.label}` | {item.tests} | {item.passed} | "
+                f"{item.failures} | {item.errors} | {item.skipped} | {status} |"
+            )
+    elif junit_ok is None:
+        lines.append("_No JUnit suites configured._")
+    else:
+        lines.append("_NOT RUN — JUnit XML reports unavailable (earlier stage did not complete)._")
+
+    if junit_problems:
+        lines.extend(["", "### JUnit Accounting Problems", ""])
+        for prob in junit_problems:
+            lines.append(f"- {prob}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Phase 6.5 PostgreSQL 17 CI helper")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_pre = sub.add_parser("preflight")
-    p_pre.add_argument("--stage", required=True)
+    p_pre.add_argument(
+        "--stage",
+        choices=SUPPORTED_PREFLIGHT_STAGES,
+        default="phase65-ready",
+    )
 
     p_cap = sub.add_parser("capture-fingerprint")
     p_cap.add_argument("--output", required=True)
@@ -150,107 +257,167 @@ def main(argv: list[str] | None = None) -> int:
     p_cmp.add_argument("--result-file")
 
     p_sql = sub.add_parser("verify-sql")
-    p_sql.add_argument("--output", required=True)
+    p_sql.add_argument("--sql-file", default=str(VERIFICATION_6_5_SQL_PATH))
+    p_sql.add_argument("--output")
 
     sub.add_parser("seed-preservation")
 
     p_junit = sub.add_parser("check-junit")
     p_junit.add_argument("--suite", action="append", required=True)
-    p_junit.add_argument("--output", required=True)
+    p_junit.add_argument("--output")
 
     p_sum = sub.add_parser("write-summary")
     p_sum.add_argument("--suite", action="append", default=[])
     p_sum.add_argument("--stage", action="append", default=[])
+    return parser.parse_args(argv)
 
-    args = parser.parse_args(argv)
 
-    if args.command == "preflight":
-        env = validate_ci_environment()
-        info = validate_phase65_stage(env.engine, stage=args.stage)
-        print(json.dumps(info, indent=2, default=str))
-        return 0
-
-    if args.command == "capture-fingerprint":
-        env = validate_ci_environment()
-        fp = capture_phase65_ci_fingerprint(env.engine)
-        Path(args.output).write_text(json.dumps(fp, indent=2, sort_keys=True), encoding="utf-8")
-        print(f"Captured Phase 6.5 fingerprint -> {args.output}")
-        return 0
-
-    if args.command == "compare-fingerprint":
-        env = validate_ci_environment()
-        baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
-        current = capture_phase65_ci_fingerprint(env.engine)
-        diffs = compare_phase65_ci_fingerprints(baseline, current, scope=args.scope)
-        payload = {"label": args.label, "scope": args.scope, "passed": not diffs, "diffs": diffs}
-        if args.result_file:
-            Path(args.result_file).write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        print(json.dumps(payload, indent=2))
-        return 0 if not diffs else 1
-
-    if args.command == "verify-sql":
-        env = validate_ci_environment()
-        with env.engine.connect() as conn:
-            checks = audit_postgres_schema_readonly(conn)
-            conn.rollback()
-        payload = {
-            "sql_file": str(VERIFICATION_6_5_SQL_PATH.name),
-            "passed": all(c.passed for c in checks),
-            "checks": [c.__dict__ for c in checks],
-        }
-        Path(args.output).write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        print(json.dumps(payload, indent=2))
-        return 0 if payload["passed"] else 1
-
-    if args.command == "seed-preservation":
-        env = validate_ci_environment()
-        info = seed_phase65_preservation_fixture(env.engine)
-        print(json.dumps(info, indent=2))
-        return 0
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
 
     if args.command == "check-junit":
-        suite_pairs = [tuple(item.split("=", 1)) for item in args.suite]
-        results, problems = evaluate_junit_reports(suite_pairs)
-        summary = {
-            "passed": not problems,
+        suite_specs = parse_suite_specs(list(args.suite))
+        ok, results, problems = evaluate_junit_reports(suite_specs)
+        payload = {
+            "ok": ok,
+            "passed": ok,
             "problems": problems,
-            "suites": [r.__dict__ for r in results],
+            "suites": [
+                {
+                    "label": r.label,
+                    "tests": r.tests,
+                    "passed": r.passed,
+                    "failures": r.failures,
+                    "errors": r.errors,
+                    "skipped": r.skipped,
+                    "ok": r.ok,
+                }
+                for r in results
+            ],
         }
-        Path(args.output).write_text(json.dumps(summary, indent=2), encoding="utf-8")
-        print(json.dumps(summary, indent=2))
-        return 0 if not problems else 1
+        if args.output:
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        print(json.dumps(payload, indent=2))
+        if not ok:
+            for prob in problems:
+                print(f"JUNIT VALIDATION FAILURE: {prob}", file=sys.stderr)
+            return 1
+        return 0
 
     if args.command == "write-summary":
-        lines = [
-            "## Phase 6.5 — AI_SYSTEM Audit & Langfuse PostgreSQL 17 Summary",
-            f"- Generated (UTC): `{datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}`",
-            "- Hosted Supabase Connection: `NONE`",
-            "- Live Production Langfuse Connection: `NONE`",
-            "",
-            "| Stage | Outcome |",
-            "|---|---|",
-        ]
-        for st in args.stage:
-            k, _, v = st.partition("=")
-            lines.append(f"| {k} | `{v}` |")
+        stage_pairs = parse_stage_pairs(list(args.stage or ()))
+        junit_ok: bool | None = None
+        results: list[JUnitSuiteResult] = []
+        problems: list[str] = []
         if args.suite:
-            suite_pairs = [tuple(item.split("=", 1)) for item in args.suite]
-            results, problems = evaluate_junit_reports(suite_pairs)
-            lines.extend(["", "| Suite | Total | Passed | Failed | Errors | Skipped |", "|---|---:|---:|---:|---:|---:|"])
-            for r in results:
-                lines.append(f"| {r.name} | {r.tests} | {r.passed} | {r.failures} | {r.errors} | {r.skipped} |")
-            if problems:
-                lines.append("")
-                lines.append("### JUnit Accounting Problems")
-                for p in problems:
-                    lines.append(f"- {p}")
-        body = "\n".join(lines) + "\n"
+            try:
+                suite_specs = parse_suite_specs(list(args.suite))
+                junit_ok, results, problems = evaluate_junit_reports(suite_specs)
+            except ValueError as exc:
+                junit_ok = False
+                problems = [f"invalid --suite argument: {exc}"]
+        body = render_phase65_step_summary(
+            stage_pairs=stage_pairs,
+            junit_ok=junit_ok,
+            junit_results=results,
+            junit_problems=problems,
+        )
         summary_path = os.getenv("GITHUB_STEP_SUMMARY")
         if summary_path:
-            with open(summary_path, "a", encoding="utf-8") as fh:
+            out_file = Path(summary_path)
+            out_file.parent.mkdir(parents=True, exist_ok=True)
+            with out_file.open("a", encoding="utf-8") as fh:
                 fh.write(body)
         print(body)
         return 0
+
+    # Database-backed commands: map stage cleanly onto shared validator contract.
+    stage_for_env = args.stage if args.command == "preflight" else "phase65-ready"
+    require_post_marker = stage_for_env != "pre-marker"
+    shared_stage = (
+        "identity-ready" if stage_for_env == "phase65-ready" else stage_for_env
+    )
+    engine, info = validate_ci_environment(
+        require_post_marker=require_post_marker,
+        stage=shared_stage,
+    )
+    try:
+        if args.command == "preflight":
+            if args.stage == "phase65-ready":
+                info = validate_phase65_stage(engine, stage="phase65-ready")
+            print(json.dumps({"ok": True, **info}, indent=2, default=str))
+            return 0
+
+        if args.command == "capture-fingerprint":
+            fp = capture_phase65_ci_fingerprint(engine)
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(
+                json.dumps(fp, indent=2, sort_keys=True), encoding="utf-8"
+            )
+            print(json.dumps({"ok": True, "counts": fp["counts"]}, indent=2))
+            return 0
+
+        if args.command == "compare-fingerprint":
+            baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
+            current = capture_phase65_ci_fingerprint(engine)
+            diffs = compare_phase65_ci_fingerprints(
+                baseline, current, scope=args.scope
+            )
+            payload = {
+                "ok": not diffs,
+                "passed": not diffs,
+                "label": args.label,
+                "scope": args.scope,
+                "diffs": diffs,
+                "counts": current["counts"],
+            }
+            if args.result_file:
+                rf = Path(args.result_file)
+                rf.parent.mkdir(parents=True, exist_ok=True)
+                rf.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            print(json.dumps(payload, indent=2))
+            return 0 if not diffs else 1
+
+        if args.command == "verify-sql":
+            sql_path = Path(args.sql_file)
+            if not sql_path.is_file():
+                raise FileNotFoundError(
+                    f"Phase 6.5 SQL verification file not found: {sql_path}"
+                )
+            with engine.connect() as conn:
+                checks = audit_postgres_schema_readonly(conn)
+                conn.rollback()
+            all_passed = bool(checks) and all(c.passed for c in checks)
+            payload = {
+                "sql_file": sql_path.name,
+                "ok": all_passed,
+                "passed": all_passed,
+                "checks": [
+                    {
+                        "group": c.group,
+                        "name": c.name,
+                        "passed": c.passed,
+                        "detail": c.detail,
+                    }
+                    for c in checks
+                ],
+            }
+            if args.output:
+                out_path = Path(args.output)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            print(json.dumps(payload, indent=2))
+            return 0 if all_passed else 1
+
+        if args.command == "seed-preservation":
+            seeded = seed_phase65_preservation_fixture(engine)
+            print(json.dumps({"ok": True, **seeded}, indent=2))
+            return 0
+    finally:
+        engine.dispose()
 
     return 1
 

@@ -168,6 +168,7 @@ def test_pg_migration_012_idempotency_constraints_fks_immutability_and_client_is
                         assert allowed is False
     finally:
         cleanup_isolated_grievance_database(bootstrap, isolated)
+        bootstrap.engine.dispose()
 
 
 def test_pg_concurrent_event_sequencing_replay_protection_and_least_privileged_role() -> None:
@@ -176,7 +177,7 @@ def test_pg_concurrent_event_sequencing_replay_protection_and_least_privileged_r
     bootstrap = _require_disposable_bootstrap()
     isolated = provision_isolated_phase65_database(bootstrap)
     runtime_url = build_role_database_url(
-        isolated.database_url,
+        isolated.url,
         username=AI_AUDIT_RUNTIME_ROLE,
         password=AI_AUDIT_RUNTIME_PASSWORD,
     )
@@ -239,6 +240,7 @@ def test_pg_concurrent_event_sequencing_replay_protection_and_least_privileged_r
     finally:
         rt_engine.dispose()
         cleanup_isolated_grievance_database(bootstrap, isolated)
+        bootstrap.engine.dispose()
 
 
 def test_pg_postgres_saver_restart_resume_correlation_and_canary_exclusion() -> None:
@@ -247,7 +249,7 @@ def test_pg_postgres_saver_restart_resume_correlation_and_canary_exclusion() -> 
     bootstrap = _require_disposable_bootstrap()
     isolated = provision_isolated_phase65_database(bootstrap)
     runtime_url = build_role_database_url(
-        isolated.database_url,
+        isolated.url,
         username=AI_AUDIT_RUNTIME_ROLE,
         password=AI_AUDIT_RUNTIME_PASSWORD,
     )
@@ -381,6 +383,7 @@ def test_pg_postgres_saver_restart_resume_correlation_and_canary_exclusion() -> 
             pool2.close()
         rt_engine.dispose()
         cleanup_isolated_grievance_database(bootstrap, isolated)
+        bootstrap.engine.dispose()
 
 
 def test_pg_guarded_rollback_012_refuses_without_guard_and_refuses_populated_tables() -> None:
@@ -411,3 +414,4 @@ def test_pg_guarded_rollback_012_refuses_without_guard_and_refuses_populated_tab
         assert "existing records" in str(exc2.value).lower()
     finally:
         cleanup_isolated_grievance_database(bootstrap, isolated)
+        bootstrap.engine.dispose()

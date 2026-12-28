@@ -31,7 +31,7 @@ jobs:
           POSTGRES_USER: nyay_grievance_test
           POSTGRES_PASSWORD: nyay_ci_grievance_disposable_only
         ports:
-          - 54335:5432
+          - 54331:5432
         options: >-
           --health-cmd="pg_isready -U nyay_grievance_test -d nyay_grievance_test"
           --health-interval=5s
@@ -44,7 +44,7 @@ jobs:
       TRANSFORMERS_OFFLINE: "1"
       TEST_DISPOSABLE_MUTATION: "true"
       TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
-      TEST_DATABASE_URL: "postgresql+psycopg://nyay_grievance_test:nyay_ci_grievance_disposable_only@127.0.0.1:54335/nyay_grievance_test"
+      TEST_DATABASE_URL: "postgresql+psycopg://nyay_grievance_test:nyay_ci_grievance_disposable_only@127.0.0.1:54331/nyay_grievance_test"
       RUN_DB_INTEGRATION_TESTS: "true"
 
     steps:
@@ -76,7 +76,7 @@ jobs:
             sudo apt-get install -y postgresql-client
           fi
           psql --version
-          pg_isready -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test
+          pg_isready -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test
 
       - name: Pre-marker disposable PostgreSQL 17 preflight
         id: preflight
@@ -89,17 +89,17 @@ jobs:
         env:
           PGPASSWORD: nyay_ci_grievance_disposable_only
         run: |
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_grievance_test.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_grievance_test.sql
           python -m scripts.ci.verify_phase_6_5_postgres preflight --stage post-marker
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_phase_6_test.sql
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/004_identity_schema.sql
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/005_history_embeddings.sql
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/006_grievance_foundation.sql
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/007_grievance_workflow.sql
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/008_grievance_feedback.sql
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/009_ai_checkpoints.sql
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/010_notification_outbox.sql
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/011_grievance_evidence.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/test/init_phase_6_test.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/004_identity_schema.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/005_history_embeddings.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/006_grievance_foundation.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/007_grievance_workflow.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/008_grievance_feedback.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/009_ai_checkpoints.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/010_notification_outbox.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/011_grievance_evidence.sql
           python -m scripts.ci.verify_phase_6_5_postgres preflight --stage phase65-ready
 
       - name: Capture BASELINE A pre-migration-012 fingerprint
@@ -112,8 +112,8 @@ jobs:
         env:
           PGPASSWORD: nyay_ci_grievance_disposable_only
         run: |
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/012_ai_system_audit.sql
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/012_ai_system_audit.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/012_ai_system_audit.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/012_ai_system_audit.sql
           python -m scripts.ci.verify_phase_6_5_postgres compare-fingerprint --baseline "${{ runner.temp }}/phase65/baseline_a.json" --label post-012-reapply --scope shared
 
       - name: Initial read-only SQL verification audit
@@ -121,7 +121,7 @@ jobs:
         env:
           PGPASSWORD: nyay_ci_grievance_disposable_only
         run: |
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/verification/phase_6_5_ai_audit.sql > "${{ runner.temp }}/phase65/sql_audit.log"
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/verification/phase_6_5_ai_audit.sql > "${{ runner.temp }}/phase65/sql_audit.log"
           python -m scripts.ci.verify_phase_6_5_postgres verify-sql --output "${{ runner.temp }}/phase65/sql_initial.json"
 
       - name: Seed Phase 6.5 preservation fixtures and capture BASELINE B
@@ -135,7 +135,7 @@ jobs:
         env:
           PGPASSWORD: nyay_ci_grievance_disposable_only
         run: |
-          psql -h 127.0.0.1 -p 54335 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/012_ai_system_audit.sql
+          psql -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -v ON_ERROR_STOP=1 --no-psqlrc -f scripts/sql/migrations/012_ai_system_audit.sql
           python -m scripts.ci.verify_phase_6_5_postgres compare-fingerprint --baseline "${{ runner.temp }}/phase65/baseline_b.json" --label post-populated-012-reapply --scope full
 
       - name: Run Phase 6.5 PostgreSQL 17 integration tests
@@ -153,7 +153,7 @@ jobs:
         id: pytest_unit
         if: ${{ !cancelled() && steps.migration_012_populated_reapply.outcome == 'success' }}
         run: |
-          python -m pytest -vv -rs backend/tests/test_ai_audit_and_langfuse.py --junitxml="${{ runner.temp }}/phase65/junit_unit.xml"
+          python -m pytest -vv -rs backend/tests/test_ai_audit_and_langfuse.py backend/tests/test_ai_audit_ci.py --junitxml="${{ runner.temp }}/phase65/junit_unit.xml"
 
       - name: Run Phase 6.5 PostgreSQL verifier twice
         id: docker_verifier
