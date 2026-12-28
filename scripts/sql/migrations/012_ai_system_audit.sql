@@ -282,7 +282,7 @@ BEGIN
     );
 
     IF NEW.sequence_number IS NULL THEN
-        SELECT pg_catalog.coalesce(pg_catalog.max(e.sequence_number), 0) + 1
+        SELECT COALESCE(pg_catalog.max(e.sequence_number), 0) + 1
           INTO next_seq
           FROM app.ai_execution_events AS e
          WHERE e.run_id = NEW.run_id;
@@ -559,7 +559,7 @@ BEGIN
       AND p.proname IN ('prevent_ai_audit_mutation', 'prepare_ai_execution_event_insert')
       AND (
           p.prosecdef
-          OR NOT ('search_path=pg_catalog' = ANY(pg_catalog.coalesce(p.proconfig, ARRAY[]::text[])))
+          OR NOT ('search_path=pg_catalog' = ANY(COALESCE(p.proconfig, ARRAY[]::text[])))
       );
 
     IF bad_functions > 0 THEN

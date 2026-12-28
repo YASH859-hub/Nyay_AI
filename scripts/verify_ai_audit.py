@@ -253,7 +253,7 @@ def audit_postgres_schema_readonly(conn: Any) -> list[CheckResult]:
             "JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
             "WHERE n.nspname = 'app' "
             "  AND p.proname IN ('prevent_ai_audit_mutation', 'prepare_ai_execution_event_insert') "
-            "  AND (p.prosecdef OR NOT ('search_path=pg_catalog' = ANY(pg_catalog.coalesce(p.proconfig, ARRAY[]::text[]))))"
+            "  AND (p.prosecdef OR NOT ('search_path=pg_catalog' = ANY(COALESCE(p.proconfig, ARRAY[]::text[]))))"
         )
     ).scalar_one()
     results.append(

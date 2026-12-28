@@ -224,7 +224,7 @@ ORDER BY req.table_name, req.trigger_name;
 SELECT
     p.proname AS function_name,
     NOT p.prosecdef AS is_security_invoker,
-    ('search_path=pg_catalog' = ANY(pg_catalog.coalesce(p.proconfig, ARRAY[]::text[]))) AS has_safe_search_path,
+    ('search_path=pg_catalog' = ANY(COALESCE(p.proconfig, ARRAY[]::text[]))) AS has_safe_search_path,
     NOT pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') AS public_execute_revoked
 FROM pg_catalog.pg_proc AS p
 JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace

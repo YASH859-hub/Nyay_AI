@@ -476,3 +476,52 @@ def test_cli_db_subcommands_unpack_tuple_and_dispose_engines(
     # Every single DB command created and disposed its engine cleanly!
     assert len(created_engines) == 6
     assert all(e.disposed for e in created_engines)
+
+
+# ---------------------------------------------------------------------------
+# 18. PostgreSQL 17 SQL syntax guard — forbid invalid pg_catalog.coalesce &
+#     other schema-qualified SQL special expressions across Phase 6.5 files
+# ---------------------------------------------------------------------------
+def test_phase_6_5_sql_forbids_schema_qualified_special_expressions_and_preserves_security() -> None:
+    """Prevent invalid PostgreSQL syntax such as pg_catalog.coalesce(...) across all Phase 6.5 SQL
+    and Python files while preserving legitimate pg_catalog functions & security protections."""
+    forbidden_re = re.compile(
+        r"\bpg_catalog\.(coalesce|nullif|greatest|least|trim|substring|extract|position|overlay|cast|case|array)\s*\(",
+        re.IGNORECASE,
+    )
+    phase_6_5_files = (
+        _REPO_ROOT / "scripts" / "sql" / "migrations" / "012_ai_system_audit.sql",
+        _REPO_ROOT / "scripts" / "sql" / "rollback" / "012_ai_system_audit.sql",
+        _REPO_ROOT / "scripts" / "sql" / "verification" / "phase_6_5_ai_audit.sql",
+        _REPO_ROOT / "scripts" / "verify_ai_audit.py",
+        _REPO_ROOT / "scripts" / "ci" / "verify_phase_6_5_postgres.py",
+        _REPO_ROOT / "backend" / "tests" / "ai_audit_db_support.py",
+        _REPO_ROOT / "backend" / "tests" / "test_ai_audit_integration.py",
+        _REPO_ROOT / "backend" / "tests" / "test_ai_audit_fault_injection.py",
+        _REPO_ROOT / "backend" / "app" / "models" / "ai_audit.py",
+        _REPO_ROOT / "backend" / "app" / "repositories" / "ai_audit.py",
+    )
+
+    for path in phase_6_5_files:
+        text = path.read_text(encoding="utf-8")
+        matches = forbidden_re.findall(text)
+        assert not matches, f"Invalid schema-qualified SQL expression in {path.name}: {matches}"
+
+    mig_sql = (_REPO_ROOT / "scripts" / "sql" / "migrations" / "012_ai_system_audit.sql").read_text(
+        encoding="utf-8"
+    )
+    ver_sql = (_REPO_ROOT / "scripts" / "sql" / "verification" / "phase_6_5_ai_audit.sql").read_text(
+        encoding="utf-8"
+    )
+    ver_py = (_REPO_ROOT / "scripts" / "verify_ai_audit.py").read_text(encoding="utf-8")
+
+    # Confirm valid COALESCE(...) usage and preserved legitimate pg_catalog functions & security guards
+    assert "COALESCE(pg_catalog.max(e.sequence_number), 0) + 1" in mig_sql
+    assert "ANY(COALESCE(p.proconfig, ARRAY[]::text[]))" in mig_sql
+    assert "ANY(COALESCE(p.proconfig, ARRAY[]::text[]))" in ver_sql
+    assert "ANY(COALESCE(p.proconfig, ARRAY[]::text[]))" in ver_py
+    assert "pg_catalog.pg_advisory_xact_lock(" in mig_sql
+    assert "pg_catalog.hashtextextended(" in mig_sql
+    assert "SECURITY INVOKER" in mig_sql
+    assert "SET search_path = pg_catalog" in mig_sql
+    assert "SECURITY DEFINER" not in mig_sql
