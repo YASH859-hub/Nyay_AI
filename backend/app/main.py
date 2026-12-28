@@ -21,6 +21,7 @@ from .core.config import get_settings
 from .core.exceptions import DatabaseConfigurationError
 from .database.catalog import load_catalog
 from .database.connection import dispose_engine
+from .intelligence.observability import shutdown_observability
 from .intelligence.orchestration.checkpointer import close_postgres_checkpointer
 from .schemas.grievance import Preview
 from .policies.master_gate import evaluate
@@ -39,6 +40,7 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        shutdown_observability()
         close_postgres_checkpointer()
         dispose_engine()
 

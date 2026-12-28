@@ -12,10 +12,14 @@ from .contracts import WorkflowTrack
 class NyaySaathiGraphState(TypedDict, total=False):
     """Typed graph state passed across LangGraph nodes A01 through A06."""
 
-    # Routing & server-verified caller scope
+    # Routing, server-verified caller scope, & stable audit correlation
     trace_id: str
+    logical_trace_id: str | None
+    audit_run_id: str | None
     track: WorkflowTrack
     caller_scope: dict[str, Any]
+    a01_already_extracted: bool
+    a01_preextracted_llm_metrics: dict[str, Any] | None
 
     # Citizen/staff redacted input context (never trusted for policy writes)
     raw_text: str

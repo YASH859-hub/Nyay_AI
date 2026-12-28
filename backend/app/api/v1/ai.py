@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
 from ...intelligence.llm import build_llm_client
+from ...intelligence.observability import get_observability_adapter
 from ...intelligence.orchestration import (
     GrievanceIncidentSearchAdapter,
     PgVectorRetrievalSearchAdapter,
@@ -43,6 +44,7 @@ from ...schemas.ai import (
 from ...schemas.api import ApiErrorResponse
 from ...schemas.auth import AuthenticatedUserContext
 from ...schemas.identity import PlatformRole
+from ...services.ai_audit import build_ai_audit_service
 from ...services.ai_orchestration import (
     AIOrchestrationService,
     execute_citizen_intake_released,
@@ -80,6 +82,8 @@ def get_ai_orchestration_service(
     incident_port = GrievanceIncidentSearchAdapter(grievance_repo)
     llm_client = build_llm_client(settings)
     checkpointer = get_postgres_checkpointer(settings)
+    audit_service = build_ai_audit_service(settings)
+    observability = get_observability_adapter(settings)
 
     return AIOrchestrationService(
         master_port=master_port,
@@ -91,6 +95,8 @@ def get_ai_orchestration_service(
         feedback_repository=GrievanceFeedbackRepository(session),
         history_repository=history_repo,
         checkpointer=checkpointer,
+        audit_service=audit_service,
+        observability=observability,
     )
 
 
@@ -113,6 +119,8 @@ def get_citizen_intake_runner() -> Callable[[AuthenticatedUserContext, AIIntakeA
             llm_client=llm_client,
             embedding_model_version=settings.embedding_model_version,
             checkpointer=get_postgres_checkpointer(settings),
+            audit_service=build_ai_audit_service(settings),
+            observability=get_observability_adapter(settings),
         )
 
     return _run
