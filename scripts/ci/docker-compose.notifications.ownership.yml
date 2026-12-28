@@ -1,0 +1,71 @@
+# CI / Disposable Test-Only Compose Override for Phase 6.4 Per-Run Ownership Labels.
+# Never required for ordinary developer startup of docker-compose.notifications.yml.
+# Every disposable container, volume, and network receives a correlation-only
+# per-run ownership marker verified before destructive cleanup.
+
+services:
+  postgres-tls-init:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+
+  postgres:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+
+  db-init:
+    tmpfs:
+      - /var/lib/postgresql/data
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+
+  backend:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+
+  notification-dispatcher:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+
+  sla-monitor:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+
+  notification-simulator:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+
+  n8n:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+
+volumes:
+  nyay_notifications_pg_data:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+  nyay_notifications_pg_tls:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+  nyay_simulator_sqlite:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+  nyay_n8n_data:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+
+networks:
+  default:
+    labels:
+      com.nyay-saathi.disposable.phase: "6.4"
+      com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
