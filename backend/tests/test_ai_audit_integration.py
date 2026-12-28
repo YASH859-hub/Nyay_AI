@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.app.core.exceptions import AuthorizationError
 from backend.app.database.catalog import load_catalog
 from backend.app.intelligence.observability import InMemoryObservabilityAdapter
+from backend.app.intelligence.observability.privacy import sanitize_logical_run_key
 from backend.app.intelligence.orchestration import (
     AgentId,
     CallerScope,
@@ -423,7 +424,8 @@ def test_pg_postgres_saver_restart_resume_correlation_and_canary_exclusion() -> 
                 text("SELECT id, trace_id, logical_run_key, workflow_track FROM app.ai_execution_runs ORDER BY started_at")
             ).all()
             assert len(runs) == 2  # owner run + isolated attacker denial run
-            owner_row = next(row for row in runs if row.logical_run_key == r1.thread_id)
+            expected_logical_key = sanitize_logical_run_key(r1.thread_id)
+            owner_row = next(row for row in runs if row.logical_run_key == expected_logical_key)
             assert owner_row.trace_id == "trace-pg-restart-01"
 
             owner_events = conn.execute(

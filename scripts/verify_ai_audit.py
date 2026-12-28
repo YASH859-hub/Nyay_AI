@@ -40,6 +40,7 @@ from backend.app.intelligence.observability import (
     build_observability_adapter,
     project_langfuse_metadata,
 )
+from backend.app.intelligence.observability.privacy import sanitize_logical_run_key
 from backend.app.intelligence.orchestration import (
     Agent03EvidencePackage,
     Agent04IncidentCandidates,
@@ -440,7 +441,8 @@ def run_offline_verification() -> list[CheckResult]:
         CheckResult(
             "CHECKPOINT CORRELATION",
             "stable_trace_and_run_across_resume",
-            r1.trace_id == r2.trace_id == runs[0].trace_id and runs[0].logical_run_key == r1.thread_id,
+            r1.trace_id == r2.trace_id == runs[0].trace_id
+            and runs[0].logical_run_key == sanitize_logical_run_key(r1.thread_id),
             f"trace_id={r2.trace_id}",
         )
     )

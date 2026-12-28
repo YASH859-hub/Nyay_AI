@@ -36,6 +36,10 @@ from backend.app.intelligence.observability import (
     project_evidence_summary_codes,
     project_langfuse_metadata,
 )
+from backend.app.intelligence.observability.privacy import (
+    sanitize_logical_run_key,
+    sanitize_trace_id,
+)
 from backend.app.intelligence.orchestration import (
     Agent03EvidencePackage,
     Agent04IncidentCandidates,
@@ -522,8 +526,8 @@ def test_fix01_released_citizen_intake_preserves_a01_llm_trace_without_second_ca
     run = runs[0]
     assert run.actor_type == "AI_SYSTEM"
     assert run.initiating_role == "CITIZEN"
-    assert run.logical_run_key == resp.thread_id
-    assert run.trace_id == resp.trace_id
+    assert run.logical_run_key == sanitize_logical_run_key(resp.thread_id)
+    assert run.trace_id == sanitize_trace_id(resp.trace_id)
 
     events = store.list_events_for_run(run.id)
     seqs = [e.sequence_number for e in events]
@@ -1115,4 +1119,180 @@ def test_audit_service_replay_idempotency_never_duplicates_events_or_sequence_nu
     assert ev1.sequence_number == ev2.sequence_number
     events = svc.list_events(run1.id)
     assert [e.sequence_number for e in events] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    ("synthetic_hex_id", "expect_hashed"),
+    [
+        ("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4", False),
+        ("8db787330931425697df7b9650161783", True),
+    ],
+)
+def test_deterministic_logical_run_key_sanitization_and_multi_turn_correlation(
+    monkeypatch: pytest.MonkeyPatch,
+    synthetic_hex_id: str,
+    expect_hashed: bool,
+) -> None:
+    """Verify privacy-safe logical_run_key sanitization for both normal 32-char hex IDs and
+    the exact CI-triggering synthetic UUID hex (8db787330931425697df7b9650161783):
+    - Privacy-triggering ID is transformed into its deterministic opaque `run-<24hex>` key
+      and is never exposed raw in audit runs.
+    - Initial intake (released path), clarification, confirmation, replay, and checkpoint resume
+      all correlate cleanly to a single logical audit run with zero duplicates.
+    """
+    import hashlib
+    import backend.app.services.ai_orchestration as ai_orch_mod
+
+    expected_key = sanitize_logical_run_key(synthetic_hex_id)
+    if expect_hashed:
+        expected_opaque = (
+            f"run-{hashlib.sha256(synthetic_hex_id.encode('utf-8')).hexdigest()[:24]}"
+        )
+        assert contains_forbidden_telemetry_pattern(synthetic_hex_id) is True
+        assert expected_key == expected_opaque
+        assert expected_key != synthetic_hex_id
+    else:
+        assert contains_forbidden_telemetry_pattern(synthetic_hex_id) is False
+        assert expected_key == synthetic_hex_id
+
+    # 1. Exercise execute_citizen_intake_released with deterministic thread_id
+    master = _catalog_master()
+
+    class _NoOpSession:
+        def connection(self):
+            class _Conn:
+                def execute(self, *a, **kw):
+                    return None
+
+            return _Conn()
+
+        def rollback(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(ai_orch_mod, "build_snapshot_master_from_repos", lambda *a, **kw: master)
+    monkeypatch.setattr(ai_orch_mod, "RepositoryPolicyMasterAdapter", lambda *a, **kw: master)
+    monkeypatch.setattr(ai_orch_mod, "PgVectorRetrievalSearchAdapter", lambda *a, **kw: _StubRetrievalPort())
+    monkeypatch.setattr(ai_orch_mod, "GrievanceIncidentSearchAdapter", lambda *a, **kw: _StubIncidentPort())
+    monkeypatch.setattr(ai_orch_mod, "get_shared_e5_embedder", lambda **kw: object())
+
+    # Deterministic uuid4() sequence: first for scope.trace_id, second for thread_id
+    fixed_thread_uuid = uuid.UUID(synthetic_hex_id)
+    fixed_trace_uuid = uuid.UUID("a1a2a3a4-b1b2-4c1c-8d1d-e1e2e3e4e5e6")
+    uuid_iter = iter([fixed_trace_uuid, fixed_thread_uuid])
+    real_uuid4 = uuid.uuid4
+    monkeypatch.setattr(
+        ai_orch_mod.uuid,
+        "uuid4",
+        lambda: next(uuid_iter, real_uuid4()),
+    )
+
+    store_released = InMemoryAIAuditStore()
+    audit_released = AIAuditService(memory_store=store_released)
+    obs_released = InMemoryObservabilityAdapter()
+    cp_released = MemorySaver()
+    citizen = _citizen_ctx()
+
+    resp = execute_citizen_intake_released(
+        citizen,
+        AIIntakeAnalyzeRequest(
+            raw_text="Municipal water pipeline broken in Nanded taluka.",
+            locale=PreferredLanguage.ENGLISH,
+            title="Water pipeline broken",
+            category_id_hint="C001",
+            taluka_hint="Nanded",
+        ),
+        llm_client=_StubLLMClient(),
+        session_factory=_NoOpSession,
+        checkpointer=cp_released,
+        audit_service=audit_released,
+        observability=obs_released,
+    )
+    assert resp.thread_id == synthetic_hex_id
+    assert len(store_released.list_runs()) == 1
+    rel_run = store_released.list_runs()[0]
+    assert rel_run.logical_run_key == expected_key
+    if expect_hashed:
+        assert rel_run.logical_run_key != synthetic_hex_id
+        assert synthetic_hex_id not in json.dumps(rel_run.__dict__, default=str)
+
+    # 2. Multi-turn correlation across initial intake -> clarification -> confirmation -> replay
+    store_multi = InMemoryAIAuditStore()
+    audit_multi = AIAuditService(memory_store=store_multi)
+    obs_multi = InMemoryObservabilityAdapter()
+    cp_multi = MemorySaver()
+    orch = NyaySaathiOrchestrator(
+        master_port=master,
+        llm_client=_StubLLMClient(
+            payload={
+                "title": "Water leak",
+                "category_id": None,  # triggers clarification
+                "taluka_name": "Nanded",
+                "location_description": "Station Road",
+                "survival_risk_signal": False,
+                "preferred_language": "en",
+                "confidence": None,
+            }
+        ),
+        retrieval_port=_StubRetrievalPort(),
+        incident_port=_StubIncidentPort(),
+        checkpointer=cp_multi,
+        audit_service=audit_multi,
+        observability=obs_multi,
+    )
+    scope = CallerScope(
+        caller_id=str(citizen.user_id),
+        role="CITIZEN",
+        agent_id=AgentId.A01,
+        trace_id="trace-corr-deterministic-01",
+    )
+
+    # Turn 1: initial intake pauses for clarification with exact synthetic_hex_id
+    t1 = orch.start_workflow(
+        track=WorkflowTrack.INTAKE_DRAFT,
+        caller_scope=scope,
+        raw_text="Water pipeline broken near Station Road in Nanded.",
+        locale="en",
+        requires_confirmation=True,
+        thread_id=synthetic_hex_id,
+    )
+    assert t1.status == "CLARIFICATION_REQUIRED"
+    assert len(store_multi.list_runs()) == 1
+    run_after_t1 = store_multi.list_runs()[0]
+    assert run_after_t1.logical_run_key == expected_key
+    if expect_hashed:
+        assert run_after_t1.logical_run_key != synthetic_hex_id
+
+    # Replay start_run with identical raw synthetic_hex_id -> MUST resolve to same run (no duplicate!)
+    replayed_run = audit_multi.start_run(
+        trace_id=t1.trace_id,
+        initiating_role="CITIZEN",
+        workflow_track="INTAKE_DRAFT",
+        logical_run_key=synthetic_hex_id,
+    )
+    assert replayed_run.id == run_after_t1.id
+    assert len(store_multi.list_runs()) == 1
+
+    # Turn 2: clarification + confirmation resumes SAME thread & SAME audit run
+    t2 = orch.resume_confirmation(
+        thread_id=synthetic_hex_id,
+        caller_id=str(citizen.user_id),
+        confirmed=True,
+        clarifications={"category_id": "C001", "taluka_name": "Nanded"},
+        caller_scope=scope,
+    )
+    assert t2.status == "COMPLETED"
+    assert t2.submission_ready is True
+    assert t2.trace_id == t1.trace_id
+    assert len(store_multi.list_runs()) == 1
+    final_events = store_multi.list_events_for_run(run_after_t1.id)
+    assert [e.sequence_number for e in final_events] == list(range(1, len(final_events) + 1))
+    ev_types = [e.event_type for e in final_events]
+    assert "RUN_STARTED" in ev_types
+    assert "RUN_PAUSED" in ev_types
+    assert "RUN_RESUMED" in ev_types
+    assert "CITIZEN_CONFIRMED" in ev_types
+    assert "RUN_COMPLETED" in ev_types
 
