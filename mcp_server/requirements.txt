@@ -1,0 +1,5 @@
+# MCP server dependencies (D13 / D17).
+# Core server auth/dispatch uses Python stdlib + backend schemas.
+fastapi==0.168.3
+pydantic==2.14.4
+uvicorn==0.58.0
