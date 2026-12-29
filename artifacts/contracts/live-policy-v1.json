@@ -1,0 +1,2784 @@
+{
+  "contract_version": "e01-live-policy-v1",
+  "endpoints": [
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/policies/active"
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/policies/intake-schema"
+    },
+    {
+      "auth": "authenticated",
+      "method": "POST",
+      "path": "/api/v1/policies/evaluate"
+    },
+    {
+      "auth": "citizen",
+      "method": "POST",
+      "path": "/api/v1/grievances"
+    },
+    {
+      "auth": "citizen_owner_or_authorized_staff",
+      "method": "GET",
+      "path": "/api/v1/grievances/{grievance_id}/policy"
+    },
+    {
+      "auth": "citizen_owner",
+      "method": "PATCH",
+      "path": "/api/v1/grievances/{grievance_id}/answers"
+    },
+    {
+      "auth": "admin",
+      "method": "POST",
+      "path": "/api/v1/admin/policies/validate"
+    },
+    {
+      "auth": "admin",
+      "method": "POST",
+      "path": "/api/v1/admin/policies/preview"
+    },
+    {
+      "auth": "admin",
+      "method": "POST",
+      "path": "/api/v1/admin/policies/activate"
+    },
+    {
+      "auth": "admin",
+      "method": "GET",
+      "path": "/api/v1/admin/policies/history"
+    }
+  ],
+  "examples": {
+    "active_policy_response": {
+      "activated_at": "2026-12-29T18:00:00Z",
+      "category_count": 60,
+      "department_count": 28,
+      "field_count": 8,
+      "policy_revision": "v4-rev-1a2b3c4d",
+      "policy_version": "V4"
+    },
+    "admin_activate_response": {
+      "activated": true,
+      "activated_at": "2026-12-29T18:05:00Z",
+      "active_version": "V3",
+      "affected_open_cases": 12,
+      "deadline_changes": 8,
+      "follow_ups_required": 6,
+      "idempotent_replay": false,
+      "policy_revision": "v3-rev-0002",
+      "previous_version": "V2",
+      "review_changes": 2,
+      "routing_changes": 4,
+      "snapshot_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "admin_history_response": {
+      "active_revision": "v3-rev-0002",
+      "active_version": "V3",
+      "items": [
+        {
+          "affected_open_cases": 12,
+          "deadline_changes": 8,
+          "event_id": "22222222-2222-4222-8222-222222222222",
+          "follow_ups_required": 6,
+          "occurred_at": "2026-12-29T18:05:00Z",
+          "policy_revision": "v3-rev-0002",
+          "policy_version": "V3",
+          "previous_version": "V2",
+          "review_changes": 2,
+          "routing_changes": 4,
+          "snapshot_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "ACTIVATED"
+        }
+      ]
+    },
+    "admin_preview_response": {
+      "affected_open_cases": 12,
+      "current_revision": "v2-rev-0001",
+      "current_version": "V2",
+      "deadline_changes": 8,
+      "errors": [],
+      "follow_ups_required": 6,
+      "requested_version": "V3",
+      "review_changes": 2,
+      "routing_changes": 4,
+      "snapshot_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    "admin_validate_failure_response": {
+      "active_revision": "v2-rev-0001",
+      "active_version": "V2",
+      "errors": [
+        {
+          "code": "UNKNOWN_DEPARTMENT",
+          "file": "grievance_category_master.csv",
+          "identifier": "C008",
+          "line": 9,
+          "message": "Department D999 does not exist."
+        }
+      ],
+      "requested_version": "V3",
+      "snapshot_fingerprint": null,
+      "valid": false
+    },
+    "deven_routing_context": {
+      "auto_resolution_eligible": true,
+      "category_id": "C001",
+      "effective_assignee": "Road Inspection Cell - Duty Officer (Demo)",
+      "effective_deadline": "2027-01-01T06:00:00Z",
+      "effective_department_id": "D021",
+      "effective_department_name": "Road Inspection Cell",
+      "effective_sla_days": 3,
+      "human_review_required": false,
+      "identity_protected": false,
+      "mock_webhook_id": "MOCK-WEBHOOK-D021",
+      "policy_revision": "v4-rev-1a2b3c4d",
+      "policy_version": "V4",
+      "taluka_name": "Nanded"
+    },
+    "evaluate_request": {
+      "answers": {
+        "access_blocked": false,
+        "landmark": "Near central bus stand"
+      },
+      "category_id": "C001",
+      "taluka_name": "Nanded"
+    },
+    "evaluate_response": {
+      "category_id": "C001",
+      "department_id": "D021",
+      "department_name": "Road Inspection Cell",
+      "human_review_required": false,
+      "invalid_fields": [],
+      "missing_fields": [
+        "days_seen"
+      ],
+      "policy_revision": "v4-rev-1a2b3c4d",
+      "policy_version": "V4",
+      "requires_citizen_confirmation": true,
+      "requires_follow_up": true,
+      "sla_days": 3,
+      "taluka_name": "Nanded"
+    },
+    "grievance_answers_patch_request": {
+      "answers": {
+        "days_seen": 5
+      },
+      "expected_version": 3,
+      "policy_revision": "v4-rev-1a2b3c4d"
+    },
+    "grievance_answers_patch_response": {
+      "grievance_id": "11111111-1111-4111-8111-111111111111",
+      "grievance_version": 4,
+      "invalid_fields": [],
+      "missing_fields": [],
+      "policy_revision": "v4-rev-1a2b3c4d",
+      "policy_version": "V4",
+      "requires_follow_up": false,
+      "submitted_answers": {
+        "access_blocked": false,
+        "days_seen": 5,
+        "landmark": "Near central bus stand"
+      }
+    },
+    "grievance_policy_changed_event": {
+      "deadline_changed": true,
+      "effective_deadline": "2027-01-02T06:00:00Z",
+      "effective_department_id": "D021",
+      "event_id": "33333333-3333-4333-8333-333333333333",
+      "event_type": "GRIEVANCE_POLICY_CHANGED",
+      "evidence_mode": "ORIGINAL",
+      "follow_up_required": true,
+      "grievance_id": "11111111-1111-4111-8111-111111111111",
+      "occurred_at": "2026-12-29T18:05:00Z",
+      "policy_revision": "v2-rev-0001",
+      "policy_version": "V2",
+      "previous_department_id": "D001",
+      "previous_policy_revision": "v1-rev-0000",
+      "previous_policy_version": "V1",
+      "review_changed": false,
+      "routing_changed": true,
+      "senior_officer_hours": 12,
+      "supervisor_hours": 24
+    },
+    "grievance_policy_citizen_response": {
+      "category_id": "C001",
+      "department_id": "D021",
+      "department_name": "Road Inspection Cell",
+      "effective_deadline": "2027-01-01T06:00:00Z",
+      "effective_sla_days": 3,
+      "grievance_id": "11111111-1111-4111-8111-111111111111",
+      "grievance_version": 3,
+      "human_review_required": false,
+      "identity_protected": false,
+      "invalid_fields": [],
+      "missing_fields": [
+        "days_seen"
+      ],
+      "original_deadline": "2027-01-03T06:00:00Z",
+      "original_submitted_at": "2026-12-29T06:00:00Z",
+      "policy_revision": "v4-rev-1a2b3c4d",
+      "policy_version": "V4",
+      "required_fields": [
+        {
+          "field_id": "landmark",
+          "maximum": null,
+          "minimum": null,
+          "options": [],
+          "prompt": "Nearest public landmark",
+          "required": true,
+          "type": "text"
+        },
+        {
+          "field_id": "access_blocked",
+          "maximum": null,
+          "minimum": null,
+          "options": [],
+          "prompt": "Is access blocked?",
+          "required": true,
+          "type": "boolean"
+        },
+        {
+          "field_id": "days_seen",
+          "maximum": 365,
+          "minimum": 1,
+          "options": [],
+          "prompt": "How many days has it persisted?",
+          "required": true,
+          "type": "integer"
+        }
+      ],
+      "requires_follow_up": true,
+      "submitted_answers": {
+        "access_blocked": false,
+        "landmark": "Near central bus stand"
+      },
+      "taluka_name": "Nanded"
+    },
+    "grievance_policy_staff_response": {
+      "category_id": "C001",
+      "department_id": "D021",
+      "department_name": "Road Inspection Cell",
+      "effective_assignee": "Road Inspection Cell - Duty Officer (Demo)",
+      "effective_deadline": "2027-01-01T06:00:00Z",
+      "effective_sla_days": 3,
+      "evidence_mode": "before_after",
+      "grievance_id": "11111111-1111-4111-8111-111111111111",
+      "grievance_version": 3,
+      "human_review_required": false,
+      "identity_protected": false,
+      "invalid_fields": [],
+      "local_rule_applied": false,
+      "missing_fields": [
+        "days_seen"
+      ],
+      "original_deadline": "2027-01-03T06:00:00Z",
+      "original_submitted_at": "2026-12-29T06:00:00Z",
+      "policy_revision": "v4-rev-1a2b3c4d",
+      "policy_version": "V4",
+      "required_fields": [],
+      "requires_follow_up": true,
+      "review_reasons": [],
+      "senior_officer_hours": 6,
+      "submitted_answers": {},
+      "supervisor_hours": 12,
+      "taluka_name": "Nanded"
+    },
+    "intake_schema_response": {
+      "category_id": "C001",
+      "department_id": "D021",
+      "department_name": "Road Inspection Cell",
+      "fields": [
+        {
+          "field_id": "landmark",
+          "maximum": null,
+          "minimum": null,
+          "options": [],
+          "prompt": "Nearest public landmark",
+          "required": true,
+          "type": "text"
+        },
+        {
+          "field_id": "access_blocked",
+          "maximum": null,
+          "minimum": null,
+          "options": [],
+          "prompt": "Is access blocked?",
+          "required": true,
+          "type": "boolean"
+        },
+        {
+          "field_id": "days_seen",
+          "maximum": 365,
+          "minimum": 1,
+          "options": [],
+          "prompt": "How many days has it persisted?",
+          "required": true,
+          "type": "integer"
+        }
+      ],
+      "human_review_required": false,
+      "policy_revision": "v4-rev-1a2b3c4d",
+      "policy_version": "V4",
+      "requires_citizen_confirmation": true,
+      "sla_days": 3,
+      "taluka_name": "Nanded"
+    },
+    "raj_sla_evidence_context": {
+      "effective_deadline": "2027-01-01T06:00:00Z",
+      "evidence_mode": "before_after",
+      "human_review_required": false,
+      "identity_protected": false,
+      "missing_fields": [
+        "days_seen"
+      ],
+      "original_submitted_at": "2026-12-29T06:00:00Z",
+      "policy_revision": "v4-rev-1a2b3c4d",
+      "policy_version": "V4",
+      "requires_follow_up": true,
+      "senior_officer_hours": 6,
+      "supervisor_hours": 12
+    }
+  },
+  "schemas": {
+    "ActivePolicyResponse": {
+      "additionalProperties": false,
+      "description": "Publicly safe active policy metadata returned by GET /api/v1/policies/active.",
+      "properties": {
+        "activated_at": {
+          "format": "date-time",
+          "title": "Activated At",
+          "type": "string"
+        },
+        "category_count": {
+          "minimum": 0,
+          "title": "Category Count",
+          "type": "integer"
+        },
+        "department_count": {
+          "minimum": 0,
+          "title": "Department Count",
+          "type": "integer"
+        },
+        "field_count": {
+          "minimum": 0,
+          "title": "Field Count",
+          "type": "integer"
+        },
+        "policy_revision": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Policy Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy_version",
+        "policy_revision",
+        "activated_at",
+        "category_count",
+        "department_count",
+        "field_count"
+      ],
+      "title": "ActivePolicyResponse",
+      "type": "object"
+    },
+    "ActivePolicySummary": {
+      "additionalProperties": false,
+      "description": "Metadata describing the currently active replacement policy snapshot.",
+      "properties": {
+        "activated_at": {
+          "format": "date-time",
+          "title": "Activated At",
+          "type": "string"
+        },
+        "category_count": {
+          "minimum": 0,
+          "title": "Category Count",
+          "type": "integer"
+        },
+        "department_count": {
+          "minimum": 0,
+          "title": "Department Count",
+          "type": "integer"
+        },
+        "field_count": {
+          "minimum": 0,
+          "title": "Field Count",
+          "type": "integer"
+        },
+        "local_rule_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Local Rule Count",
+          "type": "integer"
+        },
+        "policy_revision": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "snapshot_fingerprint": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Snapshot Fingerprint",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy_version",
+        "policy_revision",
+        "activated_at",
+        "category_count",
+        "department_count",
+        "field_count",
+        "snapshot_fingerprint"
+      ],
+      "title": "ActivePolicySummary",
+      "type": "object"
+    },
+    "AdminPolicyActivateResponse": {
+      "additionalProperties": false,
+      "description": "Response returned by POST /api/v1/admin/policies/activate.",
+      "properties": {
+        "activated": {
+          "title": "Activated",
+          "type": "boolean"
+        },
+        "activated_at": {
+          "format": "date-time",
+          "title": "Activated At",
+          "type": "string"
+        },
+        "active_version": {
+          "title": "Active Version",
+          "type": "string"
+        },
+        "affected_open_cases": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Affected Open Cases",
+          "type": "integer"
+        },
+        "deadline_changes": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Deadline Changes",
+          "type": "integer"
+        },
+        "follow_ups_required": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Follow Ups Required",
+          "type": "integer"
+        },
+        "idempotent_replay": {
+          "default": false,
+          "title": "Idempotent Replay",
+          "type": "boolean"
+        },
+        "policy_revision": {
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "previous_version": {
+          "title": "Previous Version",
+          "type": "string"
+        },
+        "review_changes": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Review Changes",
+          "type": "integer"
+        },
+        "routing_changes": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Routing Changes",
+          "type": "integer"
+        },
+        "snapshot_fingerprint": {
+          "title": "Snapshot Fingerprint",
+          "type": "string"
+        }
+      },
+      "required": [
+        "activated",
+        "previous_version",
+        "active_version",
+        "policy_revision",
+        "snapshot_fingerprint",
+        "activated_at"
+      ],
+      "title": "AdminPolicyActivateResponse",
+      "type": "object"
+    },
+    "AdminPolicyHistoryResponse": {
+      "$defs": {
+        "AdminPolicyHistoryItem": {
+          "additionalProperties": false,
+          "description": "Single activation audit entry returned by GET /api/v1/admin/policies/history.",
+          "properties": {
+            "affected_open_cases": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Affected Open Cases",
+              "type": "integer"
+            },
+            "deadline_changes": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Deadline Changes",
+              "type": "integer"
+            },
+            "event_id": {
+              "format": "uuid",
+              "title": "Event Id",
+              "type": "string"
+            },
+            "follow_ups_required": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Follow Ups Required",
+              "type": "integer"
+            },
+            "occurred_at": {
+              "format": "date-time",
+              "title": "Occurred At",
+              "type": "string"
+            },
+            "policy_revision": {
+              "title": "Policy Revision",
+              "type": "string"
+            },
+            "policy_version": {
+              "title": "Policy Version",
+              "type": "string"
+            },
+            "previous_version": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Previous Version"
+            },
+            "review_changes": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Review Changes",
+              "type": "integer"
+            },
+            "routing_changes": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Routing Changes",
+              "type": "integer"
+            },
+            "snapshot_fingerprint": {
+              "title": "Snapshot Fingerprint",
+              "type": "string"
+            },
+            "status": {
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event_id",
+            "policy_version",
+            "policy_revision",
+            "snapshot_fingerprint",
+            "status",
+            "occurred_at"
+          ],
+          "title": "AdminPolicyHistoryItem",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Paginated/bounded activation audit history for GET /api/v1/admin/policies/history.",
+      "properties": {
+        "active_revision": {
+          "title": "Active Revision",
+          "type": "string"
+        },
+        "active_version": {
+          "title": "Active Version",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/AdminPolicyHistoryItem"
+          },
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "active_version",
+        "active_revision"
+      ],
+      "title": "AdminPolicyHistoryResponse",
+      "type": "object"
+    },
+    "AdminPolicyPreviewResponse": {
+      "$defs": {
+        "PolicyValidationErrorItem": {
+          "additionalProperties": false,
+          "description": "Structured snapshot validation failure with file name, physical CSV line, and ID.",
+          "properties": {
+            "code": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Code",
+              "type": "string"
+            },
+            "file": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "File",
+              "type": "string"
+            },
+            "identifier": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Identifier"
+            },
+            "line": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Line"
+            },
+            "message": {
+              "maxLength": 500,
+              "minLength": 1,
+              "title": "Message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "file",
+            "code",
+            "message"
+          ],
+          "title": "PolicyValidationErrorItem",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Impact preview returned by POST /api/v1/admin/policies/preview (never activates).",
+      "properties": {
+        "affected_open_cases": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Affected Open Cases",
+          "type": "integer"
+        },
+        "current_revision": {
+          "title": "Current Revision",
+          "type": "string"
+        },
+        "current_version": {
+          "title": "Current Version",
+          "type": "string"
+        },
+        "deadline_changes": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Deadline Changes",
+          "type": "integer"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/PolicyValidationErrorItem"
+          },
+          "title": "Errors",
+          "type": "array"
+        },
+        "follow_ups_required": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Follow Ups Required",
+          "type": "integer"
+        },
+        "requested_version": {
+          "title": "Requested Version",
+          "type": "string"
+        },
+        "review_changes": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Review Changes",
+          "type": "integer"
+        },
+        "routing_changes": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Routing Changes",
+          "type": "integer"
+        },
+        "snapshot_fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snapshot Fingerprint"
+        },
+        "valid": {
+          "title": "Valid",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "current_version",
+        "current_revision",
+        "requested_version",
+        "valid"
+      ],
+      "title": "AdminPolicyPreviewResponse",
+      "type": "object"
+    },
+    "AdminPolicyValidateResponse": {
+      "$defs": {
+        "PolicyValidationErrorItem": {
+          "additionalProperties": false,
+          "description": "Structured snapshot validation failure with file name, physical CSV line, and ID.",
+          "properties": {
+            "code": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Code",
+              "type": "string"
+            },
+            "file": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "File",
+              "type": "string"
+            },
+            "identifier": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Identifier"
+            },
+            "line": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Line"
+            },
+            "message": {
+              "maxLength": 500,
+              "minLength": 1,
+              "title": "Message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "file",
+            "code",
+            "message"
+          ],
+          "title": "PolicyValidationErrorItem",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Response for POST /api/v1/admin/policies/validate (never activates).",
+      "properties": {
+        "active_revision": {
+          "title": "Active Revision",
+          "type": "string"
+        },
+        "active_version": {
+          "title": "Active Version",
+          "type": "string"
+        },
+        "category_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Category Count",
+          "type": "integer"
+        },
+        "department_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Department Count",
+          "type": "integer"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/PolicyValidationErrorItem"
+          },
+          "title": "Errors",
+          "type": "array"
+        },
+        "field_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Field Count",
+          "type": "integer"
+        },
+        "local_rule_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Local Rule Count",
+          "type": "integer"
+        },
+        "requested_version": {
+          "title": "Requested Version",
+          "type": "string"
+        },
+        "snapshot_fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snapshot Fingerprint"
+        },
+        "valid": {
+          "title": "Valid",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "valid",
+        "requested_version",
+        "active_version",
+        "active_revision"
+      ],
+      "title": "AdminPolicyValidateResponse",
+      "type": "object"
+    },
+    "DepartmentRoutingContext": {
+      "additionalProperties": false,
+      "description": "Deven (E03/E06) internal projection for routing, coordination, and mock webhooks.",
+      "properties": {
+        "auto_resolution_eligible": {
+          "title": "Auto Resolution Eligible",
+          "type": "boolean"
+        },
+        "category_id": {
+          "title": "Category Id",
+          "type": "string"
+        },
+        "effective_assignee": {
+          "title": "Effective Assignee",
+          "type": "string"
+        },
+        "effective_deadline": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Effective Deadline"
+        },
+        "effective_department_id": {
+          "title": "Effective Department Id",
+          "type": "string"
+        },
+        "effective_department_name": {
+          "title": "Effective Department Name",
+          "type": "string"
+        },
+        "effective_sla_days": {
+          "exclusiveMinimum": 0,
+          "title": "Effective Sla Days",
+          "type": "integer"
+        },
+        "human_review_required": {
+          "title": "Human Review Required",
+          "type": "boolean"
+        },
+        "identity_protected": {
+          "title": "Identity Protected",
+          "type": "boolean"
+        },
+        "mock_webhook_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Mock Webhook Id"
+        },
+        "policy_revision": {
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "taluka_name": {
+          "title": "Taluka Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy_version",
+        "policy_revision",
+        "category_id",
+        "taluka_name",
+        "effective_department_id",
+        "effective_department_name",
+        "effective_assignee",
+        "mock_webhook_id",
+        "effective_sla_days",
+        "effective_deadline",
+        "human_review_required",
+        "identity_protected",
+        "auto_resolution_eligible"
+      ],
+      "title": "DepartmentRoutingContext",
+      "type": "object"
+    },
+    "DynamicAnswerValidationResult": {
+      "$defs": {
+        "FieldValidationCode": {
+          "description": "Stable machine-readable codes for dynamic answer validation errors.",
+          "enum": [
+            "FIELD_REQUIRED",
+            "INVALID_TEXT",
+            "INVALID_INTEGER",
+            "INTEGER_OUT_OF_RANGE",
+            "INVALID_BOOLEAN",
+            "INVALID_ENUM",
+            "UNKNOWN_FIELD",
+            "INVALID_ANSWER_OBJECT"
+          ],
+          "title": "FieldValidationCode",
+          "type": "string"
+        },
+        "FieldValidationIssue": {
+          "additionalProperties": false,
+          "description": "Structured per-field validation failure safe for citizen and API display.",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/FieldValidationCode"
+            },
+            "field_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Field Id",
+              "type": "string"
+            },
+            "message": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "field_id",
+            "code",
+            "message"
+          ],
+          "title": "FieldValidationIssue",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Outcome of validating citizen-supplied dynamic answers against active field definitions.",
+      "properties": {
+        "invalid_fields": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FieldValidationIssue"
+          },
+          "title": "Invalid Fields",
+          "type": "array"
+        },
+        "missing_fields": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Fields",
+          "type": "array"
+        },
+        "normalized_answers": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "title": "Normalized Answers",
+          "type": "object"
+        },
+        "requires_follow_up": {
+          "default": false,
+          "title": "Requires Follow Up",
+          "type": "boolean"
+        },
+        "valid": {
+          "title": "Valid",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "valid"
+      ],
+      "title": "DynamicAnswerValidationResult",
+      "type": "object"
+    },
+    "DynamicFieldDefinition": {
+      "$defs": {
+        "DynamicFieldType": {
+          "description": "Supported dynamic intake question types from fields.csv.",
+          "enum": [
+            "text",
+            "integer",
+            "boolean",
+            "enum"
+          ],
+          "title": "DynamicFieldType",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Self-describing dynamic intake field definition for frontend rendering & validation.",
+      "properties": {
+        "field_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "title": "Field Id",
+          "type": "string"
+        },
+        "maximum": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maximum"
+        },
+        "minimum": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Minimum"
+        },
+        "options": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "prompt": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Prompt",
+          "type": "string"
+        },
+        "required": {
+          "default": true,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/$defs/DynamicFieldType"
+        }
+      },
+      "required": [
+        "field_id",
+        "prompt",
+        "type"
+      ],
+      "title": "DynamicFieldDefinition",
+      "type": "object"
+    },
+    "EffectivePolicy": {
+      "$defs": {
+        "DynamicFieldDefinition": {
+          "additionalProperties": false,
+          "description": "Self-describing dynamic intake field definition for frontend rendering & validation.",
+          "properties": {
+            "field_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "title": "Field Id",
+              "type": "string"
+            },
+            "maximum": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Maximum"
+            },
+            "minimum": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Minimum"
+            },
+            "options": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Options",
+              "type": "array"
+            },
+            "prompt": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Prompt",
+              "type": "string"
+            },
+            "required": {
+              "default": true,
+              "title": "Required",
+              "type": "boolean"
+            },
+            "type": {
+              "$ref": "#/$defs/DynamicFieldType"
+            }
+          },
+          "required": [
+            "field_id",
+            "prompt",
+            "type"
+          ],
+          "title": "DynamicFieldDefinition",
+          "type": "object"
+        },
+        "DynamicFieldType": {
+          "description": "Supported dynamic intake question types from fields.csv.",
+          "enum": [
+            "text",
+            "integer",
+            "boolean",
+            "enum"
+          ],
+          "title": "DynamicFieldType",
+          "type": "string"
+        },
+        "EvidenceMode": {
+          "description": "Resolution evidence requirement mode across policy versions V1-V4.",
+          "enum": [
+            "ORIGINAL",
+            "before_after",
+            "officer_note"
+          ],
+          "title": "EvidenceMode",
+          "type": "string"
+        },
+        "FieldValidationCode": {
+          "description": "Stable machine-readable codes for dynamic answer validation errors.",
+          "enum": [
+            "FIELD_REQUIRED",
+            "INVALID_TEXT",
+            "INVALID_INTEGER",
+            "INTEGER_OUT_OF_RANGE",
+            "INVALID_BOOLEAN",
+            "INVALID_ENUM",
+            "UNKNOWN_FIELD",
+            "INVALID_ANSWER_OBJECT"
+          ],
+          "title": "FieldValidationCode",
+          "type": "string"
+        },
+        "FieldValidationIssue": {
+          "additionalProperties": false,
+          "description": "Structured per-field validation failure safe for citizen and API display.",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/FieldValidationCode"
+            },
+            "field_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Field Id",
+              "type": "string"
+            },
+            "message": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "field_id",
+            "code",
+            "message"
+          ],
+          "title": "FieldValidationIssue",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Authoritative internal resolved policy decision for a (category_id, taluka_name) pair.\n\nINTERNAL CONTRACT: Contains mock_webhook_id, effective_assignee, and internal review_reasons.\nNEVER serialize directly into citizen-facing API responses; project via public schemas.",
+      "properties": {
+        "auto_resolution_eligible": {
+          "title": "Auto Resolution Eligible",
+          "type": "boolean"
+        },
+        "category": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Category",
+          "type": "string"
+        },
+        "category_id": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Category Id",
+          "type": "string"
+        },
+        "effective_assignee": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Effective Assignee",
+          "type": "string"
+        },
+        "effective_deadline": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Effective Deadline"
+        },
+        "effective_department_id": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Effective Department Id",
+          "type": "string"
+        },
+        "effective_department_name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Effective Department Name",
+          "type": "string"
+        },
+        "effective_sla_days": {
+          "exclusiveMinimum": 0,
+          "title": "Effective Sla Days",
+          "type": "integer"
+        },
+        "evidence_mode": {
+          "$ref": "#/$defs/EvidenceMode",
+          "default": "ORIGINAL"
+        },
+        "human_review_required": {
+          "title": "Human Review Required",
+          "type": "boolean"
+        },
+        "identity_hiding": {
+          "title": "Identity Hiding",
+          "type": "boolean"
+        },
+        "identity_protected": {
+          "title": "Identity Protected",
+          "type": "boolean"
+        },
+        "invalid_fields": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FieldValidationIssue"
+          },
+          "title": "Invalid Fields",
+          "type": "array"
+        },
+        "local_rule_applied": {
+          "default": false,
+          "title": "Local Rule Applied",
+          "type": "boolean"
+        },
+        "master_auto_resolution_allowed": {
+          "title": "Master Auto Resolution Allowed",
+          "type": "boolean"
+        },
+        "master_department_id": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Master Department Id",
+          "type": "string"
+        },
+        "master_sla_days": {
+          "exclusiveMinimum": 0,
+          "title": "Master Sla Days",
+          "type": "integer"
+        },
+        "missing_fields": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Fields",
+          "type": "array"
+        },
+        "mock_webhook_id": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mock Webhook Id"
+        },
+        "original_deadline": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Original Deadline"
+        },
+        "original_submitted_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Original Submitted At"
+        },
+        "policy_revision": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "required_fields": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DynamicFieldDefinition"
+          },
+          "title": "Required Fields",
+          "type": "array"
+        },
+        "requires_follow_up": {
+          "default": false,
+          "title": "Requires Follow Up",
+          "type": "boolean"
+        },
+        "resolved_at": {
+          "format": "date-time",
+          "title": "Resolved At",
+          "type": "string"
+        },
+        "review_reasons": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Review Reasons",
+          "type": "array"
+        },
+        "senior_officer_hours": {
+          "default": 12,
+          "exclusiveMinimum": 0,
+          "title": "Senior Officer Hours",
+          "type": "integer"
+        },
+        "sensitive": {
+          "title": "Sensitive",
+          "type": "boolean"
+        },
+        "subcategory": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Subcategory",
+          "type": "string"
+        },
+        "supervisor_hours": {
+          "default": 24,
+          "exclusiveMinimum": 0,
+          "title": "Supervisor Hours",
+          "type": "integer"
+        },
+        "taluka_name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Taluka Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy_version",
+        "policy_revision",
+        "category_id",
+        "category",
+        "subcategory",
+        "taluka_name",
+        "master_department_id",
+        "effective_department_id",
+        "effective_department_name",
+        "effective_assignee",
+        "master_sla_days",
+        "effective_sla_days",
+        "sensitive",
+        "identity_hiding",
+        "identity_protected",
+        "master_auto_resolution_allowed",
+        "human_review_required",
+        "auto_resolution_eligible",
+        "resolved_at"
+      ],
+      "title": "EffectivePolicy",
+      "type": "object"
+    },
+    "FieldValidationIssue": {
+      "$defs": {
+        "FieldValidationCode": {
+          "description": "Stable machine-readable codes for dynamic answer validation errors.",
+          "enum": [
+            "FIELD_REQUIRED",
+            "INVALID_TEXT",
+            "INVALID_INTEGER",
+            "INTEGER_OUT_OF_RANGE",
+            "INVALID_BOOLEAN",
+            "INVALID_ENUM",
+            "UNKNOWN_FIELD",
+            "INVALID_ANSWER_OBJECT"
+          ],
+          "title": "FieldValidationCode",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Structured per-field validation failure safe for citizen and API display.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/FieldValidationCode"
+        },
+        "field_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Field Id",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "field_id",
+        "code",
+        "message"
+      ],
+      "title": "FieldValidationIssue",
+      "type": "object"
+    },
+    "GrievanceAnswersPatchRequest": {
+      "additionalProperties": false,
+      "description": "Partial dynamic answer update for PATCH /api/v1/grievances/{grievance_id}/answers.",
+      "properties": {
+        "answers": {
+          "additionalProperties": true,
+          "minProperties": 1,
+          "title": "Answers",
+          "type": "object"
+        },
+        "expected_version": {
+          "minimum": 1,
+          "title": "Expected Version",
+          "type": "integer"
+        },
+        "policy_revision": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Policy Revision"
+        }
+      },
+      "required": [
+        "expected_version",
+        "answers"
+      ],
+      "title": "GrievanceAnswersPatchRequest",
+      "type": "object"
+    },
+    "GrievanceAnswersPatchResponse": {
+      "$defs": {
+        "FieldValidationCode": {
+          "description": "Stable machine-readable codes for dynamic answer validation errors.",
+          "enum": [
+            "FIELD_REQUIRED",
+            "INVALID_TEXT",
+            "INVALID_INTEGER",
+            "INTEGER_OUT_OF_RANGE",
+            "INVALID_BOOLEAN",
+            "INVALID_ENUM",
+            "UNKNOWN_FIELD",
+            "INVALID_ANSWER_OBJECT"
+          ],
+          "title": "FieldValidationCode",
+          "type": "string"
+        },
+        "FieldValidationIssue": {
+          "additionalProperties": false,
+          "description": "Structured per-field validation failure safe for citizen and API display.",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/FieldValidationCode"
+            },
+            "field_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Field Id",
+              "type": "string"
+            },
+            "message": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "field_id",
+            "code",
+            "message"
+          ],
+          "title": "FieldValidationIssue",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Result of PATCH /api/v1/grievances/{grievance_id}/answers.",
+      "properties": {
+        "grievance_id": {
+          "format": "uuid",
+          "title": "Grievance Id",
+          "type": "string"
+        },
+        "grievance_version": {
+          "minimum": 1,
+          "title": "Grievance Version",
+          "type": "integer"
+        },
+        "invalid_fields": {
+          "items": {
+            "$ref": "#/$defs/FieldValidationIssue"
+          },
+          "title": "Invalid Fields",
+          "type": "array"
+        },
+        "missing_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Fields",
+          "type": "array"
+        },
+        "policy_revision": {
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "requires_follow_up": {
+          "title": "Requires Follow Up",
+          "type": "boolean"
+        },
+        "submitted_answers": {
+          "additionalProperties": true,
+          "title": "Submitted Answers",
+          "type": "object"
+        }
+      },
+      "required": [
+        "grievance_id",
+        "policy_version",
+        "policy_revision",
+        "grievance_version",
+        "requires_follow_up"
+      ],
+      "title": "GrievanceAnswersPatchResponse",
+      "type": "object"
+    },
+    "GrievancePolicyChangedEvent": {
+      "$defs": {
+        "EvidenceMode": {
+          "description": "Resolution evidence requirement mode across policy versions V1-V4.",
+          "enum": [
+            "ORIGINAL",
+            "before_after",
+            "officer_note"
+          ],
+          "title": "EvidenceMode",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "PII-free internal event emitted when live policy activation alters an open grievance.",
+      "properties": {
+        "deadline_changed": {
+          "title": "Deadline Changed",
+          "type": "boolean"
+        },
+        "effective_deadline": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Effective Deadline"
+        },
+        "effective_department_id": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Effective Department Id",
+          "type": "string"
+        },
+        "event_id": {
+          "format": "uuid",
+          "title": "Event Id",
+          "type": "string"
+        },
+        "event_type": {
+          "const": "GRIEVANCE_POLICY_CHANGED",
+          "default": "GRIEVANCE_POLICY_CHANGED",
+          "title": "Event Type",
+          "type": "string"
+        },
+        "evidence_mode": {
+          "$ref": "#/$defs/EvidenceMode",
+          "default": "ORIGINAL"
+        },
+        "follow_up_required": {
+          "default": false,
+          "title": "Follow Up Required",
+          "type": "boolean"
+        },
+        "grievance_id": {
+          "format": "uuid",
+          "title": "Grievance Id",
+          "type": "string"
+        },
+        "occurred_at": {
+          "format": "date-time",
+          "title": "Occurred At",
+          "type": "string"
+        },
+        "policy_revision": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "previous_department_id": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Previous Department Id",
+          "type": "string"
+        },
+        "previous_policy_revision": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Previous Policy Revision",
+          "type": "string"
+        },
+        "previous_policy_version": {
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Previous Policy Version",
+          "type": "string"
+        },
+        "review_changed": {
+          "title": "Review Changed",
+          "type": "boolean"
+        },
+        "routing_changed": {
+          "title": "Routing Changed",
+          "type": "boolean"
+        },
+        "senior_officer_hours": {
+          "default": 12,
+          "exclusiveMinimum": 0,
+          "title": "Senior Officer Hours",
+          "type": "integer"
+        },
+        "supervisor_hours": {
+          "default": 24,
+          "exclusiveMinimum": 0,
+          "title": "Supervisor Hours",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "event_id",
+        "grievance_id",
+        "previous_policy_version",
+        "policy_version",
+        "previous_policy_revision",
+        "policy_revision",
+        "previous_department_id",
+        "effective_department_id",
+        "routing_changed",
+        "deadline_changed",
+        "review_changed",
+        "occurred_at"
+      ],
+      "title": "GrievancePolicyChangedEvent",
+      "type": "object"
+    },
+    "GrievancePolicyCitizenResponse": {
+      "$defs": {
+        "DynamicFieldDefinition": {
+          "additionalProperties": false,
+          "description": "Self-describing dynamic intake field definition for frontend rendering & validation.",
+          "properties": {
+            "field_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "title": "Field Id",
+              "type": "string"
+            },
+            "maximum": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Maximum"
+            },
+            "minimum": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Minimum"
+            },
+            "options": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Options",
+              "type": "array"
+            },
+            "prompt": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Prompt",
+              "type": "string"
+            },
+            "required": {
+              "default": true,
+              "title": "Required",
+              "type": "boolean"
+            },
+            "type": {
+              "$ref": "#/$defs/DynamicFieldType"
+            }
+          },
+          "required": [
+            "field_id",
+            "prompt",
+            "type"
+          ],
+          "title": "DynamicFieldDefinition",
+          "type": "object"
+        },
+        "DynamicFieldType": {
+          "description": "Supported dynamic intake question types from fields.csv.",
+          "enum": [
+            "text",
+            "integer",
+            "boolean",
+            "enum"
+          ],
+          "title": "DynamicFieldType",
+          "type": "string"
+        },
+        "FieldValidationCode": {
+          "description": "Stable machine-readable codes for dynamic answer validation errors.",
+          "enum": [
+            "FIELD_REQUIRED",
+            "INVALID_TEXT",
+            "INVALID_INTEGER",
+            "INTEGER_OUT_OF_RANGE",
+            "INVALID_BOOLEAN",
+            "INVALID_ENUM",
+            "UNKNOWN_FIELD",
+            "INVALID_ANSWER_OBJECT"
+          ],
+          "title": "FieldValidationCode",
+          "type": "string"
+        },
+        "FieldValidationIssue": {
+          "additionalProperties": false,
+          "description": "Structured per-field validation failure safe for citizen and API display.",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/FieldValidationCode"
+            },
+            "field_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Field Id",
+              "type": "string"
+            },
+            "message": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "field_id",
+            "code",
+            "message"
+          ],
+          "title": "FieldValidationIssue",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Citizen-safe view returned by GET /api/v1/grievances/{grievance_id}/policy.\n\nStrictly omits mock_webhook_id, internal review_reasons, and internal assignment IDs.",
+      "properties": {
+        "category_id": {
+          "title": "Category Id",
+          "type": "string"
+        },
+        "department_id": {
+          "title": "Department Id",
+          "type": "string"
+        },
+        "department_name": {
+          "title": "Department Name",
+          "type": "string"
+        },
+        "effective_deadline": {
+          "format": "date-time",
+          "title": "Effective Deadline",
+          "type": "string"
+        },
+        "effective_sla_days": {
+          "exclusiveMinimum": 0,
+          "title": "Effective Sla Days",
+          "type": "integer"
+        },
+        "grievance_id": {
+          "format": "uuid",
+          "title": "Grievance Id",
+          "type": "string"
+        },
+        "grievance_version": {
+          "minimum": 1,
+          "title": "Grievance Version",
+          "type": "integer"
+        },
+        "human_review_required": {
+          "title": "Human Review Required",
+          "type": "boolean"
+        },
+        "identity_protected": {
+          "title": "Identity Protected",
+          "type": "boolean"
+        },
+        "invalid_fields": {
+          "items": {
+            "$ref": "#/$defs/FieldValidationIssue"
+          },
+          "title": "Invalid Fields",
+          "type": "array"
+        },
+        "missing_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Fields",
+          "type": "array"
+        },
+        "original_deadline": {
+          "format": "date-time",
+          "title": "Original Deadline",
+          "type": "string"
+        },
+        "original_submitted_at": {
+          "format": "date-time",
+          "title": "Original Submitted At",
+          "type": "string"
+        },
+        "policy_revision": {
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "required_fields": {
+          "items": {
+            "$ref": "#/$defs/DynamicFieldDefinition"
+          },
+          "title": "Required Fields",
+          "type": "array"
+        },
+        "requires_follow_up": {
+          "title": "Requires Follow Up",
+          "type": "boolean"
+        },
+        "submitted_answers": {
+          "additionalProperties": true,
+          "title": "Submitted Answers",
+          "type": "object"
+        },
+        "taluka_name": {
+          "title": "Taluka Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grievance_id",
+        "policy_version",
+        "policy_revision",
+        "category_id",
+        "taluka_name",
+        "department_id",
+        "department_name",
+        "original_submitted_at",
+        "original_deadline",
+        "effective_deadline",
+        "effective_sla_days",
+        "human_review_required",
+        "identity_protected",
+        "requires_follow_up",
+        "grievance_version"
+      ],
+      "title": "GrievancePolicyCitizenResponse",
+      "type": "object"
+    },
+    "GrievancePolicyStaffResponse": {
+      "$defs": {
+        "DynamicFieldDefinition": {
+          "additionalProperties": false,
+          "description": "Self-describing dynamic intake field definition for frontend rendering & validation.",
+          "properties": {
+            "field_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "title": "Field Id",
+              "type": "string"
+            },
+            "maximum": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Maximum"
+            },
+            "minimum": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Minimum"
+            },
+            "options": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Options",
+              "type": "array"
+            },
+            "prompt": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Prompt",
+              "type": "string"
+            },
+            "required": {
+              "default": true,
+              "title": "Required",
+              "type": "boolean"
+            },
+            "type": {
+              "$ref": "#/$defs/DynamicFieldType"
+            }
+          },
+          "required": [
+            "field_id",
+            "prompt",
+            "type"
+          ],
+          "title": "DynamicFieldDefinition",
+          "type": "object"
+        },
+        "DynamicFieldType": {
+          "description": "Supported dynamic intake question types from fields.csv.",
+          "enum": [
+            "text",
+            "integer",
+            "boolean",
+            "enum"
+          ],
+          "title": "DynamicFieldType",
+          "type": "string"
+        },
+        "EvidenceMode": {
+          "description": "Resolution evidence requirement mode across policy versions V1-V4.",
+          "enum": [
+            "ORIGINAL",
+            "before_after",
+            "officer_note"
+          ],
+          "title": "EvidenceMode",
+          "type": "string"
+        },
+        "FieldValidationCode": {
+          "description": "Stable machine-readable codes for dynamic answer validation errors.",
+          "enum": [
+            "FIELD_REQUIRED",
+            "INVALID_TEXT",
+            "INVALID_INTEGER",
+            "INTEGER_OUT_OF_RANGE",
+            "INVALID_BOOLEAN",
+            "INVALID_ENUM",
+            "UNKNOWN_FIELD",
+            "INVALID_ANSWER_OBJECT"
+          ],
+          "title": "FieldValidationCode",
+          "type": "string"
+        },
+        "FieldValidationIssue": {
+          "additionalProperties": false,
+          "description": "Structured per-field validation failure safe for citizen and API display.",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/FieldValidationCode"
+            },
+            "field_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Field Id",
+              "type": "string"
+            },
+            "message": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "field_id",
+            "code",
+            "message"
+          ],
+          "title": "FieldValidationIssue",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Staff/Admin-authorized extension including evidence mode and escalation windows.",
+      "properties": {
+        "category_id": {
+          "title": "Category Id",
+          "type": "string"
+        },
+        "department_id": {
+          "title": "Department Id",
+          "type": "string"
+        },
+        "department_name": {
+          "title": "Department Name",
+          "type": "string"
+        },
+        "effective_assignee": {
+          "title": "Effective Assignee",
+          "type": "string"
+        },
+        "effective_deadline": {
+          "format": "date-time",
+          "title": "Effective Deadline",
+          "type": "string"
+        },
+        "effective_sla_days": {
+          "exclusiveMinimum": 0,
+          "title": "Effective Sla Days",
+          "type": "integer"
+        },
+        "evidence_mode": {
+          "$ref": "#/$defs/EvidenceMode"
+        },
+        "grievance_id": {
+          "format": "uuid",
+          "title": "Grievance Id",
+          "type": "string"
+        },
+        "grievance_version": {
+          "minimum": 1,
+          "title": "Grievance Version",
+          "type": "integer"
+        },
+        "human_review_required": {
+          "title": "Human Review Required",
+          "type": "boolean"
+        },
+        "identity_protected": {
+          "title": "Identity Protected",
+          "type": "boolean"
+        },
+        "invalid_fields": {
+          "items": {
+            "$ref": "#/$defs/FieldValidationIssue"
+          },
+          "title": "Invalid Fields",
+          "type": "array"
+        },
+        "local_rule_applied": {
+          "title": "Local Rule Applied",
+          "type": "boolean"
+        },
+        "missing_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Fields",
+          "type": "array"
+        },
+        "original_deadline": {
+          "format": "date-time",
+          "title": "Original Deadline",
+          "type": "string"
+        },
+        "original_submitted_at": {
+          "format": "date-time",
+          "title": "Original Submitted At",
+          "type": "string"
+        },
+        "policy_revision": {
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "required_fields": {
+          "items": {
+            "$ref": "#/$defs/DynamicFieldDefinition"
+          },
+          "title": "Required Fields",
+          "type": "array"
+        },
+        "requires_follow_up": {
+          "title": "Requires Follow Up",
+          "type": "boolean"
+        },
+        "review_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Review Reasons",
+          "type": "array"
+        },
+        "senior_officer_hours": {
+          "exclusiveMinimum": 0,
+          "title": "Senior Officer Hours",
+          "type": "integer"
+        },
+        "submitted_answers": {
+          "additionalProperties": true,
+          "title": "Submitted Answers",
+          "type": "object"
+        },
+        "supervisor_hours": {
+          "exclusiveMinimum": 0,
+          "title": "Supervisor Hours",
+          "type": "integer"
+        },
+        "taluka_name": {
+          "title": "Taluka Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grievance_id",
+        "policy_version",
+        "policy_revision",
+        "category_id",
+        "taluka_name",
+        "department_id",
+        "department_name",
+        "original_submitted_at",
+        "original_deadline",
+        "effective_deadline",
+        "effective_sla_days",
+        "human_review_required",
+        "identity_protected",
+        "requires_follow_up",
+        "grievance_version",
+        "effective_assignee",
+        "local_rule_applied",
+        "evidence_mode",
+        "supervisor_hours",
+        "senior_officer_hours"
+      ],
+      "title": "GrievancePolicyStaffResponse",
+      "type": "object"
+    },
+    "PolicyEvaluateRequest": {
+      "additionalProperties": false,
+      "description": "Preview/validation request for POST /api/v1/policies/evaluate (no workflow mutation).",
+      "properties": {
+        "answers": {
+          "additionalProperties": true,
+          "title": "Answers",
+          "type": "object"
+        },
+        "category_id": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Category Id",
+          "type": "string"
+        },
+        "taluka_name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Taluka Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category_id",
+        "taluka_name"
+      ],
+      "title": "PolicyEvaluateRequest",
+      "type": "object"
+    },
+    "PolicyEvaluateResponse": {
+      "$defs": {
+        "FieldValidationCode": {
+          "description": "Stable machine-readable codes for dynamic answer validation errors.",
+          "enum": [
+            "FIELD_REQUIRED",
+            "INVALID_TEXT",
+            "INVALID_INTEGER",
+            "INTEGER_OUT_OF_RANGE",
+            "INVALID_BOOLEAN",
+            "INVALID_ENUM",
+            "UNKNOWN_FIELD",
+            "INVALID_ANSWER_OBJECT"
+          ],
+          "title": "FieldValidationCode",
+          "type": "string"
+        },
+        "FieldValidationIssue": {
+          "additionalProperties": false,
+          "description": "Structured per-field validation failure safe for citizen and API display.",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/FieldValidationCode"
+            },
+            "field_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Field Id",
+              "type": "string"
+            },
+            "message": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "field_id",
+            "code",
+            "message"
+          ],
+          "title": "FieldValidationIssue",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Citizen-safe preview response for POST /api/v1/policies/evaluate.",
+      "properties": {
+        "category_id": {
+          "title": "Category Id",
+          "type": "string"
+        },
+        "department_id": {
+          "title": "Department Id",
+          "type": "string"
+        },
+        "department_name": {
+          "title": "Department Name",
+          "type": "string"
+        },
+        "human_review_required": {
+          "title": "Human Review Required",
+          "type": "boolean"
+        },
+        "invalid_fields": {
+          "items": {
+            "$ref": "#/$defs/FieldValidationIssue"
+          },
+          "title": "Invalid Fields",
+          "type": "array"
+        },
+        "missing_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Fields",
+          "type": "array"
+        },
+        "policy_revision": {
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "requires_citizen_confirmation": {
+          "default": true,
+          "title": "Requires Citizen Confirmation",
+          "type": "boolean"
+        },
+        "requires_follow_up": {
+          "title": "Requires Follow Up",
+          "type": "boolean"
+        },
+        "sla_days": {
+          "exclusiveMinimum": 0,
+          "title": "Sla Days",
+          "type": "integer"
+        },
+        "taluka_name": {
+          "title": "Taluka Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy_version",
+        "policy_revision",
+        "category_id",
+        "taluka_name",
+        "department_id",
+        "department_name",
+        "sla_days",
+        "requires_follow_up",
+        "human_review_required"
+      ],
+      "title": "PolicyEvaluateResponse",
+      "type": "object"
+    },
+    "PolicyIntakeSchemaResponse": {
+      "$defs": {
+        "DynamicFieldDefinition": {
+          "additionalProperties": false,
+          "description": "Self-describing dynamic intake field definition for frontend rendering & validation.",
+          "properties": {
+            "field_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "title": "Field Id",
+              "type": "string"
+            },
+            "maximum": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Maximum"
+            },
+            "minimum": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Minimum"
+            },
+            "options": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Options",
+              "type": "array"
+            },
+            "prompt": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Prompt",
+              "type": "string"
+            },
+            "required": {
+              "default": true,
+              "title": "Required",
+              "type": "boolean"
+            },
+            "type": {
+              "$ref": "#/$defs/DynamicFieldType"
+            }
+          },
+          "required": [
+            "field_id",
+            "prompt",
+            "type"
+          ],
+          "title": "DynamicFieldDefinition",
+          "type": "object"
+        },
+        "DynamicFieldType": {
+          "description": "Supported dynamic intake question types from fields.csv.",
+          "enum": [
+            "text",
+            "integer",
+            "boolean",
+            "enum"
+          ],
+          "title": "DynamicFieldType",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Citizen-safe dynamic intake schema returned by GET /api/v1/policies/intake-schema.",
+      "properties": {
+        "category_id": {
+          "title": "Category Id",
+          "type": "string"
+        },
+        "department_id": {
+          "title": "Department Id",
+          "type": "string"
+        },
+        "department_name": {
+          "title": "Department Name",
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/DynamicFieldDefinition"
+          },
+          "title": "Fields",
+          "type": "array"
+        },
+        "human_review_required": {
+          "title": "Human Review Required",
+          "type": "boolean"
+        },
+        "policy_revision": {
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "requires_citizen_confirmation": {
+          "default": true,
+          "title": "Requires Citizen Confirmation",
+          "type": "boolean"
+        },
+        "sla_days": {
+          "exclusiveMinimum": 0,
+          "title": "Sla Days",
+          "type": "integer"
+        },
+        "taluka_name": {
+          "title": "Taluka Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy_version",
+        "policy_revision",
+        "category_id",
+        "taluka_name",
+        "department_id",
+        "department_name",
+        "sla_days",
+        "human_review_required"
+      ],
+      "title": "PolicyIntakeSchemaResponse",
+      "type": "object"
+    },
+    "SlaEvidencePolicyContext": {
+      "$defs": {
+        "EvidenceMode": {
+          "description": "Resolution evidence requirement mode across policy versions V1-V4.",
+          "enum": [
+            "ORIGINAL",
+            "before_after",
+            "officer_note"
+          ],
+          "title": "EvidenceMode",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Raj (E04/E05/E07) internal projection for evidence verification, reminders, and escalations.",
+      "properties": {
+        "effective_deadline": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Effective Deadline"
+        },
+        "evidence_mode": {
+          "$ref": "#/$defs/EvidenceMode"
+        },
+        "human_review_required": {
+          "title": "Human Review Required",
+          "type": "boolean"
+        },
+        "identity_protected": {
+          "title": "Identity Protected",
+          "type": "boolean"
+        },
+        "missing_fields": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Fields",
+          "type": "array"
+        },
+        "original_submitted_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Original Submitted At"
+        },
+        "policy_revision": {
+          "title": "Policy Revision",
+          "type": "string"
+        },
+        "policy_version": {
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "requires_follow_up": {
+          "default": false,
+          "title": "Requires Follow Up",
+          "type": "boolean"
+        },
+        "senior_officer_hours": {
+          "exclusiveMinimum": 0,
+          "title": "Senior Officer Hours",
+          "type": "integer"
+        },
+        "supervisor_hours": {
+          "exclusiveMinimum": 0,
+          "title": "Supervisor Hours",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy_version",
+        "policy_revision",
+        "evidence_mode",
+        "supervisor_hours",
+        "senior_officer_hours",
+        "effective_deadline",
+        "original_submitted_at",
+        "human_review_required",
+        "identity_protected"
+      ],
+      "title": "SlaEvidencePolicyContext",
+      "type": "object"
+    }
+  },
+  "status": "proposed_integration_contract"
+}

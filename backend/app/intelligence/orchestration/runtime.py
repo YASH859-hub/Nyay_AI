@@ -73,6 +73,8 @@ class OrchestrationRunResult(BaseModel):
     a04: Agent04IncidentCandidates | None = None
     a05: Agent05QueueAssessment | None = None
     a06: Agent06ResolutionVerification | None = None
+    security_notices: tuple[str, ...] = ()
+    security_reason_codes: tuple[str, ...] = ()
     trace: tuple[RedactedTraceEntry, ...] = ()
 
 
@@ -85,6 +87,23 @@ def _derive_reason_code_from_entry(
     raw_output: dict[str, Any],
 ) -> str | None:
     if entry.outcome == "DENIED":
+        if entry.action == "indirect_injection_guard":
+            return "INDIRECT_PROMPT_INJECTION_NEUTRALIZED"
+        if entry.action == "resolution_injection_guard":
+            return "ADVERSARIAL_CLOSURE_ATTEMPT_BLOCKED"
+        if entry.action == "adversarial_input_guard":
+            summary_text = entry.summary_redacted or ""
+            marker = "denied_actions="
+            if marker in summary_text:
+                after = summary_text.split(marker, 1)[1].split(";", 1)[0].strip()
+                first_code = after.split(",", 1)[0].strip()
+                if first_code:
+                    return sanitize_reason_code(first_code)
+            sec = raw_output.get("security_assessment")
+            if isinstance(sec, dict):
+                codes = sec.get("reason_codes") or ()
+                if codes:
+                    return sanitize_reason_code(str(codes[0]))
         return sanitize_reason_code(raw_output.get("halted_reason") or "AUTHORIZATION_DENIED")
     if entry.action == "explicit_confirmation_gate":
         if entry.outcome == "VETOED":
@@ -117,6 +136,43 @@ def _derive_reason_code_from_entry(
         if a06.get("proposal_status"):
             return sanitize_reason_code(str(a06["proposal_status"]))
     return None
+
+
+def _entry_fallback_used(
+    entry: RedactedTraceEntry,
+    raw_output: dict[str, Any],
+    llm_metrics_dict: dict[str, Any] | None,
+) -> bool:
+    is_real_a01_extract = (
+        entry.agent_id.value == "A01" and entry.action == "intake_extract"
+    )
+    return bool(
+        (
+            is_real_a01_extract
+            and (
+                entry.outcome == "FALLBACK"
+                or bool(llm_metrics_dict and llm_metrics_dict.get("fallback_used"))
+            )
+        )
+        or (
+            entry.agent_id.value == "A03"
+            and (
+                entry.outcome == "FALLBACK"
+                or (raw_output.get("a03") or {}).get("backend_available") is False
+            )
+        )
+        or (
+            entry.agent_id.value == "A04"
+            and (
+                entry.outcome == "FALLBACK"
+                or (raw_output.get("a04") or {}).get("backend_available") is False
+            )
+        )
+        or (
+            entry.agent_id.value == "A05"
+            and bool((raw_output.get("a05") or {}).get("fallback_used"))
+        )
+    )
 
 
 def _classify_trace_event_type(entry: RedactedTraceEntry) -> str:
@@ -224,6 +280,16 @@ class NyaySaathiOrchestrator:
             or raw_output.get("trace_id")
             or "trace-unset"
         )
+        sec = raw_output.get("security_assessment")
+        sec_notices: tuple[str, ...] = ()
+        sec_codes: tuple[str, ...] = ()
+        if isinstance(sec, dict):
+            sec_notices = tuple(
+                str(n) for n in (sec.get("user_notices") or ()) if isinstance(n, str) and n
+            )
+            sec_codes = tuple(
+                str(c) for c in (sec.get("reason_codes") or ()) if isinstance(c, str) and c
+            )
         return OrchestrationRunResult(
             thread_id=thread_id,
             trace_id=str(logical_trace),
@@ -239,6 +305,8 @@ class NyaySaathiOrchestrator:
             a04=_parse_agent(Agent04IncidentCandidates, raw_output.get("a04")),
             a05=_parse_agent(Agent05QueueAssessment, raw_output.get("a05")),
             a06=_parse_agent(Agent06ResolutionVerification, raw_output.get("a06")),
+            security_notices=sec_notices,
+            security_reason_codes=sec_codes,
             trace=trace_items,
         )
 
@@ -333,10 +401,7 @@ class NyaySaathiOrchestrator:
                     entry.agent_id.value == "A01" and entry.action == "intake_extract"
                 )
                 conf = a01_data.get("confidence") if entry.agent_id.value == "A01" else None
-                fallback_flag = bool(
-                    (is_real_a01_extract and (entry.outcome == "FALLBACK" or bool(llm_metrics_dict and llm_metrics_dict.get("fallback_used"))))
-                    or (entry.agent_id.value == "A05" and bool((raw_output.get("a05") or {}).get("fallback_used")))
-                )
+                fallback_flag = _entry_fallback_used(entry, raw_output, llm_metrics_dict)
                 model_name = (
                     llm_metrics_dict.get("model_name")
                     if is_real_a01_extract and llm_metrics_dict
@@ -464,13 +529,7 @@ class NyaySaathiOrchestrator:
                     entry.agent_id.value == "A01" and entry.action == "intake_extract"
                 )
                 conf = a01_data.get("confidence") if entry.agent_id.value == "A01" else None
-                fallback_flag = bool(
-                    is_real_a01_extract
-                    and (
-                        entry.outcome == "FALLBACK"
-                        or bool(llm_metrics_dict and llm_metrics_dict.get("fallback_used"))
-                    )
-                )
+                fallback_flag = _entry_fallback_used(entry, raw_output, llm_metrics_dict)
                 obs = self._obs.start_agent_observation(
                     trace_handle,
                     agent_id=entry.agent_id.value,

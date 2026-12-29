@@ -136,8 +136,12 @@ All tools return structured errors (never stack traces, SQL, or secrets):
 
 ---
 
-## 5. Open Questions for Yash to Confirm
+## 5. Confirmed Decisions from Yash (2026-12-26)
 
-1. Final `CallerScope` token/header mechanism between FastAPI MCP client and `mcp_server/auth.py` (signed JWT vs. internal service header + scope claims).
-2. Confirm `include_sensitive` stays `false` by default across A03/A04 and confirm exact field names for `get_case_timeline` and `get_resolution_proposal` (A06).
-3. Confirm whether `search_active_cases` should return `days_window` default of `14` days or another V9 threshold.
+1. **`CallerScope` authentication:** Short-lived server-signed HS256 JWT minted by FastAPI (no unsigned raw headers). Missing, invalid, or expired tokens return `SCOPE_DENIED`. Implemented in `mcp_server/auth.py`.
+2. **Defaults & A06 Phase 5C shapes:**
+   - `include_sensitive: false` (A03/A04) and `days_window: 14` (`search_active_cases`) confirmed.
+   - `get_case_timeline` aligns with `CitizenTimelineEvent` (`occurred_at`, uppercase Phase 5C `event_type`/`status`, `actor_type`, sanitized `metadata`, `summary_redacted`, `trace_id`).
+   - `get_resolution_proposal` aligns with `CitizenResolutionCycleItem` (`resolution_id`, `resolution_cycle`, `resolved_at`, `resolved_within_sla`, `proposal_status`, `proposed_action_redacted`, `evidence_refs`, `requires_human_review`, `requires_citizen_confirmation: true`, `can_close: false`, `dispute_rights_preserved: true`, `veto_reasons`).
+3. **Live A04 contract (`GrievanceRepository`):** Maps `id -> grievance_id` (+ `tracking_number`), `title`, `description`, `location_description`, `original_language`, `category_id`, `department_id`, `taluka_name`, `submitted_at`, and active statuses `{"SUBMITTED", "ASSIGNED", "IN_PROGRESS", "REOPENED"}`. Fails closed if ANY of `is_sensitive`, `identity_hiding`, `current_category_sensitive`, or `current_category_identity_hiding` is `true` or missing.
+4. **P5 Analytics:** Live SLA alerts belong to Raj (`A05`); base historical stats remain in `HistoricalGrievanceRepository` (`get_resolution_statistics`, `get_sla_statistics`).

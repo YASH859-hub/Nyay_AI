@@ -18,6 +18,7 @@ from ...repositories import (
     GrievanceWorkflowRepository,
     TalukaRepository,
 )
+from ...repositories.live_policy import LivePolicyRepository
 from ...repositories.profile import ProfileRepository
 from ...schemas.api import ApiErrorResponse, PaginatedApiResponse
 from ...schemas.auth import AuthenticatedUserContext
@@ -58,6 +59,7 @@ def _build_grievance_service(session: Session) -> GrievanceService:
         workflow_repository=GrievanceWorkflowRepository(session),
         feedback_repository=GrievanceFeedbackRepository(session),
         notification_outbox=NotificationOutboxService(session),
+        live_policy_repository=LivePolicyRepository(session),
     )
 
 

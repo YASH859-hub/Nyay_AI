@@ -65,6 +65,7 @@ class NyaySaathiGraphState(TypedDict, total=False):
     allow_risk_downgrade: bool
     submission_ready: bool
     halted_reason: str | None
+    security_assessment: dict[str, Any] | None
 
     # Additive redacted audit trace across all agent steps
     trace: Annotated[list[dict[str, Any]], operator.add]
