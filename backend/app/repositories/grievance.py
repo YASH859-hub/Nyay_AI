@@ -5,13 +5,14 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..models.category import GrievanceCategory
 from ..models.department import Department
 from ..models.grievance import Grievance
+from ..models.live_policy import GrievanceEffectivePolicy
 from ._support import one_or_none
 from .pagination import (
     PaginatedResult,
@@ -55,6 +56,28 @@ class GrievanceProjectionRow:
     current_category_sensitive: bool
     current_category_identity_hiding: bool
     current_category_auto_resolution_allowed: bool
+    effective_sla_days: int | None = None
+    effective_sla_due_at: datetime | None = None
+    effective_policy_version: str | None = None
+    effective_human_review_required: bool | None = None
+    effective_identity_protected: bool | None = None
+    effective_auto_resolution_eligible: bool | None = None
+
+    @property
+    def resolved_sla_days(self) -> int:
+        return (
+            int(self.effective_sla_days)
+            if self.effective_sla_days is not None
+            else int(self.sla_days)
+        )
+
+    @property
+    def resolved_sla_due_at(self) -> datetime:
+        return (
+            self.effective_sla_due_at
+            if self.effective_sla_due_at is not None
+            else self.sla_due_at
+        )
 
     def __repr__(self) -> str:
         return (
@@ -83,8 +106,8 @@ class StaffGrievanceFilters:
     overdue: bool | None = None
 
 
-def _build_projection_columns():
-    return (
+def _build_projection_columns(*, include_effective_policy: bool = False):
+    base = (
         Grievance.id,
         Grievance.tracking_number,
         Grievance.title,
@@ -113,6 +136,16 @@ def _build_projection_columns():
         GrievanceCategory.sensitive,
         GrievanceCategory.identity_hiding,
         GrievanceCategory.auto_resolution_allowed,
+    )
+    if not include_effective_policy:
+        return base
+    return base + (
+        GrievanceEffectivePolicy.effective_sla_days,
+        GrievanceEffectivePolicy.effective_deadline,
+        GrievanceEffectivePolicy.policy_version,
+        GrievanceEffectivePolicy.human_review_required,
+        GrievanceEffectivePolicy.identity_protected,
+        GrievanceEffectivePolicy.auto_resolution_eligible,
     )
 
 
@@ -143,10 +176,23 @@ class GrievanceRepository:
 
     def __init__(self, session: Session) -> None:
         self._session = session
+        self._has_effective_policy_table: bool | None = None
+
+    def _effective_policy_table_present(self) -> bool:
+        if self._has_effective_policy_table is None:
+            try:
+                reg = self._session.execute(
+                    text("SELECT pg_catalog.to_regclass('app.grievance_effective_policies')")
+                ).scalar_one_or_none()
+                self._has_effective_policy_table = reg is not None
+            except Exception:
+                self._has_effective_policy_table = False
+        return bool(self._has_effective_policy_table)
 
     def _base_joined_select(self):
-        return (
-            select(*_build_projection_columns())
+        use_eff = self._effective_policy_table_present()
+        stmt = (
+            select(*_build_projection_columns(include_effective_policy=use_eff))
             .join(
                 GrievanceCategory,
                 GrievanceCategory.category_id == Grievance.category_id,
@@ -156,6 +202,12 @@ class GrievanceRepository:
                 Department.department_id == Grievance.department_id,
             )
         )
+        if use_eff:
+            stmt = stmt.outerjoin(
+                GrievanceEffectivePolicy,
+                GrievanceEffectivePolicy.grievance_id == Grievance.id,
+            )
+        return stmt
 
     def get_by_citizen_and_idempotency_key(
         self,
@@ -419,18 +471,24 @@ class GrievanceRepository:
                 conditions.append(Grievance.category_id == filters.category_id)
             if filters.priority is not None:
                 conditions.append(Grievance.priority == filters.priority)
+            use_eff = self._effective_policy_table_present()
+            effective_due_expr = (
+                func.coalesce(GrievanceEffectivePolicy.effective_deadline, Grievance.sla_due_at)
+                if use_eff
+                else Grievance.sla_due_at
+            )
             if filters.overdue is True:
                 conditions.append(
                     and_(
                         Grievance.status.notin_(("RESOLVED", "CLOSED")),
-                        Grievance.sla_due_at < now,
+                        effective_due_expr < now,
                     )
                 )
             elif filters.overdue is False:
                 conditions.append(
                     or_(
                         Grievance.status.in_(("RESOLVED", "CLOSED")),
-                        Grievance.sla_due_at >= now,
+                        effective_due_expr >= now,
                     )
                 )
 
@@ -440,7 +498,19 @@ class GrievanceRepository:
             .where(where_clause)
             .order_by(Grievance.submitted_at.desc(), Grievance.id.desc())
         )
-        count_stmt = select(func.count()).select_from(Grievance).where(where_clause)
+        count_from = Grievance
+        if self._effective_policy_table_present():
+            count_stmt = (
+                select(func.count())
+                .select_from(count_from)
+                .outerjoin(
+                    GrievanceEffectivePolicy,
+                    GrievanceEffectivePolicy.grievance_id == Grievance.id,
+                )
+                .where(where_clause)
+            )
+        else:
+            count_stmt = select(func.count()).select_from(count_from).where(where_clause)
         return execute_projected_page(
             self._session,
             stmt,

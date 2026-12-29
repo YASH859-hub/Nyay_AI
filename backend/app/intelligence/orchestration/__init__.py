@@ -3,6 +3,7 @@
 from .adapters import (
     GrievanceIncidentSearchAdapter,
     PgVectorRetrievalSearchAdapter,
+    build_e5_embedder,
     get_shared_e5_embedder,
 )
 from .checkpointer import (
@@ -55,6 +56,7 @@ __all__ = [
     "RepositoryPolicyMasterAdapter",
     "RetrievalSearchPort",
     "WorkflowTrack",
+    "build_e5_embedder",
     "build_snapshot_master_from_repos",
     "close_postgres_checkpointer",
     "get_postgres_checkpointer",

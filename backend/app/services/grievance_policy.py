@@ -62,7 +62,7 @@ def generate_tracking_number(submitted_at: datetime) -> str:
 
 def compute_request_fingerprint(payload: GrievanceCreateRequest) -> str:
     """Compute a stable SHA-256 hex digest of normalized submission inputs."""
-    canonical_payload = {
+    canonical_payload: dict[str, object] = {
         "category_id": payload.category_id,
         "description": payload.description,
         "location_description": payload.location_description,
@@ -70,6 +70,8 @@ def compute_request_fingerprint(payload: GrievanceCreateRequest) -> str:
         "taluka_name": payload.taluka_name.strip().casefold(),
         "title": payload.title,
     }
+    if payload.answers is not None:
+        canonical_payload["answers"] = payload.answers
     encoded = json.dumps(
         canonical_payload,
         ensure_ascii=False,
@@ -147,14 +149,40 @@ def derive_submission_policy(
     )
 
 
+def resolved_sla_days(row: GrievanceProjectionRow) -> int:
+    """Return effective live-policy SLA days when available, else stored snapshot SLA days."""
+    eff = getattr(row, "effective_sla_days", None)
+    if eff is not None:
+        return int(eff)
+    return int(getattr(row, "resolved_sla_days", row.sla_days))
+
+
+def resolved_sla_due_at(row: GrievanceProjectionRow) -> datetime:
+    """Return effective live-policy deadline when available, else stored snapshot deadline."""
+    eff = getattr(row, "effective_sla_due_at", None)
+    if eff is not None:
+        return eff
+    return getattr(row, "resolved_sla_due_at", row.sla_due_at)
+
+
 def effective_privacy_flags(row: GrievanceProjectionRow) -> tuple[bool, bool, bool]:
-    """Never relax stored privacy flags; apply stricter current category policy if added later."""
-    is_sensitive = bool(row.is_sensitive or row.current_category_sensitive)
+    """Never relax stored privacy flags; apply stricter current category & live policy rules."""
+    eff_identity_protected = getattr(row, "effective_identity_protected", None)
+    is_sensitive = bool(
+        row.is_sensitive
+        or row.current_category_sensitive
+        or eff_identity_protected is True
+    )
     identity_hiding = bool(row.identity_hiding or row.current_category_identity_hiding)
+    eff_auto_eligible = getattr(row, "effective_auto_resolution_eligible", None)
+    live_allows = eff_auto_eligible if eff_auto_eligible is not None else True
+    live_requires_review = bool(getattr(row, "effective_human_review_required", None) is True)
     auto_resolution_allowed = bool(
         row.auto_resolution_allowed
         and not is_sensitive
         and not identity_hiding
         and row.current_category_auto_resolution_allowed
+        and live_allows
+        and not live_requires_review
     )
     return is_sensitive, identity_hiding, auto_resolution_allowed
