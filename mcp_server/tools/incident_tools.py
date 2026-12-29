@@ -1,6 +1,7 @@
 """A04 active incident matching read-only MCP tools (D13 / Phase 5C)."""
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -9,6 +10,7 @@ from backend.app.intelligence.incidents.matcher import ACTIVE_STATUSES
 from backend.app.intelligence.incidents.similarity import (
     DEFAULT_TIME_WINDOW_DAYS,
     extract_grievance_id,
+    extract_submission_date,
     extract_taluka,
 )
 from backend.app.intelligence.retrieval.scope import _normalize_status
@@ -23,9 +25,11 @@ def _is_active_record_privacy_safe(record: Mapping[str, Any], *, include_sensiti
         return True
     if record.get("content_redacted") is True:
         return False
-    for flag in ("current_category_sensitive", "current_category_identity_hiding"):
-        if flag in record and record.get(flag) is not False:
-            return False
+    # Both current-category flags MUST be present and strict boolean False.
+    if record.get("current_category_sensitive") is not False:
+        return False
+    if record.get("current_category_identity_hiding") is not False:
+        return False
     if record.get("identity_hiding") is not False:
         return False
     has_is_sens = "is_sensitive" in record
@@ -39,6 +43,16 @@ def _is_active_record_privacy_safe(record: Mapping[str, Any], *, include_sensiti
     return True
 
 
+def _resolve_reference_date(raw: Any) -> datetime.date:
+    if isinstance(raw, datetime.datetime):
+        return raw.date()
+    if isinstance(raw, datetime.date):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        return datetime.date.fromisoformat(raw.strip()[:10])
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
 def search_active_cases(
     scope: CallerScope,
     arguments: Mapping[str, Any],
@@ -46,6 +60,9 @@ def search_active_cases(
     active_records: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
     days_window = int(arguments.get("days_window", DEFAULT_TIME_WINDOW_DAYS))
+    if days_window < 0:
+        days_window = DEFAULT_TIME_WINDOW_DAYS
+    ref_date = _resolve_reference_date(arguments.get("reference_date"))
     k = max(1, min(MAX_ACTIVE_K, int(arguments.get("k", 10))))
     cat_filter = arguments.get("category_id")
     taluka_filter = arguments.get("taluka")
@@ -55,6 +72,9 @@ def search_active_cases(
         if _normalize_status(rec.get("status")) not in ACTIVE_STATUSES:
             continue
         if not _is_active_record_privacy_safe(rec, include_sensitive=scope.include_sensitive):
+            continue
+        submitted_date = extract_submission_date(rec)
+        if submitted_date is None or abs((ref_date - submitted_date).days) > days_window:
             continue
         dept_id = rec.get("department_id")
         if scope.allowed_departments is not None and dept_id not in scope.allowed_departments:

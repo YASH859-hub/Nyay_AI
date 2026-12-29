@@ -6,6 +6,7 @@ write tools, or unsigned raw headers.
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -105,6 +106,8 @@ class McpReadServer:
             ),
         }
 
+        self._specs_by_name = {spec.name: spec for spec in TOOL_SPECS}
+
     def list_tools(self) -> list[dict[str, Any]]:
         return [
             {
@@ -135,7 +138,8 @@ class McpReadServer:
             }
 
         handler = self._handlers.get(tool_name)
-        if handler is None:
+        spec = self._specs_by_name.get(tool_name)
+        if handler is None or spec is None:
             return {
                 "tool": tool_name,
                 "status": "error",
@@ -143,6 +147,17 @@ class McpReadServer:
                 "message": "Unknown or unsupported MCP tool.",
                 "trace_id": scope.trace_id,
             }
+
+        # Enforce agent-wise MCP tool permissions (fail closed for SYSTEM_AGENT).
+        if scope.role == "SYSTEM_AGENT":
+            if not scope.agent_id or scope.agent_id not in spec.consumers:
+                return {
+                    "tool": tool_name,
+                    "status": "error",
+                    "error_code": "SCOPE_DENIED",
+                    "message": "Agent is not authorized to invoke this MCP tool.",
+                    "trace_id": scope.trace_id,
+                }
 
         try:
             result = handler(scope, arguments or {})
@@ -166,3 +181,73 @@ class McpReadServer:
         if result.get("status") == "error":
             return {"tool": tool_name, "trace_id": scope.trace_id, **result}
         return {"tool": tool_name, "status": "ok", "trace_id": scope.trace_id, **result}
+
+
+def create_mcp_http_app(server: McpReadServer | None = None):
+    """Create the FastAPI ASGI application for the internal scoped MCP server."""
+    from fastapi import FastAPI, Header
+    from fastapi.responses import JSONResponse
+    from pydantic import BaseModel, ConfigDict, Field
+
+    class ToolCallPayload(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        tool: str = Field(min_length=1, max_length=100)
+        arguments: dict[str, Any] = Field(default_factory=dict)
+
+    active_server = server or McpReadServer(
+        jwt_secret=os.getenv("MCP_JWT_SECRET", "unconfigured-placeholder-secret-32chars"),
+    )
+    jwt_configured = server is not None or bool(os.getenv("MCP_JWT_SECRET", "").strip())
+
+    mcp_app = FastAPI(
+        title="Nyay Saathi • Scoped Read-Only MCP Server",
+        version="0.1.0",
+        description="Internal read-only MCP endpoint requiring short-lived server-signed JWTs.",
+    )
+
+    @mcp_app.get("/health")
+    def health():
+        return {
+            "status": "ok",
+            "tool_count": len(TOOL_SPECS),
+            "read_only": True,
+            "jwt_configured": jwt_configured,
+        }
+
+    @mcp_app.get("/mcp/tools")
+    def list_tools():
+        return {"tools": active_server.list_tools()}
+
+    @mcp_app.post("/mcp/call")
+    def call_tool(
+        payload: ToolCallPayload,
+        authorization: str | None = Header(default=None),
+    ):
+        if not jwt_configured:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "tool": payload.tool,
+                    "status": "error",
+                    "error_code": "SCOPE_DENIED",
+                    "message": "MCP signing secret is not configured.",
+                },
+            )
+        out = active_server.call_tool(
+            payload.tool,
+            payload.arguments,
+            auth_token=authorization,
+        )
+        if out.get("status") == "error":
+            code = out.get("error_code")
+            http_status = 403 if code == "SCOPE_DENIED" else (404 if code == "NOT_FOUND" else 503)
+            return JSONResponse(status_code=http_status, content=out)
+        return out
+
+    return mcp_app
+
+
+try:
+    app = create_mcp_http_app()
+except ImportError:  # pragma: no cover - allows stdlib-only usage without FastAPI
+    app = None

@@ -233,11 +233,22 @@ def _merge_cache_with_metadata(cache_path: Path, raw_dir: Path) -> list[dict[str
     return merged
 
 
+def _load_query_embeddings(path: Path | None) -> dict[str, list[float]] | None:
+    if path is None or not path.exists():
+        return None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        return {str(k): list(v) for k, v in raw.items()}
+    raise ValueError("query embeddings file must be a JSON object mapping query_id -> vector.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Stage-ablation retrieval evaluator (D11).")
     parser.add_argument("--eval-file", type=Path, default=DEFAULT_EVAL_FILE)
     parser.add_argument("--raw-dir", type=Path, default=RAW_DIR)
-    parser.add_argument("--cache", type=Path, default=None, help="Optional JSONL with precomputed embeddings.")
+    parser.add_argument("--cache", type=Path, default=None, help="Optional JSONL with precomputed document embeddings.")
+    parser.add_argument("--query-embeddings", type=Path, default=None, help="Optional JSON mapping query_id -> 768-d vector.")
+    parser.add_argument("--stages", nargs="*", default=None, help="Optional stage subset: lexical_only dense_only hybrid_rrf hybrid_reranked.")
     parser.add_argument("--model-version", default=PINNED_E5_BASE_SHA)
     parser.add_argument("--top-k", type=int, default=3)
     parser.add_argument("--min-dense-similarity", type=float, default=DEFAULT_ABSTENTION_SIMILARITY)
@@ -250,13 +261,15 @@ def main() -> None:
     else:
         records = profile_and_split(args.raw_dir).eligible_evidence
 
+    query_embeddings = _load_query_embeddings(args.query_embeddings)
     report = evaluate_stages(
         queries=queries,
         records=records,
-        query_embeddings=None,
+        query_embeddings=query_embeddings,
         model_version=args.model_version,
         top_k=args.top_k,
         min_dense_similarity=args.min_dense_similarity,
+        stages=args.stages,
     )
     rendered = json.dumps(report, indent=2, ensure_ascii=False)
     print(rendered)

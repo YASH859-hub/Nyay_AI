@@ -76,3 +76,19 @@ def test_d24_t43_group_fanout_and_individual_dispute_isolation():
     assert receiver.get_grievance_status("GRV-C") == "RESOLVED"
     assert receiver.is_disputed("GRV-A") is False
     assert receiver.is_disputed("GRV-C") is False
+
+    # A later stale group RESOLVED event must NOT notify or overwrite disputed child GRV-B.
+    stale_evt = WorkOrderEvent(
+        work_order_id="WO-GRP-1",
+        event_id="EVT-302",
+        department_id="D015",
+        event_type="RESOLVED",
+        member_grievance_ids=("GRV-A", "GRV-B", "GRV-C"),
+        status_summary="Delayed duplicate resolution notice.",
+    )
+    stale_receipt = receiver.receive_event(stale_evt)
+    assert stale_receipt.notifications_created == 2
+    assert stale_receipt.skipped_disputed_grievances == ("GRV-B",)
+    assert receiver.get_grievance_status("GRV-B") == "REOPENED"
+    assert len(receiver.get_notifications_for("GRV-B")) == 1
+    assert len(receiver.get_notifications_for("GRV-A")) == 2

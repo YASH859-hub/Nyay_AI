@@ -156,11 +156,11 @@ def _build_server() -> McpReadServer:
     )
 
 
-def _token(role="SYSTEM_AGENT", dept=("D015",), taluka=("Hadgaon",), include_sensitive=False, case_id=None, ttl=300):
+def _token(role="SYSTEM_AGENT", agent_id="A03", dept=("D015",), taluka=("Hadgaon",), include_sensitive=False, case_id=None, ttl=300):
     scope = CallerScope(
         caller_id="svc-test",
         role=role,
-        agent_id="A03",
+        agent_id=agent_id,
         allowed_departments=frozenset(dept) if dept is not None else None,
         allowed_talukas=frozenset(taluka) if taluka is not None else None,
         include_sensitive=include_sensitive,
@@ -202,11 +202,16 @@ def test_allowed_and_denied_tool_calls_and_privacy_shapes():
     server = _build_server()
     tok = _token()
 
-    # get_department strips contact placeholders.
-    dept = server.call_tool("get_department", {"department_id": "D015"}, auth_token=tok)
+    # get_department strips contact placeholders (A01 tool).
+    a01_tok = _token(agent_id="A01")
+    dept = server.call_tool("get_department", {"department_id": "D015"}, auth_token=a01_tok)
     assert dept["status"] == "ok"
     assert "contact_email_demo" not in dept
     assert "mock_webhook_id" not in dept
+
+    # Agent-wise permission enforcement: A01 denied A03 tool; A03 denied A06 tool.
+    assert server.call_tool("semantic_search", {"query": "ration"}, auth_token=a01_tok)["error_code"] == "SCOPE_DENIED"
+    assert server.call_tool("get_resolution_proposal", {"grievance_id": "uuid-1"}, auth_token=tok)["error_code"] == "SCOPE_DENIED"
 
     # Allowed semantic_search returns GRV-00008 and excludes GRV-SENS.
     sem = server.call_tool("semantic_search", {"query": "ration distribution"}, auth_token=tok)
@@ -218,25 +223,51 @@ def test_allowed_and_denied_tool_calls_and_privacy_shapes():
     assert denied["status"] == "error"
     assert denied["error_code"] == "SCOPE_DENIED"
 
-    # Live A04 search_active_cases defaults days_window=14 and excludes current_category_sensitive=True.
-    active = server.call_tool("search_active_cases", {}, auth_token=tok)
+    # Live A04 search_active_cases enforces days_window=14 and excludes current_category_sensitive=True.
+    a04_tok = _token(agent_id="A04")
+    active = server.call_tool("search_active_cases", {"reference_date": "2026-12-26"}, auth_token=a04_tok)
     assert active["days_window"] == 14
     assert [c["grievance_id"] for c in active["cases"]] == ["uuid-1"]
 
+    # Records older than 14 days are filtered out.
+    old_window = server.call_tool("search_active_cases", {"reference_date": "2027-02-01"}, auth_token=a04_tok)
+    assert old_window["cases"] == []
+
+    # Missing current-category privacy flags fail closed.
+    missing_flag_rec = dict(server._active_records[0], id="uuid-missing-cat-flag")
+    missing_flag_rec.pop("current_category_sensitive")
+    server._active_records.append(missing_flag_rec)
+    filtered = server.call_tool("search_active_cases", {"reference_date": "2026-12-26"}, auth_token=a04_tok)
+    assert "uuid-missing-cat-flag" not in [c["grievance_id"] for c in filtered["cases"]]
+
     # A06 timeline & resolution proposal match Phase 5C shapes.
-    tl = server.call_tool("get_case_timeline", {"grievance_id": "uuid-1"}, auth_token=tok)
+    a06_tok = _token(agent_id="A06")
+    tl = server.call_tool("get_case_timeline", {"grievance_id": "uuid-1"}, auth_token=a06_tok)
     assert tl["events"][0]["event_type"] == "SUBMITTED"
     assert tl["events"][0]["status"] == "SUBMITTED"
     assert tl["events"][0]["summary_redacted"] == "Complaint registered."
 
-    prop = server.call_tool("get_resolution_proposal", {"grievance_id": "uuid-1"}, auth_token=tok)
+    prop = server.call_tool("get_resolution_proposal", {"grievance_id": "uuid-1"}, auth_token=a06_tok)
     assert prop["resolution_id"] == "res-1"
     assert prop["resolution_cycle"] == 1
     assert prop["requires_citizen_confirmation"] is True
     assert prop["can_close"] is False
     assert prop["dispute_rights_preserved"] is True
 
-    # Citizen role denied access to another citizen's case.
-    other_cit = _token(role="CITIZEN", dept=None, taluka=None, case_id="uuid-other")
+    # Citizen role denied access to another citizen's case AND get_open_grievances only returns own case.
+    other_cit = _token(role="CITIZEN", agent_id=None, dept=None, taluka=None, case_id="uuid-other")
     cit_denied = server.call_tool("get_grievance_status", {"grievance_id": "uuid-1"}, auth_token=other_cit)
     assert cit_denied["error_code"] == "SCOPE_DENIED"
+    own_list = server.call_tool("get_open_grievances", {}, auth_token=_token(role="CITIZEN", agent_id=None, dept=None, taluka=None, case_id="uuid-1"))
+    assert [g["grievance_id"] for g in own_list["grievances"]] == ["uuid-1"]
+    other_list = server.call_tool("get_open_grievances", {}, auth_token=other_cit)
+    assert other_list["grievances"] == []
+
+
+def test_asgi_app_is_exposed_for_uvicorn():
+    from mcp_server.server import app, create_mcp_http_app
+
+    assert app is not None
+    http_app = create_mcp_http_app(_build_server())
+    paths = {route.path for route in http_app.routes}
+    assert {"/health", "/mcp/tools", "/mcp/call"}.issubset(paths)

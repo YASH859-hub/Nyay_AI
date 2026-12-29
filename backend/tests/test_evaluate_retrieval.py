@@ -101,3 +101,13 @@ def test_stage_ablation_dense_rrf_and_reranked():
     assert report["stages"]["dense_only"]["hit_at_3"] == 1.0
     assert report["stages"]["hybrid_rrf"]["hit_at_3"] == 1.0
     assert report["stages"]["hybrid_reranked"]["hit_at_3"] == 1.0
+
+
+def test_load_query_embeddings_json(tmp_path):
+    import json
+    from scripts.evaluate_retrieval import _load_query_embeddings
+
+    qfile = tmp_path / "queries.json"
+    qfile.write_text(json.dumps({"Q1": _basis(0)}), encoding="utf-8")
+    loaded = _load_query_embeddings(qfile)
+    assert loaded is not None and len(loaded["Q1"]) == DEFAULT_EMBEDDING_DIMENSION

@@ -38,12 +38,17 @@ def get_open_grievances(
     for rec in grievances:
         if _normalize_status(rec.get("status")) not in OPEN_STATUSES:
             continue
+        # Citizen role may see strictly their own assigned case only.
+        if scope.role == "CITIZEN":
+            if not scope.case_id or extract_grievance_id(rec) != scope.case_id:
+                continue
         dept_id = rec.get("department_id")
         taluka = extract_taluka(rec)
-        if scope.allowed_departments is not None and dept_id not in scope.allowed_departments:
-            continue
-        if scope.allowed_talukas is not None and taluka not in scope.allowed_talukas:
-            continue
+        if scope.role != "CITIZEN":
+            if scope.allowed_departments is not None and dept_id not in scope.allowed_departments:
+                continue
+            if scope.allowed_talukas is not None and taluka not in scope.allowed_talukas:
+                continue
         if dept_filter is not None and dept_id != dept_filter:
             continue
         if taluka_filter is not None and taluka != taluka_filter:

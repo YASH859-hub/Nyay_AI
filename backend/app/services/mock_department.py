@@ -67,6 +67,7 @@ class EventReceipt:
     action_count: int
     notifications_created: int
     member_grievance_ids: tuple[str, ...]
+    skipped_disputed_grievances: tuple[str, ...] = ()
 
 
 class MockDepartmentReceiver:
@@ -133,9 +134,15 @@ class MockDepartmentReceiver:
         )
 
         created = 0
+        skipped_disputed: list[str] = []
+        is_group_resolution = event.event_type.strip().upper() == "RESOLVED"
         for gid in unique_members:
-            # Never overwrite an individually disputed/reopened child with a stale group event.
-            if gid not in self._disputed_grievances:
+            # Never overwrite or send a stale group RESOLVED notice to a disputed/reopened child.
+            if gid in self._disputed_grievances:
+                if is_group_resolution:
+                    skipped_disputed.append(gid)
+                    continue
+            else:
                 self._grievance_statuses[gid] = event.event_type
             notif_id = hashlib.sha256(f"{key[0]}|{key[1]}|{gid}".encode("utf-8")).hexdigest()[:12]
             self._notifications.append(
@@ -158,6 +165,7 @@ class MockDepartmentReceiver:
             action_count=len(self._actions),
             notifications_created=created,
             member_grievance_ids=unique_members,
+            skipped_disputed_grievances=tuple(skipped_disputed),
         )
 
     def dispute_child(self, grievance_id: str, *, reopened_status: str = "REOPENED") -> None:
