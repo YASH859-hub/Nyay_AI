@@ -152,6 +152,8 @@ az containerapp update `
 | **Evidence Uploads (Supabase Storage)** | `supabase-secret-key` (already set above) | `EVIDENCE_ENABLED=true`, `EVIDENCE_STORAGE_BUCKET=grievance-evidence` |
 | **Langfuse Observability** | `langfuse-public-key`, `langfuse-secret-key` | `LANGFUSE_ENABLED=true`, `LANGFUSE_BASE_URL=https://cloud.langfuse.com`, `LANGFUSE_ENVIRONMENT=staging` |
 | **Speech Intake (Sarvam)** | `sarvam-api-key` | `SARVAM_API_KEY=secretref:sarvam-api-key` |
+| **LLM (Google Gemini — Recommended for Azure)** | `gemini-api-key` | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=secretref:gemini-api-key`, `GEMINI_MODEL=gemini-2.5-flash`, `GEMINI_THINKING_BUDGET=0`, `GEMINI_TIMEOUT_SECONDS=20` |
+| **A03 Historical Embeddings (Hugging Face Inference API — Recommended for Azure)** | `huggingface-api-token` | `EMBEDDING_PROVIDER=huggingface`, `HUGGINGFACE_API_TOKEN=secretref:huggingface-api-token`, `EMBEDDING_MODEL_VERSION=d128750597153bb5987e10b1c3493a34e5a4502a` |
 | **LLM (Ollama on private/HTTPS host)** | — | `LLM_PROVIDER=ollama`, `OLLAMA_BASE_URL=https://<ollama-host>`, `OLLAMA_MODEL=qwen3:8b`, `OLLAMA_TIMEOUT_SECONDS=60` |
 | **Location Resolution** | `location-geocoding-api-key` (if required) | `LOCATION_ENABLED=true`, `LOCATION_PROVIDER=nominatim`, `LOCATION_GEOCODING_BASE_URL=https://<approved-geocoder>`, `LOCATION_GEOCODING_USER_AGENT="NyaySaathi/1.0 (contact@example.gov.in)"` |
 | **Notifications (n8n)** | `n8n-event-secret`, `n8n-callback-secret`, `n8n-webhook-header-value` | `NOTIFICATIONS_ENABLED=true`, `N8N_BASE_URL=https://<n8n-host>` |

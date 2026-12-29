@@ -14,8 +14,14 @@ from .grievance_feedback import router as grievance_feedback_router
 from .grievance_workflow import department_workflow_router, staff_workflow_router
 from .grievances import router as grievances_router
 from .location import router as location_router
+from .policies import (
+    admin_policies_router,
+    grievance_policy_router,
+    policies_router,
+)
 from .profiles import router as profiles_router
 from .staff_grievances import router as staff_grievances_router
+from .staff_notifications import router as staff_notifications_router
 from .talukas import router as talukas_router
 
 router = APIRouter()
@@ -30,8 +36,12 @@ router.include_router(grievance_evidence_router)
 router.include_router(grievance_feedback_router)
 router.include_router(grievances_router)
 router.include_router(location_router)
+router.include_router(policies_router)
+router.include_router(grievance_policy_router)
+router.include_router(admin_policies_router)
 router.include_router(profiles_router)
 router.include_router(staff_evidence_router)
 router.include_router(staff_grievances_router)
+router.include_router(staff_notifications_router)
 router.include_router(staff_workflow_router)
 router.include_router(talukas_router)

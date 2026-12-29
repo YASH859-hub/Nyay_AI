@@ -25,6 +25,7 @@ from ..repositories.grievance_workflow import (
     GrievanceWorkflowRepository,
     ResolutionProjectionRow,
 )
+from ..repositories.live_policy import LivePolicyRepository
 from ..repositories.pagination import (
     PaginationRequest,
     RepositoryDatabaseError,
@@ -72,6 +73,8 @@ from .exceptions import (
     IdempotencyConflictError,
     InvalidCategoryError,
     InvalidTalukaError,
+    PolicyConflictError,
+    PolicyValidationError,
     ProfileIncompleteError,
     ResourceNotFoundError,
     ServiceDataIntegrityError,
@@ -89,6 +92,8 @@ from .grievance_policy import (
     effective_privacy_flags,
     ensure_utc,
     generate_tracking_number,
+    resolved_sla_days,
+    resolved_sla_due_at,
     utc_now,
 )
 from .grievance_workflow_policy import (
@@ -122,6 +127,7 @@ class GrievanceService:
         workflow_repository: GrievanceWorkflowRepository | None = None,
         feedback_repository: GrievanceFeedbackRepository | None = None,
         notification_outbox: NotificationOutboxService | None = None,
+        live_policy_repository: LivePolicyRepository | None = None,
     ) -> None:
         self._grievances = grievance_repository
         self._events = event_repository
@@ -133,6 +139,7 @@ class GrievanceService:
         self._workflow = workflow_repository
         self._feedback = feedback_repository
         self._notifications = notification_outbox
+        self._live_policy = live_policy_repository
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -181,9 +188,11 @@ class GrievanceService:
         now: datetime,
     ) -> GrievanceReceiptResponse:
         is_sensitive, identity_hiding, auto_resolution_allowed = effective_privacy_flags(row)
+        eff_sla_days = resolved_sla_days(row)
+        eff_sla_due_at = resolved_sla_due_at(row)
         is_overdue, remaining_seconds = compute_sla_metrics(
             status=row.status,
-            sla_due_at=row.sla_due_at,
+            sla_due_at=eff_sla_due_at,
             now=now,
         )
         return GrievanceReceiptResponse(
@@ -199,8 +208,8 @@ class GrievanceService:
             status=GrievanceStatus(row.status),
             priority=GrievancePriority(row.priority),
             submitted_at=ensure_utc(row.submitted_at),
-            sla_days=row.sla_days,
-            sla_due_at=ensure_utc(row.sla_due_at),
+            sla_days=eff_sla_days,
+            sla_due_at=ensure_utc(eff_sla_due_at),
             is_overdue=is_overdue,
             remaining_seconds=remaining_seconds,
             is_sensitive=is_sensitive,
@@ -216,9 +225,11 @@ class GrievanceService:
         now: datetime,
     ) -> CitizenGrievanceSummary:
         is_sensitive, identity_hiding, _ = effective_privacy_flags(row)
+        eff_sla_days = resolved_sla_days(row)
+        eff_sla_due_at = resolved_sla_due_at(row)
         is_overdue, remaining_seconds = compute_sla_metrics(
             status=row.status,
-            sla_due_at=row.sla_due_at,
+            sla_due_at=eff_sla_due_at,
             now=now,
         )
         return CitizenGrievanceSummary(
@@ -235,8 +246,8 @@ class GrievanceService:
             status=GrievanceStatus(row.status),
             priority=GrievancePriority(row.priority),
             submitted_at=ensure_utc(row.submitted_at),
-            sla_days=row.sla_days,
-            sla_due_at=ensure_utc(row.sla_due_at),
+            sla_days=eff_sla_days,
+            sla_due_at=ensure_utc(eff_sla_due_at),
             is_overdue=is_overdue,
             remaining_seconds=remaining_seconds,
             is_sensitive=is_sensitive,
@@ -255,9 +266,11 @@ class GrievanceService:
         reopening_count: int = 0,
     ) -> CitizenGrievanceDetail:
         is_sensitive, identity_hiding, auto_resolution_allowed = effective_privacy_flags(row)
+        eff_sla_days = resolved_sla_days(row)
+        eff_sla_due_at = resolved_sla_due_at(row)
         is_overdue, remaining_seconds = compute_sla_metrics(
             status=row.status,
-            sla_due_at=row.sla_due_at,
+            sla_due_at=eff_sla_due_at,
             now=now,
         )
         public_resolution = (
@@ -267,7 +280,7 @@ class GrievanceService:
                 public_resolution_summary=resolution_row.public_resolution_summary,
                 resolved_at=ensure_utc(resolution_row.resolved_at),
                 resolved_within_sla=compute_resolution_sla_metrics(
-                    sla_due_at=row.sla_due_at,
+                    sla_due_at=eff_sla_due_at,
                     resolved_at=resolution_row.resolved_at,
                 ),
             )
@@ -299,8 +312,8 @@ class GrievanceService:
             priority=GrievancePriority(row.priority),
             submitted_at=ensure_utc(row.submitted_at),
             updated_at=ensure_utc(row.updated_at),
-            sla_days=row.sla_days,
-            sla_due_at=ensure_utc(row.sla_due_at),
+            sla_days=eff_sla_days,
+            sla_due_at=ensure_utc(eff_sla_due_at),
             is_overdue=is_overdue,
             remaining_seconds=remaining_seconds,
             is_sensitive=is_sensitive,
@@ -351,9 +364,11 @@ class GrievanceService:
     ) -> StaffGrievanceQueueItem:
         is_sensitive, identity_hiding, _ = effective_privacy_flags(row)
         redacted = is_sensitive or identity_hiding
+        eff_sla_days = resolved_sla_days(row)
+        eff_sla_due_at = resolved_sla_due_at(row)
         is_overdue, remaining_seconds = compute_sla_metrics(
             status=row.status,
-            sla_due_at=row.sla_due_at,
+            sla_due_at=eff_sla_due_at,
             now=now,
         )
         visibility = resolve_visibility_context(
@@ -380,8 +395,8 @@ class GrievanceService:
             status=GrievanceStatus(row.status),
             priority=GrievancePriority(row.priority),
             submitted_at=ensure_utc(row.submitted_at),
-            sla_days=row.sla_days,
-            sla_due_at=ensure_utc(row.sla_due_at),
+            sla_days=eff_sla_days,
+            sla_due_at=ensure_utc(eff_sla_due_at),
             is_overdue=is_overdue,
             remaining_seconds=remaining_seconds,
             is_sensitive=is_sensitive,
@@ -404,9 +419,11 @@ class GrievanceService:
     ) -> StaffGrievanceDetail:
         is_sensitive, identity_hiding, auto_resolution_allowed = effective_privacy_flags(row)
         redacted = is_sensitive or identity_hiding
+        eff_sla_days = resolved_sla_days(row)
+        eff_sla_due_at = resolved_sla_due_at(row)
         is_overdue, remaining_seconds = compute_sla_metrics(
             status=row.status,
-            sla_due_at=row.sla_due_at,
+            sla_due_at=eff_sla_due_at,
             now=now,
         )
         actor_mem_id: UUID | None = None
@@ -433,7 +450,7 @@ class GrievanceService:
         assignment_summary = project_assignment_summary(active_assignment_row, visibility)
         resolution_summary = project_staff_resolution_summary(
             resolution_row,
-            sla_due_at=row.sla_due_at,
+            sla_due_at=eff_sla_due_at,
             visibility=visibility,
         )
         workflow_restricted, workflow_restriction_reason = get_workflow_restriction(
@@ -470,8 +487,8 @@ class GrievanceService:
             priority=GrievancePriority(row.priority),
             submitted_at=ensure_utc(row.submitted_at),
             updated_at=ensure_utc(row.updated_at),
-            sla_days=row.sla_days,
-            sla_due_at=ensure_utc(row.sla_due_at),
+            sla_days=eff_sla_days,
+            sla_due_at=ensure_utc(eff_sla_due_at),
             is_overdue=is_overdue,
             remaining_seconds=remaining_seconds,
             is_sensitive=is_sensitive,
@@ -521,6 +538,37 @@ class GrievanceService:
                 )
             return self._build_receipt(existing, now=now), True
 
+        # FIX-04: Acquire shared policy lock BEFORE reading master category/routing/snapshot
+        # so concurrent activation and submission can NEVER produce mixed-version reads.
+        live_policy_active = (
+            self._live_policy is not None and self._live_policy.tables_present()
+        )
+        live_snap = None
+        live_summary = None
+        live_active_ver_id = None
+        if live_policy_active:
+            assert self._live_policy is not None
+            self._live_policy.acquire_shared_policy_lock()
+            live_snap, live_summary, live_active_ver_id = (
+                self._live_policy.load_active_snapshot()
+            )
+            if (
+                payload.policy_revision is not None
+                and payload.policy_revision != live_summary.policy_revision
+            ):
+                raise PolicyConflictError(
+                    "Active policy revision has changed; refresh intake schema before submitting.",
+                    error_code="POLICY_REVISION_STALE",
+                    fields=(
+                        {
+                            "field": "policy_revision",
+                            "active_policy_revision": live_summary.policy_revision,
+                            "active_policy_version": live_summary.policy_version,
+                            "message": "Refresh GET /api/v1/policies/intake-schema before retrying.",
+                        },
+                    ),
+                )
+
         category_service = CategoryService(self._categories, self._departments)
         try:
             category_detail = category_service.get_category(payload.category_id)
@@ -562,10 +610,128 @@ class GrievanceService:
             )
         canonical_taluka = taluka_result.canonical_name
 
+        try:
+            derived = derive_submission_policy(
+                category_name=category_detail.category,
+                subcategory_name=category_detail.subcategory,
+                policy_context=policy_ctx,
+                routing_context=routing_ctx,
+            )
+            submitted_at = now
+        except ValueError:
+            raise DepartmentUnavailableError(
+                "Category policy metadata could not be applied.",
+                status_code=503,
+            ) from None
+
+        live_eff = None
+        validated_answers_to_store: dict[str, object] = {}
+        eff_dept_id = derived.department_id
+        eff_dept_name = derived.department_name
+        eff_sla_days = derived.sla_days
+        eff_auto_resolution_allowed = derived.auto_resolution_allowed
+        sla_due_at = compute_sla_due_at(submitted_at, eff_sla_days)
+
+        if live_policy_active and live_snap is not None and live_summary is not None:
+            from ..policies.live.contracts import FieldValidationCode
+            from ..policies.live.resolver import resolve_effective_policy
+            from ..policies.live.validator import validate_dynamic_answers
+
+            if payload.category_id in live_snap.categories:
+                prelim_eff = resolve_effective_policy(
+                    live_snap,
+                    category_id=payload.category_id,
+                    taluka_name=canonical_taluka,
+                    policy_revision=live_summary.policy_revision,
+                    submitted_at=submitted_at,
+                    answers=payload.answers,
+                    reject_unknown_fields=True,
+                )
+                eff_dept_id = prelim_eff.effective_department_id
+                eff_dept_name = prelim_eff.effective_department_name
+                eff_sla_days = prelim_eff.effective_sla_days
+                sla_due_at = compute_sla_due_at(submitted_at, eff_sla_days)
+                eff_auto_resolution_allowed = bool(
+                    derived.auto_resolution_allowed
+                    and prelim_eff.auto_resolution_eligible
+                    and not prelim_eff.human_review_required
+                )
+                # Ensure original_deadline reflects the actual submission policy (including local rule)
+                live_eff = prelim_eff.model_copy(
+                    update={"original_deadline": sla_due_at, "effective_deadline": sla_due_at}
+                )
+
+                val_res = validate_dynamic_answers(
+                    live_eff.required_fields,
+                    payload.answers,
+                    reject_unknown_fields=True,
+                )
+                unknown_or_bad_obj = [
+                    iss
+                    for iss in val_res.invalid_fields
+                    if iss.code
+                    in {
+                        FieldValidationCode.UNKNOWN_FIELD,
+                        FieldValidationCode.INVALID_ANSWER_OBJECT,
+                    }
+                ]
+                if unknown_or_bad_obj:
+                    raise PolicyValidationError(
+                        "Submitted dynamic answers contain unsupported or malformed fields.",
+                        error_code="INVALID_DYNAMIC_ANSWERS",
+                        fields=tuple(
+                            {
+                                "field": iss.field_id,
+                                "code": iss.code.value,
+                                "message": iss.message,
+                            }
+                            for iss in unknown_or_bad_obj
+                        ),
+                    )
+
+                is_urgent_or_protected = bool(
+                    derived.is_sensitive
+                    or derived.identity_hiding
+                    or derived.priority == GrievancePriority.CRITICAL
+                )
+                if live_eff.requires_follow_up and not is_urgent_or_protected:
+                    issue_fields: list[dict[str, str]] = [
+                        {
+                            "field": fid,
+                            "code": FieldValidationCode.FIELD_REQUIRED.value,
+                            "message": f"Required answer '{fid}' is missing.",
+                        }
+                        for fid in live_eff.missing_fields
+                    ]
+                    issue_fields.extend(
+                        {
+                            "field": iss.field_id,
+                            "code": iss.code.value,
+                            "message": iss.message,
+                        }
+                        for iss in live_eff.invalid_fields
+                    )
+                    raise PolicyValidationError(
+                        "Mandatory dynamic answers are missing or invalid for the active policy.",
+                        error_code="DYNAMIC_ANSWERS_INCOMPLETE",
+                        fields=tuple(issue_fields),
+                    )
+                validated_answers_to_store = dict(val_res.normalized_answers)
+            elif payload.answers:
+                raise PolicyValidationError(
+                    "Submitted dynamic answers contain unsupported fields for this category.",
+                    error_code="INVALID_DYNAMIC_ANSWERS",
+                )
+        elif payload.answers:
+            raise PolicyValidationError(
+                "Dynamic answers are not supported when no active dynamic policy schema exists.",
+                error_code="INVALID_DYNAMIC_ANSWERS",
+            )
+
         department_service = DepartmentService(self._departments, taluka_service)
         try:
             jurisdiction = department_service.validate_jurisdiction(
-                routing_ctx.responsible_department_id,
+                eff_dept_id,
                 canonical_taluka,
             )
         except ResourceNotFoundError:
@@ -587,21 +753,6 @@ class GrievanceService:
                 status_code=422,
             )
 
-        try:
-            derived = derive_submission_policy(
-                category_name=category_detail.category,
-                subcategory_name=category_detail.subcategory,
-                policy_context=policy_ctx,
-                routing_context=routing_ctx,
-            )
-            submitted_at = now
-            sla_due_at = compute_sla_due_at(submitted_at, derived.sla_days)
-        except ValueError:
-            raise DepartmentUnavailableError(
-                "Category policy metadata could not be applied.",
-                status_code=503,
-            ) from None
-
         created_row = None
         for _ in range(_MAX_TRACKING_COLLISION_RETRIES):
             tracking_number = generate_tracking_number(submitted_at)
@@ -613,16 +764,16 @@ class GrievanceService:
                     description=payload.description,
                     original_language=payload.original_language.value,
                     category_id=derived.category_id,
-                    department_id=derived.department_id,
+                    department_id=eff_dept_id,
                     taluka_name=canonical_taluka,
                     location_description=payload.location_description,
                     status=GrievanceStatus.SUBMITTED.value,
                     priority=derived.priority.value,
-                    sla_days=derived.sla_days,
+                    sla_days=eff_sla_days,
                     sla_due_at=sla_due_at,
                     is_sensitive=derived.is_sensitive,
                     identity_hiding=derived.identity_hiding,
-                    auto_resolution_allowed=derived.auto_resolution_allowed,
+                    auto_resolution_allowed=eff_auto_resolution_allowed,
                     submission_channel=SubmissionChannel.WEB.value,
                     idempotency_key=idempotency_key,
                     request_fingerprint=fingerprint,
@@ -655,13 +806,33 @@ class GrievanceService:
                 "Unable to allocate a unique tracking number."
             )
 
+        if live_policy_active and live_eff is not None and self._live_policy is not None:
+            ver_id = (
+                live_active_ver_id
+                if live_active_ver_id is not None
+                else self._live_policy.ensure_v1_version_persisted().id
+            )
+            self._live_policy.upsert_effective_policy(
+                grievance_id=created_row.id,
+                policy_version_id=ver_id,
+                effective=live_eff,
+            )
+            if validated_answers_to_store:
+                self._live_policy.upsert_grievance_answers(
+                    grievance_id=created_row.id,
+                    answers=validated_answers_to_store,
+                    policy_version=live_eff.policy_version,
+                    invalid_codes_by_field={},
+                    updated_by_user_id=citizen.user_id,
+                )
+
         event_metadata = sanitize_event_metadata(
             GrievanceEventType.SUBMITTED,
             {
                 "category_id": derived.category_id,
-                "department_id": derived.department_id,
+                "department_id": eff_dept_id,
                 "priority": derived.priority.value,
-                "sla_days": derived.sla_days,
+                "sla_days": eff_sla_days,
                 "submission_channel": SubmissionChannel.WEB.value,
                 "is_sensitive": derived.is_sensitive,
                 "identity_hiding": derived.identity_hiding,
@@ -704,20 +875,20 @@ class GrievanceService:
             category_id=derived.category_id,
             category=derived.category_name,
             subcategory=derived.subcategory_name,
-            department_id=derived.department_id,
-            department_name=derived.department_name,
+            department_id=eff_dept_id,
+            department_name=eff_dept_name,
             taluka_name=canonical_taluka,
             original_language=payload.original_language,
             status=GrievanceStatus.SUBMITTED,
             priority=derived.priority,
             submitted_at=submitted_at,
-            sla_days=derived.sla_days,
+            sla_days=eff_sla_days,
             sla_due_at=sla_due_at,
             is_overdue=is_overdue,
             remaining_seconds=remaining_seconds,
             is_sensitive=derived.is_sensitive,
             identity_hiding=derived.identity_hiding,
-            auto_resolution_allowed=derived.auto_resolution_allowed,
+            auto_resolution_allowed=eff_auto_resolution_allowed,
             submission_channel=SubmissionChannel.WEB,
         )
         return receipt, False

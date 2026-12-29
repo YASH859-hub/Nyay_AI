@@ -66,6 +66,7 @@ from ..schemas.ai import (
 )
 from .location import resolve_incident_location_suggestion
 from ..schemas.auth import AuthenticatedUserContext
+from ..schemas.embedding import sanitize_grievance_text
 from ..schemas.identity import PlatformRole, PreferredLanguage
 from ..services.ai_audit import AIAuditServiceProtocol, NoOpAIAuditService
 from ..services.embedding import HistoricalEmbeddingService
@@ -274,6 +275,7 @@ def _project_citizen_response(
         human_review_required=result.human_review_required,
         draft=draft,
         clarification=clarification,
+        security_notices=result.security_notices,
     )
 
 
@@ -293,6 +295,7 @@ def _to_response(result: OrchestrationRunResult) -> AIOrchestrationResponse:
         a04=result.a04,
         a05=result.a05,
         a06=result.a06,
+        security_notices=result.security_notices,
         trace=result.trace,
     )
 
@@ -389,12 +392,16 @@ class AIOrchestrationService:
             if latest_fb is not None:
                 latest_feedback_decision = latest_fb.decision
 
+        eff_identity_protected = getattr(row, "effective_identity_protected", None) is True
         sensitive = bool(
             row.is_sensitive
             or row.identity_hiding
             or row.current_category_sensitive
             or row.current_category_identity_hiding
+            or eff_identity_protected
         )
+        eff_sla_days = int(getattr(row, "resolved_sla_days", row.sla_days))
+        eff_sla_due_at = getattr(row, "resolved_sla_due_at", row.sla_due_at)
         return {
             "grievance_id": str(row.id),
             "tracking_number": row.tracking_number,
@@ -404,10 +411,14 @@ class AIOrchestrationService:
             "taluka_name": row.taluka_name,
             "status": row.status,
             "priority": row.priority,
-            "sla_days": int(row.sla_days),
+            "sla_days": eff_sla_days,
             "submitted_at": row.submitted_at.isoformat(),
-            "sla_due_at": row.sla_due_at.isoformat(),
-            "is_sensitive": bool(row.is_sensitive or row.current_category_sensitive),
+            "sla_due_at": eff_sla_due_at.isoformat(),
+            "is_sensitive": bool(
+                row.is_sensitive
+                or row.current_category_sensitive
+                or eff_identity_protected
+            ),
             "identity_hiding": bool(row.identity_hiding or row.current_category_identity_hiding),
             "title": (
                 "Protected sensitive grievance title redacted."
@@ -749,19 +760,33 @@ def execute_citizen_intake_released(
         precomputed_query_text = redact_text(
             extracted.get("description_redacted") or a01_state["raw_text"]
         )
+        precomputed_keys: set[str] = set()
+        if precomputed_query_text:
+            precomputed_keys.add(precomputed_query_text)
+            try:
+                precomputed_keys.add(sanitize_grievance_text(precomputed_query_text))
+            except ValueError:
+                pass
         cached_vector: list[float] | None = None
+        embed_attempted = False
+        embed_error: Exception | None = None
         if precomputed_query_text:
             embed_fn = getattr(active_embedder, "embed_query", None)
             if callable(embed_fn):
+                embed_attempted = True
                 try:
                     cached_vector = list(embed_fn(precomputed_query_text, sanitize=True))
-                except Exception:
+                except Exception as exc:
                     cached_vector = None
+                    embed_error = exc
 
         class _PrecomputedQueryEmbedder:
             def embed_query(self, text_value: str, *, sanitize: bool = True):
-                if cached_vector is not None and text_value == precomputed_query_text:
-                    return cached_vector
+                if text_value in precomputed_keys:
+                    if cached_vector is not None:
+                        return cached_vector
+                    if embed_attempted and embed_error is not None:
+                        raise embed_error
                 return active_embedder.embed_query(text_value, sanitize=sanitize)  # type: ignore[attr-defined]
 
         # Phase 3: Open fresh short-lived read-only DB session for live A02 master recheck + A03/A04 search.
@@ -800,19 +825,21 @@ def execute_citizen_intake_released(
                 master_port=live_master,
                 raw_text=str(extracted.get("description_redacted") or a01_state["raw_text"]),
                 locale=payload.locale.value if payload.locale is not None else None,
-                title=extracted.get("title") or a01_state.get("title"),
+                title=extracted.get("title"),
                 category_id_hint=extracted.get("category_id") or a01_state.get("category_id_hint"),
                 taluka_hint=extracted.get("taluka_name") or a01_state.get("taluka_hint"),
-                location_description=extracted.get("location_description_redacted") or a01_state.get("location_description"),
+                location_description=extracted.get("location_description_redacted"),
                 survival_risk_hint=payload.survival_risk_hint,
                 top_k=payload.top_k,
                 days_window=14,
                 requires_confirmation=True,
             )
-            # FIX-01: Preserve initial A01 LLM extraction trace & metrics while marking graph-side A01 as revalidation.
+            # FIX-01: Preserve initial A01 LLM extraction trace, metrics, & E02 security assessment
+            # while marking graph-side A01 as revalidation.
             initial_state["a01"] = extracted
             initial_state["a01_already_extracted"] = True
             initial_state["a01_preextracted_llm_metrics"] = initial_llm_metrics
+            initial_state["security_assessment"] = a01_result.get("security_assessment")
             initial_state["trace"] = initial_a01_trace
             initial_state["category_hint_invalid"] = bool(a01_state.get("category_hint_invalid", False))
             initial_state["taluka_hint_invalid"] = bool(a01_state.get("taluka_hint_invalid", False))

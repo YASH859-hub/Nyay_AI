@@ -1,0 +1,285 @@
+name: Extension 01 - Live Policy PostgreSQL Integration
+
+on:
+  push:
+    branches:
+      - dev/yash
+      - develop
+  pull_request:
+    branches:
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-01-live-policy-postgres-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e01-live-policy-postgres:
+    name: Extension 01 - Live Policy & Schema PostgreSQL 17 Integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: nyay_grievance_test
+          POSTGRES_USER: nyay_grievance_test
+          POSTGRES_PASSWORD: nyay_ci_grievance_disposable_only
+        ports:
+          - 54331:5432
+        options: >-
+          --health-cmd="pg_isready -U nyay_grievance_test -d nyay_grievance_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      NYAY_IGNORE_ENV_FILE: "true"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      TEST_DISPOSABLE_MUTATION: "true"
+      TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
+      TEST_DATABASE_URL: "postgresql+psycopg://nyay_grievance_test:nyay_ci_grievance_disposable_only@127.0.0.1:54331/nyay_grievance_test"
+      RUN_DB_INTEGRATION_TESTS: "true"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        id: pip_install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+          python -m pip check
+
+      - name: Verify PostgreSQL 17 client tools and isolated target
+        id: preflight
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ runner.temp }}/e01"
+          if [ "${TEST_DISPOSABLE_MUTATION:-}" != "true" ] || [ "${RUN_DB_INTEGRATION_TESTS:-}" != "true" ]; then
+            echo "ERROR: Disposable integration flags must be explicitly enabled."
+            exit 1
+          fi
+          if ! command -v psql >/dev/null 2>&1 || ! command -v pg_isready >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          psql --version
+          pg_isready -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -c "
+            DO \$\$
+            DECLARE
+              ver_num integer := pg_catalog.current_setting('server_version_num')::integer;
+            BEGIN
+              IF ver_num < 170000 OR ver_num >= 180000 THEN
+                RAISE EXCEPTION 'Expected PostgreSQL 17, got server_version_num=%', ver_num;
+              END IF;
+              IF pg_catalog.current_database() <> 'nyay_grievance_test' THEN
+                RAISE EXCEPTION 'Refusing non-disposable database: %', pg_catalog.current_database();
+              END IF;
+              IF CURRENT_USER <> 'nyay_grievance_test' THEN
+                RAISE EXCEPTION 'Unexpected database user: %', CURRENT_USER;
+              END IF;
+            END \$\$;
+          "
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -Atc \
+            "SELECT pg_catalog.current_setting('server_version')" > "${{ runner.temp }}/e01/pg_version.txt"
+
+      - name: Bootstrap disposable DB (init_grievance_test + pgvector init_phase_6_test) and verify baseline
+        id: bootstrap
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          set -euo pipefail
+          PSQL="psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
+
+          # Single compatible grievance bootstrap (never mix with init_identity_test.sql)
+          $PSQL -f scripts/sql/test/init_grievance_test.sql
+
+          # Verify exact marker, required columns, and expected V1 baseline counts
+          $PSQL -c "
+            DO \$\$
+            DECLARE
+              marker_val text;
+              t_cnt int; d_cnt int; c_cnt int; h_cnt int;
+            BEGIN
+              SELECT marker INTO marker_val FROM app.test_environment_marker WHERE marker = 'nyay_grievance_test_v1' LIMIT 1;
+              IF marker_val IS DISTINCT FROM 'nyay_grievance_test_v1' THEN
+                RAISE EXCEPTION 'Unexpected test marker: %', marker_val;
+              END IF;
+              IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema='app' AND table_name='department_directory' AND column_name='jurisdiction_type'
+              ) THEN
+                RAISE EXCEPTION 'Missing column app.department_directory.jurisdiction_type';
+              END IF;
+              SELECT COUNT(*) INTO t_cnt FROM app.talukas;
+              SELECT COUNT(*) INTO d_cnt FROM app.department_directory;
+              SELECT COUNT(*) INTO c_cnt FROM app.grievance_category_master;
+              SELECT COUNT(*) INTO h_cnt FROM app.mock_grievance_history;
+              IF t_cnt <> 16 OR d_cnt <> 20 OR c_cnt <> 30 OR h_cnt <> 800 THEN
+                RAISE EXCEPTION 'Unexpected V1 baseline counts: talukas=%, depts=%, cats=%, history=%', t_cnt, d_cnt, c_cnt, h_cnt;
+              END IF;
+            END \$\$;
+          "
+
+          # Install pgvector extension + Phase 6 history columns before Migration 005
+          $PSQL -f scripts/sql/test/init_phase_6_test.sql
+
+          # Verify pgvector extension, schema, vector type, dims/norm functions, and qualified cosine operator
+          $PSQL -c "
+            DO \$\$
+            DECLARE
+              ext_schema text;
+              vec_type_oid oid;
+              dims int;
+              norm_val double precision;
+              cos_ortho double precision;
+              cos_same double precision;
+            BEGIN
+              SELECT n.nspname INTO ext_schema
+              FROM pg_catalog.pg_extension e
+              JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+              WHERE e.extname = 'vector';
+              IF ext_schema IS DISTINCT FROM 'extensions' THEN
+                RAISE EXCEPTION 'Expected vector extension in schema extensions, got %', ext_schema;
+              END IF;
+
+              SELECT t.oid INTO vec_type_oid
+              FROM pg_catalog.pg_type t
+              JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+              WHERE n.nspname = 'extensions' AND t.typname = 'vector';
+              IF vec_type_oid IS NULL THEN
+                RAISE EXCEPTION 'Expected extensions.vector type to exist.';
+              END IF;
+
+              EXECUTE 'SELECT extensions.vector_dims(''[1,0,0]''::extensions.vector)' INTO dims;
+              EXECUTE 'SELECT extensions.vector_norm(''[3,4,0]''::extensions.vector)' INTO norm_val;
+              EXECUTE 'SELECT ''[1,0,0]''::extensions.vector OPERATOR(extensions.<=>) ''[0,1,0]''::extensions.vector' INTO cos_ortho;
+              EXECUTE 'SELECT ''[1,2,3]''::extensions.vector OPERATOR(extensions.<=>) ''[1,2,3]''::extensions.vector' INTO cos_same;
+
+              IF dims IS NULL OR norm_val IS NULL OR cos_ortho IS NULL OR cos_same IS NULL THEN
+                RAISE EXCEPTION 'pgvector functional check returned NULL: dims=%, norm=%, ortho=%, same=%', dims, norm_val, cos_ortho, cos_same;
+              END IF;
+              IF dims <> 3 OR abs(norm_val - 5.0) > 1e-6 OR abs(cos_ortho - 1.0) > 1e-6 OR abs(cos_same - 0.0) > 1e-6 THEN
+                RAISE EXCEPTION 'pgvector functional check failed: dims=%, norm=%, ortho=%, same=%', dims, norm_val, cos_ortho, cos_same;
+              END IF;
+            END \$\$;
+          "
+
+      - name: Apply prerequisite Migrations 004 through 012 and capture deterministic baseline fingerprints
+        id: migrations_prereq
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          set -euo pipefail
+          PSQL="psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
+          for mig in \
+            scripts/sql/migrations/004_identity_schema.sql \
+            scripts/sql/migrations/005_history_embeddings.sql \
+            scripts/sql/migrations/006_grievance_foundation.sql \
+            scripts/sql/migrations/007_grievance_workflow.sql \
+            scripts/sql/migrations/008_grievance_feedback.sql \
+            scripts/sql/migrations/009_ai_checkpoints.sql \
+            scripts/sql/migrations/010_notification_outbox.sql \
+            scripts/sql/migrations/011_grievance_evidence.sql \
+            scripts/sql/migrations/012_ai_system_audit.sql; do
+            echo "Applying $mig ..."
+            $PSQL -f "$mig"
+          done
+          python -m scripts.ci.verify_extension_01_postgres capture-fingerprint \
+            --output "${{ runner.temp }}/e01/baseline_fingerprint.json"
+
+      - name: Apply Migration 013 twice, run read-only verification, and verify exact rollback refusal
+        id: migration_013
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          set -euo pipefail
+          PSQL="psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
+          $PSQL -f scripts/sql/migrations/013_live_policy_schema.sql
+          $PSQL -f scripts/sql/migrations/013_live_policy_schema.sql
+          $PSQL -f scripts/sql/verification/extension_01_live_policy.sql
+
+          set +e
+          RB_OUT="$($PSQL -f scripts/sql/rollback/013_live_policy_schema.sql 2>&1)"
+          RB_RC=$?
+          set -e
+          echo "$RB_OUT"
+          if [ "$RB_RC" -eq 0 ]; then
+            echo "ERROR: Rollback 013 succeeded without app.allow_live_policy_rollback guard!"
+            exit 1
+          fi
+          if ! echo "$RB_OUT" | grep -q "Rollback blocked: set app.allow_live_policy_rollback"; then
+            echo "ERROR: Rollback 013 failed for an unexpected reason instead of the explicit guard!"
+            exit 1
+          fi
+          echo "Guarded rollback refusal verified with exact expected message."
+
+      - name: Run Extension 01 contract, offline, and independent PostgreSQL 17 integration tests
+        id: pytest_e01
+        run: |
+          set -euo pipefail
+          python -m pytest -vv -rs \
+            backend/tests/test_live_policy_contracts.py \
+            backend/tests/test_live_policy_unit_and_demo.py \
+            backend/tests/test_live_policy_corrective_regressions.py \
+            --junitxml="${{ runner.temp }}/e01/junit_offline.xml"
+
+          python -m pytest -vv -rs \
+            backend/tests/test_live_policy_postgres_integration.py \
+            --junitxml="${{ runner.temp }}/e01/junit_postgres.xml"
+
+          python -m scripts.verify_live_policy
+
+      - name: Enforce strict JUnit accounting, final SQL audit, and deterministic baseline preservation
+        id: accounting_and_preservation
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          set -euo pipefail
+          python -m scripts.ci.verify_extension_01_postgres check-junit \
+            --offline "${{ runner.temp }}/e01/junit_offline.xml" \
+            --postgres "${{ runner.temp }}/e01/junit_postgres.xml" \
+            --output "${{ runner.temp }}/e01/junit_summary.json"
+
+          PSQL="psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
+          $PSQL -f scripts/sql/verification/extension_01_live_policy.sql
+
+          python -m scripts.ci.verify_extension_01_postgres compare-fingerprint \
+            --baseline "${{ runner.temp }}/e01/baseline_fingerprint.json" \
+            --result-file "${{ runner.temp }}/e01/preservation.json"
+
+      - name: Publish sanitized CI summary
+        if: always()
+        run: |
+          python -m scripts.ci.verify_extension_01_postgres write-summary \
+            --offline "${{ runner.temp }}/e01/junit_offline.xml" \
+            --postgres "${{ runner.temp }}/e01/junit_postgres.xml" \
+            --pg-version-file "${{ runner.temp }}/e01/pg_version.txt" \
+            --preservation-file "${{ runner.temp }}/e01/preservation.json" \
+            --stage "Preflight PG17=${{ steps.preflight.outcome }}" \
+            --stage "Bootstrap & pgvector=${{ steps.bootstrap.outcome }}" \
+            --stage "Migrations 004-012 & Baseline=${{ steps.migrations_prereq.outcome }}" \
+            --stage "Migration 013 x2 + Audit + Rollback Guard=${{ steps.migration_013.outcome }}" \
+            --stage "E01 Offline + PG17 Integration + Verifier=${{ steps.pytest_e01.outcome }}" \
+            --stage "JUnit Gate + Final Audit + Preservation=${{ steps.accounting_and_preservation.outcome }}"

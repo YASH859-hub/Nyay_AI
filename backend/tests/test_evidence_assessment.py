@@ -235,3 +235,205 @@ def test_linked_assessment_trims_note_and_preserves_attachment_ids() -> None:
     assert linked.after_attachment_id == after_id
     assert linked.officer_note == "Synthetic review note."
     assert linked.result.repair_proven is False
+
+
+def test_evidence_assessment_closes_db_session_before_downloads_caches_objects_and_redacts_note(
+    monkeypatch,
+):
+    """P1-01, P2-01, P2-03: DB session closes prior to downloads, each attachment downloads once, and note PII is redacted."""
+    import hashlib
+    import io
+    from contextlib import contextmanager
+    from uuid import uuid4
+
+    from PIL import Image
+
+    from backend.app.core.config import get_settings
+    from backend.app.schemas.auth import AuthenticatedUserContext, DepartmentMembershipSummary
+    from backend.app.schemas.evidence import EvidenceType
+    from backend.app.schemas.identity import DepartmentRole, PlatformRole, PreferredLanguage
+    from backend.app.services import evidence as ev_svc_mod
+    from backend.app.services.evidence import EvidenceService
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (110, 130, 150)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+    png_sha = hashlib.sha256(png_bytes).hexdigest()
+
+    gid = uuid4()
+    res_id = uuid4()
+
+    class _FakeRow:
+        def __init__(self, etype: str, rid=None) -> None:
+            self.id = uuid4()
+            self.grievance_id = gid
+            self.evidence_type = etype
+            self.resolution_id = rid
+            self.storage_bucket = "grievance-evidence"
+            self.storage_object_key = f"k/{self.id}.png"
+            self.file_size_bytes = len(png_bytes)
+            self.content_sha256 = png_sha
+
+    class _FakeRes:
+        id = res_id
+        internal_resolution_notes = "Contact 9876543210 or officer@example.com after repair"
+
+    class _FakeGrievance:
+        id = gid
+        department_id = "D002"
+        citizen_id = uuid4()
+        category_id = "C003"
+        is_sensitive = False
+        identity_hiding = False
+
+    class _FakeRepo:
+        def __init__(self, session) -> None:
+            pass
+
+        def get_grievance_by_id(self, _):
+            return _FakeGrievance()
+
+        def list_linked_for_comparison(self, _):
+            return (
+                [_FakeRow(EvidenceType.CITIZEN_INITIAL.value) for _ in range(3)]
+                + [_FakeRow(EvidenceType.OFFICER_RESOLUTION.value, rid=res_id) for _ in range(3)]
+            )
+
+        def list_resolutions_for_grievance(self, _):
+            return [_FakeRes()]
+
+    open_sessions = 0
+    open_during_download: list[int] = []
+
+    @contextmanager
+    def _tracking_opener():
+        nonlocal open_sessions
+        open_sessions += 1
+        try:
+            yield object()
+        finally:
+            open_sessions -= 1
+
+    class _TrackingStorage:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def download_object(self, *, bucket, object_key, max_bytes):
+            open_during_download.append(open_sessions)
+            self.calls += 1
+            return png_bytes
+
+    monkeypatch.setattr(ev_svc_mod, "EvidenceRepository", _FakeRepo)
+    storage = _TrackingStorage()
+    settings = get_settings().model_copy(update={"evidence_enabled": True})
+    svc = EvidenceService(_tracking_opener, storage=storage, settings=settings)
+    monkeypatch.setattr(svc, "_resolve_read_actor", lambda *a, **kw: ("STAFF", "OFFICER", True))
+    monkeypatch.setattr(svc, "_effective_sensitivity", lambda *a, **kw: (False, False))
+
+    staff = AuthenticatedUserContext(
+        user_id=uuid4(),
+        platform_role=PlatformRole.STAFF,
+        preferred_language=PreferredLanguage.ENGLISH,
+        is_active=True,
+        department_memberships=(
+            DepartmentMembershipSummary(department_id="D002", department_role=DepartmentRole.OFFICER),
+        ),
+    )
+
+    out = svc.assess_grievance_evidence(staff, gid)
+    assert len(out) == 9
+    # DB session was CLOSED before every storage download
+    assert open_sessions == 0
+    assert open_during_download == [0] * 6
+    # Only 6 unique images downloaded (not 18!)
+    assert storage.calls == 6
+    # Phone and email redacted in officer_note
+    assert out[0].officer_note is not None
+    assert "9876543210" not in out[0].officer_note
+    assert "officer@example.com" not in out[0].officer_note
+
+
+def test_evidence_assessment_corrupt_image_returns_inconclusive_instead_of_500(monkeypatch):
+    """P1-02: Corrupt image passing SHA-256 must return INCONCLUSIVE instead of raising ValueError/HTTP 500."""
+    import hashlib
+    from contextlib import contextmanager
+    from uuid import uuid4
+
+    from backend.app.core.config import get_settings
+    from backend.app.intelligence.evidence.assessment import AssessmentStatus, Consistency
+    from backend.app.schemas.auth import AuthenticatedUserContext, DepartmentMembershipSummary
+    from backend.app.schemas.evidence import EvidenceType
+    from backend.app.schemas.identity import DepartmentRole, PlatformRole, PreferredLanguage
+    from backend.app.services import evidence as ev_svc_mod
+    from backend.app.services.evidence import EvidenceService
+
+    bad_bytes = b"not-a-valid-image-payload"
+    bad_sha = hashlib.sha256(bad_bytes).hexdigest()
+    gid = uuid4()
+    res_id = uuid4()
+
+    class _FakeRow:
+        def __init__(self, etype: str, rid=None) -> None:
+            self.id = uuid4()
+            self.grievance_id = gid
+            self.evidence_type = etype
+            self.resolution_id = rid
+            self.storage_bucket = "grievance-evidence"
+            self.storage_object_key = f"k/{self.id}.png"
+            self.file_size_bytes = len(bad_bytes)
+            self.content_sha256 = bad_sha
+
+    class _FakeGrievance:
+        id = gid
+        department_id = "D002"
+        citizen_id = uuid4()
+        category_id = "C003"
+        is_sensitive = False
+        identity_hiding = False
+
+    class _FakeRepo:
+        def __init__(self, session) -> None:
+            pass
+
+        def get_grievance_by_id(self, _):
+            return _FakeGrievance()
+
+        def list_linked_for_comparison(self, _):
+            return [
+                _FakeRow(EvidenceType.CITIZEN_INITIAL.value),
+                _FakeRow(EvidenceType.OFFICER_RESOLUTION.value, rid=res_id),
+            ]
+
+        def list_resolutions_for_grievance(self, _):
+            return []
+
+    @contextmanager
+    def _opener():
+        yield object()
+
+    class _BadStorage:
+        def download_object(self, *, bucket, object_key, max_bytes):
+            return bad_bytes
+
+    monkeypatch.setattr(ev_svc_mod, "EvidenceRepository", _FakeRepo)
+    settings = get_settings().model_copy(update={"evidence_enabled": True})
+    svc = EvidenceService(_opener, storage=_BadStorage(), settings=settings)
+    monkeypatch.setattr(svc, "_resolve_read_actor", lambda *a, **kw: ("STAFF", "OFFICER", True))
+    monkeypatch.setattr(svc, "_effective_sensitivity", lambda *a, **kw: (False, False))
+
+    staff = AuthenticatedUserContext(
+        user_id=uuid4(),
+        platform_role=PlatformRole.STAFF,
+        preferred_language=PreferredLanguage.ENGLISH,
+        is_active=True,
+        department_memberships=(
+            DepartmentMembershipSummary(department_id="D002", department_role=DepartmentRole.OFFICER),
+        ),
+    )
+
+    out = svc.assess_grievance_evidence(staff, gid)
+    assert len(out) == 1
+    assert out[0].result.assessment == AssessmentStatus.INCONCLUSIVE
+    assert out[0].result.repair_proven is False
+    assert out[0].result.location_consistency == Consistency.UNKNOWN
+    assert out[0].result.timestamp_consistency == Consistency.UNKNOWN

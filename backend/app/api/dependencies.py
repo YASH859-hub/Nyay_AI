@@ -227,6 +227,35 @@ def validate_taluka_validation_query(request: Request) -> None:
     validate_reference_query(request, {"name"})
 
 
+def get_reference_session_opener(
+    request: Request,
+) -> Callable[[], AbstractContextManager[Session]]:
+    factory: Callable[[], Iterator[Session]] = request.app.dependency_overrides.get(
+        get_reference_db,
+        get_reference_db,
+    )
+
+    @contextmanager
+    def _open_session() -> Iterator[Session]:
+        generator = factory()
+        session = next(generator)
+        try:
+            yield session
+        except BaseException as exc:
+            try:
+                generator.throw(exc)
+            except StopIteration:
+                pass
+            raise
+        else:
+            try:
+                next(generator)
+            except StopIteration:
+                pass
+
+    return _open_session
+
+
 def get_writable_session_opener(
     request: Request,
 ) -> Callable[[], AbstractContextManager[Session]]:
@@ -265,6 +294,7 @@ def set_private_cache_headers(response: Response) -> None:
 __all__ = [
     "get_db",
     "get_reference_db",
+    "get_reference_session_opener",
     "get_writable_db",
     "get_writable_session_opener",
     "set_private_cache_headers",

@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..models.grievance import Grievance
+from ..models.live_policy import GrievanceEffectivePolicy
 from ..models.notification import (
     NotificationCallbackReceipt,
     NotificationDelivery,
@@ -344,21 +345,61 @@ class NotificationRepository:
         conditions = [Grievance.status.notin_(("RESOLVED", "CLOSED"))]
         if after_id is not None:
             conditions.append(Grievance.id > after_id)
-        stmt = (
-            select(
-                Grievance.id,
-                Grievance.department_id,
-                Grievance.submitted_at,
-                Grievance.sla_days,
-                Grievance.sla_due_at,
-                Grievance.status,
-                Grievance.is_sensitive,
-                Grievance.identity_hiding,
+        try:
+            has_eff_table = (
+                self._session.execute(
+                    text("SELECT pg_catalog.to_regclass('app.grievance_effective_policies')")
+                ).scalar_one_or_none()
+                is not None
             )
-            .where(and_(*conditions))
-            .order_by(Grievance.id.asc())
-            .limit(limit)
-        )
+        except Exception:
+            has_eff_table = False
+
+        if has_eff_table:
+            stmt = (
+                select(
+                    Grievance.id,
+                    Grievance.department_id,
+                    Grievance.submitted_at,
+                    func.coalesce(
+                        GrievanceEffectivePolicy.effective_sla_days,
+                        Grievance.sla_days,
+                    ).label("sla_days"),
+                    func.coalesce(
+                        GrievanceEffectivePolicy.effective_deadline,
+                        Grievance.sla_due_at,
+                    ).label("sla_due_at"),
+                    Grievance.status,
+                    or_(
+                        Grievance.is_sensitive,
+                        func.coalesce(GrievanceEffectivePolicy.identity_protected, False),
+                    ).label("is_sensitive"),
+                    Grievance.identity_hiding,
+                )
+                .outerjoin(
+                    GrievanceEffectivePolicy,
+                    GrievanceEffectivePolicy.grievance_id == Grievance.id,
+                )
+                .where(and_(*conditions))
+                .order_by(Grievance.id.asc())
+                .limit(limit)
+            )
+        else:
+            stmt = (
+                select(
+                    Grievance.id,
+                    Grievance.department_id,
+                    Grievance.submitted_at,
+                    Grievance.sla_days,
+                    Grievance.sla_due_at,
+                    Grievance.status,
+                    Grievance.is_sensitive,
+                    Grievance.identity_hiding,
+                )
+                .where(and_(*conditions))
+                .order_by(Grievance.id.asc())
+                .limit(limit)
+            )
         rows = self._session.execute(stmt).mappings().all()
         return [
             ActiveSlaGrievanceCandidate(

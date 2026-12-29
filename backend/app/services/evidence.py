@@ -18,10 +18,14 @@ from sqlalchemy.orm import Session
 from ..core.config import Settings, get_settings
 from ..core.exceptions import AuthorizationError
 from ..intelligence.evidence.assessment import (
+    AssessmentStatus,
+    Consistency,
+    EvidenceAssessment,
     EvidenceImage,
     LinkedEvidenceAssessment,
     assess_linked_evidence_pair,
 )
+from ..intelligence.orchestration.redaction import redact_text
 from ..models.grievance import Grievance
 from ..models.grievance_attachment import GrievanceAttachment, GrievanceAttachmentAudit
 from ..repositories.category import CategoryRepository
@@ -1804,8 +1808,10 @@ class EvidenceService:
                 for before in originals
                 for after in resolution_photos
                 if before.grievance_id == after.grievance_id
-            ]
+            ][:25]
 
+        # Download each unique attachment at most once (avoids 2*N*M duplicate storage calls).
+        downloaded_by_id: dict[UUID, bytes] = {}
         assessments: list[LinkedEvidenceAssessment] = []
         for (
             before_id,
@@ -1820,30 +1826,54 @@ class EvidenceService:
             after_sha256,
             officer_note,
         ) in pair_rows:
-            before_bytes = self._download_assessment_image(
-                storage,
-                bucket=before_bucket,
-                object_key=before_key,
-                expected_size_bytes=before_size,
-                expected_sha256=before_sha256,
-            )
-            after_bytes = self._download_assessment_image(
-                storage,
-                bucket=after_bucket,
-                object_key=after_key,
-                expected_size_bytes=after_size,
-                expected_sha256=after_sha256,
-            )
-
-            assessments.append(
-                assess_linked_evidence_pair(
-                    before_attachment_id=before_id,
-                    after_attachment_id=after_id,
-                    before=EvidenceImage(image_bytes=before_bytes),
-                    after=EvidenceImage(image_bytes=after_bytes),
-                    officer_note=officer_note,
+            if before_id not in downloaded_by_id:
+                downloaded_by_id[before_id] = self._download_assessment_image(
+                    storage,
+                    bucket=before_bucket,
+                    object_key=before_key,
+                    expected_size_bytes=before_size,
+                    expected_sha256=before_sha256,
                 )
-            )
+            if after_id not in downloaded_by_id:
+                downloaded_by_id[after_id] = self._download_assessment_image(
+                    storage,
+                    bucket=after_bucket,
+                    object_key=after_key,
+                    expected_size_bytes=after_size,
+                    expected_sha256=after_sha256,
+                )
+
+            safe_note = redact_text(officer_note) if officer_note else None
+            try:
+                assessments.append(
+                    assess_linked_evidence_pair(
+                        before_attachment_id=before_id,
+                        after_attachment_id=after_id,
+                        before=EvidenceImage(image_bytes=downloaded_by_id[before_id]),
+                        after=EvidenceImage(image_bytes=downloaded_by_id[after_id]),
+                        officer_note=safe_note,
+                    )
+                )
+            except ValueError:
+                assessments.append(
+                    LinkedEvidenceAssessment(
+                        before_attachment_id=before_id,
+                        after_attachment_id=after_id,
+                        result=EvidenceAssessment(
+                            assessment=AssessmentStatus.INCONCLUSIVE,
+                            possible_reuse=False,
+                            location_consistency=Consistency.UNKNOWN,
+                            timestamp_consistency=Consistency.UNKNOWN,
+                            quality_observations=(),
+                            observations=(
+                                "Evidence image could not be decoded for automated comparison; "
+                                "manual human review is required.",
+                            ),
+                            repair_proven=False,
+                        ),
+                        officer_note=safe_note.strip() if safe_note and safe_note.strip() else None,
+                    )
+                )
 
         return assessments
 

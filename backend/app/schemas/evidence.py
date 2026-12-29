@@ -8,11 +8,6 @@ from uuid import UUID
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from ..intelligence.evidence.assessment import (
-    EvidenceImage,
-    LinkedEvidenceAssessment,
-    assess_linked_evidence_pair,
-)
 
 
 class EvidenceType(StrEnum):

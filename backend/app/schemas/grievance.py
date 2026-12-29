@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 import re
+from typing import Any
 import unicodedata
 from uuid import UUID
 
@@ -120,6 +121,8 @@ class GrievanceCreateRequest(BaseModel):
     taluka_name: str = Field(min_length=1, max_length=200)
     original_language: PreferredLanguage
     location_description: str | None = Field(default=None, max_length=500, repr=False)
+    policy_revision: str | None = Field(default=None, min_length=1, max_length=128)
+    answers: dict[str, Any] | None = Field(default=None, repr=False)
 
     @field_validator("title", mode="before")
     @classmethod

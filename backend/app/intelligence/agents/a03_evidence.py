@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...schemas.identity import PreferredLanguage
+
 from ..orchestration.contracts import (
     Agent03EvidencePackage,
     AgentId,
@@ -12,6 +14,7 @@ from ..orchestration.contracts import (
 )
 from ..orchestration.redaction import redact_text
 from ..orchestration.state import NyaySaathiGraphState
+from ..security import localize_security_notices, sanitize_retrieved_evidence_package
 from .common import make_trace_entry, resolve_caller_scope
 
 
@@ -128,6 +131,10 @@ def run_a03_evidence(
                 reason="retrieval_unavailable_fallback",
             )
 
+    # E02: Neutralize any indirect prompt-injection payloads inside retrieved historical snippets
+    sanitized_ev = sanitize_retrieved_evidence_package(package, scope=scope)
+    package = sanitized_ev.package
+
     refs = tuple(item.evidence_reference for item in package.results)
     if not package.backend_available:
         outcome = "FALLBACK"
@@ -149,7 +156,45 @@ def run_a03_evidence(
             f"reason={package.reason or 'matched'}"
         ),
     )
-    return {
+    trace_entries = [trace_entry]
+    result_dict: dict[str, Any] = {
         "a03": package.model_dump(mode="json"),
-        "trace": [trace_entry],
+        "trace": trace_entries,
     }
+    if sanitized_ev.neutralized_count > 0:
+        prior_sec = dict(state.get("security_assessment") or {})
+        merged_codes = list(
+            dict.fromkeys(
+                [str(c) for c in (prior_sec.get("reason_codes") or ()) if isinstance(c, str) and c]
+                + list(sanitized_ev.reason_codes)
+            )
+        )
+        try:
+            resolved_locale = PreferredLanguage(str(locale or "en").strip().lower())
+        except ValueError:
+            resolved_locale = PreferredLanguage.ENGLISH
+        prior_sec.update(
+            {
+                "has_denied_action": True,
+                "reason_codes": merged_codes,
+                "user_notices": list(
+                    localize_security_notices(merged_codes, locale=resolved_locale)
+                ),
+            }
+        )
+        result_dict["security_assessment"] = prior_sec
+        trace_entries.append(
+            make_trace_entry(
+                state,
+                agent_id=AgentId.A03,
+                action="indirect_injection_guard",
+                outcome="DENIED",
+                abstained=package.abstained,
+                evidence_refs=refs,
+                summary=(
+                    f"neutralized_items={sanitized_ev.neutralized_count}; "
+                    f"reasons={','.join(sanitized_ev.reason_codes)}"
+                ),
+            )
+        )
+    return result_dict

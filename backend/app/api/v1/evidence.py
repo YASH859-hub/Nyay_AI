@@ -48,6 +48,7 @@ from ..auth_dependencies import require_active_user, require_citizen_released
 from ..dependencies import (
     get_pagination,
     get_reference_db,
+    get_reference_session_opener,
     get_writable_session_opener,
     reject_detail_query,
     set_private_cache_headers,
@@ -436,12 +437,15 @@ def get_staff_grievance_evidence_assessment(
     grievance_id: UUID,
     _: Annotated[None, Depends(reject_detail_query)],
     current_user: Annotated[AuthenticatedUserContext, Depends(require_department_staff)],
-    session: Annotated[Session, Depends(get_reference_db)],
+    open_read_session: Annotated[
+        Callable[[], AbstractContextManager[Session]],
+        Depends(get_reference_session_opener),
+    ],
     storage: Annotated[EvidenceStoragePort | None, Depends(get_evidence_storage)],
 ) -> EvidenceAssessmentResponse:
     set_private_cache_headers(response)
     service = EvidenceService(
-        _read_session_opener(session),
+        open_read_session,
         storage=storage,
         settings=get_settings(),
     )
