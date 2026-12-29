@@ -1,76 +1,71 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
 import {
-  ArrowRight, ShieldCheck, Clock3, MapPin, Menu, X, Mail, LockKeyhole, Eye, EyeOff, ChevronRight,
-  FileText, Users, CheckCircle2
+  ShieldCheck, Clock3, Mail, LockKeyhole, Eye, EyeOff, ChevronRight,
+  Users, CheckCircle2
 } from "lucide-react";
 import "./App.css";
+import "./foundation.css";
 import { useLanguage } from "./i18n/LanguageContext";
-import LanguageSwitcher from "./i18n/LanguageSwitcher";
 import { signIn, signOut } from "./api/supabase";
 import { getCurrentUser } from "./api/auth";
+import CitizenSignup from "./pages/CitizenSignup";
+import Administration from "./pages/Administration";
+import CitizenDashboard from "./pages/citizen/CitizenDashboard";
+import SubmitGrievance from "./pages/citizen/SubmitGrievance";
+import MyGrievances from "./pages/citizen/MyGrievances";
+import GrievanceDetails from "./pages/citizen/GrievanceDetails";
+import TrackGrievance from "./pages/citizen/TrackGrievance";
+import PublicHeader from "./components/PublicHeader";
+import PortalCard from "./components/PortalCard";
+import { Alert, Button, Card } from "./components/ui";
 
 function Landing() {
   const { t } = useLanguage();
-  const [menuOpen, setMenuOpen] = useState(false);
-
-  const portals = [
-    { title: t("citizenPortal"), desc: t("citizenDescription"), path: "/login/citizen", color: "teal", icon: <Users size={25} /> },
-    { title: t("officerPortal"), desc: t("officerDescription"), path: "/login/officer", color: "blue", icon: <FileText size={25} /> },
-    { title: t("supervisorPortal"), desc: t("supervisorDescription"), path: "/login/supervisor", color: "purple", icon: <ShieldCheck size={25} /> },
-  ];
 
   return (
-    <main className="landing">
-      <header className="topbar">
-        <Link to="/" className="brand">
-          <div className="brand-mark"><ShieldCheck size={25} /></div>
-          <div><strong>NYAY SAATHI</strong><span>न्याय साथी</span></div>
-        </Link>
-        <button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu">
-          {menuOpen ? <X /> : <Menu />}
-        </button>
-        <nav className={menuOpen ? "nav-links open" : "nav-links"}>
-          <a href="#home" onClick={() => setMenuOpen(false)}>{t("home")}</a>
-          <a href="#about" onClick={() => setMenuOpen(false)}>{t("about")}</a>
-          <a href="#how" onClick={() => setMenuOpen(false)}>{t("howItWorks")}</a>
-          <a href="#contact" onClick={() => setMenuOpen(false)}>{t("contact")}</a>
-          <LanguageSwitcher />
-        </nav>
-      </header>
+    <main className="public-page public-landing">
+      <PublicHeader variant="landing" />
+      <section className="public-landing__hero" id="home">
+        <div className="public-landing__backdrop" aria-hidden="true" />
+        <div className="public-landing__content">
+          <div className="public-landing__copy" id="about">
+            <span className="public-landing__badge">
+              <ShieldCheck size={17} />
+              {t("district")}
+            </span>
+            <h1 className="public-landing__title">{t("heroTitle")}</h1>
+            <p className="public-landing__description">{t("heroDescription")}</p>
+            <div className="public-landing__benefits">
+              <span className="public-landing__benefit"><CheckCircle2 size={16} />{t("secure")}</span>
+              <span className="public-landing__benefit"><Clock3 size={16} />{t("tracking")}</span>
+              <span className="public-landing__benefit"><ShieldCheck size={16} />{t("accessible")}</span>
+            </div>
+          </div>
 
-      <section className="hero" id="home">
-        <div className="hero-photo" />
-        <div className="hero-content">
-          <div className="eyebrow"><span />{t("district")}</div>
-          <h1>{t("heroTitle")}</h1>
-          <p>{t("heroDescription")}</p>
-          <div className="hero-benefits">
-            <span><ShieldCheck size={16} />{t("secure")}</span>
-            <span><Clock3 size={16} />{t("tracking")}</span>
-            <span><CheckCircle2 size={16} />{t("accessible")}</span>
-          </div>
-          <div className="citizen-access">
-            <div className="access-icon"><Users size={24} /></div>
-            <div className="access-copy">
-              <span className="access-kicker">CITIZEN SERVICES</span>
-              <h2>{t("citizenPortal")}</h2>
-              <p>{t("citizenDescription")}</p>
-            </div>
-            <div className="access-actions">
-              <Link to="/login/citizen" className="access-login">{t("signIn")} <ArrowRight size={17} /></Link>
-              <Link to="/signup/citizen" className="access-signup">{t("createAccount")}</Link>
-            </div>
-          </div>
+          <section
+            className="public-portal-grid"
+            id="how"
+            aria-label={t("portalAccess")}
+          >
+            <PortalCard
+              role="citizen"
+              title={t("citizenPortal")}
+              tag={t("citizenTag")}
+              description={t("citizenDescription")}
+              loginLabel={t("signIn")}
+              path="/login/citizen"
+              icon={<Users size={22} />}
+              secondaryLabel={t("createAccount")}
+              secondaryPath="/signup/citizen"
+            />
+          </section>
+          <footer className="public-landing__footer" id="contact">
+            <span>NYAY SAATHI</span>
+            <span>{t("footer")}</span>
+          </footer>
         </div>
-        <div className="hero-location"><MapPin size={15} /> Nanded, Maharashtra</div>
       </section>
-
-      <footer className="site-footer" id="contact">
-        <div className="footer-brand"><ShieldCheck size={21} /> NYAY SAATHI</div>
-        <span>{t("footer")}</span>
-        <span>Built for accessible public service</span>
-      </footer>
     </main>
   );
 }
@@ -95,6 +90,13 @@ const loginConfig = {
     heading: "supervisorHeading", description: "supervisorLoginDescription",
     label: "officialEmail", placeholder: "officialEmailPlaceholder", button: "signIn",
     color: "purple", image: "/assets/supervisor/image_1.png",
+    note: "needAccess", link: "contactAdmin",
+  },
+  admin: {
+    title: "adminLogin", subtitle: "adminWelcome",
+    heading: "adminHeading", description: "adminLoginDescription",
+    label: "officialEmail", placeholder: "officialEmailPlaceholder", button: "signIn",
+    color: "dark", image: "/assets/nanded/image_1.png",
     note: "needAccess", link: "contactAdmin",
   },
 } as const;
@@ -129,7 +131,9 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
       const allowed =
         role === "citizen"
           ? user.platform_role === "CITIZEN"
-          : user.platform_role === "STAFF" &&
+          : role === "admin"
+            ? user.platform_role === "ADMIN"
+            : user.platform_role === "STAFF" &&
             user.department_memberships.some((m) =>
               role === "officer"
                 ? m.department_role === "OFFICER"
@@ -158,14 +162,7 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
     <main className={`login-page ${config.color}`}>
       <div className="login-background" style={{ backgroundImage: `url("${config.image}")` }} />
       <div className="login-overlay" />
-      <Link to="/" className="login-brand">
-        <ShieldCheck size={27} />
-        <span>NYAY SAATHI<small>न्याय साथी</small></span>
-      </Link>
-      <div className="login-top-actions">
-        <LanguageSwitcher />
-        <Link to="/" className="back-home">← {t("backHome")}</Link>
-      </div>
+      <PublicHeader variant="compact" />
 
       <section className="login-layout">
         <div className="login-intro">
@@ -175,7 +172,7 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
           <div className="login-trust"><ShieldCheck size={18} /> {t("governmentPlatform")}</div>
         </div>
 
-        <div className="login-card">
+        <Card className="login-card">
           <div className="login-card-icon"><LockKeyhole size={23} /></div>
           <h2>{t(config.title)}</h2>
           <p className="login-subtitle">{t(config.subtitle)}</p>
@@ -201,16 +198,16 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
               <button type="button" className="forgot">{t("forgotPassword")}</button>
             </div>
 
-            {authError && <p role="alert" className="auth-error">{authError}</p>}
-            {authSuccess && <p role="status" className="auth-success">{authSuccess}</p>}
-            <button className="login-submit" type="submit" disabled={loading}>
+            {authError && <Alert>{authError}</Alert>}
+            {authSuccess && <Alert tone="success">{authSuccess}</Alert>}
+            <Button className="login-submit" type="submit" disabled={loading}>
               {loading ? "Please wait..." : t(config.button)} <ChevronRight size={18} />
-            </button>
+            </Button>
           </form>
 
-          <div className="login-note">{t(config.note)} <span>{t(config.link)}</span></div>
+          <div className="login-note">{t(config.note)} {role === "citizen" ? <Link to="/signup/citizen">{t(config.link)}</Link> : <span>{t(config.link)}</span>}</div>
           <div className="login-security"><ShieldCheck size={15} /> {t("protected")}</div>
-        </div>
+        </Card>
       </section>
       <div className="login-footer">© 2026 {t("copyright")}</div>
     </main>
@@ -223,8 +220,16 @@ function App() {
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/login/citizen" element={<Login role="citizen" />} />
+        <Route path="/signup/citizen" element={<CitizenSignup />} />
+        <Route path="/citizen/dashboard" element={<CitizenDashboard />} />
+        <Route path="/citizen/submit" element={<SubmitGrievance />} />
+        <Route path="/citizen/grievances" element={<MyGrievances />} />
+        <Route path="/citizen/grievance/:id" element={<GrievanceDetails />} />
+        <Route path="/citizen/track" element={<TrackGrievance />} />
+        <Route path="/administration" element={<Administration />} />
         <Route path="/login/officer" element={<Login role="officer" />} />
         <Route path="/login/supervisor" element={<Login role="supervisor" />} />
+        <Route path="/login/admin" element={<Login role="admin" />} />
         <Route path="*" element={<Landing />} />
       </Routes>
     </BrowserRouter>

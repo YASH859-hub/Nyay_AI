@@ -2,8 +2,9 @@
 import { Link } from "react-router-dom";
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck, UserRound } from "lucide-react";
 import { useLanguage } from "../i18n/LanguageContext";
-import LanguageSwitcher from "../i18n/LanguageSwitcher";
 import { signUp } from "../api/supabase";
+import PublicHeader from "../components/PublicHeader";
+import { Alert, Button, Card } from "../components/ui";
 
 export default function CitizenSignup() {
   const { t } = useLanguage();
@@ -58,15 +59,7 @@ export default function CitizenSignup() {
     <main className="login-page teal">
       <div className="login-background" style={{ backgroundImage: 'url("/assets/citizen/image_1.png")' }} />
       <div className="login-overlay" />
-      <Link to="/" className="login-brand">
-        <ShieldCheck size={27} />
-        <span>NYAY SAATHI<small>न्याय साथी</small></span>
-      </Link>
-
-      <div className="login-top-actions">
-        <LanguageSwitcher />
-        <Link to="/" className="back-home">← {t("backHome")}</Link>
-      </div>
+      <PublicHeader variant="compact" />
 
       <section className="login-layout signup-layout">
         <div className="login-intro">
@@ -76,7 +69,7 @@ export default function CitizenSignup() {
           <div className="login-trust"><ShieldCheck size={18} /> Your information is protected and secure.</div>
         </div>
 
-        <div className="login-card">
+        <Card className="login-card">
           <div className="login-card-icon"><UserRound size={23} /></div>
           <h2>Create Account</h2>
           <p className="login-subtitle">Enter your details to get started.</p>
@@ -109,19 +102,19 @@ export default function CitizenSignup() {
               <input id="signup-confirm-password" type="password" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter your password" required />
             </div>
 
-            {error && <p role="alert" className="auth-error">{error}</p>}
-            {success && <p role="status" className="auth-success">{success}</p>}
+            {error && <Alert>{error}</Alert>}
+            {success && <Alert tone="success">{success}</Alert>}
 
-            <button className="login-submit" type="submit" disabled={loading}>
+            <Button className="login-submit" type="submit" disabled={loading}>
               {loading ? "Creating account..." : "Create Account"} <ArrowRight size={18} />
-            </button>
+            </Button>
           </form>
 
           <div className="login-note">
             Already have an account? <Link to="/login/citizen">Sign in</Link>
           </div>
           <div className="login-security"><ShieldCheck size={15} /> {t("protected")}</div>
-        </div>
+        </Card>
       </section>
       <div className="login-footer">© 2026 {t("copyright")}</div>
     </main>

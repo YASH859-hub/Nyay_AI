@@ -1,0 +1,124 @@
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  Bell,
+  FilePlus2,
+  FolderOpen,
+  LayoutDashboard,
+  LogOut,
+  MapPin,
+  Search,
+  ShieldCheck,
+} from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { citizenApi, type CitizenProfile } from "../api/citizen";
+import { signOut } from "../api/supabase";
+import { useLanguage } from "../i18n/LanguageContext";
+import LanguageSwitcher from "../i18n/LanguageSwitcher";
+import "../citizen-pages.css";
+
+type CitizenPageShellProps = {
+  active: "dashboard" | "submit" | "track" | "grievances";
+  children: ReactNode;
+};
+
+export default function CitizenPageShell({
+  active,
+  children,
+}: CitizenPageShellProps) {
+  const navigate = useNavigate();
+  const { t } = useLanguage();
+  const [profile, setProfile] = useState<CitizenProfile | null>(null);
+
+  useEffect(() => {
+    let activeRequest = true;
+    citizenApi.getProfile()
+      .then((response) => {
+        if (activeRequest) setProfile(response.data);
+      })
+      .catch(() => {
+        if (activeRequest) setProfile(null);
+      });
+    return () => {
+      activeRequest = false;
+    };
+  }, []);
+
+  async function logout() {
+    try {
+      await signOut();
+    } finally {
+      navigate("/login/citizen", { replace: true });
+    }
+  }
+
+  const displayName = profile?.display_name?.trim() || t("citizenAccount");
+  const location = profile?.taluka_name
+    ? `${t("citizenPageDistrict")} · ${profile.taluka_name}`
+    : t("citizenPageDistrict");
+
+  const nav = [
+    { key: "dashboard", path: "/citizen/dashboard", label: t("dashboard"), icon: LayoutDashboard },
+    { key: "submit", path: "/citizen/submit", label: t("submitGrievance"), icon: FilePlus2 },
+    { key: "track", path: "/citizen/track", label: t("trackGrievance"), icon: Search },
+    { key: "grievances", path: "/citizen/grievances", label: t("myGrievances"), icon: FolderOpen },
+  ] as const;
+
+  return (
+    <div className="citizen-page">
+      <div className="citizen-page__tricolor" aria-hidden="true">
+        <span /><span /><span />
+      </div>
+      <header className="citizen-page__header">
+        <div className="citizen-page__header-inner">
+          <Link to="/citizen/dashboard" className="citizen-page__brand">
+            <span className="citizen-page__brand-icon"><ShieldCheck size={25} /></span>
+            <span>
+              <strong>Nyay Saathi</strong>
+              <small>{t("citizenPagePortal")}</small>
+            </span>
+          </Link>
+
+          <div className="citizen-page__tools">
+            <span className="citizen-page__location"><MapPin size={15} />{location}</span>
+            <LanguageSwitcher />
+            <span className="citizen-page__notice" aria-label={t("help")}><Bell size={17} /></span>
+            <span className="citizen-page__profile">
+              <span className="citizen-page__avatar">{displayName.charAt(0).toLocaleUpperCase()}</span>
+              <span>
+                <strong>{displayName}</strong>
+                <small>{t("citizenPageVerified")}</small>
+              </span>
+            </span>
+          </div>
+        </div>
+
+        <nav className="citizen-page__nav" aria-label={t("primaryNavigation")}>
+          <div className="citizen-page__nav-inner">
+            {nav.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.key}
+                  to={item.path}
+                  className={active === item.key ? "is-active" : ""}
+                  aria-current={active === item.key ? "page" : undefined}
+                >
+                  <Icon size={16} />{item.label}
+                </Link>
+              );
+            })}
+            <button type="button" onClick={logout}>
+              <LogOut size={16} />{t("signOut")}
+            </button>
+          </div>
+        </nav>
+      </header>
+
+      <main className="citizen-page__main">{children}</main>
+      <footer className="citizen-page__footer">
+        <span>Nyay Saathi · {t("citizenPagePortal")}</span>
+        <span>{t("citizenPageDistrict")}</span>
+      </footer>
+    </div>
+  );
+}

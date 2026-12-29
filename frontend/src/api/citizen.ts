@@ -1,0 +1,237 @@
+﻿import { api } from "./client";
+
+export type Language = "en" | "hi" | "mr";
+
+export type CitizenProfile = {
+  user_id: string;
+  display_name?: string | null;
+  preferred_language: Language;
+  taluka_name?: string | null;
+  profile_complete: boolean;
+  missing_fields?: ("display_name" | "preferred_language" | "taluka_name")[];
+};
+
+export type CategorySummary = {
+  category_id: string;
+  category: string;
+  subcategory: string;
+};
+
+export type CategoryDetail = CategorySummary & {
+  responsible_department_id: string;
+  responsible_department: string;
+  sla_days: number;
+};
+
+export type TalukaSummary = {
+  name: string;
+};
+
+export type PaginatedResponse<T> = {
+  items: T[];
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  has_next: boolean;
+  has_previous: boolean;
+};
+
+export type GrievanceStatus =
+  | "SUBMITTED"
+  | "ASSIGNED"
+  | "IN_PROGRESS"
+  | "RESOLVED"
+  | "CLOSED"
+  | "REOPENED";
+
+export type CitizenGrievanceSummary = {
+  grievance_id: string;
+  tracking_number: string;
+  title: string;
+  category_id: string;
+  category: string;
+  subcategory: string;
+  department_id: string;
+  department_name: string;
+  taluka_name: string;
+  original_language: Language;
+  status: GrievanceStatus;
+  priority: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+  submitted_at: string;
+  sla_days: number;
+  sla_due_at: string;
+  is_overdue: boolean;
+  remaining_seconds: number;
+  is_sensitive: boolean;
+  identity_hiding: boolean;
+};
+
+export type CitizenGrievanceDetail = CitizenGrievanceSummary & {
+  description: string;
+  location_description?: string | null;
+  auto_resolution_allowed: boolean;
+  submission_channel: "WEB";
+  updated_at: string;
+  version: number;
+  resolution?: {
+    resolution_id: string;
+    resolution_cycle: number;
+    public_resolution_summary: string;
+    resolved_at: string;
+    resolved_within_sla: boolean;
+  } | null;
+  available_actions: (
+    | "CONFIRM_RESOLUTION"
+    | "DISPUTE_RESOLUTION"
+    | "REOPEN_CLOSED_GRIEVANCE"
+  )[];
+  latest_resolution_cycle?: number | null;
+  reopening_count: number;
+  has_pending_resolution_review: boolean;
+  latest_feedback_decision?: "CONFIRM" | "DISPUTE" | null;
+};
+
+export type CitizenTimelineEvent = {
+  event_id: string;
+  grievance_id: string;
+  event_sequence: number;
+  event_type:
+    | "SUBMITTED"
+    | "ROUTED"
+    | "ASSIGNED"
+    | "IN_PROGRESS"
+    | "RESOLVED"
+    | "CLOSED"
+    | "REOPENED";
+  previous_status?: GrievanceStatus | null;
+  new_status: GrievanceStatus;
+  actor_type: "CITIZEN" | "STAFF" | "ADMIN" | "SYSTEM";
+  occurred_at: string;
+  metadata: Record<string, string | number | boolean>;
+};
+
+export const citizenApi = {
+  transcribeSpeech: (formData: FormData, locale: Language, consent: boolean) => {
+    formData.set("locale", locale === "en" ? "en-IN" : `${locale}-IN`);
+    formData.set("consent", String(consent));
+    return api.post("/ai/speech/transcribe", formData, {
+      headers: { "Content-Type": undefined },
+      timeout: 20_000,
+    });
+  },
+
+  analyzeIntake: (payload: {
+    raw_text: string;
+    locale: Language;
+    title?: string;
+    category_id_hint?: string;
+    taluka_hint?: string;
+    location_description?: string;
+  }) => api.post("/ai/intake/analyze", payload),
+
+  confirmIntake: (threadId: string, payload: {
+    confirmed: boolean;
+    clarifications?: {
+      title?: string;
+      description?: string;
+      category_id?: string;
+      taluka_name?: string;
+      location_description?: string;
+      locale?: Language;
+    };
+  }) => api.post(`/ai/intake/${encodeURIComponent(threadId)}/confirm`, payload),
+  getProfile: () => api.get<CitizenProfile>("/profiles/me"),
+  updateProfile: (payload: {
+    display_name?: string;
+    preferred_language?: Language;
+    taluka_name?: string;
+  }) => api.patch<CitizenProfile>("/profiles/me", payload),
+
+  getCategories: () => api.get<PaginatedResponse<CategorySummary>>(
+    "/categories",
+    { params: { page_size: 100 } },
+  ),
+  getCategory: (categoryId: string) =>
+    api.get<CategoryDetail>(`/categories/${encodeURIComponent(categoryId)}`),
+  getTalukas: () => api.get<PaginatedResponse<TalukaSummary>>(
+    "/talukas",
+    { params: { page_size: 100 } },
+  ),
+
+  getMyGrievances: (params?: {
+    page?: number;
+    page_size?: number;
+    status?: GrievanceStatus;
+    category_id?: string;
+  }) => api.get<PaginatedResponse<CitizenGrievanceSummary>>(
+    "/grievances/me",
+    { params },
+  ),
+  getGrievance: (id: string) =>
+    api.get<CitizenGrievanceDetail>(`/grievances/${id}`),
+  getTimeline: (id: string, params?: { page?: number; page_size?: number }) =>
+    api.get<PaginatedResponse<CitizenTimelineEvent>>(
+      `/grievances/${id}/timeline`,
+      { params },
+    ),
+  trackGrievance: (trackingNumber: string) =>
+    api.get<CitizenGrievanceDetail>(
+      `/grievances/track/${encodeURIComponent(trackingNumber)}`,
+    ),
+
+  submitGrievance: (
+    payload: {
+      title: string;
+      description: string;
+      category_id: string;
+      taluka_name: string;
+      original_language: Language;
+      location_description?: string | null;
+    },
+    idempotencyKey?: string,
+  ) =>
+    api.post("/grievances", payload, {
+      headers: { "Idempotency-Key": idempotencyKey || crypto.randomUUID() },
+    }),
+
+  confirmResolution: (
+    id: string,
+    payload: {
+      resolution_id: string;
+      expected_version: number;
+      rating?: number;
+      comment?: string;
+    },
+    idempotencyKey: string,
+  ) =>
+    api.post(`/grievances/${id}/confirm-resolution`, payload, {
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
+  dispute: (
+    id: string,
+    payload: {
+      resolution_id: string;
+      expected_version: number;
+      reason: string;
+    },
+    idempotencyKey: string,
+  ) =>
+    api.post(`/grievances/${id}/dispute`, payload, {
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
+  reopen: (
+    id: string,
+    payload: {
+      resolution_id: string;
+      expected_version: number;
+      reason: string;
+    },
+    idempotencyKey: string,
+  ) =>
+    api.post(`/grievances/${id}/reopen`, payload, {
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
+};
+
+
