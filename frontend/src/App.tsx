@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Link, useNavigate } from "react-router-dom";
 import {
-  ShieldCheck, Clock3, Mail, LockKeyhole, Eye, EyeOff, ChevronRight,
+  ArrowRight, ShieldCheck, Clock3, MapPin, Menu, X, Mail, LockKeyhole, Eye, EyeOff, ChevronRight,
   Users, CheckCircle2
 } from "lucide-react";
 import "./App.css";
 import "./foundation.css";
 import { useLanguage } from "./i18n/LanguageContext";
+import LanguageSwitcher from "./i18n/LanguageSwitcher";
 import { signIn, signOut } from "./api/supabase";
 import { getCurrentUser } from "./api/auth";
 import CitizenSignup from "./pages/CitizenSignup";
@@ -16,56 +17,67 @@ import SubmitGrievance from "./pages/citizen/SubmitGrievance";
 import MyGrievances from "./pages/citizen/MyGrievances";
 import GrievanceDetails from "./pages/citizen/GrievanceDetails";
 import TrackGrievance from "./pages/citizen/TrackGrievance";
+import CitizenProfile from "./pages/citizen/CitizenProfile";
+import HelpSupport from "./pages/citizen/HelpSupport";
+import CitizenProtectedRoute from "./components/citizen/CitizenProtectedRoute";
 import PublicHeader from "./components/PublicHeader";
-import PortalCard from "./components/PortalCard";
 import { Alert, Button, Card } from "./components/ui";
 
 function Landing() {
   const { t } = useLanguage();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
-    <main className="public-page public-landing">
-      <PublicHeader variant="landing" />
-      <section className="public-landing__hero" id="home">
-        <div className="public-landing__backdrop" aria-hidden="true" />
-        <div className="public-landing__content">
-          <div className="public-landing__copy" id="about">
-            <span className="public-landing__badge">
-              <ShieldCheck size={17} />
-              {t("district")}
-            </span>
-            <h1 className="public-landing__title">{t("heroTitle")}</h1>
-            <p className="public-landing__description">{t("heroDescription")}</p>
-            <div className="public-landing__benefits">
-              <span className="public-landing__benefit"><CheckCircle2 size={16} />{t("secure")}</span>
-              <span className="public-landing__benefit"><Clock3 size={16} />{t("tracking")}</span>
-              <span className="public-landing__benefit"><ShieldCheck size={16} />{t("accessible")}</span>
+    <main className="landing">
+      <header className="topbar">
+        <Link to="/" className="brand">
+          <div className="brand-mark"><ShieldCheck size={25} /></div>
+          <div><strong>NYAY SAATHI</strong><span>न्याय साथी</span></div>
+        </Link>
+        <button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu">
+          {menuOpen ? <X /> : <Menu />}
+        </button>
+        <nav className={menuOpen ? "nav-links open" : "nav-links"}>
+          <a href="#home" onClick={() => setMenuOpen(false)}>{t("home")}</a>
+          <a href="#about" onClick={() => setMenuOpen(false)}>{t("about")}</a>
+          <a href="#how" onClick={() => setMenuOpen(false)}>{t("howItWorks")}</a>
+          <a href="#contact" onClick={() => setMenuOpen(false)}>{t("contact")}</a>
+          <LanguageSwitcher />
+        </nav>
+      </header>
+
+      <section className="hero" id="home">
+        <div className="hero-photo" />
+        <div className="hero-content">
+          <div className="eyebrow"><span />{t("district")}</div>
+          <h1>{t("heroTitle")}</h1>
+          <p>{t("heroDescription")}</p>
+          <div className="hero-benefits">
+            <span><ShieldCheck size={16} />{t("secure")}</span>
+            <span><Clock3 size={16} />{t("tracking")}</span>
+            <span><CheckCircle2 size={16} />{t("accessible")}</span>
+          </div>
+          <div className="citizen-access">
+            <div className="access-icon"><Users size={24} /></div>
+            <div className="access-copy">
+              <span className="access-kicker">CITIZEN SERVICES</span>
+              <h2>{t("citizenPortal")}</h2>
+              <p>{t("citizenDescription")}</p>
+            </div>
+            <div className="access-actions">
+              <Link to="/login/citizen" className="access-login">{t("signIn")} <ArrowRight size={17} /></Link>
+              <Link to="/signup/citizen" className="access-signup">{t("createAccount")}</Link>
             </div>
           </div>
-
-          <section
-            className="public-portal-grid"
-            id="how"
-            aria-label={t("portalAccess")}
-          >
-            <PortalCard
-              role="citizen"
-              title={t("citizenPortal")}
-              tag={t("citizenTag")}
-              description={t("citizenDescription")}
-              loginLabel={t("signIn")}
-              path="/login/citizen"
-              icon={<Users size={22} />}
-              secondaryLabel={t("createAccount")}
-              secondaryPath="/signup/citizen"
-            />
-          </section>
-          <footer className="public-landing__footer" id="contact">
-            <span>NYAY SAATHI</span>
-            <span>{t("footer")}</span>
-          </footer>
         </div>
+        <div className="hero-location"><MapPin size={15} /> Nanded, Maharashtra</div>
       </section>
+
+      <footer className="site-footer" id="contact">
+        <div className="footer-brand"><ShieldCheck size={21} /> NYAY SAATHI</div>
+        <span>{t("footer")}</span>
+        <span>Built for accessible public service</span>
+      </footer>
     </main>
   );
 }
@@ -103,6 +115,7 @@ const loginConfig = {
 
 function Login({ role }: { role: keyof typeof loginConfig }) {
   const { t } = useLanguage();
+  const navigate = useNavigate();
   const config = loginConfig[role];
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
@@ -125,7 +138,7 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
 
       if (!user.is_active) {
         await signOut();
-        throw new Error("Your account is inactive. Please contact the administrator.");
+        throw new Error(t("authAccountInactive"));
       }
 
       const allowed =
@@ -142,16 +155,19 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
 
       if (!allowed) {
         await signOut();
-        throw new Error("This account does not have access to the selected portal.");
+        throw new Error(t("authPortalDenied"));
       }
 
-      if (role === "citizen") { window.location.href = "/citizen/dashboard"; return; }
-      setAuthSuccess("Authentication successful.");
+      if (role === "citizen") {
+        navigate("/citizen/dashboard", { replace: true });
+        return;
+      }
+      setAuthSuccess(t("authSuccess"));
     } catch (error) {
       setAuthError(
         error instanceof Error
           ? error.message
-          : "Login failed. Please check your credentials and try again."
+          : t("authGenericError")
       );
     } finally {
       setLoading(false);
@@ -188,7 +204,7 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
             <div className="input-wrap">
               <LockKeyhole size={18} />
               <input id="password" type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("passwordPlaceholder")} required />
-              <button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label="Toggle password visibility">
+              <button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? t("hidePassword") : t("showPassword")}>
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
@@ -201,7 +217,7 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
             {authError && <Alert>{authError}</Alert>}
             {authSuccess && <Alert tone="success">{authSuccess}</Alert>}
             <Button className="login-submit" type="submit" disabled={loading}>
-              {loading ? "Please wait..." : t(config.button)} <ChevronRight size={18} />
+              {loading ? t("pleaseWait") : t(config.button)} <ChevronRight size={18} />
             </Button>
           </form>
 
@@ -221,11 +237,62 @@ function App() {
         <Route path="/" element={<Landing />} />
         <Route path="/login/citizen" element={<Login role="citizen" />} />
         <Route path="/signup/citizen" element={<CitizenSignup />} />
-        <Route path="/citizen/dashboard" element={<CitizenDashboard />} />
-        <Route path="/citizen/submit" element={<SubmitGrievance />} />
-        <Route path="/citizen/grievances" element={<MyGrievances />} />
-        <Route path="/citizen/grievance/:id" element={<GrievanceDetails />} />
-        <Route path="/citizen/track" element={<TrackGrievance />} />
+        <Route
+          path="/citizen/dashboard"
+          element={
+            <CitizenProtectedRoute>
+              <CitizenDashboard />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/submit"
+          element={
+            <CitizenProtectedRoute>
+              <SubmitGrievance />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/grievances"
+          element={
+            <CitizenProtectedRoute>
+              <MyGrievances />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/grievance/:id"
+          element={
+            <CitizenProtectedRoute>
+              <GrievanceDetails />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/track"
+          element={
+            <CitizenProtectedRoute>
+              <TrackGrievance />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/profile"
+          element={
+            <CitizenProtectedRoute>
+              <CitizenProfile />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/help"
+          element={
+            <CitizenProtectedRoute>
+              <HelpSupport />
+            </CitizenProtectedRoute>
+          }
+        />
         <Route path="/administration" element={<Administration />} />
         <Route path="/login/officer" element={<Login role="officer" />} />
         <Route path="/login/supervisor" element={<Login role="supervisor" />} />

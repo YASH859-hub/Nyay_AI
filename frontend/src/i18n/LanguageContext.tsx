@@ -1,4 +1,4 @@
-﻿import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { translations, type Language, type TranslationKey } from "./translations";
 
 type LanguageContextType = {
@@ -14,6 +14,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     const saved = localStorage.getItem("nyay-saathi-language");
     return saved === "hi" || saved === "mr" ? saved : "en";
   });
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   const setLanguage = (next: Language) => {
     localStorage.setItem("nyay-saathi-language", next);

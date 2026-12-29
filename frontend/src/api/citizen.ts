@@ -1,4 +1,4 @@
-﻿import { api } from "./client";
+import { api } from "./client";
 
 export type Language = "en" | "hi" | "mr";
 
@@ -109,6 +109,60 @@ export type CitizenTimelineEvent = {
   actor_type: "CITIZEN" | "STAFF" | "ADMIN" | "SYSTEM";
   occurred_at: string;
   metadata: Record<string, string | number | boolean>;
+};
+
+export type LocationResolveResponse = {
+  resolution_status:
+    | "MATCHED"
+    | "PARTIAL"
+    | "AMBIGUOUS"
+    | "OUTSIDE_SERVICE_AREA"
+    | "LOW_ACCURACY"
+    | "UNRESOLVED";
+  location: {
+    country_code?: string | null;
+    state?: string | null;
+    district?: string | null;
+    taluka_name?: string | null;
+    locality?: string | null;
+    postal_code?: string | null;
+  };
+  supported_district?: boolean | null;
+  taluka_valid: boolean;
+  requires_confirmation: boolean;
+  manual_entry_allowed: boolean;
+  reason_code?: string | null;
+};
+
+export type AttachmentItem = {
+  attachment_id: string;
+  grievance_id: string;
+  evidence_type: string;
+  upload_status: string;
+  mime_type: string;
+  file_size_bytes: number;
+  width: number;
+  height: number;
+  thumbnail_available: boolean;
+  caption?: string | null;
+  created_at: string;
+  restricted_by_privacy: boolean;
+  access_allowed: boolean;
+};
+
+export type AttachmentListResponse = {
+  items: AttachmentItem[];
+  page: number;
+  page_size: number;
+  total: number;
+  has_more: boolean;
+};
+
+export type EvidenceAccessResponse = {
+  attachment_id: string;
+  variant: "thumbnail" | "full";
+  access_url: string;
+  expires_in_seconds: number;
 };
 
 export const citizenApi = {
@@ -232,6 +286,49 @@ export const citizenApi = {
     api.post(`/grievances/${id}/reopen`, payload, {
       headers: { "Idempotency-Key": idempotencyKey },
     }),
+
+  resolveLocation: (payload: {
+    latitude: number;
+    longitude: number;
+    accuracy_meters?: number | null;
+    locale?: Language;
+    purpose?: "onboarding" | "profile_edit" | "grievance_intake" | "voice_intake" | "clarification" | "incident_matching";
+  }) => api.post<LocationResolveResponse>("/location/resolve", payload),
+
+  uploadAttachment: (
+    grievanceId: string,
+    file: File,
+    idempotencyKey: string,
+    options?: { caption?: string; evidence_type?: string },
+  ) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    if (options?.caption) formData.append("caption", options.caption);
+    if (options?.evidence_type) formData.append("evidence_type", options.evidence_type);
+    return api.post<AttachmentItem>(
+      `/grievances/${encodeURIComponent(grievanceId)}/attachments`,
+      formData,
+      {
+        headers: {
+          "Content-Type": undefined,
+          "Idempotency-Key": idempotencyKey,
+        },
+        timeout: 30_000,
+      },
+    );
+  },
+
+  getAttachments: (grievanceId: string, params?: { page?: number; page_size?: number }) =>
+    api.get<AttachmentListResponse>(
+      `/grievances/${encodeURIComponent(grievanceId)}/attachments`,
+      { params },
+    ),
+
+  getAttachmentAccess: (attachmentId: string, variant: "thumbnail" | "full" = "thumbnail") =>
+    api.get<EvidenceAccessResponse>(
+      `/attachments/${encodeURIComponent(attachmentId)}/access`,
+      { params: { variant } },
+    ),
 };
 
 

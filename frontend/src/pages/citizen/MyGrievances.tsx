@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, FolderOpen, Search } from "lucide-react";
+import { ArrowRight, FolderOpen, RotateCcw } from "lucide-react";
 import { Link } from "react-router-dom";
 import CitizenPageShell from "../../components/CitizenPageShell";
+import PriorityBadge from "../../components/citizen/PriorityBadge";
+import StateNotice from "../../components/citizen/StateNotice";
+import StatusBadge from "../../components/citizen/StatusBadge";
 import {
   citizenApi,
   type CitizenGrievanceSummary,
-  type GrievanceStatus,
 } from "../../api/citizen";
 import { useLanguage } from "../../i18n/LanguageContext";
 
@@ -22,23 +24,8 @@ export default function MyGrievances() {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [sortOrder, setSortOrder] = useState<SortOrder>("LATEST");
+  const [attempt, setAttempt] = useState(0);
   const loadError = t("grievancesError");
-
-  async function loadGrievances() {
-    setLoading(true);
-    setError("");
-    try {
-      const response = await citizenApi.getMyGrievances({
-        page: 1,
-        page_size: 100,
-      });
-      setGrievances(response.data.items);
-    } catch {
-      setError(t("grievancesError"));
-    } finally {
-      setLoading(false);
-    }
-  }
 
   useEffect(() => {
     let active = true;
@@ -55,26 +42,7 @@ export default function MyGrievances() {
     return () => {
       active = false;
     };
-  }, [loadError]);
-
-  const statusText = (status: GrievanceStatus) => {
-    const labels: Record<GrievanceStatus, string> = {
-      SUBMITTED: t("statusSubmitted"),
-      ASSIGNED: t("statusAssigned"),
-      IN_PROGRESS: t("statusInProgress"),
-      REOPENED: t("statusReopened"),
-      RESOLVED: t("statusResolved"),
-      CLOSED: t("statusClosed"),
-    };
-    return labels[status];
-  };
-
-  const statusClass = (status: GrievanceStatus) => {
-    if (status === "RESOLVED" || status === "CLOSED") return "success";
-    if (status === "IN_PROGRESS" || status === "REOPENED") return "info";
-    if (status === "SUBMITTED" || status === "ASSIGNED") return "warning";
-    return "";
-  };
+  }, [attempt, loadError]);
 
   const formatDate = (value: string) =>
     new Intl.DateTimeFormat(
@@ -82,12 +50,20 @@ export default function MyGrievances() {
       { day: "2-digit", month: "short", year: "numeric" },
     ).format(new Date(value));
 
+  const hasActiveFilters = query.trim().length > 0 || statusFilter !== "ALL" || sortOrder !== "LATEST";
+
+  function clearFilters() {
+    setQuery("");
+    setStatusFilter("ALL");
+    setSortOrder("LATEST");
+  }
+
   const filtered = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase();
     const result = grievances.filter((item) => {
       const matchesQuery =
         !normalizedQuery ||
-        [item.tracking_number, item.title, item.category, item.subcategory]
+        [item.tracking_number, item.title, item.category, item.subcategory, item.department_name]
           .some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
       const matchesStatus =
         statusFilter === "ALL" ||
@@ -140,64 +116,81 @@ export default function MyGrievances() {
       </section>
 
       <div className="citizen-page__toolbar">
-        <label>
-          <span className="sr-only">{t("searchGrievances")}</span>
-          <input
-            className="citizen-page__search"
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("searchGrievances")}
-          />
-        </label>
-        <select
-          className="citizen-page__select"
-          value={statusFilter}
-          onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
-          aria-label={t("status")}
-        >
-          <option value="ALL">{t("allStatuses")}</option>
-          <option value="SUBMITTED">{t("submitted")}</option>
-          <option value="IN_PROGRESS">{t("inProgress")}</option>
-          <option value="RESOLVED">{t("resolved")}</option>
-          <option value="OVERDUE">{t("overdue")}</option>
-        </select>
-        <select
-          className="citizen-page__select"
-          value={sortOrder}
-          onChange={(event) => setSortOrder(event.target.value as SortOrder)}
-          aria-label={t("sortLatest")}
-        >
-          <option value="LATEST">{t("sortLatest")}</option>
-          <option value="OLDEST">{t("sortOldest")}</option>
-          <option value="PRIORITY">{t("sortPriority")}</option>
-        </select>
+        <div className="citizen-toolbar-filters">
+          <label>
+            <span className="sr-only">{t("searchGrievances")}</span>
+            <input
+              className="citizen-page__search"
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t("searchGrievances")}
+            />
+          </label>
+          <select
+            className="citizen-page__select"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+            aria-label={t("status")}
+          >
+            <option value="ALL">{t("allStatuses")}</option>
+            <option value="SUBMITTED">{t("submitted")}</option>
+            <option value="IN_PROGRESS">{t("inProgress")}</option>
+            <option value="RESOLVED">{t("resolved")}</option>
+            <option value="OVERDUE">{t("overdue")}</option>
+          </select>
+          <select
+            className="citizen-page__select"
+            value={sortOrder}
+            onChange={(event) => setSortOrder(event.target.value as SortOrder)}
+            aria-label={t("sortLatest")}
+          >
+            <option value="LATEST">{t("sortLatest")}</option>
+            <option value="OLDEST">{t("sortOldest")}</option>
+            <option value="PRIORITY">{t("sortPriority")}</option>
+          </select>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="citizen-page__button secondary"
+              onClick={clearFilters}
+            >
+              <RotateCcw size={15} aria-hidden="true" />
+              {t("clearFilters")}
+            </button>
+          )}
+        </div>
         <Link to="/citizen/submit" className="citizen-page__button">
-          <FolderOpen size={17} />{t("submitNewGrievance")}
+          <FolderOpen size={17} aria-hidden="true" />{t("submitNewGrievance")}
         </Link>
       </div>
 
-      {error && (
-        <div className="citizen-page__alert" role="alert">
-          {error}
-          <button type="button" className="citizen-page__button secondary" onClick={() => void loadGrievances()}>
-            {t("retry")}
-          </button>
-        </div>
-      )}
-
       {loading ? (
-        <div className="citizen-page__card" aria-live="polite">{t("loadingGrievances")}</div>
-      ) : error ? null : grievances.length === 0 ? (
-        <div className="citizen-page__card citizen-page__empty">
-          <strong>{t("emptyGrievancesTitle")}</strong>
-          <span>{t("emptyGrievancesText")}</span>
-        </div>
+        <StateNotice variant="loading" message={t("loadingGrievances")} />
+      ) : error ? (
+        <StateNotice
+          variant="error"
+          message={error}
+          actionLabel={t("retry")}
+          onAction={() => {
+            setLoading(true);
+            setError("");
+            setAttempt((value) => value + 1);
+          }}
+        />
+      ) : grievances.length === 0 ? (
+        <StateNotice
+          variant="empty"
+          title={t("emptyGrievancesTitle")}
+          message={t("emptyGrievancesText")}
+        />
       ) : filtered.length === 0 ? (
-        <div className="citizen-page__card citizen-page__empty">
-          <Search size={25} />
-          <strong>{t("noMatchingGrievances")}</strong>
-        </div>
+        <StateNotice
+          variant="empty"
+          message={t("noMatchingGrievances")}
+          actionLabel={t("clearFilters")}
+          onAction={clearFilters}
+        />
       ) : (
         <div className="citizen-page__table-wrap">
           <table className="citizen-page__table">
@@ -213,23 +206,28 @@ export default function MyGrievances() {
             <tbody>
               {filtered.map((item) => (
                 <tr key={item.grievance_id}>
-                  <td>{item.tracking_number}</td>
+                  <td>
+                    <span className="citizen-mono">{item.tracking_number}</span>
+                  </td>
                   <td>
                     <strong>{item.title}</strong>
-                    <div>{item.category} · {item.subcategory}</div>
+                    <div className="citizen-table-sub">
+                      {item.category} · {item.subcategory} · {item.department_name}
+                    </div>
                   </td>
                   <td>{formatDate(item.submitted_at)}</td>
                   <td>
-                    <span className={`citizen-page__status ${statusClass(item.status)}`}>
-                      {statusText(item.status)}
-                    </span>
+                    <div className="citizen-meta-row">
+                      <StatusBadge status={item.status} overdue={item.is_overdue} />
+                      <PriorityBadge priority={item.priority} />
+                    </div>
                   </td>
                   <td>
                     <Link
                       to={`/citizen/grievance/${item.grievance_id}`}
                       className="citizen-page__button secondary"
                     >
-                      {t("viewDetails")}<ArrowRight size={15} />
+                      {t("viewDetails")}<ArrowRight size={15} aria-hidden="true" />
                     </Link>
                   </td>
                 </tr>

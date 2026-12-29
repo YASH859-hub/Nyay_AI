@@ -580,3 +580,43 @@ h3,
     text-align: center;
   }
 }
+
+/* ===== Milestone 2 — Citizen Signup Controls ===== */
+.signup-select {
+  width: 100%;
+  color: var(--color-on-surface);
+  background: transparent;
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.signup-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.signup-consent input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  flex: 0 0 auto;
+  accent-color: var(--color-citizen);
+  cursor: pointer;
+}
+
+.login-card input:focus-visible,
+.login-card select:focus-visible,
+.login-card button:focus-visible,
+.login-card a:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent, var(--color-citizen)) 28%, transparent);
+  outline-offset: 2px;
+}

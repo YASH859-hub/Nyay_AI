@@ -1,0 +1,405 @@
+/* ===== Milestone 4 — Two-Screen Submit Grievance (Civic SaaS Tokens) ===== */
+.submit-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.submit-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.submit-step__num {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.submit-step.is-active {
+  border-color: var(--blue);
+  background: #eff6ff;
+  color: var(--navy);
+}
+
+.submit-step.is-active .submit-step__num {
+  background: var(--blue);
+  color: #fff;
+}
+
+.submit-step.is-done {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.submit-step.is-done .submit-step__num {
+  background: #15803d;
+  color: #fff;
+}
+
+.submit-stack {
+  display: grid;
+  gap: 20px;
+}
+
+.submit-section {
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 4px 16px rgba(15, 37, 71, 0.05);
+}
+
+.submit-section__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.submit-section__title-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.submit-section__icon {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--blue);
+  background: #eff6ff;
+}
+
+.submit-section__icon--teal {
+  color: var(--teal);
+  background: #e6f7f5;
+}
+
+.submit-section__title {
+  margin: 0;
+  color: var(--navy);
+  font-size: 18px;
+  font-family: var(--font-display, "Red Hat Text", sans-serif);
+}
+
+.submit-section__subtitle {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.submit-section__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.submit-section__badge--ai {
+  background: #e6f7f5;
+  color: #0f766e;
+  border: 1px solid #99f6e4;
+}
+
+.submit-char-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.submit-voice-panel {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid #99f6e4;
+  border-radius: 10px;
+  background: #f0fdfa;
+  display: grid;
+  gap: 12px;
+}
+
+.submit-voice-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.submit-voice-timer {
+  font-family: var(--font-mono, "Source Code Pro", monospace);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.submit-voice-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: #115e59;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.submit-voice-consent input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--teal);
+}
+
+.submit-recording-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #dc2626;
+  animation: citizen-pulse 1s ease-in-out infinite;
+}
+
+@keyframes citizen-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.submit-ai-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid #ccfbf1;
+  border-radius: 10px;
+  background: #f0fdfa;
+}
+
+.submit-ai-item small {
+  display: block;
+  margin-bottom: 4px;
+  color: #115e59;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.submit-ai-item strong {
+  color: var(--navy);
+  font-size: 14px;
+}
+
+.submit-evidence-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  border: 2px dashed #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  text-align: center;
+  color: #475569;
+}
+
+.submit-evidence-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.submit-evidence-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+}
+
+.submit-evidence-thumb {
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  background: #f1f5f9;
+}
+
+.submit-evidence-meta {
+  padding: 10px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.submit-evidence-meta strong {
+  color: var(--navy);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.submit-evidence-meta span {
+  color: var(--muted);
+}
+
+.submit-location-box {
+  display: grid;
+  gap: 14px;
+}
+
+.submit-location-resolved {
+  padding: 14px 16px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+  display: grid;
+  gap: 10px;
+}
+
+.submit-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.submit-checkbox-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  flex: 0 0 auto;
+  accent-color: var(--teal);
+}
+
+.submit-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 18px 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.submit-review-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.submit-review-grid .full {
+  grid-column: 1 / -1;
+}
+
+.submit-review-grid small {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.submit-review-grid strong,
+.submit-review-grid p {
+  margin: 0;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+
+.submit-review-grid p {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.submit-confirmation-box {
+  padding: 16px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.submit-receipt-card {
+  display: grid;
+  gap: 18px;
+}
+
+.submit-receipt-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.submit-receipt-icon {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  color: #166534;
+  background: #dcfce7;
+}
+
+.submit-receipt-icon--preview {
+  color: #92400e;
+  background: #fef3c7;
+}
+
+@media (max-width: 760px) {
+  .submit-stepper {
+    grid-template-columns: 1fr;
+  }
+
+  .submit-ai-grid,
+  .submit-review-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .submit-footer-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

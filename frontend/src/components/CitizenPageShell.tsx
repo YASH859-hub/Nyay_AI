@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Bell,
+  CircleHelp,
   FilePlus2,
   FolderOpen,
   LayoutDashboard,
@@ -8,16 +9,17 @@ import {
   MapPin,
   Search,
   ShieldCheck,
+  UserRound,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { citizenApi, type CitizenProfile } from "../api/citizen";
-import { signOut } from "../api/supabase";
+import { isSupabaseConfigured, signOut } from "../api/supabase";
 import { useLanguage } from "../i18n/LanguageContext";
 import LanguageSwitcher from "../i18n/LanguageSwitcher";
 import "../citizen-pages.css";
 
 type CitizenPageShellProps = {
-  active: "dashboard" | "submit" | "track" | "grievances";
+  active: "dashboard" | "submit" | "track" | "grievances" | "profile" | "help";
   children: ReactNode;
 };
 
@@ -30,6 +32,7 @@ export default function CitizenPageShell({
   const [profile, setProfile] = useState<CitizenProfile | null>(null);
 
   useEffect(() => {
+    if (!isSupabaseConfigured()) return;
     let activeRequest = true;
     citizenApi.getProfile()
       .then((response) => {
@@ -61,6 +64,8 @@ export default function CitizenPageShell({
     { key: "submit", path: "/citizen/submit", label: t("submitGrievance"), icon: FilePlus2 },
     { key: "track", path: "/citizen/track", label: t("trackGrievance"), icon: Search },
     { key: "grievances", path: "/citizen/grievances", label: t("myGrievances"), icon: FolderOpen },
+    { key: "profile", path: "/citizen/profile", label: t("profile"), icon: UserRound },
+    { key: "help", path: "/citizen/help", label: t("help"), icon: CircleHelp },
   ] as const;
 
   return (
@@ -107,8 +112,8 @@ export default function CitizenPageShell({
                 </Link>
               );
             })}
-            <button type="button" onClick={logout}>
-              <LogOut size={16} />{t("signOut")}
+            <button type="button" onClick={logout} aria-label={t("signOut")}>
+              <LogOut size={16} aria-hidden="true" />{t("signOut")}
             </button>
           </div>
         </nav>
