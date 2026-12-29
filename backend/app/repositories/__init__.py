@@ -1,5 +1,10 @@
 from .category import CategoryRepository, CategoryWithDepartment
 from .department import DepartmentRepository, DepartmentSummary, DepartmentWithCategories
+from .department_coordination import (
+    ClosureGateSnapshot,
+    DepartmentTaskRepository,
+    StaffActorRecord,
+)
 from .embedding import HistoricalEmbeddingRepository
 from .evidence import EvidenceRepository
 from .filters import CategoryFilters, HistoricalGrievanceFilters
@@ -53,7 +58,9 @@ __all__ = [
     "CategoryRepository",
     "CitizenGrievanceFilters",
     "ClaimedDelivery",
+    "ClosureGateSnapshot",
     "DepartmentRepository",
+    "DepartmentTaskRepository",
     "DepartmentWorkloadRow",
     "EligibleOfficerRow",
     "EvidenceRepository",
@@ -84,6 +91,7 @@ __all__ = [
     "ResolutionStatistics",
     "SLAStatistics",
     "StaffGrievanceFilters",
+    "StaffActorRecord",
     "StaffMembershipSnapshot",
     "TalukaRepository",
     "WorkflowAuditProjectionRow",

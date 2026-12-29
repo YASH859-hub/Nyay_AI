@@ -4,6 +4,7 @@ from .ai import router as ai_router
 from .auth import router as auth_router
 from .callbacks import router as callbacks_router
 from .categories import router as categories_router
+from .department_tasks import grievance_tasks_router, tasks_router
 from .departments import router as departments_router
 from .evidence import (
     attachment_evidence_router,
@@ -29,6 +30,8 @@ router.include_router(auth_router)
 router.include_router(callbacks_router)
 router.include_router(attachment_evidence_router)
 router.include_router(categories_router)
+router.include_router(grievance_tasks_router)
+router.include_router(tasks_router)
 router.include_router(departments_router)
 router.include_router(department_workflow_router)
 router.include_router(grievance_evidence_router)

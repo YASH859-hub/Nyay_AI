@@ -10,8 +10,10 @@ from backend.app.intelligence.coordination.department_tasks import (
     TaskStatus,
     TaskTransferLockedError,
     build_burst_pipeline_demo,
+    load_valid_departments,
 )
 from backend.app.intelligence.coordination.handoff_loops import (
+    EvidenceVerifier,
     HandoffLoopDetector,
     LoopInterventionAlert,
     TransferRecord,
@@ -21,6 +23,7 @@ from backend.app.intelligence.coordination.handoff_loops import (
 __all__ = [
     "DepartmentTask",
     "DepartmentTaskCoordinator",
+    "EvidenceVerifier",
     "GrievanceClosureGateResult",
     "HandoffLoopDetector",
     "LoopInterventionAlert",
@@ -33,4 +36,5 @@ __all__ = [
     "TransferRecord",
     "TransferResult",
     "build_burst_pipeline_demo",
+    "load_valid_departments",
 ]

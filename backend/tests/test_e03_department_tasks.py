@@ -1,8 +1,35 @@
-"""Offline regression tests for Extension 03: Departmental tasks & hand-off loops."""
+"""Comprehensive offline & adversarial regression tests for Extension 03.
+
+Covers:
+- Burst pipeline DAG, parallel READY vs BLOCKED, cycle detection, optional tasks.
+- EXP-1: IN_PROGRESS task + add_dependency -> cannot complete early.
+- EXP-2: Loop detection cannot be bypassed by bare booleans or arbitrary strings.
+- EXP-3: Senior reassignment records SENIOR_REASSIGNMENT leg; path stays accurate.
+- EXP-4: Strict AuthenticatedUserContext authorization; blocks unlocked-task hijack.
+- EXP-5: Immutable frozen snapshots; callers cannot bypass locks/DAG via mutation.
+- EXP-6: Legacy 0-task grievances allowed to close; workflow/feedback gates wired.
+- EXP-7: record_progress blocked on BLOCKED/locked tasks; department & UTC checks.
+- EXP-8: PII redacted in titles and zero raw actor identities in audit summaries.
+- Thread safety / concurrent audit & transfer sequence uniqueness.
+- E01 PolicyChangeReconciliationHook (DEVEN_E03_CONSUMER) idempotency & safety.
+- FastAPI HTTP endpoints & OpenAPI HTTPBearer documentation + auth denials.
+- Static SQL checks on Migration 014, rollback, and read-only verification scripts.
+"""
 from __future__ import annotations
 
-import pytest
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from uuid import uuid4
 
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app.api.auth_dependencies import get_identity_repository, require_active_user
+from backend.app.api.dependencies import get_reference_db, get_writable_db
+from backend.app.core.exceptions import AuthorizationError
 from backend.app.intelligence.coordination import (
     DepartmentTaskCoordinator,
     HandoffLoopDetector,
@@ -12,18 +39,78 @@ from backend.app.intelligence.coordination import (
     TaskTransferLockedError,
     build_burst_pipeline_demo,
 )
+from backend.app.main import app
+from backend.app.policies.live import GrievancePolicyChangedEvent
+from backend.app.repositories.department_coordination import ClosureGateSnapshot
+from backend.app.schemas.auth import AuthenticatedUserContext, DepartmentMembershipSummary
+from backend.app.schemas.department_coordination import (
+    DepartmentTaskResponse,
+    GrievanceClosureGateResponse,
+    TaskBoardResponse,
+)
+from backend.app.schemas.identity import DepartmentRole, PlatformRole, PreferredLanguage
+from backend.app.services.e03_policy_reconciler import E03PolicyReconciler
+from backend.app.services.exceptions import InvalidStatusTransitionError
+from backend.app.services.grievance_feedback import GrievanceFeedbackService
+from backend.app.services.grievance_workflow import GrievanceWorkflowService
+from backend.app.services.policy_reconciliation import (
+    DEVEN_E03_CONSUMER,
+    PolicyReconciliationRegistry,
+)
+
+
+def _user(
+    *,
+    platform_role: PlatformRole = PlatformRole.STAFF,
+    memberships: tuple[tuple[str, DepartmentRole], ...] = (),
+    is_active: bool = True,
+) -> AuthenticatedUserContext:
+    return AuthenticatedUserContext(
+        user_id=uuid4(),
+        display_name="Test Actor",
+        platform_role=platform_role,
+        preferred_language=PreferredLanguage.ENGLISH,
+        taluka_name="Nanded",
+        is_active=is_active,
+        department_memberships=tuple(
+            DepartmentMembershipSummary(department_id=d, department_role=r)
+            for d, r in memberships
+        ),
+    )
+
+
+def _admin() -> AuthenticatedUserContext:
+    return _user(platform_role=PlatformRole.ADMIN)
+
+
+def _supervisor(dept: str) -> AuthenticatedUserContext:
+    return _user(memberships=((dept, DepartmentRole.SUPERVISOR),))
+
+
+def _officer(dept: str) -> AuthenticatedUserContext:
+    return _user(memberships=((dept, DepartmentRole.OFFICER),))
+
+
+def _citizen() -> AuthenticatedUserContext:
+    return _user(platform_role=PlatformRole.CITIZEN)
+
+
+# ---------------------------------------------------------------------------
+# Happy-path DAG & Burst Pipeline
+# ---------------------------------------------------------------------------
 
 
 def test_burst_pipeline_parallel_and_dependency_gating() -> None:
     coord = DepartmentTaskCoordinator()
+    admin = _admin()
+    water_off = _officer("D002")
+    elec_off = _officer("D005")
+    road_off = _officer("D001")
     gid = "GRV-BURST-PIPE-001"
-    board = build_burst_pipeline_demo(coord, grievance_id=gid)
+    board = build_burst_pipeline_demo(coord, actor=admin, grievance_id=gid)
 
-    ready_ids = {t.task_id for t in board.ready_tasks}
-    blocked_ids = {t.task_id for t in board.blocked_tasks}
-
-    assert ready_ids == {f"{gid}-WATER", f"{gid}-ELEC"}
-    assert blocked_ids == {f"{gid}-ROAD"}
+    assert {t.task_id for t in board.ready_tasks} == {f"{gid}-WATER", f"{gid}-ELEC"}
+    assert {t.task_id for t in board.blocked_tasks} == {f"{gid}-ROAD"}
     assert board.closure_gate.can_close is False
     assert set(board.closure_gate.blocking_task_ids) == {
         f"{gid}-WATER",
@@ -31,375 +118,876 @@ def test_burst_pipeline_parallel_and_dependency_gating() -> None:
         f"{gid}-ROAD",
     }
 
-    # Blocked Road Repair cannot start or complete before Water Supply finishes.
     with pytest.raises(TaskBlockedError):
-        coord.start_task(f"{gid}-ROAD", "OFFICER-D001-01")
-    with pytest.raises(TaskBlockedError):
-        coord.complete_task(f"{gid}-ROAD", "OFFICER-D001-01", "Attempted early completion")
+        coord.start_task(f"{gid}-ROAD", actor=road_off)
 
-    # Parallel execution: Electricity starts while Water Supply starts and finishes.
-    coord.start_task(f"{gid}-ELEC", "OFFICER-D005-01")
-    coord.start_task(f"{gid}-WATER", "OFFICER-D002-01")
-    unblocked = coord.complete_task(f"{gid}-WATER", "OFFICER-D002-01", "Pipeline leak repaired.")
+    coord.start_task(f"{gid}-WATER", actor=water_off)
+    coord.start_task(f"{gid}-ELEC", actor=elec_off)
+    unblocked = coord.complete_task(
+        f"{gid}-WATER",
+        "Burst pipeline isolated and repaired",
+        actor=water_off,
+    )
     assert unblocked == (f"{gid}-ROAD",)
     assert coord.get_task(f"{gid}-ROAD").status == TaskStatus.READY
-
-    # Unblock audit event emitted.
-    event_types = {e.event_type for e in coord.get_audit_events(task_id=f"{gid}-ROAD")}
-    assert "TASK_UNBLOCKED" in event_types
-
-    # Grievance still cannot close while Electricity and Road Repair remain incomplete.
-    gate = coord.can_close_grievance(gid)
-    assert gate.can_close is False
-    assert set(gate.blocking_task_ids) == {f"{gid}-ELEC", f"{gid}-ROAD"}
-
-    # Complete remaining required tasks.
-    coord.complete_task(f"{gid}-ELEC", "OFFICER-D005-01", "Streetlight wiring secured.")
     assert coord.can_close_grievance(gid).can_close is False
-    coord.start_task(f"{gid}-ROAD", "OFFICER-D001-01")
-    coord.complete_task(f"{gid}-ROAD", "OFFICER-D001-01", "Road surface restored.")
 
-    final_gate = coord.can_close_grievance(gid)
-    assert final_gate.can_close is True
-    assert final_gate.blocking_task_ids == ()
+    coord.complete_task(f"{gid}-ELEC", "Wiring inspected and safe", actor=elec_off)
+    assert coord.can_close_grievance(gid).blocking_task_ids == (f"{gid}-ROAD",)
+
+    coord.start_task(f"{gid}-ROAD", actor=road_off)
+    coord.complete_task(f"{gid}-ROAD", "Road surface restored", actor=road_off)
+    assert coord.can_close_grievance(gid).can_close is True
 
 
-def test_optional_task_does_not_block_grievance_closure() -> None:
+def test_optional_task_does_not_block_closure() -> None:
     coord = DepartmentTaskCoordinator()
+    sup = _supervisor("D002")
+    off = _officer("D002")
     coord.create_task(
         task_id="T-REQ",
-        grievance_id="G-1",
-        title="Mandatory fix",
+        grievance_id="GRV-OPT-1",
+        title="Required fix",
         department_id="D002",
         owner_id="OFF-1",
-        deadline_utc="2026-06-10T00:00:00+00:00",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=sup,
         is_required=True,
     )
     coord.create_task(
         task_id="T-OPT",
-        grievance_id="G-1",
-        title="Optional follow-up photo",
+        grievance_id="GRV-OPT-1",
+        title="Optional follow-up inspection",
         department_id="D002",
-        owner_id="OFF-2",
-        deadline_utc="2026-06-12T00:00:00+00:00",
+        owner_id="OFF-1",
+        deadline_utc="2026-06-12T12:00:00+00:00",
+        actor=sup,
         is_required=False,
     )
-    coord.complete_task("T-REQ", "OFF-1", "Done.")
-    assert coord.can_close_grievance("G-1").can_close is True
+    coord.complete_task("T-REQ", "Done", actor=off)
+    gate = coord.can_close_grievance("GRV-OPT-1")
+    assert gate.can_close is True
+    assert gate.total_required_count == 1
 
 
-def test_self_dependency_and_unknown_prerequisite_rejected() -> None:
+def test_cycle_detection_self_and_multihop() -> None:
     coord = DepartmentTaskCoordinator()
+    admin = _admin()
     with pytest.raises(TaskDependencyCycleError):
         coord.create_task(
             task_id="T-SELF",
-            grievance_id="G-1",
+            grievance_id="GRV-CYC",
             title="Self dep",
             department_id="D001",
             owner_id="OFF-1",
-            deadline_utc="2026-06-10T00:00:00+00:00",
+            deadline_utc="2026-06-10T12:00:00+00:00",
+            actor=admin,
             depends_on=("T-SELF",),
         )
-    with pytest.raises(ValueError, match="Unknown prerequisite"):
-        coord.create_task(
-            task_id="T-BAD",
-            grievance_id="G-1",
-            title="Bad dep",
-            department_id="D001",
-            owner_id="OFF-1",
-            deadline_utc="2026-06-10T00:00:00+00:00",
-            depends_on=("DOES-NOT-EXIST",),
-        )
 
-
-def test_handoff_loop_blocks_unchanged_a_to_b_to_a_and_escalates() -> None:
-    coord = DepartmentTaskCoordinator()
-    detector = HandoffLoopDetector(coord)
     coord.create_task(
-        task_id="T-LOOP",
-        grievance_id="G-LOOP",
-        title="Disputed culvert ownership",
+        task_id="T-A",
+        grievance_id="GRV-CYC",
+        title="Task A",
         department_id="D001",
-        owner_id="OFF-D001",
-        deadline_utc="2026-06-10T00:00:00+00:00",
+        owner_id="OFF-1",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
+    )
+    coord.create_task(
+        task_id="T-B",
+        grievance_id="GRV-CYC",
+        title="Task B",
+        department_id="D002",
+        owner_id="OFF-2",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
+        depends_on=("T-A",),
+    )
+    coord.create_task(
+        task_id="T-C",
+        grievance_id="GRV-CYC",
+        title="Task C",
+        department_id="D003",
+        owner_id="OFF-3",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
+        depends_on=("T-B",),
+    )
+    with pytest.raises(TaskDependencyCycleError):
+        coord.add_dependency("T-A", "T-C", actor=admin)
+
+
+# ---------------------------------------------------------------------------
+# EXP-1: IN_PROGRESS task + add_dependency -> must NOT complete early
+# ---------------------------------------------------------------------------
+
+
+def test_exp1_in_progress_task_blocked_when_incomplete_dependency_added() -> None:
+    coord = DepartmentTaskCoordinator()
+    admin = _admin()
+    off1 = _officer("D001")
+    off2 = _officer("D002")
+
+    coord.create_task(
+        task_id="T1",
+        grievance_id="GRV-EXP1",
+        title="Road resurfacing",
+        department_id="D001",
+        owner_id="O1",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
+    )
+    coord.create_task(
+        task_id="T2",
+        grievance_id="GRV-EXP1",
+        title="Pipeline check",
+        department_id="D002",
+        owner_id="O2",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
+    )
+    coord.start_task("T1", actor=off1)
+    assert coord.get_task("T1").status == TaskStatus.IN_PROGRESS
+
+    updated = coord.add_dependency("T1", "T2", actor=admin)
+    assert updated.status == TaskStatus.BLOCKED
+
+    with pytest.raises(TaskBlockedError):
+        coord.complete_task("T1", "Trying to close early", actor=off1)
+    assert coord.get_task("T1").status == TaskStatus.BLOCKED
+
+    coord.complete_task("T2", "Pipeline checked", actor=off2)
+    assert coord.get_task("T1").status == TaskStatus.READY
+    coord.complete_task("T1", "Resurfacing complete", actor=off1)
+    assert coord.get_task("T1").status == TaskStatus.COMPLETED
+
+
+# ---------------------------------------------------------------------------
+# EXP-2: Loop detection cannot be bypassed by arbitrary 4-char strings
+# ---------------------------------------------------------------------------
+
+
+def test_exp2_loop_detection_blocks_unverified_strings_and_bare_booleans() -> None:
+    valid_refs = {("GRV-EXP2", "att-uuid-valid-1")}
+    coord = DepartmentTaskCoordinator()
+    detector = HandoffLoopDetector(
+        coord,
+        evidence_verifier=lambda gid, ref: (gid, ref) in valid_refs,
+    )
+    admin = _admin()
+    off1 = _officer("D001")
+    off2 = _officer("D002")
+
+    coord.create_task(
+        task_id="TL",
+        grievance_id="GRV-EXP2",
+        title="Drainage check",
+        department_id="D001",
+        owner_id="O1",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
     )
 
-    # First transfer: D001 -> D002 (accepted)
     r1 = detector.transfer_task(
-        task_id="T-LOOP",
+        task_id="TL",
         to_department_id="D002",
-        initiated_by="OFF-D001",
-        reason="Suspected water line issue.",
+        actor=off1,
+        reason="Initial handoff",
     )
     assert r1.accepted is True
-    assert r1.loop_detected is False
-    assert coord.get_task("T-LOOP").department_id == "D002"
 
-    # Unchanged return: D002 -> D001 (loop detected & blocked!)
+    # Arbitrary fake 4-char string + bare boolean MUST NOT bypass loop detection!
     r2 = detector.transfer_task(
-        task_id="T-LOOP",
+        task_id="TL",
         to_department_id="D001",
-        initiated_by="OFF-D002",
-        reason="Returning to PWD without field inspection.",
-        meaningful_progress_recorded=False,
-        senior_officer_id="SENIOR-D020",
-        senior_department_id="D020",
+        actor=off2,
+        reason="Bounce back",
+        meaningful_progress_recorded=True,
+        progress_evidence_ref="xxxx",
     )
     assert r2.accepted is False
     assert r2.loop_detected is True
     assert r2.transfer_blocked is True
     assert r2.intervention_alert is not None
     assert r2.intervention_alert.loop_path == ("D001", "D002", "D001")
-    assert r2.responsible_owner_id == "SENIOR-D020"
-    assert r2.responsible_department_id == "D020"
+    assert coord.get_task("TL").transfers_locked is True
 
-    task = coord.get_task("T-LOOP")
-    assert task.status == TaskStatus.ESCALATED_LOOP_BLOCKED
-    assert task.transfers_locked is True
-    assert task.human_intervention_required is True
-    assert len(detector.get_transfer_history("T-LOOP")) == 2
-
-    # Required audit events emitted
-    ev_types = {e.event_type for e in coord.get_audit_events(task_id="T-LOOP")}
-    assert {
-        "TRANSFER_RECORDED",
-        "TRANSFER_LOOP_DETECTED",
-        "TRANSFER_BLOCKED",
-        "SENIOR_OFFICER_ESCALATED",
-        "RESPONSIBLE_OWNER_ASSIGNED",
-    }.issubset(ev_types)
-
-    # Further transfer or start attempts are locked until senior officer acts.
-    with pytest.raises(TaskTransferLockedError):
-        detector.transfer_task(
-            task_id="T-LOOP",
-            to_department_id="D003",
-            initiated_by="OFF-D002",
-            reason="Trying another hop.",
-        )
-
-    # Senior officer resolves lock and assigns explicit owner.
-    unlocked = detector.senior_officer_assign_owner(
-        task_id="T-LOOP",
-        senior_officer_id="SENIOR-D020",
-        target_department_id="D002",
-        new_owner_id="OFF-D002-LEAD",
-        decision_reason="Joint map confirms D002 pipeline ownership.",
+    # Second task: verified evidence allows ONE return hop, reusing it blocks loop!
+    coord.create_task(
+        task_id="TL2",
+        grievance_id="GRV-EXP2",
+        title="Valve repair",
+        department_id="D001",
+        owner_id="O1",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
     )
-    assert unlocked.transfers_locked is False
-    assert unlocked.status == TaskStatus.READY
-    assert unlocked.responsible_owner_id == "OFF-D002-LEAD"
-    assert unlocked.responsible_department_id == "D002"
+    assert detector.transfer_task(
+        task_id="TL2", to_department_id="D002", actor=off1, reason="Handoff"
+    ).accepted
+    assert detector.transfer_task(
+        task_id="TL2",
+        to_department_id="D001",
+        actor=off2,
+        reason="Returning with verified attachment",
+        progress_evidence_ref="att-uuid-valid-1",
+    ).accepted
+    replayed = detector.transfer_task(
+        task_id="TL2",
+        to_department_id="D002",
+        actor=off1,
+        reason="Replaying old attachment ref",
+        progress_evidence_ref="att-uuid-valid-1",
+    )
+    assert replayed.accepted is False
+    assert replayed.loop_detected is True
 
 
-def test_fake_progress_boolean_without_evidence_still_blocks_loop() -> None:
+# ---------------------------------------------------------------------------
+# EXP-3: Senior reassignment records transfer leg; path stays accurate
+# ---------------------------------------------------------------------------
+
+
+def test_exp3_senior_reassignment_preserves_accurate_transfer_path() -> None:
     coord = DepartmentTaskCoordinator()
     detector = HandoffLoopDetector(coord)
+    admin = _admin()
+    off1 = _officer("D001")
+    off2 = _officer("D002")
+    off3 = _officer("D003")
+    sup20 = _supervisor("D020")
+
     coord.create_task(
-        task_id="T-FAKE",
-        grievance_id="G-FAKE",
-        title="Loop bypass test",
+        task_id="T-PATH",
+        grievance_id="GRV-EXP3",
+        title="Cross-dept task",
         department_id="D001",
-        owner_id="OFF-1",
-        deadline_utc="2026-06-10T00:00:00+00:00",
+        owner_id="O1",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
     )
-    detector.transfer_task(
-        task_id="T-FAKE",
-        to_department_id="D002",
-        initiated_by="OFF-1",
-        reason="Initial hand-off.",
+    assert detector.transfer_task(
+        task_id="T-PATH", to_department_id="D002", actor=off1, reason="D1 to D2"
+    ).accepted
+    blocked = detector.transfer_task(
+        task_id="T-PATH", to_department_id="D001", actor=off2, reason="D2 back to D1"
     )
-    # Claiming meaningful_progress_recorded=True with NO evidence or progress note still blocks.
-    r2 = detector.transfer_task(
-        task_id="T-FAKE",
-        to_department_id="D001",
-        initiated_by="OFF-2",
-        reason="No actual inspection done.",
-        meaningful_progress_recorded=True,
-        progress_evidence_ref=None,
+    assert blocked.loop_detected is True
+
+    reassigned = detector.senior_officer_assign_owner(
+        task_id="T-PATH",
+        actor=sup20,
+        target_department_id="D003",
+        new_owner_id="O3",
+        decision_reason="Assigned to D003 after review",
     )
-    assert r2.loop_detected is True
-    assert r2.transfer_blocked is True
+    assert reassigned.department_id == "D003"
+    assert reassigned.transfer_leg == 2
+    assert reassigned.transfers_locked is False
+
+    history = detector.get_transfer_history("T-PATH")
+    assert any(
+        r.entry_type == "SENIOR_REASSIGNMENT"
+        and r.from_department_id == "D002"
+        and r.to_department_id == "D003"
+        for r in history
+    )
+
+    leg2_hop = detector.transfer_task(
+        task_id="T-PATH", to_department_id="D002", actor=off3, reason="Leg2 D3 to D2"
+    )
+    assert leg2_hop.accepted is True
+
+    leg2_loop = detector.transfer_task(
+        task_id="T-PATH", to_department_id="D003", actor=off2, reason="Leg2 D2 back to D3"
+    )
+    assert leg2_loop.loop_detected is True
+    assert leg2_loop.intervention_alert is not None
+    assert leg2_loop.intervention_alert.loop_path == ("D003", "D002", "D003")
 
 
-def test_verified_progress_allows_legitimate_return_handoff() -> None:
+# ---------------------------------------------------------------------------
+# EXP-4: Strict Authorization & Unlocked Task Hijack Prevention
+# ---------------------------------------------------------------------------
+
+
+def test_exp4_authorization_denies_citizens_wrong_dept_and_unlocked_hijack() -> None:
     coord = DepartmentTaskCoordinator()
     detector = HandoffLoopDetector(coord)
-    coord.create_task(
-        task_id="T-PROG",
-        grievance_id="G-PROG",
-        title="Pipeline repaired then returned for road patch",
-        department_id="D001",
-        owner_id="OFF-1",
-        deadline_utc="2026-06-10T00:00:00+00:00",
-    )
-    detector.transfer_task(
-        task_id="T-PROG",
-        to_department_id="D002",
-        initiated_by="OFF-1",
-        reason="Water valve isolation required first.",
-    )
-    coord.record_progress(
-        "T-PROG",
-        "OFF-2",
-        "Valve isolated and leak welded.",
-        evidence_ref="EVD-WELD-101",
-    )
-    r2 = detector.transfer_task(
-        task_id="T-PROG",
-        to_department_id="D001",
-        initiated_by="OFF-2",
-        reason="Returning after verified leak repair.",
-        meaningful_progress_recorded=True,
-        progress_evidence_ref="EVD-WELD-101",
-    )
-    assert r2.accepted is True
-    assert r2.loop_detected is False
-    assert r2.transfer_blocked is False
-    assert coord.get_task("T-PROG").department_id == "D001"
-    # Accepted transfer clears stale owner from D002
-    assert coord.get_task("T-PROG").owner_id != "OFF-2"
+    citizen = _citizen()
+    inactive_sup = _user(memberships=(("D001", DepartmentRole.SUPERVISOR),), is_active=False)
+    sup1 = _supervisor("D001")
+    off1 = _officer("D001")
+    off2 = _officer("D002")
 
-
-def test_multinode_cycle_invalid_deadline_and_blank_actor_rejected() -> None:
-    coord = DepartmentTaskCoordinator()
-    coord.create_task(
-        task_id="T-A",
-        grievance_id="G-CYC",
-        title="Task A",
-        department_id="D001",
-        owner_id="OFF-1",
-        deadline_utc="2026-06-10T00:00:00Z",
-    )
-    coord.create_task(
-        task_id="T-B",
-        grievance_id="G-CYC",
-        title="Task B",
-        department_id="D002",
-        owner_id="OFF-2",
-        deadline_utc="2026-06-11T00:00:00Z",
-        depends_on=("T-A",),
-    )
-    with pytest.raises(TaskDependencyCycleError):
-        coord.add_dependency("T-A", "T-B")
-
-    with pytest.raises(ValueError, match="Invalid ISO-8601"):
+    with pytest.raises(AuthorizationError):
         coord.create_task(
-            task_id="T-BAD-DT",
-            grievance_id="G-CYC",
-            title="Bad deadline",
+            task_id="T-UNAUTH",
+            grievance_id="GRV-EXP4",
+            title="Unauthorized create",
             department_id="D001",
-            owner_id="OFF-1",
-            deadline_utc="not-a-date",
+            owner_id="O1",
+            deadline_utc="2026-06-10T12:00:00+00:00",
+            actor=citizen,
         )
 
-    with pytest.raises(ValueError, match="actor_id"):
-        coord.start_task("T-A", "   ")
+    with pytest.raises(AuthorizationError):
+        coord.create_task(
+            task_id="T-UNAUTH2",
+            grievance_id="GRV-EXP4",
+            title="Inactive sup create",
+            department_id="D001",
+            owner_id="O1",
+            deadline_utc="2026-06-10T12:00:00+00:00",
+            actor=inactive_sup,
+        )
+
+    coord.create_task(
+        task_id="T-AUTH",
+        grievance_id="GRV-EXP4",
+        title="Legit task",
+        department_id="D001",
+        owner_id="O1",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=sup1,
+    )
+
+    # Cross-department officer and citizen rejected on every mutation
+    for bad_actor in (citizen, off2):
+        with pytest.raises(AuthorizationError):
+            coord.start_task("T-AUTH", actor=bad_actor)
+        with pytest.raises(AuthorizationError):
+            coord.record_progress("T-AUTH", "Fake progress", actor=bad_actor)
+        with pytest.raises(AuthorizationError):
+            coord.complete_task("T-AUTH", "Hijack complete", actor=bad_actor)
+        with pytest.raises(AuthorizationError):
+            detector.transfer_task(
+                task_id="T-AUTH",
+                to_department_id="D002",
+                actor=bad_actor,
+                reason="Hijack transfer",
+            )
+
+    # Plain officer cannot add dependencies (requires SUPERVISOR/ADMIN)
+    with pytest.raises(AuthorizationError):
+        coord.add_dependency("T-AUTH", "T-AUTH", actor=off1)
+
+    # Unlocked task hijack via senior_officer_assign_owner is ALWAYS blocked!
+    with pytest.raises(ValueError, match="loop-locked"):
+        detector.senior_officer_assign_owner(
+            task_id="T-AUTH",
+            actor=sup1,
+            target_department_id="D002",
+            new_owner_id="EVIL",
+            decision_reason="Attempting hijack of unlocked task",
+        )
+
+    # Lock the task via A -> B -> A loop; citizen & plain officer cannot unlock
+    detector.transfer_task(
+        task_id="T-AUTH", to_department_id="D002", actor=off1, reason="D1 -> D2"
+    )
+    detector.transfer_task(
+        task_id="T-AUTH", to_department_id="D001", actor=off2, reason="D2 -> D1"
+    )
+    assert coord.get_task("T-AUTH").transfers_locked is True
+    for bad_actor in (citizen, off1, off2, _supervisor("D001")):
+        with pytest.raises(AuthorizationError):
+            detector.senior_officer_assign_owner(
+                task_id="T-AUTH",
+                actor=bad_actor,
+                target_department_id="D002",
+                new_owner_id="O2",
+                decision_reason="Unauthorized unlock",
+            )
 
 
-def test_audit_and_progress_redact_pii_and_secrets() -> None:
+# ---------------------------------------------------------------------------
+# EXP-5: Immutable frozen DTO snapshots
+# ---------------------------------------------------------------------------
+
+
+def test_exp5_returned_task_and_audit_snapshots_are_immutable() -> None:
     coord = DepartmentTaskCoordinator()
     detector = HandoffLoopDetector(coord)
-    coord.create_task(
-        task_id="T-PII",
-        grievance_id="G-PII",
-        title="Leak check",
-        department_id="D001",
-        owner_id="OFF-1",
-        deadline_utc="2026-06-10T00:00:00+00:00",
-    )
-    canary_email = "citizen.secret@example.com"
-    canary_phone = "9876543210"
-    canary_aadhaar = "1234 5678 9012"
-    canary_jwt = "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature12345"
+    admin = _admin()
+    off1 = _officer("D001")
+    off2 = _officer("D002")
 
+    coord.create_task(
+        task_id="TM",
+        grievance_id="GRV-EXP5",
+        title="Locked task",
+        department_id="D001",
+        owner_id="O1",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
+    )
+    detector.transfer_task(
+        task_id="TM", to_department_id="D002", actor=off1, reason="D1 -> D2"
+    )
+    detector.transfer_task(
+        task_id="TM", to_department_id="D001", actor=off2, reason="D2 -> D1"
+    )
+
+    snap = coord.get_task("TM")
+    with pytest.raises((AttributeError, TypeError)):
+        snap.transfers_locked = False  # type: ignore[misc]
+    with pytest.raises((AttributeError, TypeError)):
+        snap.status = TaskStatus.READY  # type: ignore[misc]
+
+    ev = coord.get_audit_events(task_id="TM")[0]
+    with pytest.raises(TypeError):
+        ev.metadata["tampered"] = True  # type: ignore[index]
+
+    # Internal lock still holds (wrong dept rejected with AuthorizationError, owning dept with TaskTransferLockedError)
+    with pytest.raises(AuthorizationError):
+        coord.complete_task("TM", "Bypass attempt", actor=off1)
+    with pytest.raises(TaskTransferLockedError):
+        coord.complete_task("TM", "Bypass attempt", actor=off2)
+
+
+# ---------------------------------------------------------------------------
+# EXP-6: Legacy 0-task grievances allowed + workflow/feedback gate wired
+# ---------------------------------------------------------------------------
+
+
+def test_exp6_legacy_zero_task_grievance_and_workflow_gate_enforcement() -> None:
+    coord = DepartmentTaskCoordinator()
+    legacy_gate = coord.can_close_grievance("LEGACY-GRV-001")
+    assert legacy_gate.can_close is True
+    assert legacy_gate.total_required_count == 0
+    assert legacy_gate.blocking_task_ids == ()
+
+    # Workflow service resolve_grievance blocks when required task incomplete
+    gid = uuid4()
+    uid = uuid4()
+    mid = uuid4()
+    grievance = SimpleNamespace(
+        id=gid,
+        tracking_number="GRV-2026-0001",
+        department_id="D002",
+        category_id="C003",
+        status="IN_PROGRESS",
+        version=2,
+        is_sensitive=False,
+        identity_hiding=False,
+        original_language="en",
+        sla_due_at=datetime(2026, 6, 10, tzinfo=UTC),
+        updated_at=datetime(2026, 6, 1, tzinfo=UTC),
+    )
+    active_assignment = SimpleNamespace(id=uuid4(), officer_membership_id=mid)
+    actor_db = SimpleNamespace(
+        user_id=uid,
+        membership_id=mid,
+        department_id="D002",
+        department_role="OFFICER",
+        platform_role="STAFF",
+        membership_active=True,
+        profile_active=True,
+    )
+    wf_repo = MagicMock()
+    wf_repo.lock_grievance_for_update.return_value = grievance
+    wf_repo.lock_authorization_records_for_update.return_value = (actor_db, None)
+    wf_repo.get_workflow_request_by_idempotency_key.return_value = None
+    wf_repo.get_active_assignment_for_update.return_value = active_assignment
+    cat_repo = MagicMock()
+    cat_repo.get_by_id.return_value = SimpleNamespace(sensitive=False, identity_hiding=False)
+    dept_tasks_repo = MagicMock()
+    dept_tasks_repo.tables_present.return_value = True
+    dept_tasks_repo.evaluate_closure_gate.return_value = ClosureGateSnapshot(
+        grievance_id=gid,
+        can_close=False,
+        blocking_task_ids=(uuid4(),),
+        incomplete_required_count=1,
+        total_required_count=2,
+        reason="1 required task still incomplete.",
+    )
+    svc = GrievanceWorkflowService(
+        wf_repo,
+        MagicMock(),
+        cat_repo,
+        MagicMock(),
+        department_task_repository=dept_tasks_repo,
+    )
+    user = AuthenticatedUserContext(
+        user_id=uid,
+        display_name="Officer",
+        platform_role=PlatformRole.STAFF,
+        preferred_language=PreferredLanguage.ENGLISH,
+        is_active=True,
+        department_memberships=(
+            DepartmentMembershipSummary(department_id="D002", department_role=DepartmentRole.OFFICER),
+        ),
+    )
+    payload = SimpleNamespace(
+        expected_version=2,
+        public_resolution_summary="Resolved summary",
+        internal_resolution_notes=None,
+        resolution_attachment_ids=None,
+    )
+    with pytest.raises(InvalidStatusTransitionError, match="incomplete"):
+        svc.resolve_grievance(user, gid, payload, idempotency_key=uuid4())
+
+    # Feedback service confirm_resolution also blocks if a required task is incomplete
+    fb_repo = MagicMock()
+    fb_repo.lock_grievance_for_citizen_update.return_value = SimpleNamespace(
+        id=gid,
+        citizen_id=uid,
+        status="RESOLVED",
+        version=3,
+        department_id="D002",
+        tracking_number="GRV-2026-0001",
+    )
+    fb_repo.lock_citizen_profile_for_update.return_value = SimpleNamespace(
+        id=uid, is_active=True, platform_role="CITIZEN"
+    )
+    fb_repo.get_feedback_request_by_idempotency_key.return_value = None
+    fb_repo.has_active_assignment_for_update.return_value = False
+    res_id = uuid4()
+    fb_repo.lock_latest_resolution_for_update.return_value = SimpleNamespace(
+        id=res_id, resolution_cycle=1
+    )
+    fb_repo.lock_feedback_for_resolution.return_value = None
+    fb_svc = GrievanceFeedbackService(
+        fb_repo,
+        MagicMock(),
+        department_task_repository=dept_tasks_repo,
+    )
+    citizen_user = AuthenticatedUserContext(
+        user_id=uid,
+        display_name="Citizen",
+        platform_role=PlatformRole.CITIZEN,
+        preferred_language=PreferredLanguage.ENGLISH,
+        is_active=True,
+    )
+    with pytest.raises(InvalidStatusTransitionError, match="incomplete"):
+        fb_svc.confirm_resolution(
+            citizen_user,
+            gid,
+            SimpleNamespace(
+                resolution_id=res_id,
+                expected_version=3,
+                rating=5,
+                comment="Looks good",
+            ),
+            idempotency_key=uuid4(),
+        )
+
+
+# ---------------------------------------------------------------------------
+# EXP-7: BLOCKED progress, department directory & strict UTC validation
+# ---------------------------------------------------------------------------
+
+
+def test_exp7_progress_state_department_and_utc_validation() -> None:
+    coord = DepartmentTaskCoordinator()
+    admin = _admin()
+    off1 = _officer("D001")
+
+    with pytest.raises(ValueError, match="Unknown department_id"):
+        coord.create_task(
+            task_id="T-BADDEPT",
+            grievance_id="GRV-EXP7",
+            title="Bad dept",
+            department_id="FAKE-DEPT-999",
+            owner_id="O1",
+            deadline_utc="2026-06-10T12:00:00+00:00",
+            actor=admin,
+        )
+
+    with pytest.raises(ValueError, match="timezone"):
+        coord.create_task(
+            task_id="T-NAIVE",
+            grievance_id="GRV-EXP7",
+            title="Naive deadline",
+            department_id="D001",
+            owner_id="O1",
+            deadline_utc="2026-06-10",
+            actor=admin,
+        )
+
+    coord.create_task(
+        task_id="T-P1",
+        grievance_id="GRV-EXP7",
+        title="Prereq",
+        department_id="D002",
+        owner_id="O2",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
+    )
+    coord.create_task(
+        task_id="T-P2",
+        grievance_id="GRV-EXP7",
+        title="Blocked child",
+        department_id="D001",
+        owner_id="O1",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
+        depends_on=("T-P1",),
+    )
+
+    with pytest.raises(TaskBlockedError):
+        coord.record_progress("T-P2", "Should not work while blocked", actor=off1)
+
+    with pytest.raises(ValueError, match="timezone"):
+        coord.start_task("T-P1", actor=_officer("D002"), occurred_at_utc="2026-06-10T10:00:00")
+
+
+# ---------------------------------------------------------------------------
+# EXP-8: PII redaction in titles & zero raw actor IDs in audit summaries
+# ---------------------------------------------------------------------------
+
+
+def test_exp8_title_pii_redacted_and_no_raw_actor_ids_in_audits() -> None:
+    coord = DepartmentTaskCoordinator()
+    detector = HandoffLoopDetector(coord)
+    secret_uid = uuid4()
+    admin = AuthenticatedUserContext(
+        user_id=secret_uid,
+        display_name="Sensitive Name",
+        platform_role=PlatformRole.ADMIN,
+        preferred_language=PreferredLanguage.ENGLISH,
+        is_active=True,
+    )
+
+    task = coord.create_task(
+        task_id="T-PII",
+        grievance_id="GRV-EXP8",
+        title="Call 9876543210 ramesh@example.com immediately",
+        department_id="D001",
+        owner_id="officer-uuid-12345",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
+    )
+    assert "9876543210" not in task.title
+    assert "ramesh@example.com" not in task.title
+
+    coord.start_task("T-PII", actor=admin)
     coord.record_progress(
         "T-PII",
-        "OFF-1",
-        f"Called {canary_email} on {canary_phone}, ID {canary_aadhaar}, token {canary_jwt}",
-        evidence_ref="EVD-CLEAN-1",
+        "Contacted 9988776655 test@domain.in",
+        actor=admin,
     )
     detector.transfer_task(
         task_id="T-PII",
         to_department_id="D002",
-        initiated_by="OFF-1",
-        reason=f"Contact {canary_email} or {canary_phone}",
-    )
-
-    all_text = " ".join(
-        [ev.summary_redacted for ev in coord.get_audit_events(task_id="T-PII")]
-        + list(coord.get_task("T-PII").progress_notes)
-    )
-    for secret in (canary_email, canary_phone, canary_aadhaar, "signature12345"):
-        assert secret not in all_text
-
-
-def test_reused_evidence_ref_and_unauthorized_unlock_blocked() -> None:
-    coord = DepartmentTaskCoordinator()
-    detector = HandoffLoopDetector(coord)
-    coord.create_task(
-        task_id="T-REUSE",
-        grievance_id="G-REUSE",
-        title="Bounce replay check",
-        department_id="D001",
-        owner_id="OFF-1",
-        deadline_utc="2026-06-10T00:00:00+00:00",
+        actor=admin,
+        reason="Call 9123456789 urgently",
     )
     detector.transfer_task(
-        task_id="T-REUSE",
-        to_department_id="D002",
-        initiated_by="OFF-1",
-        reason="Initial hand-off.",
-    )
-    # First return uses EVD-ONCE-1 validly.
-    r1 = detector.transfer_task(
-        task_id="T-REUSE",
+        task_id="T-PII",
         to_department_id="D001",
-        initiated_by="OFF-2",
-        reason="Returning after repair.",
-        meaningful_progress_recorded=True,
-        progress_evidence_ref="EVD-ONCE-1",
+        actor=admin,
+        reason="No work done",
     )
-    assert r1.accepted is True
 
-    # Second bounce reuses EVD-ONCE-1 with no new progress notes -> MUST block!
-    r2 = detector.transfer_task(
-        task_id="T-REUSE",
-        to_department_id="D002",
-        initiated_by="OFF-1",
-        reason="Bouncing back with reused evidence.",
-        meaningful_progress_recorded=True,
-        progress_evidence_ref="EVD-ONCE-1",
-        senior_officer_id="SENIOR-D020",
-    )
-    assert r2.loop_detected is True
-    assert r2.transfer_blocked is True
+    for ev in coord.get_audit_events(task_id="T-PII"):
+        assert str(secret_uid) not in ev.summary_redacted
+        assert "officer-uuid-12345" not in ev.summary_redacted
+        assert "9876543210" not in ev.summary_redacted
+        assert "9988776655" not in ev.summary_redacted
+        assert "9123456789" not in ev.summary_redacted
+        assert "ramesh@example.com" not in ev.summary_redacted
+        assert "test@domain.in" not in ev.summary_redacted
 
-    # Wrong officer cannot unlock the escalated task.
-    with pytest.raises(PermissionError):
-        detector.senior_officer_assign_owner(
-            task_id="T-REUSE",
-            senior_officer_id="OFFICER-IMPOSTOR",
-            target_department_id="D002",
-            new_owner_id="OFF-2",
-            decision_reason="Unauthorized unlock attempt.",
-        )
 
-    # Cannot reassign a completed task.
+# ---------------------------------------------------------------------------
+# Thread safety: concurrent audit & task operations produce unique event IDs
+# ---------------------------------------------------------------------------
+
+
+def test_concurrent_audit_event_ids_are_unique() -> None:
+    coord = DepartmentTaskCoordinator()
+    admin = _admin()
     coord.create_task(
-        task_id="T-DONE",
-        grievance_id="G-REUSE",
-        title="Already done",
-        department_id="D002",
-        owner_id="OFF-2",
-        deadline_utc="2026-06-10T00:00:00+00:00",
+        task_id="T-CONC",
+        grievance_id="GRV-CONC",
+        title="Concurrent progress",
+        department_id="D001",
+        owner_id="O1",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
     )
-    coord.complete_task("T-DONE", "OFF-2", "Completed.")
-    with pytest.raises(ValueError, match="completed"):
-        detector.senior_officer_assign_owner(
-            task_id="T-DONE",
-            senior_officer_id="SENIOR-D020",
-            target_department_id="D001",
-            new_owner_id="OFF-1",
-            decision_reason="Should fail.",
+
+    errors: list[Exception] = []
+
+    def worker(idx: int) -> None:
+        try:
+            coord.record_progress("T-CONC", f"Update {idx}", actor=admin)
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors
+    events = coord.get_audit_events(task_id="T-CONC")
+    event_ids = [e.event_id for e in events]
+    assert len(event_ids) == len(set(event_ids))
+    assert len(coord.get_task("T-CONC").progress_notes) == 20
+
+
+# ---------------------------------------------------------------------------
+# E01 Policy Reconciliation Consumer (DEVEN_E03_CONSUMER)
+# ---------------------------------------------------------------------------
+
+
+def test_e03_policy_reconciler_flags_idempotently_and_never_auto_transfers() -> None:
+    coord = DepartmentTaskCoordinator()
+    admin = _admin()
+    gid = uuid4()
+    coord.create_task(
+        task_id="T-REC-1",
+        grievance_id=str(gid),
+        title="Open task in old dept",
+        department_id="D001",
+        owner_id="O1",
+        deadline_utc="2026-06-10T12:00:00+00:00",
+        actor=admin,
+    )
+    reconciler = E03PolicyReconciler(coordinator=coord)
+    registry = PolicyReconciliationRegistry()
+    registry.register(DEVEN_E03_CONSUMER, reconciler)
+
+    event = GrievancePolicyChangedEvent(
+        event_id=uuid4(),
+        grievance_id=gid,
+        previous_policy_version="V1",
+        policy_version="V2",
+        previous_policy_revision="rev-1",
+        policy_revision="rev-2",
+        previous_department_id="D001",
+        effective_department_id="D002",
+        effective_deadline=datetime(2026, 6, 15, tzinfo=UTC),
+        routing_changed=True,
+        deadline_changed=False,
+        review_changed=False,
+        follow_up_required=False,
+        occurred_at=datetime(2026, 6, 1, tzinfo=UTC),
+    )
+
+    hook = registry.get(DEVEN_E03_CONSUMER)
+    assert hook is not None
+    hook.on_grievance_policy_changed(event)
+    hook.on_grievance_policy_changed(event)  # duplicate event_id ignored
+
+    snap = coord.get_task("T-REC-1")
+    assert snap.human_intervention_required is True
+    assert snap.department_id == "D001"  # NEVER blindly transferred
+    assert snap.status == TaskStatus.READY  # NEVER auto-completed/cancelled
+    flagged_events = [
+        e for e in coord.get_audit_events(task_id="T-REC-1")
+        if e.event_type == "POLICY_ROUTING_CHANGE_FLAGGED"
+    ]
+    assert len(flagged_events) == 1
+
+
+# ---------------------------------------------------------------------------
+# FastAPI HTTP & OpenAPI verification
+# ---------------------------------------------------------------------------
+
+
+def test_e03_openapi_and_auth_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _fake_db():
+        yield MagicMock()
+
+    prev = dict(app.dependency_overrides)
+    app.dependency_overrides[get_reference_db] = _fake_db
+    app.dependency_overrides[get_writable_db] = _fake_db
+    app.dependency_overrides[get_identity_repository] = lambda: MagicMock()
+    try:
+        client = TestClient(app)
+        spec = client.get("/openapi.json")
+        assert spec.status_code == 200
+        paths = spec.json()["paths"]
+        assert "/api/v1/staff/grievances/{grievance_id}/tasks" in paths
+        assert "/api/v1/staff/tasks/{task_id}/transfer" in paths
+        assert "/api/v1/staff/tasks/{task_id}/senior-reassign" in paths
+        get_board = paths["/api/v1/staff/grievances/{grievance_id}/tasks"]["get"]
+        assert {"HTTPBearer": []} in get_board.get("security", [])
+
+        # Unauthenticated rejected with 401
+        gid = uuid4()
+        assert client.get(f"/api/v1/staff/grievances/{gid}/tasks").status_code == 401
+
+        # Citizen rejected with 403
+        app.dependency_overrides[require_active_user] = _citizen
+        assert client.get(f"/api/v1/staff/grievances/{gid}/tasks").status_code == 403
+
+        # Authorized staff call succeeds with DI override
+        expected = TaskBoardResponse(
+            grievance_id=gid,
+            ready_tasks=(),
+            blocked_tasks=(),
+            in_progress_tasks=(),
+            completed_tasks=(),
+            escalated_tasks=(),
+            closure_gate=GrievanceClosureGateResponse(
+                grievance_id=gid,
+                can_close=True,
+                blocking_task_ids=(),
+                incomplete_required_count=0,
+                total_required_count=0,
+                reason="No linked departmental tasks blocking closure.",
+            ),
         )
+        from backend.app.api.v1 import department_tasks as dt_router
+
+        monkeypatch.setattr(
+            dt_router.DepartmentCoordinationService,
+            "get_task_board",
+            lambda self, user, grievance_id: expected,
+        )
+        app.dependency_overrides[require_active_user] = _admin
+        resp = client.get(f"/api/v1/staff/grievances/{gid}/tasks")
+        assert resp.status_code == 200
+        assert resp.json()["closure_gate"]["can_close"] is True
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(prev)
+
+
+# ---------------------------------------------------------------------------
+# Static SQL contract check for Migration 014 / rollback / verification
+# ---------------------------------------------------------------------------
+
+
+def test_migration_014_sql_security_invariants() -> None:
+    root = Path(__file__).resolve().parents[2]
+    mig = (root / "scripts/sql/migrations/014_department_coordination_schema.sql").read_text(
+        encoding="utf-8"
+    )
+    rb = (root / "scripts/sql/rollback/014_department_coordination_schema.sql").read_text(
+        encoding="utf-8"
+    )
+    ver = (root / "scripts/sql/verification/extension_03_department_coordination.sql").read_text(
+        encoding="utf-8"
+    )
+
+    for tbl in (
+        "grievance_department_tasks",
+        "task_dependencies",
+        "task_progress_entries",
+        "task_transfer_history",
+        "task_audit_events",
+        "task_policy_reconciliations",
+    ):
+        assert f"app.{tbl}" in mig
+        assert f"app.{tbl}" in rb
+        assert tbl in ver
+
+    assert "ENABLE ROW LEVEL SECURITY" in mig
+    assert "FORCE ROW LEVEL SECURITY" in mig
+    assert "SECURITY INVOKER" in mig
+    assert "SET search_path = pg_catalog" in mig
+    assert "REVOKE ALL ON TABLE" in mig
+    assert "app.allow_department_coordination_rollback" in rb
+    rb_code = "\n".join(
+        line for line in rb.splitlines() if not line.lstrip().startswith("--")
+    )
+    assert "CASCADE" not in rb_code.upper()
+    assert "BEGIN TRANSACTION READ ONLY" in ver

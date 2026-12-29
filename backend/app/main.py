@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -21,10 +21,16 @@ from .core.config import get_settings
 from .core.exceptions import DatabaseConfigurationError
 from .database.catalog import load_catalog
 from .database.connection import dispose_engine
+from .database.session import get_session_factory
 from .intelligence.observability import shutdown_observability
 from .intelligence.orchestration.checkpointer import close_postgres_checkpointer
 from .schemas.grievance import Preview
 from .policies.master_gate import evaluate
+from .services.e03_policy_reconciler import E03PolicyReconciler
+from .services.policy_reconciliation import (
+    DEVEN_E03_CONSUMER,
+    get_policy_reconciliation_registry,
+)
 from .services.exceptions import (
     ResourceNotFoundError,
     ServiceDataIntegrityError,
@@ -35,11 +41,29 @@ from .services.exceptions import (
 catalog = load_catalog()
 
 
+@contextmanager
+def _open_e03_writable_session():
+    session = get_session_factory()()
+    try:
+        yield session
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    registry = get_policy_reconciliation_registry()
+    registry.register(
+        DEVEN_E03_CONSUMER,
+        E03PolicyReconciler(open_writable_session=_open_e03_writable_session),
+    )
     try:
         yield
     finally:
+        registry.unregister(DEVEN_E03_CONSUMER)
         shutdown_observability()
         close_postgres_checkpointer()
         dispose_engine()
