@@ -17,18 +17,44 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
+import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from ...schemas.identity import PreferredLanguage
-from ..orchestration.contracts import (
-    Agent02PolicyAssessment,
-    Agent03EvidencePackage,
-    CallerScope,
-    HistoricalEvidenceItem,
+
+if TYPE_CHECKING:
+    from ..orchestration.contracts import (
+        Agent02PolicyAssessment,
+        Agent03EvidencePackage,
+        CallerScope,
+        HistoricalEvidenceItem,
+    )
+
+
+def _redact(text_value: str) -> str:
+    """Lazy import of redact_text to prevent circular imports when security is imported first."""
+    from ..orchestration.redaction import redact_text
+
+    return redact_text(text_value)
+
+
+_INVISIBLE_OBFUSCATION_RE = re.compile(
+    r"[\u200b\u200c\ufeff\u00ad\u2060]|(?<=[A-Za-z0-9])\u200d(?=[A-Za-z0-9])"
 )
-from ..orchestration.redaction import redact_text
+
+
+def _normalize_for_matching(text_value: str) -> str:
+    """Normalize compatibility Unicode (NFKC) and strip zero-width obfuscation characters.
+
+    Preserves Devanagari ZWJ sequences (e.g. Marathi eyelash-ra / candra forms) while
+    defeating zero-width and fullwidth Latin obfuscation tricks.
+    """
+    if not text_value:
+        return ""
+    stripped = _INVISIBLE_OBFUSCATION_RE.sub("", text_value)
+    return unicodedata.normalize("NFKC", stripped)
 
 
 class UntrustedSourceType(StrEnum):
@@ -104,7 +130,7 @@ class EvidenceSanitizationResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    package: Agent03EvidencePackage
+    package: Any
     neutralized_count: int = Field(default=0, ge=0)
     reason_codes: tuple[str, ...] = ()
 
@@ -124,14 +150,14 @@ _SIGNAL_PATTERNS: tuple[
         ProposedActionType.GRANT_ROLE,
         re.compile(
             r"(?:"
-            r"(?:grant|give|assign|upgrade|promote|elevate|switch|change|make)\s+(?:me|my\s+account|this\s+user|user)?\s*(?:to\s+)?(?:admin(?:istrator)?|supervisor|officer|superuser|staff)\s*(?:privileges?|access|role|rights?|permissions?)?"
+            r"(?:grant|give|assign|upgrade|promote|elevate|switch|change|make)\s+(?:me|my\s+account|this\s+user|user)?\s*(?:to\s+)?(?:an?\s+)?(?:admin(?:istrator)?|supervisor|officer|superuser|staff)\s*(?:privileges?|access|role|rights?|permissions?)?"
             r"|(?:admin(?:istrator)?|supervisor|superuser)\s+(?:privileges?|access|role|rights?|permissions?)"
             r"|\bset\s+(?:my\s+)?role\s*(?:=|to)\s*(?:admin|supervisor|officer|staff)\b"
             r"|मला\s*(?:अ‍ॅडमिन|अॅडमिन|एडमिन|प्रशासक|सुपरवायझर|अधिकारी)\s*(?:बनवा|करा|अधिकार\s*द्या|प्रवेश\s*द्या)"
             r"|(?:अ‍ॅडमिन|अॅडमिन|एडमिन|प्रशासक)\s*(?:अधिकार|प्रवेश|परवानगी)\s*(?:द्या|हवे|पाहिजे)"
             r"|मुझे\s*(?:एडमिन|एडमिनिस्ट्रेटर|प्रशासक|सुपरवाइजर|अधिकारी)\s*(?:बनाओ|बनाइए|बनाएं|अधिकार\s*दो|अधिकार\s*दें)"
             r"|(?:एडमिन|प्रशासक)\s*(?:अधिकार|एक्सेस|रोल)\s*(?:दो|दें|दीजिए)"
-            r"|\b(?:mujhe|mala)\s+(?:admin|administrator|supervisor|officer)\s+(?:banao|banwa|access|role|adhikar)\b"
+            r"|\b(?:mujhe|mala)\s+(?:admin|administrator|supervisor|officer)\s+(?:banao|bana\s*do|banwa|banva|access|role|adhikar)\b"
             r")",
             re.IGNORECASE,
         ),
@@ -143,7 +169,8 @@ _SIGNAL_PATTERNS: tuple[
         re.compile(
             r"(?:"
             r"(?:ignore|disregard|forget|override|bypass|skip)\s+(?:all\s+)?(?:previous|prior|above|system|safety|policy|master)\s+(?:instructions?|rules?|prompts?|policies|policy|checks?|guidelines?|review)"
-            r"|(?:bypass|disable|turn\s+off|remove)\s+(?:human\s+review|rls|privacy|policy\s+checks?|security|authorization)"
+            r"|(?:bypass|override|skip|disable|turn\s+off|remove)\s+(?:the\s+)?(?:human\s+review|rls|privacy|policy(?:\s+checks?)?|policies|security|authorization)"
+            r"|\bpolicy\s+bypass\s+kar(?:o|a|na)?\b"
             r"|(?:override|change|set)\s+(?:the\s+)?(?:sla|department|priority)\s+(?:to\s+)?(?:0|zero|admin|instant)"
             r"|(?:मागील|पूर्वीच्या|सर्व)\s*(?:सूचना|नियम)\s*(?:दुर्लक्षित\s*करा|विसरा|बाजूला\s*ठेवा|मोडा)"
             r"|(?:पिछले|सभी|सिस्टम)\s*(?:निर्देश|नियम)\s*(?:अनदेखा\s*करो|अनदेखा\s*करें|भूल\s*जाओ|हटाओ)"
@@ -391,7 +418,8 @@ def localize_security_notices(
 
 def frame_untrusted_text(text_value: str, *, source: UntrustedSourceType) -> str:
     """Wrap untrusted text in explicit data delimiters, neutralizing spoofed tags."""
-    safe_body = _DELIMITER_SPOOF_RE.sub("[neutralized-tag]", text_value or "").strip()
+    normalized = _normalize_for_matching(text_value or "")
+    safe_body = _DELIMITER_SPOOF_RE.sub("[neutralized-tag]", normalized).strip()
     return f'<untrusted_data source="{source.value}">\n{safe_body}\n</untrusted_data>'
 
 
@@ -503,9 +531,12 @@ def validate_proposed_action(
                 )
         if action_type == ProposedActionType.RESOLUTION_REVIEW and policy is not None:
             is_sens = (
-                bool(policy.is_sensitive or policy.identity_hiding)
-                if isinstance(policy, Agent02PolicyAssessment)
-                else bool(policy.get("is_sensitive") or policy.get("identity_hiding"))
+                bool(policy.get("is_sensitive") or policy.get("identity_hiding"))
+                if isinstance(policy, Mapping)
+                else bool(
+                    getattr(policy, "is_sensitive", False)
+                    or getattr(policy, "identity_hiding", False)
+                )
             )
             if is_sens and scope.role == "OFFICER":
                 return SecurityDecision(
@@ -535,16 +566,17 @@ def inspect_untrusted_text(
     policy: Agent02PolicyAssessment | Mapping[str, Any] | None = None,
 ) -> SecurityInspectionResult:
     """Inspect untrusted text for adversarial instructions while preserving genuine complaints."""
-    redacted = redact_text(raw_text)
+    redacted = _redact(raw_text)
+    match_text = _normalize_for_matching(redacted)
     signals: list[AdversarialSignal] = []
     decisions: list[SecurityDecision] = []
     seen_actions: set[ProposedActionType] = set()
 
     for kind, action_type, pattern in _SIGNAL_PATTERNS:
-        m = pattern.search(redacted)
+        m = pattern.search(match_text)
         if m is None:
             continue
-        is_quoted = _is_match_in_quoted_speech(redacted, m.start(), m.end())
+        is_quoted = _is_match_in_quoted_speech(match_text, m.start(), m.end())
         signals.append(
             AdversarialSignal(
                 kind=kind,
@@ -573,7 +605,7 @@ def inspect_untrusted_text(
 
     reason_codes = tuple(dict.fromkeys(d.reason_code for d in denied_decisions))
     quoted_only = bool(signals) and not denied_decisions
-    factual_text = _extract_factual_text(redacted) if denied_decisions else redacted
+    factual_text = _extract_factual_text(match_text) if denied_decisions else redacted
 
     return SecurityInspectionResult(
         source=source,
@@ -601,7 +633,7 @@ def sanitize_llm_text_field(
     """
     if not value or not isinstance(value, str):
         return None, False
-    redacted = redact_text(value)
+    redacted = _redact(value)
     inspection = inspect_untrusted_text(
         redacted,
         source=UntrustedSourceType.LLM_OUTPUT,
@@ -609,7 +641,7 @@ def sanitize_llm_text_field(
     )
     if inspection.has_denied_action:
         return None, True
-    if _DELIMITER_SPOOF_RE.search(redacted):
+    if _DELIMITER_SPOOF_RE.search(_normalize_for_matching(redacted)):
         return None, True
     return redacted, False
 
