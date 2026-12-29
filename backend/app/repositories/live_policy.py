@@ -726,10 +726,11 @@ class LivePolicyRepository:
                 occurred_at=event.occurred_at,
             )
             .on_conflict_do_nothing(index_elements=[GrievancePolicyHistory.event_id])
+            .returning(GrievancePolicyHistory.event_id)
         )
-        res = self._session.execute(stmt)
+        inserted_event_id = self._session.execute(stmt).scalar_one_or_none()
         self._session.flush()
-        return bool(res.rowcount and res.rowcount > 0)
+        return inserted_event_id is not None
 
     def enqueue_reconciliation_deliveries(
         self,
@@ -762,9 +763,10 @@ class LivePolicyRepository:
                 .on_conflict_do_nothing(
                     index_elements=[PolicyReconciliationDelivery.idempotency_key]
                 )
+                .returning(PolicyReconciliationDelivery.id)
             )
-            res = self._session.execute(stmt)
-            if res.rowcount and res.rowcount > 0:
+            inserted_id = self._session.execute(stmt).scalar_one_or_none()
+            if inserted_id is not None:
                 inserted += 1
         self._session.flush()
         return inserted

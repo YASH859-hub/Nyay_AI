@@ -811,16 +811,70 @@ def test_pg_04_fix06_durable_reconciliation_deliveries_failure_and_recovery():
         with SessionLocal() as session:
             admin_id = _seed_user(session, role="ADMIN")
             citizen_id = _seed_user(session, role="CITIZEN", taluka="Nanded")
-            _insert_v1_grievance(
+            open_gid = _insert_v1_grievance(
                 session, citizen_id=citizen_id, status="SUBMITTED", submitted_at=sub_dt
             )
             session.commit()
 
-        # V1 -> V2 (routing + deadline change: Deven E03 + Raj E05/E07)
-        # V2 -> V3 (deadline-only change: Raj E05/E07 ONLY, zero extra Deven work orders)
-        _activate_versions(
-            SessionLocal, admin_id=admin_id, packs=packs, versions=("V2", "V3")
+        # 1. Activate V2 (routing D001->D021 + SLA 5d->4d) -> 1 history event, 2 deliveries (1 E03 + 1 E05/E07)
+        v2_rev = _activate_versions(
+            SessionLocal, admin_id=admin_id, packs=packs, versions=("V2",)
         )
+        with SessionLocal() as check_v2:
+            v2_deliveries = LivePolicyRepository(
+                check_v2
+            ).list_reconciliation_deliveries_for_grievance(open_gid)
+            assert len(v2_deliveries) == 2
+            assert sorted(d.consumer_name for d in v2_deliveries) == sorted(
+                [DEVEN_E03_CONSUMER, RAJ_E05_E07_CONSUMER]
+            )
+            assert all(d.delivery_status == "AWAITING_CONSUMER" for d in v2_deliveries)
+
+        # Repeated V2 activation -> idempotent replay, ZERO duplicate deliveries
+        v2_load = load_policy_snapshot_from_zip(
+            _make_synthetic_zip("V2", packs["V2"]), requested_version="V2"
+        )
+        assert v2_load.valid and v2_load.snapshot is not None
+        with SessionLocal() as replay_s:
+            rep, rep_evs = LivePolicyAdminService(replay_s).activate_snapshot(
+                load_result=v2_load,
+                actor_user_id=admin_id,
+                expected_policy_revision=v2_rev,
+                expected_snapshot_fingerprint=v2_load.snapshot.snapshot_fingerprint,
+            )
+            replay_s.commit()
+            assert rep.idempotent_replay is True and rep_evs == []
+        with SessionLocal() as check_replay:
+            assert (
+                len(
+                    LivePolicyRepository(
+                        check_replay
+                    ).list_reconciliation_deliveries_for_grievance(open_gid)
+                )
+                == 2
+            )
+
+        # 2. Activate V3 (department stays D021, SLA 4d->2d) -> cumulative 2 history events, 3 deliveries (1 E03 + 2 E05/E07)
+        _activate_versions(
+            SessionLocal, admin_id=admin_id, packs=packs, versions=("V3",)
+        )
+        with SessionLocal() as check_v3:
+            hist_cnt = check_v3.execute(
+                text(
+                    "SELECT COUNT(*) FROM app.grievance_policy_history "
+                    "WHERE grievance_id = :gid"
+                ),
+                {"gid": open_gid},
+            ).scalar_one()
+            assert hist_cnt == 2
+            v3_deliveries = LivePolicyRepository(
+                check_v3
+            ).list_reconciliation_deliveries_for_grievance(open_gid)
+            assert len(v3_deliveries) == 3
+            e03_rows = [d for d in v3_deliveries if d.consumer_name == DEVEN_E03_CONSUMER]
+            raj_rows = [d for d in v3_deliveries if d.consumer_name == RAJ_E05_E07_CONSUMER]
+            assert len(e03_rows) == 1
+            assert len(raj_rows) == 2
 
         @contextmanager
         def _open_tx():
@@ -834,14 +888,14 @@ def test_pg_04_fix06_durable_reconciliation_deliveries_failure_and_recovery():
             finally:
                 s.close()
 
-        # 1. Unregistered consumers remain honestly AWAITING_CONSUMER (zero false completions)
+        # 3. Unregistered consumers remain honestly AWAITING_CONSUMER (zero false completions)
         empty_registry = PolicyReconciliationRegistry()
         summary_unreg = dispatch_pending_reconciliation_deliveries(_open_tx, empty_registry)
         assert summary_unreg.scanned == 3  # V2: Deven+Raj (2), V3: Raj only (1)
         assert summary_unreg.awaiting_consumer == 3
         assert summary_unreg.completed == 0
 
-        # 2. Flaky Deven fails once; Raj succeeds -> Raj completes, Deven stays PENDING
+        # 4. Flaky Deven fails once; Raj succeeds twice -> Raj completes (2), Deven stays PENDING (1)
         deven_calls = {"n": 0}
         raj_events: list[GrievancePolicyChangedEvent] = []
 
@@ -868,14 +922,14 @@ def test_pg_04_fix06_durable_reconciliation_deliveries_failure_and_recovery():
         assert s1.retry_pending == 1  # Deven preserved durably as PENDING
         assert s1.failed == 0
 
-        # 3. Recovery pass -> Deven now succeeds; zero duplicate Raj calls!
+        # 5. Recovery pass -> Deven now succeeds; zero duplicate Raj calls!
         raj_count_before = len(raj_events)
         s2 = dispatch_pending_reconciliation_deliveries(_open_tx, reg)
         assert s2.completed == 1
         assert s2.retry_pending == 0 and s2.failed == 0
         assert len(raj_events) == raj_count_before
 
-        # 4. Third pass -> idempotent zero remaining work
+        # 6. Third pass -> idempotent zero remaining work
         s3 = dispatch_pending_reconciliation_deliveries(_open_tx, reg)
         assert s3.scanned == 0
 

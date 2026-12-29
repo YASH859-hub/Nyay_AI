@@ -788,3 +788,84 @@ def test_r2_fix06_strict_junit_accounting_multi_suite_identities_and_early_failu
     assert compare_baseline_fingerprints(fp1, fp1) == (True, [])
     ok_cmp, cmp_probs = compare_baseline_fingerprints(fp1, fp2)
     assert ok_cmp is False and any("content digest drifted" in p for p in cmp_probs)
+
+
+def test_r3_fix01_fix02_explicit_returning_and_zero_personal_paths():
+    """Verify explicit PostgreSQL RETURNING for ON CONFLICT DO NOTHING and zero hardcoded user paths."""
+    from sqlalchemy.dialects import postgresql
+
+    from backend.app.repositories.live_policy import LivePolicyRepository
+
+    repo_src = (
+        REPO_ROOT / "backend" / "app" / "repositories" / "live_policy.py"
+    ).read_text(encoding="utf-8")
+    assert ".returning(GrievancePolicyHistory.event_id)" in repo_src
+    assert ".returning(PolicyReconciliationDelivery.id)" in repo_src
+    assert "res.rowcount" not in repo_src
+
+    # Verify compiled SQL statements carry ON CONFLICT DO NOTHING RETURNING and handle inserted vs conflict
+    executed_sqls: list[str] = []
+
+    class _FakeExecResult:
+        def __init__(self, val):
+            self._val = val
+
+        def scalar_one_or_none(self):
+            return self._val
+
+    class _FakeSession:
+        def __init__(self, return_values: list[object]):
+            self._vals = list(return_values)
+
+        def execute(self, stmt):
+            compiled = str(stmt.compile(dialect=postgresql.dialect()))
+            executed_sqls.append(compiled)
+            return _FakeExecResult(self._vals.pop(0))
+
+        def flush(self):
+            return None
+
+    gid = uuid4()
+    ev_id = uuid4()
+    now = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+    event = GrievancePolicyChangedEvent(
+        event_id=ev_id,
+        grievance_id=gid,
+        previous_policy_version="V1",
+        policy_version="V2",
+        previous_policy_revision="v1-aaa",
+        policy_revision="v2-bbb",
+        previous_department_id="D001",
+        effective_department_id="D021",
+        effective_deadline=now + timedelta(days=4),
+        routing_changed=True,
+        deadline_changed=True,
+        review_changed=False,
+        follow_up_required=True,
+        evidence_mode=EvidenceMode.ORIGINAL,
+        occurred_at=now,
+    )
+
+    # First insert returns event_id -> True; duplicate conflict returns None -> False
+    repo = LivePolicyRepository(_FakeSession([ev_id, None, uuid4(), None]))  # type: ignore[arg-type]
+    assert repo.record_policy_history_event(event=event, previous_deadline=now + timedelta(days=5)) is True
+    assert repo.record_policy_history_event(event=event, previous_deadline=now + timedelta(days=5)) is False
+    assert "ON CONFLICT (event_id) DO NOTHING RETURNING" in executed_sqls[0]
+
+    # Enqueue deliveries: first returns UUID (counted), second conflicts -> None (not counted)
+    inserted_cnt = repo.enqueue_reconciliation_deliveries(
+        event=event,
+        intents=[(DEVEN_E03_CONSUMER, "k1"), (RAJ_E05_E07_CONSUMER, "k2")],
+    )
+    assert inserted_cnt == 1
+    assert "ON CONFLICT (idempotency_key) DO NOTHING RETURNING" in executed_sqls[2]
+
+    # No hardcoded personal Windows paths in any E01 test file
+    for test_file in (
+        "test_live_policy_contracts.py",
+        "test_live_policy_unit_and_demo.py",
+        "test_live_policy_corrective_regressions.py",
+        "test_live_policy_postgres_integration.py",
+    ):
+        txt = (REPO_ROOT / "backend" / "tests" / test_file).read_text(encoding="utf-8")
+        assert "C:\\Users\\" not in txt, f"Hardcoded personal path found in {test_file}"

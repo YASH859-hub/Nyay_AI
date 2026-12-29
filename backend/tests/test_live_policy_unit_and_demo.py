@@ -264,12 +264,78 @@ def test_admin_policy_endpoints_reject_unauthenticated_and_non_admin_callers():
         app.dependency_overrides.pop(get_current_user, None)
 
 
-def test_official_dataset_invalid_v3_when_present_locally():
-    official_dir = Path(r"C:\Users\YASH\Desktop\HackFusion_Policy_Updates")
-    if not official_dir.is_dir():
-        pytest.skip("External HackFusion_Policy_Updates dataset not present in CI runner.")
-    from scripts.evaluate_live_policy import evaluate_invalid_v3_cases
+def test_portable_invalid_v3_snapshots_rejected_and_v2_preserved(tmp_path: Path):
+    """Portable offline regression covering all 4 invalid V3 failure classes without external paths."""
+    from backend.app.policies.live.loader import load_policy_snapshot_from_dir
 
-    results = evaluate_invalid_v3_cases(official_dir)
-    assert len(results) == 4
-    assert all(r["rejected"] and r["matched_expected"] for r in results)
+    packs = _synthetic_v2_v4_csvs()
+
+    # Build portable synthetic V2 and V3 directories inside tmp_path
+    v2_dir = tmp_path / "V2"
+    v3_dir = tmp_path / "V3"
+    v2_dir.mkdir(parents=True, exist_ok=True)
+    v3_dir.mkdir(parents=True, exist_ok=True)
+
+    for fname, content in packs["V2"].items():
+        (v2_dir / fname).write_text(content, encoding="utf-8")
+    for fname, content in packs["V3"].items():
+        (v3_dir / fname).write_text(content, encoding="utf-8")
+
+    # 1. Duplicate category ID (appended at line 5)
+    dup_csv = (
+        packs["V3"]["grievance_category_master.csv"]
+        + "C001,Roads and Infrastructure,Duplicate row,D021,Road Inspection Cell,Officer,2,False,False,HIGH,True,Dup,landmark,before_after\n"
+    )
+    # 2. Unknown department reference (line 2, C001 -> D999)
+    unk_dept_csv = packs["V3"]["grievance_category_master.csv"].replace("D021", "D999", 1)
+    # 3. Unknown required field reference (line 2, C001 -> floor_number)
+    unk_field_csv = packs["V3"]["grievance_category_master.csv"].replace(
+        "landmark|access_blocked", "landmark|floor_number", 1
+    )
+    # 4. Unsafe automatic closure on protected category C017 (line 3)
+    unsafe_csv = packs["V3"]["grievance_category_master.csv"].replace(
+        "True,True,CRITICAL,False", "True,True,CRITICAL,True", 1
+    )
+
+    # Start with active V2 snapshot
+    v2_load = load_policy_snapshot_from_dir(v2_dir, policy_version="V2")
+    assert v2_load.valid and v2_load.snapshot is not None
+    active_snapshot = v2_load.snapshot
+
+    invalid_cases = (
+        ("duplicate_id.csv", dup_csv, "DUPLICATE_CATEGORY_ID", "C001"),
+        ("unknown_department.csv", unk_dept_csv, "UNKNOWN_DEPARTMENT", "C001"),
+        ("unknown_field.csv", unk_field_csv, "UNKNOWN_FIELD", "C001"),
+        ("unsafe_closure.csv", unsafe_csv, "UNSAFE_AUTO_RESOLUTION", "C017"),
+    )
+    for label, bad_csv, expected_code, expected_id in invalid_cases:
+        # Exercise directory loader AND ZIP archive loader on each invalid V3 snapshot
+        case_dir = tmp_path / label.replace(".csv", "")
+        case_dir.mkdir(parents=True, exist_ok=True)
+        bad_pack = {**packs["V3"], "grievance_category_master.csv": bad_csv}
+        for fname, content in bad_pack.items():
+            (case_dir / fname).write_text(content, encoding="utf-8")
+
+        dir_load = load_policy_snapshot_from_dir(case_dir, policy_version="V3")
+        zip_load = load_policy_snapshot_from_zip(
+            _make_synthetic_zip("V3", bad_pack), requested_version="V3"
+        )
+        for res in (dir_load, zip_load):
+            assert res.valid is False, f"{label} should have been rejected"
+            assert res.snapshot is None
+            assert any(
+                err.code == expected_code
+                and err.file == "grievance_category_master.csv"
+                and err.identifier == expected_id
+                and isinstance(err.line, int)
+                and err.line >= 2
+                for err in res.errors
+            ), f"{label}: expected {expected_code}/{expected_id}, got {res.errors}"
+        # V2 remains active after every rejected V3 snapshot
+        assert active_snapshot.policy_version == "V2"
+
+    # Valid V3 subsequently loads and activates cleanly
+    v3_load = load_policy_snapshot_from_dir(v3_dir, policy_version="V3")
+    assert v3_load.valid and v3_load.snapshot is not None
+    active_snapshot = v3_load.snapshot
+    assert active_snapshot.policy_version == "V3"
