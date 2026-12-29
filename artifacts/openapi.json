@@ -4001,6 +4001,143 @@
         "title": "HistoricalEvidenceItem",
         "type": "object"
       },
+      "LocationResolveRequest": {
+        "additionalProperties": false,
+        "description": "Strict, privacy-hardened request payload for POST /api/v1/location/resolve.",
+        "properties": {
+          "accuracy_meters": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional device-reported horizontal accuracy radius in meters (strictly positive, up to 100000 m).",
+            "title": "Accuracy Meters"
+          },
+          "latitude": {
+            "description": "WGS-84 latitude in decimal degrees (-90 to 90). Never persisted or logged.",
+            "title": "Latitude",
+            "type": "number"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreferredLanguage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional language preference (mr, hi, en); defaults to caller profile language."
+          },
+          "longitude": {
+            "description": "WGS-84 longitude in decimal degrees (-180 to 180). Never persisted or logged.",
+            "title": "Longitude",
+            "type": "number"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "enum": [
+                  "onboarding",
+                  "profile_edit",
+                  "grievance_intake",
+                  "voice_intake",
+                  "clarification",
+                  "incident_matching"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional foreground workflow context for on-demand location assistance (onboarding, profile_edit, grievance_intake, voice_intake, clarification, or incident_matching). Never persisted; browser/OS manages location permission.",
+            "title": "Purpose"
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "title": "LocationResolveRequest",
+        "type": "object"
+      },
+      "LocationResolveResponse": {
+        "additionalProperties": false,
+        "description": "Non-authoritative editable location suggestion requiring explicit citizen confirmation.",
+        "properties": {
+          "location": {
+            "$ref": "#/components/schemas/ResolvedAdministrativeLocation"
+          },
+          "manual_entry_allowed": {
+            "default": true,
+            "title": "Manual Entry Allowed",
+            "type": "boolean"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "TALUKA_NOT_IDENTIFIED",
+                  "TALUKA_NOT_SUPPORTED",
+                  "AMBIGUOUS_TALUKA",
+                  "OUTSIDE_NANDED_DISTRICT",
+                  "ADMINISTRATIVE_AREA_UNVERIFIED",
+                  "LOCATION_ACCURACY_LOW"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "requires_confirmation": {
+            "default": true,
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          },
+          "resolution_status": {
+            "enum": [
+              "MATCHED",
+              "PARTIAL",
+              "AMBIGUOUS",
+              "OUTSIDE_SERVICE_AREA",
+              "LOW_ACCURACY",
+              "UNRESOLVED"
+            ],
+            "title": "Resolution Status",
+            "type": "string"
+          },
+          "supported_district": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supported District"
+          },
+          "taluka_valid": {
+            "default": false,
+            "title": "Taluka Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "resolution_status",
+          "location"
+        ],
+        "title": "LocationResolveResponse",
+        "type": "object"
+      },
       "N8NCallbackAckResponse": {
         "additionalProperties": false,
         "description": "Minimal sanitized acknowledgement returned to n8n callback callers.",
@@ -4645,6 +4782,86 @@
         ],
         "title": "ReopeningSource",
         "type": "string"
+      },
+      "ResolvedAdministrativeLocation": {
+        "additionalProperties": false,
+        "description": "Minimum sanitized administrative suggestion (never contains coordinates, OSM IDs, or house numbers).",
+        "properties": {
+          "country_code": {
+            "anyOf": [
+              {
+                "maxLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "district": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "District"
+          },
+          "locality": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locality"
+          },
+          "postal_code": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postal Code"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "taluka_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taluka Name"
+          }
+        },
+        "title": "ResolvedAdministrativeLocation",
+        "type": "object"
       },
       "StaffAssignmentSummary": {
         "additionalProperties": false,
@@ -8491,6 +8708,93 @@
           }
         },
         "summary": "Database Health"
+      }
+    },
+    "/api/v1/location/resolve": {
+      "post": {
+        "description": "Supports repeated, foreground, permission-based on-demand location resolution throughout an authenticated citizen session (first-time onboarding, profile editing, new grievance registration, voice intake, missing incident location clarification, and future incident matching). Browser/OS manages location permission; the backend never stores permission state or raw coordinates, never performs background tracking, and never automatically overwrites a citizen's saved residential profile or an explicitly provided grievance incident location. Returns an editable suggestion requiring explicit citizen confirmation.",
+        "operationId": "resolveCitizenLocation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocationResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationResolveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Resolve foreground device coordinates into an editable Nanded district location suggestion",
+        "tags": [
+          "Citizen Location"
+        ]
       }
     },
     "/api/v1/policy/preview": {

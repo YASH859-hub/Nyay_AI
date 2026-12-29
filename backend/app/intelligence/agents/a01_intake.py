@@ -38,7 +38,7 @@ from .common import make_trace_entry, resolve_caller_scope
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _MARATHI_EXCLUSIVE_RE = re.compile(r"[\u0933\u0931\u0972]")
 _REDACTION_MARKER_RE = re.compile(
-    r"\[REDACTED_(?:EMAIL|NUMBER|ID|SECRET)\]",
+    r"\[REDACTED_(?:EMAIL|NUMBER|ID|SECRET|LOCATION)\]",
     re.IGNORECASE,
 )
 _MEANINGFUL_CHAR_RE = re.compile(r"[A-Za-z0-9\u0900-\u097F]")

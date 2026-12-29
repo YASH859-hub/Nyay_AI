@@ -201,6 +201,17 @@ class Settings(BaseSettings):
     evidence_storage_read_timeout_seconds: float = Field(default=20.0, gt=0.0, le=120.0)
     evidence_cleanup_batch_size: int = Field(default=50, ge=1, le=500)
 
+    location_enabled: bool = False
+    location_provider: Literal["disabled", "nominatim"] = "disabled"
+    location_geocoding_base_url: str | None = Field(default=None, repr=False)
+    location_geocoding_api_key: SecretStr | None = Field(default=None, repr=False)
+    location_geocoding_user_agent: str | None = Field(default=None, repr=False)
+    location_timeout_seconds: float = Field(default=5.0, gt=0.0, le=15.0)
+    location_max_accuracy_meters: float = Field(default=1000.0, gt=0.0, le=50000.0)
+    location_rate_limit_per_minute: int = Field(default=10, ge=1, le=120)
+    location_provider_rate_limit_per_second: float = Field(default=1.0, gt=0.0, le=100.0)
+    location_max_response_bytes: int = Field(default=65536, ge=1024, le=524288)
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         env_file_encoding="utf-8",
@@ -356,6 +367,27 @@ class Settings(BaseSettings):
             )
         return cleaned
 
+    @field_validator("location_geocoding_base_url")
+    @classmethod
+    def validate_location_geocoding_base_url(cls, value: str | None) -> str | None:
+        return _validate_http_url(
+            value,
+            field_name="LOCATION_GEOCODING_BASE_URL",
+            allow_loopback_http=True,
+        )
+
+    @field_validator("location_geocoding_user_agent")
+    @classmethod
+    def validate_location_geocoding_user_agent(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned or len(cleaned) > 200 or "\r" in cleaned or "\n" in cleaned:
+            raise ValueError(
+                "LOCATION_GEOCODING_USER_AGENT must be a nonblank single-line string (1-200 chars)."
+            )
+        return cleaned
+
     @field_validator("evidence_storage_bucket")
     @classmethod
     def validate_evidence_storage_bucket(cls, value: str) -> str:
@@ -383,6 +415,7 @@ class Settings(BaseSettings):
                 ("SUPABASE_JWT_ISSUER", self.supabase_jwt_issuer),
                 ("SUPABASE_JWKS_URL", self.supabase_jwks_url),
                 ("LANGFUSE_BASE_URL", self.langfuse_base_url),
+                ("LOCATION_GEOCODING_BASE_URL", self.location_geocoding_base_url),
             ):
                 if url_value is not None and not url_value.startswith("https://"):
                     raise ValueError(f"{field_name} must use HTTPS in production.")
@@ -408,6 +441,18 @@ class Settings(BaseSettings):
                 "EVIDENCE_NORMALIZED_MAX_EDGE must be <= EVIDENCE_MAX_DIMENSION."
             )
         return self
+
+    def location_is_configured(self) -> bool:
+        """Return True iff location resolution is enabled with required provider settings."""
+        if not self.location_enabled or self.location_provider == "disabled":
+            return False
+        base_url = (self.location_geocoding_base_url or "").strip()
+        if not base_url:
+            return False
+        if self.location_provider == "nominatim":
+            ua = (self.location_geocoding_user_agent or "").strip()
+            return bool(ua)
+        return True
 
     def langfuse_is_configured(self) -> bool:
         """Return True iff Langfuse is enabled and has nonblank public/secret keys and base URL."""

@@ -95,7 +95,9 @@ _FORBIDDEN_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE),  # Bearer token
     re.compile(r"\b(?:https?|postgres(?:ql)?|ftp)://\S+", re.IGNORECASE),  # URLs / DSNs
     re.compile(r"\b(?:sk-lf-|pk-lf-|sb_secret_|sb_publishable_|eyJhbGci)\S*", re.IGNORECASE),  # secrets
-    re.compile(r"-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}"),  # GPS coordinates
+    re.compile(r"-?\d{1,2}\.\d{3,}\s*[,;/]\s*-?\d{1,3}\.\d{3,}"),  # GPS coordinates
+    re.compile(r"\b(?:lat(?:itude)?|lon(?:gitude)?|lng)\s*[:=]\s*-?\d{1,3}(?:\.\d+)", re.IGNORECASE),  # labeled coords
+    re.compile(r"\bgeo:\s*-?\d{1,2}(?:\.\d+)?\s*,\s*-?\d{1,3}(?:\.\d+)?", re.IGNORECASE),  # geo: URI
     re.compile(r"[^\x20-\x7E]"),  # non-ASCII (e.g. Devanagari Marathi/Hindi free text)
 )
 

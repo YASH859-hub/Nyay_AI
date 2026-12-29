@@ -119,6 +119,45 @@ class SensitiveWorkflowRestrictedError(GrievanceApplicationError):
     error_code = "SENSITIVE_WORKFLOW_RESTRICTED"
 
 
+class LocationServiceError(ServiceError):
+    """Controlled, sanitized API error for Phase 6.6 location resolution."""
+
+    status_code: int = 503
+    error_code: str = "LOCATION_SERVICE_UNAVAILABLE"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        error_code: str | None = None,
+        retry_after_seconds: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        if status_code is not None:
+            self.status_code = status_code
+        if error_code is not None:
+            self.error_code = error_code
+        self.message = message
+        self.retry_after_seconds = retry_after_seconds
+
+
+class LocationServiceDisabledError(LocationServiceError):
+    status_code = 503
+    error_code = "LOCATION_SERVICE_DISABLED"
+
+
+class LocationServiceUnavailableError(LocationServiceError):
+    status_code = 503
+    error_code = "LOCATION_SERVICE_UNAVAILABLE"
+
+
+class LocationRateLimitError(LocationServiceError):
+    status_code = 429
+    error_code = "LOCATION_RATE_LIMITED"
+
+
+
 class EvidenceFeatureDisabledError(GrievanceApplicationError):
     status_code = 503
     error_code = "EVIDENCE_FEATURE_DISABLED"

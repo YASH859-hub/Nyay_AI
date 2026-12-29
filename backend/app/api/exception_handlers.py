@@ -20,6 +20,7 @@ from ..services.exceptions import (
     GrievanceApplicationError,
     GrievanceNotFoundError,
     GrievanceUnavailableError,
+    LocationServiceError,
     ResourceNotFoundError,
     ServiceDataIntegrityError,
     ServiceUnavailableError,
@@ -177,6 +178,11 @@ async def request_validation_handler(
             "resolution_attachment_ids",
             "dispute_attachment_ids",
             "reopen_attachment_ids",
+            "latitude",
+            "longitude",
+            "accuracy_meters",
+            "locale",
+            "purpose",
         }
         if field not in allowed_fields:
             field = "request"
@@ -287,7 +293,28 @@ async def grievance_unavailable_handler(
     )
 
 
+async def location_service_error_handler(
+    request: Request,
+    exc: LocationServiceError,
+) -> JSONResponse:
+    headers = _cors_headers(request)
+    headers["Cache-Control"] = "no-store, private"
+    headers["Pragma"] = "no-cache"
+    headers["Vary"] = "Authorization"
+    if exc.retry_after_seconds is not None and exc.retry_after_seconds > 0:
+        headers["Retry-After"] = str(int(exc.retry_after_seconds))
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=_envelope(
+            exc.error_code,
+            exc.message,
+        ),
+        headers=headers,
+    )
+
+
 def register_auth_exception_handlers(app) -> None:
+    app.add_exception_handler(LocationServiceError, location_service_error_handler)
     app.add_exception_handler(GrievanceApplicationError, grievance_application_error_handler)
     app.add_exception_handler(GrievanceNotFoundError, grievance_not_found_handler)
     app.add_exception_handler(GrievanceUnavailableError, grievance_unavailable_handler)

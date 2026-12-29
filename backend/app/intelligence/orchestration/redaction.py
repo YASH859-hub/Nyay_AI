@@ -28,6 +28,19 @@ _KV_SECRET_RE = re.compile(
     r"access[_\-]?token|refresh[_\-]?token)\s*[:=]\s*[^\s,;'\"]+",
     re.IGNORECASE,
 )
+_GEO_URI_RE = re.compile(
+    r"\bgeo:\s*-?\d{1,2}(?:\.\d+)?\s*,\s*-?\d{1,3}(?:\.\d+)?(?:[;,][^\s'\"]*)?",
+    re.IGNORECASE,
+)
+_GPS_LABELED_RE = re.compile(
+    r"\b(?:lat(?:itude)?|lon(?:gitude)?|lng)\s*[:=]\s*-?\d{1,3}(?:\.\d+)"
+    r"(?:\s*[,;/\s]\s*(?:lat(?:itude)?|lon(?:gitude)?|lng)\s*[:=]\s*-?\d{1,3}(?:\.\d+))?",
+    re.IGNORECASE,
+)
+_GPS_PAIR_RE = re.compile(
+    r"(?<![\d.])-?(?:[0-8]?\d\.\d{3,}|90\.0{3,})\s*[,;/]\s*"
+    r"-?(?:1[0-7]\d\.\d{3,}|[0-9]?\d\.\d{3,}|180\.0{3,})(?!\d)"
+)
 
 _FORBIDDEN_TRACE_FIELDS = frozenset(
     {
@@ -50,18 +63,35 @@ _FORBIDDEN_TRACE_FIELDS = frozenset(
         "user_id",
         "citizen_id",
         "display_name",
+        "latitude",
+        "longitude",
+        "lat",
+        "lon",
+        "lng",
+        "coords",
+        "coordinates",
+        "accuracy_meters",
+        "gps",
+        "geolocation",
+        "permission_state",
+        "location_permission",
+        "device_location",
+        "current_location",
     }
 )
 
 
 def redact_text(value: str | None) -> str:
-    """Redact emails, IDs, phone numbers, JWTs, and database URLs from text."""
+    """Redact emails, IDs, phone numbers, JWTs, GPS coordinates, and database URLs from text."""
     if not value:
         return ""
     cleaned = _DB_URL_RE.sub("[REDACTED_SECRET]", value)
     cleaned = _BEARER_OR_JWT_RE.sub("[REDACTED_SECRET]", cleaned)
     cleaned = _API_KEY_RE.sub("[REDACTED_SECRET]", cleaned)
     cleaned = _KV_SECRET_RE.sub("[REDACTED_SECRET]", cleaned)
+    cleaned = _GEO_URI_RE.sub("[REDACTED_LOCATION]", cleaned)
+    cleaned = _GPS_LABELED_RE.sub("[REDACTED_LOCATION]", cleaned)
+    cleaned = _GPS_PAIR_RE.sub("[REDACTED_LOCATION]", cleaned)
     cleaned = _EMAIL_RE.sub("[REDACTED_EMAIL]", cleaned)
     cleaned = _AADHAAR_RE.sub("[REDACTED_ID]", cleaned)
     cleaned = _PAN_RE.sub("[REDACTED_ID]", cleaned)
