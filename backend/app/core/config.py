@@ -133,14 +133,29 @@ class Settings(BaseSettings):
         ]
     )
 
-    llm_provider: Literal["disabled", "ollama"] = "ollama"
+    llm_provider: Literal["disabled", "ollama", "gemini"] = "ollama"
     ollama_base_url: str = Field(default="http://127.0.0.1:11434", repr=False)
     ollama_model: str = "qwen3:8b"
     ollama_timeout_seconds: float = Field(default=30.0, gt=0.0, le=120.0)
+    gemini_api_key: SecretStr | None = Field(default=None, repr=False)
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_base_url: str = Field(
+        default="https://generativelanguage.googleapis.com",
+        repr=False,
+    )
+    gemini_timeout_seconds: float = Field(default=20.0, gt=0.0, le=120.0)
+    gemini_thinking_budget: int | None = Field(default=0, ge=0, le=24576)
     sarvam_api_key: SecretStr | None = Field(default=None, repr=False)
+    embedding_provider: Literal["local", "huggingface", "disabled"] = "local"
     embedding_model_version: str = Field(
         default="d128750597153bb5987e10b1c3493a34e5a4502a"
     )
+    huggingface_api_token: SecretStr | None = Field(default=None, repr=False)
+    huggingface_embedding_base_url: str = Field(
+        default="https://router.huggingface.co/hf-inference/models/intfloat/multilingual-e5-base/pipeline/feature-extraction",
+        repr=False,
+    )
+    huggingface_embedding_timeout_seconds: float = Field(default=15.0, gt=0.0, le=60.0)
     ai_incident_days_window: int = Field(default=14, ge=1, le=90)
     ai_checkpoint_pool_max_size: int = Field(default=2, ge=1, le=10)
     ai_checkpoint_pool_timeout_seconds: float = Field(default=10.0, gt=0.0, le=30.0)
@@ -317,6 +332,46 @@ class Settings(BaseSettings):
             raise ValueError("OLLAMA_MODEL must not be blank.")
         return cleaned
 
+    @field_validator("gemini_model")
+    @classmethod
+    def validate_gemini_model(cls, value: str) -> str:
+        cleaned = value.strip()
+        if (
+            not cleaned
+            or len(cleaned) > 100
+            or "/" in cleaned
+            or "\\" in cleaned
+            or any(ch.isspace() for ch in cleaned)
+        ):
+            raise ValueError(
+                "GEMINI_MODEL must be a nonblank model identifier without whitespace or slashes."
+            )
+        return cleaned
+
+    @field_validator("gemini_base_url")
+    @classmethod
+    def validate_gemini_base_url(cls, value: str) -> str:
+        normalized = _validate_http_url(
+            value,
+            field_name="GEMINI_BASE_URL",
+            allow_loopback_http=True,
+        )
+        if normalized is None:
+            raise ValueError("GEMINI_BASE_URL must not be blank.")
+        return normalized
+
+    @field_validator("huggingface_embedding_base_url")
+    @classmethod
+    def validate_huggingface_embedding_base_url(cls, value: str) -> str:
+        normalized = _validate_http_url(
+            value,
+            field_name="HUGGINGFACE_EMBEDDING_BASE_URL",
+            allow_loopback_http=True,
+        )
+        if normalized is None:
+            raise ValueError("HUGGINGFACE_EMBEDDING_BASE_URL must not be blank.")
+        return normalized
+
     @field_validator("n8n_base_url")
     @classmethod
     def validate_n8n_base_url(cls, value: str) -> str:
@@ -416,6 +471,8 @@ class Settings(BaseSettings):
                 ("SUPABASE_JWKS_URL", self.supabase_jwks_url),
                 ("LANGFUSE_BASE_URL", self.langfuse_base_url),
                 ("LOCATION_GEOCODING_BASE_URL", self.location_geocoding_base_url),
+                ("GEMINI_BASE_URL", self.gemini_base_url),
+                ("HUGGINGFACE_EMBEDDING_BASE_URL", self.huggingface_embedding_base_url),
             ):
                 if url_value is not None and not url_value.startswith("https://"):
                     raise ValueError(f"{field_name} must use HTTPS in production.")

@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import hashlib
 import math
 import threading
 from typing import Any, Mapping
 
+import httpx
+
+from ...core.config import Settings
 from ...repositories.grievance import GrievanceProjectionRow, GrievanceRepository
 from ...repositories.history import HistoricalGrievanceRepository
 from ...schemas.embedding import DEFAULT_EMBEDDING_MODEL
@@ -15,6 +19,7 @@ from ..agents.incident import match_incident_candidates
 from ..agents.retrieval import retrieve_similar_grievances
 from ..retrieval.embeddings import E5Embedder
 from ..retrieval.grounding import PINNED_E5_BASE_SHA
+from ..retrieval.hf_embeddings import HuggingFaceE5Encoder
 from .contracts import (
     Agent03EvidencePackage,
     Agent04IncidentCandidates,
@@ -24,7 +29,7 @@ from .contracts import (
 from .redaction import redact_text
 
 _EMBEDDER_LOCK = threading.Lock()
-_SHARED_EMBEDDERS: dict[tuple[str, str], E5Embedder] = {}
+_SHARED_EMBEDDERS: dict[tuple[str, ...], E5Embedder] = {}
 
 
 def get_shared_e5_embedder(
@@ -33,13 +38,83 @@ def get_shared_e5_embedder(
     model_version: str = PINNED_E5_BASE_SHA,
 ) -> E5Embedder:
     """Return a cached lazy E5Embedder instance without loading model weights at import time."""
-    key = (model_name, model_version)
+    key = ("local", model_name, model_version)
     with _EMBEDDER_LOCK:
         embedder = _SHARED_EMBEDDERS.get(key)
         if embedder is None:
             embedder = E5Embedder(model_name=model_name, revision=model_version)
             _SHARED_EMBEDDERS[key] = embedder
         return embedder
+
+
+def _fail_closed_encoder(reason: str):
+    def _encode(_texts: list[str], _batch_size: int):
+        raise RuntimeError(reason)
+
+    return _encode
+
+
+def build_e5_embedder(
+    settings: Settings,
+    *,
+    model_name: str = DEFAULT_EMBEDDING_MODEL,
+    transport: httpx.BaseTransport | None = None,
+) -> E5Embedder:
+    """Build or fetch the configured E5Embedder (local, Hugging Face Inference API, or disabled)."""
+    model_version = settings.embedding_model_version
+    if settings.embedding_provider == "disabled":
+        return E5Embedder(
+            model_name=model_name,
+            revision=model_version,
+            encoder_fn=_fail_closed_encoder("Embedding provider is disabled."),
+        )
+    if settings.embedding_provider == "huggingface":
+        raw_token = (
+            settings.huggingface_api_token.get_secret_value().strip()
+            if settings.huggingface_api_token is not None
+            else ""
+        )
+        if not raw_token:
+            return E5Embedder(
+                model_name=model_name,
+                revision=model_version,
+                encoder_fn=_fail_closed_encoder("Hugging Face API token is not configured."),
+            )
+        encoder = HuggingFaceE5Encoder(
+            api_token=raw_token,
+            base_url=settings.huggingface_embedding_base_url,
+            timeout_seconds=settings.huggingface_embedding_timeout_seconds,
+            transport=transport,
+        )
+        if transport is not None:
+            return E5Embedder(
+                model_name=model_name,
+                revision=model_version,
+                encoder_fn=encoder,
+            )
+        token_fp = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()[:16]
+        key = (
+            "huggingface",
+            model_name,
+            model_version,
+            settings.huggingface_embedding_base_url,
+            str(settings.huggingface_embedding_timeout_seconds),
+            token_fp,
+        )
+        with _EMBEDDER_LOCK:
+            embedder = _SHARED_EMBEDDERS.get(key)
+            if embedder is None:
+                embedder = E5Embedder(
+                    model_name=model_name,
+                    revision=model_version,
+                    encoder_fn=encoder,
+                )
+                _SHARED_EMBEDDERS[key] = embedder
+            return embedder
+    return get_shared_e5_embedder(
+        model_name=model_name,
+        model_version=model_version,
+    )
 
 
 _SUPPORTED_SCORE_TYPES = frozenset(

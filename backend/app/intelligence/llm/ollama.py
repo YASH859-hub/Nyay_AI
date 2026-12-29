@@ -13,7 +13,7 @@ from pydantic import BaseModel, ValidationError
 
 from ...core.config import Settings
 from ..observability.base import ModelGenerationMetrics
-from .base import LLMOutputValidationError, LLMUnavailableError
+from .base import LLMOutputValidationError, LLMUnavailableError, StructuredLLMClient
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
@@ -213,9 +213,27 @@ def build_llm_client(
     settings: Settings,
     *,
     transport: httpx.BaseTransport | None = None,
-) -> OllamaQwenClient | DisabledLLMClient:
+) -> StructuredLLMClient:
     if settings.llm_provider == "disabled":
         return DisabledLLMClient()
+    if settings.llm_provider == "gemini":
+        from .gemini import GeminiStructuredClient
+
+        raw_key = (
+            settings.gemini_api_key.get_secret_value().strip()
+            if settings.gemini_api_key is not None
+            else ""
+        )
+        if not raw_key:
+            return DisabledLLMClient(reason="GEMINI_API_KEY_MISSING")
+        return GeminiStructuredClient(
+            api_key=raw_key,
+            model=settings.gemini_model,
+            base_url=settings.gemini_base_url,
+            timeout_seconds=settings.gemini_timeout_seconds,
+            thinking_budget=settings.gemini_thinking_budget,
+            transport=transport,
+        )
     return OllamaQwenClient(
         base_url=settings.ollama_base_url,
         model=settings.ollama_model,

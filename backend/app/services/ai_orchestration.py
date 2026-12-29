@@ -66,6 +66,7 @@ from ..schemas.ai import (
 )
 from .location import resolve_incident_location_suggestion
 from ..schemas.auth import AuthenticatedUserContext
+from ..schemas.embedding import sanitize_grievance_text
 from ..schemas.identity import PlatformRole, PreferredLanguage
 from ..services.ai_audit import AIAuditServiceProtocol, NoOpAIAuditService
 from ..services.embedding import HistoricalEmbeddingService
@@ -749,19 +750,33 @@ def execute_citizen_intake_released(
         precomputed_query_text = redact_text(
             extracted.get("description_redacted") or a01_state["raw_text"]
         )
+        precomputed_keys: set[str] = set()
+        if precomputed_query_text:
+            precomputed_keys.add(precomputed_query_text)
+            try:
+                precomputed_keys.add(sanitize_grievance_text(precomputed_query_text))
+            except ValueError:
+                pass
         cached_vector: list[float] | None = None
+        embed_attempted = False
+        embed_error: Exception | None = None
         if precomputed_query_text:
             embed_fn = getattr(active_embedder, "embed_query", None)
             if callable(embed_fn):
+                embed_attempted = True
                 try:
                     cached_vector = list(embed_fn(precomputed_query_text, sanitize=True))
-                except Exception:
+                except Exception as exc:
                     cached_vector = None
+                    embed_error = exc
 
         class _PrecomputedQueryEmbedder:
             def embed_query(self, text_value: str, *, sanitize: bool = True):
-                if cached_vector is not None and text_value == precomputed_query_text:
-                    return cached_vector
+                if text_value in precomputed_keys:
+                    if cached_vector is not None:
+                        return cached_vector
+                    if embed_attempted and embed_error is not None:
+                        raise embed_error
                 return active_embedder.embed_query(text_value, sanitize=sanitize)  # type: ignore[attr-defined]
 
         # Phase 3: Open fresh short-lived read-only DB session for live A02 master recheck + A03/A04 search.

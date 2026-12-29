@@ -17,8 +17,8 @@ from ...intelligence.orchestration import (
     GrievanceIncidentSearchAdapter,
     PgVectorRetrievalSearchAdapter,
     RepositoryPolicyMasterAdapter,
+    build_e5_embedder,
     get_postgres_checkpointer,
-    get_shared_e5_embedder,
 )
 from ...intelligence.orchestration.redaction import redact_text
 from ...intelligence.speech.input_handler import prepare_input
@@ -75,7 +75,7 @@ def get_ai_orchestration_service(
     retrieval_port = PgVectorRetrievalSearchAdapter(
         HistoricalEmbeddingService(HistoricalEmbeddingRepository(session)),
         history_repository=history_repo,
-        embedder=get_shared_e5_embedder(model_version=settings.embedding_model_version),
+        embedder=build_e5_embedder(settings),
         model_version=settings.embedding_model_version,
     )
     grievance_repo = GrievanceRepository(session)
@@ -118,6 +118,7 @@ def get_citizen_intake_runner() -> Callable[[AuthenticatedUserContext, AIIntakeA
             payload,
             llm_client=llm_client,
             embedding_model_version=settings.embedding_model_version,
+            embedder=build_e5_embedder(settings),
             checkpointer=get_postgres_checkpointer(settings),
             audit_service=build_ai_audit_service(settings),
             observability=get_observability_adapter(settings),
