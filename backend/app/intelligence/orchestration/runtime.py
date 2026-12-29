@@ -119,6 +119,43 @@ def _derive_reason_code_from_entry(
     return None
 
 
+def _entry_fallback_used(
+    entry: RedactedTraceEntry,
+    raw_output: dict[str, Any],
+    llm_metrics_dict: dict[str, Any] | None,
+) -> bool:
+    is_real_a01_extract = (
+        entry.agent_id.value == "A01" and entry.action == "intake_extract"
+    )
+    return bool(
+        (
+            is_real_a01_extract
+            and (
+                entry.outcome == "FALLBACK"
+                or bool(llm_metrics_dict and llm_metrics_dict.get("fallback_used"))
+            )
+        )
+        or (
+            entry.agent_id.value == "A03"
+            and (
+                entry.outcome == "FALLBACK"
+                or (raw_output.get("a03") or {}).get("backend_available") is False
+            )
+        )
+        or (
+            entry.agent_id.value == "A04"
+            and (
+                entry.outcome == "FALLBACK"
+                or (raw_output.get("a04") or {}).get("backend_available") is False
+            )
+        )
+        or (
+            entry.agent_id.value == "A05"
+            and bool((raw_output.get("a05") or {}).get("fallback_used"))
+        )
+    )
+
+
 def _classify_trace_event_type(entry: RedactedTraceEntry) -> str:
     if entry.outcome == "DENIED":
         return "AUTHORIZATION_DENIED"
@@ -333,10 +370,7 @@ class NyaySaathiOrchestrator:
                     entry.agent_id.value == "A01" and entry.action == "intake_extract"
                 )
                 conf = a01_data.get("confidence") if entry.agent_id.value == "A01" else None
-                fallback_flag = bool(
-                    (is_real_a01_extract and (entry.outcome == "FALLBACK" or bool(llm_metrics_dict and llm_metrics_dict.get("fallback_used"))))
-                    or (entry.agent_id.value == "A05" and bool((raw_output.get("a05") or {}).get("fallback_used")))
-                )
+                fallback_flag = _entry_fallback_used(entry, raw_output, llm_metrics_dict)
                 model_name = (
                     llm_metrics_dict.get("model_name")
                     if is_real_a01_extract and llm_metrics_dict
@@ -464,13 +498,7 @@ class NyaySaathiOrchestrator:
                     entry.agent_id.value == "A01" and entry.action == "intake_extract"
                 )
                 conf = a01_data.get("confidence") if entry.agent_id.value == "A01" else None
-                fallback_flag = bool(
-                    is_real_a01_extract
-                    and (
-                        entry.outcome == "FALLBACK"
-                        or bool(llm_metrics_dict and llm_metrics_dict.get("fallback_used"))
-                    )
-                )
+                fallback_flag = _entry_fallback_used(entry, raw_output, llm_metrics_dict)
                 obs = self._obs.start_agent_observation(
                     trace_handle,
                     agent_id=entry.agent_id.value,

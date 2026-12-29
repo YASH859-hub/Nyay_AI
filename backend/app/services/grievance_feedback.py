@@ -930,7 +930,7 @@ class GrievanceFeedbackService:
                     public_resolution_summary=r.public_resolution_summary,
                     resolved_at=ensure_utc(r.resolved_at),
                     resolved_within_sla=compute_resolution_sla_metrics(
-                        sla_due_at=grievance_row.sla_due_at,
+                        sla_due_at=grievance_row.resolved_sla_due_at,
                         resolved_at=r.resolved_at,
                     ),
                     feedback=fb_item,

@@ -550,6 +550,390 @@
         "title": "AISpeechTranscribeResponse",
         "type": "object"
       },
+      "ActivePolicyResponse": {
+        "additionalProperties": false,
+        "description": "Publicly safe active policy metadata returned by GET /api/v1/policies/active.",
+        "properties": {
+          "activated_at": {
+            "format": "date-time",
+            "title": "Activated At",
+            "type": "string"
+          },
+          "category_count": {
+            "minimum": 0.0,
+            "title": "Category Count",
+            "type": "integer"
+          },
+          "department_count": {
+            "minimum": 0.0,
+            "title": "Department Count",
+            "type": "integer"
+          },
+          "field_count": {
+            "minimum": 0.0,
+            "title": "Field Count",
+            "type": "integer"
+          },
+          "policy_revision": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Policy Revision",
+            "type": "string"
+          },
+          "policy_version": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Policy Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "policy_version",
+          "policy_revision",
+          "activated_at",
+          "category_count",
+          "department_count",
+          "field_count"
+        ],
+        "title": "ActivePolicyResponse",
+        "type": "object"
+      },
+      "AdminPolicyActivateResponse": {
+        "additionalProperties": false,
+        "description": "Response returned by POST /api/v1/admin/policies/activate.",
+        "properties": {
+          "activated": {
+            "title": "Activated",
+            "type": "boolean"
+          },
+          "activated_at": {
+            "format": "date-time",
+            "title": "Activated At",
+            "type": "string"
+          },
+          "active_version": {
+            "title": "Active Version",
+            "type": "string"
+          },
+          "affected_open_cases": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Affected Open Cases",
+            "type": "integer"
+          },
+          "deadline_changes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Deadline Changes",
+            "type": "integer"
+          },
+          "follow_ups_required": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Follow Ups Required",
+            "type": "integer"
+          },
+          "idempotent_replay": {
+            "default": false,
+            "title": "Idempotent Replay",
+            "type": "boolean"
+          },
+          "policy_revision": {
+            "title": "Policy Revision",
+            "type": "string"
+          },
+          "previous_version": {
+            "title": "Previous Version",
+            "type": "string"
+          },
+          "review_changes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Review Changes",
+            "type": "integer"
+          },
+          "routing_changes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Routing Changes",
+            "type": "integer"
+          },
+          "snapshot_fingerprint": {
+            "title": "Snapshot Fingerprint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "activated",
+          "previous_version",
+          "active_version",
+          "policy_revision",
+          "snapshot_fingerprint",
+          "activated_at"
+        ],
+        "title": "AdminPolicyActivateResponse",
+        "type": "object"
+      },
+      "AdminPolicyHistoryItem": {
+        "additionalProperties": false,
+        "description": "Single activation audit entry returned by GET /api/v1/admin/policies/history.",
+        "properties": {
+          "affected_open_cases": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Affected Open Cases",
+            "type": "integer"
+          },
+          "deadline_changes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Deadline Changes",
+            "type": "integer"
+          },
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "follow_ups_required": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Follow Ups Required",
+            "type": "integer"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "policy_revision": {
+            "title": "Policy Revision",
+            "type": "string"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "previous_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Version"
+          },
+          "review_changes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Review Changes",
+            "type": "integer"
+          },
+          "routing_changes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Routing Changes",
+            "type": "integer"
+          },
+          "snapshot_fingerprint": {
+            "title": "Snapshot Fingerprint",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "policy_version",
+          "policy_revision",
+          "snapshot_fingerprint",
+          "status",
+          "occurred_at"
+        ],
+        "title": "AdminPolicyHistoryItem",
+        "type": "object"
+      },
+      "AdminPolicyHistoryResponse": {
+        "additionalProperties": false,
+        "description": "Paginated/bounded activation audit history for GET /api/v1/admin/policies/history.",
+        "properties": {
+          "active_revision": {
+            "title": "Active Revision",
+            "type": "string"
+          },
+          "active_version": {
+            "title": "Active Version",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminPolicyHistoryItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "active_version",
+          "active_revision"
+        ],
+        "title": "AdminPolicyHistoryResponse",
+        "type": "object"
+      },
+      "AdminPolicyPreviewResponse": {
+        "additionalProperties": false,
+        "description": "Impact preview returned by POST /api/v1/admin/policies/preview (never activates).",
+        "properties": {
+          "affected_open_cases": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Affected Open Cases",
+            "type": "integer"
+          },
+          "current_revision": {
+            "title": "Current Revision",
+            "type": "string"
+          },
+          "current_version": {
+            "title": "Current Version",
+            "type": "string"
+          },
+          "deadline_changes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Deadline Changes",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyValidationErrorItem"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "follow_ups_required": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Follow Ups Required",
+            "type": "integer"
+          },
+          "requested_version": {
+            "title": "Requested Version",
+            "type": "string"
+          },
+          "review_changes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Review Changes",
+            "type": "integer"
+          },
+          "routing_changes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Routing Changes",
+            "type": "integer"
+          },
+          "snapshot_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Fingerprint"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "current_version",
+          "current_revision",
+          "requested_version",
+          "valid"
+        ],
+        "title": "AdminPolicyPreviewResponse",
+        "type": "object"
+      },
+      "AdminPolicyValidateResponse": {
+        "additionalProperties": false,
+        "description": "Response for POST /api/v1/admin/policies/validate (never activates).",
+        "properties": {
+          "active_revision": {
+            "title": "Active Revision",
+            "type": "string"
+          },
+          "active_version": {
+            "title": "Active Version",
+            "type": "string"
+          },
+          "category_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Category Count",
+            "type": "integer"
+          },
+          "department_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Department Count",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyValidationErrorItem"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "field_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Field Count",
+            "type": "integer"
+          },
+          "local_rule_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Local Rule Count",
+            "type": "integer"
+          },
+          "requested_version": {
+            "title": "Requested Version",
+            "type": "string"
+          },
+          "snapshot_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Fingerprint"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid",
+          "requested_version",
+          "active_version",
+          "active_revision"
+        ],
+        "title": "AdminPolicyValidateResponse",
+        "type": "object"
+      },
       "Agent01Extraction": {
         "additionalProperties": false,
         "description": "Structured multilingual intake slots produced by Agent A01.",
@@ -1629,6 +2013,86 @@
         ],
         "title": "AttachmentUploadStatus",
         "type": "string"
+      },
+      "Body_adminActivatePolicySnapshot": {
+        "properties": {
+          "archive": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "Archive",
+            "type": "string"
+          },
+          "expected_policy_revision": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Policy Revision",
+            "type": "string"
+          },
+          "expected_snapshot_fingerprint": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Expected Snapshot Fingerprint",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 32,
+            "minLength": 2,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "archive",
+          "version",
+          "expected_policy_revision",
+          "expected_snapshot_fingerprint"
+        ],
+        "title": "Body_adminActivatePolicySnapshot",
+        "type": "object"
+      },
+      "Body_adminPreviewPolicySnapshot": {
+        "properties": {
+          "archive": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "Archive",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 32,
+            "minLength": 2,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "archive",
+          "version"
+        ],
+        "title": "Body_adminPreviewPolicySnapshot",
+        "type": "object"
+      },
+      "Body_adminValidatePolicySnapshot": {
+        "properties": {
+          "archive": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "Archive",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 32,
+            "minLength": 2,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "archive",
+          "version"
+        ],
+        "title": "Body_adminValidatePolicySnapshot",
+        "type": "object"
       },
       "Body_transcribeCitizenSpeech": {
         "properties": {
@@ -3191,6 +3655,81 @@
         "title": "DepartmentWorkloadSummary",
         "type": "object"
       },
+      "DynamicFieldDefinition": {
+        "additionalProperties": false,
+        "description": "Self-describing dynamic intake field definition for frontend rendering & validation.",
+        "properties": {
+          "field_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Field Id",
+            "type": "string"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum"
+          },
+          "options": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "prompt": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "required": {
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "$ref": "#/components/schemas/DynamicFieldType"
+          }
+        },
+        "required": [
+          "field_id",
+          "prompt",
+          "type"
+        ],
+        "title": "DynamicFieldDefinition",
+        "type": "object"
+      },
+      "DynamicFieldType": {
+        "description": "Supported dynamic intake question types from fields.csv.",
+        "enum": [
+          "text",
+          "integer",
+          "boolean",
+          "enum"
+        ],
+        "title": "DynamicFieldType",
+        "type": "string"
+      },
       "EligibleOfficerListResponse": {
         "additionalProperties": false,
         "description": "Supervisor roster of active officers in a department.",
@@ -3410,6 +3949,16 @@
         "title": "EvidenceComparisonResponse",
         "type": "object"
       },
+      "EvidenceMode": {
+        "description": "Resolution evidence requirement mode across policy versions V1-V4.",
+        "enum": [
+          "ORIGINAL",
+          "before_after",
+          "officer_note"
+        ],
+        "title": "EvidenceMode",
+        "type": "string"
+      },
       "EvidenceType": {
         "enum": [
           "CITIZEN_INITIAL",
@@ -3429,6 +3978,49 @@
         "title": "EvidenceVariant",
         "type": "string"
       },
+      "FieldValidationCode": {
+        "description": "Stable machine-readable codes for dynamic answer validation errors.",
+        "enum": [
+          "FIELD_REQUIRED",
+          "INVALID_TEXT",
+          "INVALID_INTEGER",
+          "INTEGER_OUT_OF_RANGE",
+          "INVALID_BOOLEAN",
+          "INVALID_ENUM",
+          "UNKNOWN_FIELD",
+          "INVALID_ANSWER_OBJECT"
+        ],
+        "title": "FieldValidationCode",
+        "type": "string"
+      },
+      "FieldValidationIssue": {
+        "additionalProperties": false,
+        "description": "Structured per-field validation failure safe for citizen and API display.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/FieldValidationCode"
+          },
+          "field_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Field Id",
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field_id",
+          "code",
+          "message"
+        ],
+        "title": "FieldValidationIssue",
+        "type": "object"
+      },
       "GrievanceActorType": {
         "enum": [
           "CITIZEN",
@@ -3438,6 +4030,98 @@
         ],
         "title": "GrievanceActorType",
         "type": "string"
+      },
+      "GrievanceAnswersPatchRequest": {
+        "additionalProperties": false,
+        "description": "Partial dynamic answer update for PATCH /api/v1/grievances/{grievance_id}/answers.",
+        "properties": {
+          "answers": {
+            "additionalProperties": true,
+            "minProperties": 1,
+            "title": "Answers",
+            "type": "object"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "policy_revision": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Revision"
+          }
+        },
+        "required": [
+          "expected_version",
+          "answers"
+        ],
+        "title": "GrievanceAnswersPatchRequest",
+        "type": "object"
+      },
+      "GrievanceAnswersPatchResponse": {
+        "additionalProperties": false,
+        "description": "Result of PATCH /api/v1/grievances/{grievance_id}/answers.",
+        "properties": {
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "grievance_version": {
+            "minimum": 1.0,
+            "title": "Grievance Version",
+            "type": "integer"
+          },
+          "invalid_fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldValidationIssue"
+            },
+            "title": "Invalid Fields",
+            "type": "array"
+          },
+          "missing_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "policy_revision": {
+            "title": "Policy Revision",
+            "type": "string"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "requires_follow_up": {
+            "title": "Requires Follow Up",
+            "type": "boolean"
+          },
+          "submitted_answers": {
+            "additionalProperties": true,
+            "title": "Submitted Answers",
+            "type": "object"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "policy_version",
+          "policy_revision",
+          "grievance_version",
+          "requires_follow_up"
+        ],
+        "title": "GrievanceAnswersPatchResponse",
+        "type": "object"
       },
       "GrievanceAssignRequest": {
         "additionalProperties": false,
@@ -3524,6 +4208,18 @@
         "additionalProperties": false,
         "description": "Strict allowlisted submission payload for POST /api/v1/grievances.",
         "properties": {
+          "answers": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answers"
+          },
           "category_id": {
             "maxLength": 100,
             "minLength": 1,
@@ -3550,6 +4246,19 @@
           },
           "original_language": {
             "$ref": "#/components/schemas/PreferredLanguage"
+          },
+          "policy_revision": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Revision"
           },
           "taluka_name": {
             "maxLength": 200,
@@ -3624,6 +4333,273 @@
         ],
         "title": "GrievanceEventType",
         "type": "string"
+      },
+      "GrievancePolicyCitizenResponse": {
+        "additionalProperties": false,
+        "description": "Citizen-safe view returned by GET /api/v1/grievances/{grievance_id}/policy.\n\nStrictly omits mock_webhook_id, internal review_reasons, and internal assignment IDs.",
+        "properties": {
+          "category_id": {
+            "title": "Category Id",
+            "type": "string"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "department_name": {
+            "title": "Department Name",
+            "type": "string"
+          },
+          "effective_deadline": {
+            "format": "date-time",
+            "title": "Effective Deadline",
+            "type": "string"
+          },
+          "effective_sla_days": {
+            "exclusiveMinimum": 0.0,
+            "title": "Effective Sla Days",
+            "type": "integer"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "grievance_version": {
+            "minimum": 1.0,
+            "title": "Grievance Version",
+            "type": "integer"
+          },
+          "human_review_required": {
+            "title": "Human Review Required",
+            "type": "boolean"
+          },
+          "identity_protected": {
+            "title": "Identity Protected",
+            "type": "boolean"
+          },
+          "invalid_fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldValidationIssue"
+            },
+            "title": "Invalid Fields",
+            "type": "array"
+          },
+          "missing_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "original_deadline": {
+            "format": "date-time",
+            "title": "Original Deadline",
+            "type": "string"
+          },
+          "original_submitted_at": {
+            "format": "date-time",
+            "title": "Original Submitted At",
+            "type": "string"
+          },
+          "policy_revision": {
+            "title": "Policy Revision",
+            "type": "string"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "required_fields": {
+            "items": {
+              "$ref": "#/components/schemas/DynamicFieldDefinition"
+            },
+            "title": "Required Fields",
+            "type": "array"
+          },
+          "requires_follow_up": {
+            "title": "Requires Follow Up",
+            "type": "boolean"
+          },
+          "submitted_answers": {
+            "additionalProperties": true,
+            "title": "Submitted Answers",
+            "type": "object"
+          },
+          "taluka_name": {
+            "title": "Taluka Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "policy_version",
+          "policy_revision",
+          "category_id",
+          "taluka_name",
+          "department_id",
+          "department_name",
+          "original_submitted_at",
+          "original_deadline",
+          "effective_deadline",
+          "effective_sla_days",
+          "human_review_required",
+          "identity_protected",
+          "requires_follow_up",
+          "grievance_version"
+        ],
+        "title": "GrievancePolicyCitizenResponse",
+        "type": "object"
+      },
+      "GrievancePolicyStaffResponse": {
+        "additionalProperties": false,
+        "description": "Staff/Admin-authorized extension including evidence mode and escalation windows.",
+        "properties": {
+          "category_id": {
+            "title": "Category Id",
+            "type": "string"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "department_name": {
+            "title": "Department Name",
+            "type": "string"
+          },
+          "effective_assignee": {
+            "title": "Effective Assignee",
+            "type": "string"
+          },
+          "effective_deadline": {
+            "format": "date-time",
+            "title": "Effective Deadline",
+            "type": "string"
+          },
+          "effective_sla_days": {
+            "exclusiveMinimum": 0.0,
+            "title": "Effective Sla Days",
+            "type": "integer"
+          },
+          "evidence_mode": {
+            "$ref": "#/components/schemas/EvidenceMode"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "grievance_version": {
+            "minimum": 1.0,
+            "title": "Grievance Version",
+            "type": "integer"
+          },
+          "human_review_required": {
+            "title": "Human Review Required",
+            "type": "boolean"
+          },
+          "identity_protected": {
+            "title": "Identity Protected",
+            "type": "boolean"
+          },
+          "invalid_fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldValidationIssue"
+            },
+            "title": "Invalid Fields",
+            "type": "array"
+          },
+          "local_rule_applied": {
+            "title": "Local Rule Applied",
+            "type": "boolean"
+          },
+          "missing_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "original_deadline": {
+            "format": "date-time",
+            "title": "Original Deadline",
+            "type": "string"
+          },
+          "original_submitted_at": {
+            "format": "date-time",
+            "title": "Original Submitted At",
+            "type": "string"
+          },
+          "policy_revision": {
+            "title": "Policy Revision",
+            "type": "string"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "required_fields": {
+            "items": {
+              "$ref": "#/components/schemas/DynamicFieldDefinition"
+            },
+            "title": "Required Fields",
+            "type": "array"
+          },
+          "requires_follow_up": {
+            "title": "Requires Follow Up",
+            "type": "boolean"
+          },
+          "review_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Review Reasons",
+            "type": "array"
+          },
+          "senior_officer_hours": {
+            "exclusiveMinimum": 0.0,
+            "title": "Senior Officer Hours",
+            "type": "integer"
+          },
+          "submitted_answers": {
+            "additionalProperties": true,
+            "title": "Submitted Answers",
+            "type": "object"
+          },
+          "supervisor_hours": {
+            "exclusiveMinimum": 0.0,
+            "title": "Supervisor Hours",
+            "type": "integer"
+          },
+          "taluka_name": {
+            "title": "Taluka Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "policy_version",
+          "policy_revision",
+          "category_id",
+          "taluka_name",
+          "department_id",
+          "department_name",
+          "original_submitted_at",
+          "original_deadline",
+          "effective_deadline",
+          "effective_sla_days",
+          "human_review_required",
+          "identity_protected",
+          "requires_follow_up",
+          "grievance_version",
+          "effective_assignee",
+          "local_rule_applied",
+          "evidence_mode",
+          "supervisor_hours",
+          "senior_officer_hours"
+        ],
+        "title": "GrievancePolicyStaffResponse",
+        "type": "object"
       },
       "GrievancePriority": {
         "enum": [
@@ -4497,6 +5473,228 @@
         ],
         "title": "PlatformRole",
         "type": "string"
+      },
+      "PolicyEvaluateRequest": {
+        "additionalProperties": false,
+        "description": "Preview/validation request for POST /api/v1/policies/evaluate (no workflow mutation).",
+        "properties": {
+          "answers": {
+            "additionalProperties": true,
+            "title": "Answers",
+            "type": "object"
+          },
+          "category_id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Category Id",
+            "type": "string"
+          },
+          "taluka_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Taluka Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category_id",
+          "taluka_name"
+        ],
+        "title": "PolicyEvaluateRequest",
+        "type": "object"
+      },
+      "PolicyEvaluateResponse": {
+        "additionalProperties": false,
+        "description": "Citizen-safe preview response for POST /api/v1/policies/evaluate.",
+        "properties": {
+          "category_id": {
+            "title": "Category Id",
+            "type": "string"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "department_name": {
+            "title": "Department Name",
+            "type": "string"
+          },
+          "human_review_required": {
+            "title": "Human Review Required",
+            "type": "boolean"
+          },
+          "invalid_fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldValidationIssue"
+            },
+            "title": "Invalid Fields",
+            "type": "array"
+          },
+          "missing_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "policy_revision": {
+            "title": "Policy Revision",
+            "type": "string"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "requires_citizen_confirmation": {
+            "default": true,
+            "title": "Requires Citizen Confirmation",
+            "type": "boolean"
+          },
+          "requires_follow_up": {
+            "title": "Requires Follow Up",
+            "type": "boolean"
+          },
+          "sla_days": {
+            "exclusiveMinimum": 0.0,
+            "title": "Sla Days",
+            "type": "integer"
+          },
+          "taluka_name": {
+            "title": "Taluka Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "policy_version",
+          "policy_revision",
+          "category_id",
+          "taluka_name",
+          "department_id",
+          "department_name",
+          "sla_days",
+          "requires_follow_up",
+          "human_review_required"
+        ],
+        "title": "PolicyEvaluateResponse",
+        "type": "object"
+      },
+      "PolicyIntakeSchemaResponse": {
+        "additionalProperties": false,
+        "description": "Citizen-safe dynamic intake schema returned by GET /api/v1/policies/intake-schema.",
+        "properties": {
+          "category_id": {
+            "title": "Category Id",
+            "type": "string"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "department_name": {
+            "title": "Department Name",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/DynamicFieldDefinition"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "human_review_required": {
+            "title": "Human Review Required",
+            "type": "boolean"
+          },
+          "policy_revision": {
+            "title": "Policy Revision",
+            "type": "string"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "requires_citizen_confirmation": {
+            "default": true,
+            "title": "Requires Citizen Confirmation",
+            "type": "boolean"
+          },
+          "sla_days": {
+            "exclusiveMinimum": 0.0,
+            "title": "Sla Days",
+            "type": "integer"
+          },
+          "taluka_name": {
+            "title": "Taluka Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "policy_version",
+          "policy_revision",
+          "category_id",
+          "taluka_name",
+          "department_id",
+          "department_name",
+          "sla_days",
+          "human_review_required"
+        ],
+        "title": "PolicyIntakeSchemaResponse",
+        "type": "object"
+      },
+      "PolicyValidationErrorItem": {
+        "additionalProperties": false,
+        "description": "Structured snapshot validation failure with file name, physical CSV line, and ID.",
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "file": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "File",
+            "type": "string"
+          },
+          "identifier": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identifier"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "message": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "code",
+          "message"
+        ],
+        "title": "PolicyValidationErrorItem",
+        "type": "object"
       },
       "PreferredLanguage": {
         "enum": [
@@ -5988,6 +7186,354 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/policies/activate": {
+      "post": {
+        "operationId": "adminActivatePolicySnapshot",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_adminActivatePolicySnapshot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPolicyActivateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Atomically activate a validated replacement policy snapshot and reassess open grievances (ADMIN only)",
+        "tags": [
+          "Admin Live Policy"
+        ]
+      }
+    },
+    "/api/v1/admin/policies/history": {
+      "get": {
+        "operationId": "adminGetPolicyHistory",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPolicyHistoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List chronological live policy activation history (ADMIN only)",
+        "tags": [
+          "Admin Live Policy"
+        ]
+      }
+    },
+    "/api/v1/admin/policies/preview": {
+      "post": {
+        "operationId": "adminPreviewPolicySnapshot",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_adminPreviewPolicySnapshot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPolicyPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview open-case impact of activating a policy ZIP snapshot without mutating state (ADMIN only)",
+        "tags": [
+          "Admin Live Policy"
+        ]
+      }
+    },
+    "/api/v1/admin/policies/validate": {
+      "post": {
+        "operationId": "adminValidatePolicySnapshot",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_adminValidatePolicySnapshot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPolicyValidateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Validate a replacement policy ZIP snapshot without activating it (ADMIN only)",
+        "tags": [
+          "Admin Live Policy"
+        ]
+      }
+    },
     "/api/v1/ai/copilot/analyze": {
       "post": {
         "operationId": "analyzeStaffCopilot",
@@ -7676,6 +9222,114 @@
         ]
       }
     },
+    "/api/v1/grievances/{grievance_id}/answers": {
+      "patch": {
+        "operationId": "patchGrievanceAnswers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrievanceAnswersPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrievanceAnswersPatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit partial or updated dynamic follow-up answers for an owned grievance",
+        "tags": [
+          "Live Policy"
+        ]
+      }
+    },
     "/api/v1/grievances/{grievance_id}/attachments": {
       "get": {
         "description": "Returns paginated, role-filtered metadata projections without private object keys.",
@@ -8460,6 +10114,102 @@
         ]
       }
     },
+    "/api/v1/grievances/{grievance_id}/policy": {
+      "get": {
+        "operationId": "getGrievanceEffectivePolicy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/GrievancePolicyStaffResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GrievancePolicyCitizenResponse"
+                    }
+                  ],
+                  "title": "Response Getgrievanceeffectivepolicy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect effective live policy, deadlines, and follow-up status for an authorized grievance",
+        "tags": [
+          "Live Policy"
+        ]
+      }
+    },
     "/api/v1/grievances/{grievance_id}/reopen": {
       "post": {
         "description": "Reopens a CLOSED grievance back to REOPENED by the owning active CITIZEN with a mandatory reason (10-2000 characters) when the issue recurs, permanently preserving the previous CONFIRM feedback decision.",
@@ -8808,6 +10558,228 @@
         "summary": "Resolve foreground device coordinates into an editable Nanded district location suggestion",
         "tags": [
           "Citizen Location"
+        ]
+      }
+    },
+    "/api/v1/policies/active": {
+      "get": {
+        "operationId": "getActiveLivePolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivePolicyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get active live policy metadata",
+        "tags": [
+          "Live Policy"
+        ]
+      }
+    },
+    "/api/v1/policies/evaluate": {
+      "post": {
+        "operationId": "evaluateLivePolicy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyEvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyEvaluateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview effective policy routing and validate dynamic answers without mutating state",
+        "tags": [
+          "Live Policy"
+        ]
+      }
+    },
+    "/api/v1/policies/intake-schema": {
+      "get": {
+        "operationId": "getPolicyIntakeSchema",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category_id",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Category Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "taluka_name",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Taluka Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyIntakeSchemaResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get dynamic intake questions and effective routing for a category and taluka",
+        "tags": [
+          "Live Policy"
         ]
       }
     },
