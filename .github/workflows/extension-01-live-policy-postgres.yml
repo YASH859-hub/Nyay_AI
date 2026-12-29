@@ -1,0 +1,118 @@
+name: Extension 01 - Live Policy PostgreSQL Integration
+
+on:
+  push:
+    branches:
+      - dev/yash
+      - develop
+  pull_request:
+    branches:
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-01-live-policy-postgres-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e01-live-policy-postgres:
+    name: Extension 01 - Live Policy & Schema PostgreSQL 17 Integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: nyay_grievance_test
+          POSTGRES_USER: nyay_grievance_test
+          POSTGRES_PASSWORD: nyay_ci_grievance_disposable_only
+        ports:
+          - 54331:5432
+        options: >-
+          --health-cmd="pg_isready -U nyay_grievance_test -d nyay_grievance_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      NYAY_IGNORE_ENV_FILE: "true"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      TEST_DISPOSABLE_MUTATION: "true"
+      TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
+      TEST_DATABASE_URL: "postgresql+psycopg://nyay_grievance_test:nyay_ci_grievance_disposable_only@127.0.0.1:54331/nyay_grievance_test"
+      RUN_DB_INTEGRATION_TESTS: "true"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+          python -m pip check
+
+      - name: Verify PostgreSQL client tools
+        run: |
+          if ! command -v psql >/dev/null 2>&1 || ! command -v pg_isready >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          pg_isready -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test
+
+      - name: Bootstrap disposable DB and Migrations 004 through 013
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          set -euo pipefail
+          PSQL="psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
+          $PSQL -f scripts/sql/test/init_identity_test.sql
+          $PSQL -f scripts/sql/test/init_grievance_test.sql
+          for mig in \
+            scripts/sql/migrations/004_identity_schema.sql \
+            scripts/sql/migrations/005_history_embeddings.sql \
+            scripts/sql/migrations/006_grievance_foundation.sql \
+            scripts/sql/migrations/007_grievance_workflow.sql \
+            scripts/sql/migrations/008_grievance_feedback.sql \
+            scripts/sql/migrations/009_ai_checkpoints.sql \
+            scripts/sql/migrations/010_notification_outbox.sql \
+            scripts/sql/migrations/011_grievance_evidence.sql \
+            scripts/sql/migrations/012_ai_system_audit.sql \
+            scripts/sql/migrations/013_live_policy_schema.sql; do
+            echo "Applying $mig ..."
+            $PSQL -f "$mig"
+          done
+          # Re-apply Migration 013 to verify idempotency
+          $PSQL -f scripts/sql/migrations/013_live_policy_schema.sql
+          # Read-only SQL verification
+          $PSQL -f scripts/sql/verification/extension_01_live_policy.sql
+          # Verify rollback refuses without explicit flag
+          if $PSQL -f scripts/sql/rollback/013_live_policy_schema.sql 2>/dev/null; then
+            echo "ERROR: Rollback 013 unexpectedly succeeded without guard!"
+            exit 1
+          fi
+          echo "Guarded rollback refusal verified."
+
+      - name: Run Extension 01 offline, contract, and PostgreSQL 17 integration tests
+        run: |
+          python -m pytest -q \
+            backend/tests/test_live_policy_contracts.py \
+            backend/tests/test_live_policy_unit_and_demo.py \
+            backend/tests/test_live_policy_postgres_integration.py \
+            -rs
+          python -m scripts.verify_live_policy

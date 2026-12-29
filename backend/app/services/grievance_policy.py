@@ -62,7 +62,7 @@ def generate_tracking_number(submitted_at: datetime) -> str:
 
 def compute_request_fingerprint(payload: GrievanceCreateRequest) -> str:
     """Compute a stable SHA-256 hex digest of normalized submission inputs."""
-    canonical_payload = {
+    canonical_payload: dict[str, object] = {
         "category_id": payload.category_id,
         "description": payload.description,
         "location_description": payload.location_description,
@@ -70,6 +70,8 @@ def compute_request_fingerprint(payload: GrievanceCreateRequest) -> str:
         "taluka_name": payload.taluka_name.strip().casefold(),
         "title": payload.title,
     }
+    if payload.answers is not None:
+        canonical_payload["answers"] = payload.answers
     encoded = json.dumps(
         canonical_payload,
         ensure_ascii=False,

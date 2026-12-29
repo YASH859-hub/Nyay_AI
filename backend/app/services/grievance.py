@@ -25,6 +25,7 @@ from ..repositories.grievance_workflow import (
     GrievanceWorkflowRepository,
     ResolutionProjectionRow,
 )
+from ..repositories.live_policy import LivePolicyRepository
 from ..repositories.pagination import (
     PaginationRequest,
     RepositoryDatabaseError,
@@ -122,6 +123,7 @@ class GrievanceService:
         workflow_repository: GrievanceWorkflowRepository | None = None,
         feedback_repository: GrievanceFeedbackRepository | None = None,
         notification_outbox: NotificationOutboxService | None = None,
+        live_policy_repository: LivePolicyRepository | None = None,
     ) -> None:
         self._grievances = grievance_repository
         self._events = event_repository
@@ -133,6 +135,7 @@ class GrievanceService:
         self._workflow = workflow_repository
         self._feedback = feedback_repository
         self._notifications = notification_outbox
+        self._live_policy = live_policy_repository
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -602,6 +605,47 @@ class GrievanceService:
                 status_code=503,
             ) from None
 
+        # Extension 01: Serialize against concurrent policy activation and resolve active live policy
+        live_eff = None
+        live_active_ver_id = None
+        live_policy_active = (
+            self._live_policy is not None and self._live_policy.tables_present()
+        )
+        if live_policy_active:
+            assert self._live_policy is not None
+            from ..policies.live.resolver import resolve_effective_policy
+            from ..policies.live.validator import validate_dynamic_answers
+
+            self._live_policy.acquire_shared_policy_lock()
+            snap, summary, active_ver_id = self._live_policy.load_active_snapshot()
+            if payload.category_id in snap.categories:
+                live_eff = resolve_effective_policy(
+                    snap,
+                    category_id=payload.category_id,
+                    taluka_name=canonical_taluka,
+                    policy_revision=summary.policy_revision,
+                    submitted_at=submitted_at,
+                    original_deadline=compute_sla_due_at(submitted_at, snap.categories[payload.category_id].sla_days),
+                    answers=payload.answers,
+                )
+                live_active_ver_id = active_ver_id
+                derived = derive_submission_policy(
+                    category_name=live_eff.category,
+                    subcategory_name=live_eff.subcategory,
+                    policy_context=policy_ctx,
+                    routing_context=routing_ctx,
+                )
+                # Apply effective live routing & SLA (preserving immutable privacy safeguards)
+                eff_dept_id = live_eff.effective_department_id
+                eff_sla_days = live_eff.effective_sla_days
+                sla_due_at = compute_sla_due_at(submitted_at, eff_sla_days)
+            else:
+                eff_dept_id = derived.department_id
+                eff_sla_days = derived.sla_days
+        else:
+            eff_dept_id = derived.department_id
+            eff_sla_days = derived.sla_days
+
         created_row = None
         for _ in range(_MAX_TRACKING_COLLISION_RETRIES):
             tracking_number = generate_tracking_number(submitted_at)
@@ -613,12 +657,12 @@ class GrievanceService:
                     description=payload.description,
                     original_language=payload.original_language.value,
                     category_id=derived.category_id,
-                    department_id=derived.department_id,
+                    department_id=eff_dept_id,
                     taluka_name=canonical_taluka,
                     location_description=payload.location_description,
                     status=GrievanceStatus.SUBMITTED.value,
                     priority=derived.priority.value,
-                    sla_days=derived.sla_days,
+                    sla_days=eff_sla_days,
                     sla_due_at=sla_due_at,
                     is_sensitive=derived.is_sensitive,
                     identity_hiding=derived.identity_hiding,
@@ -655,13 +699,39 @@ class GrievanceService:
                 "Unable to allocate a unique tracking number."
             )
 
+        if live_policy_active and live_eff is not None and self._live_policy is not None:
+            ver_id = (
+                live_active_ver_id
+                if live_active_ver_id is not None
+                else self._live_policy.ensure_v1_version_persisted().id
+            )
+            self._live_policy.upsert_effective_policy(
+                grievance_id=created_row.id,
+                policy_version_id=ver_id,
+                effective=live_eff,
+            )
+            if payload.answers:
+                val_res = validate_dynamic_answers(live_eff.required_fields, payload.answers)
+                to_store = {
+                    k: (val_res.normalized_answers[k] if k in val_res.normalized_answers else v)
+                    for k, v in payload.answers.items()
+                }
+                invalid_codes = {iss.field_id: iss.code.value for iss in live_eff.invalid_fields}
+                self._live_policy.upsert_grievance_answers(
+                    grievance_id=created_row.id,
+                    answers=to_store,
+                    policy_version=live_eff.policy_version,
+                    invalid_codes_by_field=invalid_codes,
+                    updated_by_user_id=citizen.user_id,
+                )
+
         event_metadata = sanitize_event_metadata(
             GrievanceEventType.SUBMITTED,
             {
                 "category_id": derived.category_id,
-                "department_id": derived.department_id,
+                "department_id": eff_dept_id,
                 "priority": derived.priority.value,
-                "sla_days": derived.sla_days,
+                "sla_days": eff_sla_days,
                 "submission_channel": SubmissionChannel.WEB.value,
                 "is_sensitive": derived.is_sensitive,
                 "identity_hiding": derived.identity_hiding,

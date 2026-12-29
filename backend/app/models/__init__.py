@@ -18,6 +18,17 @@ from .grievance_workflow import (
 )
 from .history import HistoricalGrievance
 from .history_embedding import HistoricalGrievanceEmbedding
+from .live_policy import (
+    GrievanceEffectivePolicy,
+    GrievanceFieldAnswer,
+    GrievancePolicyHistory,
+    PolicyActivationEvent,
+    PolicyCategory,
+    PolicyDepartment,
+    PolicyField,
+    PolicyLocalRule,
+    PolicyVersion,
+)
 from .notification import (
     NotificationCallbackReceipt,
     NotificationDelivery,
@@ -38,9 +49,12 @@ __all__ = [
     "GrievanceAttachment",
     "GrievanceAttachmentAudit",
     "GrievanceCategory",
+    "GrievanceEffectivePolicy",
     "GrievanceEvent",
     "GrievanceFeedback",
     "GrievanceFeedbackRequest",
+    "GrievanceFieldAnswer",
+    "GrievancePolicyHistory",
     "GrievanceReopening",
     "GrievanceResolution",
     "GrievanceWorkflowAudit",
@@ -51,6 +65,12 @@ __all__ = [
     "NotificationDelivery",
     "NotificationDeliveryAttempt",
     "NotificationOutbox",
+    "PolicyActivationEvent",
+    "PolicyCategory",
+    "PolicyDepartment",
+    "PolicyField",
+    "PolicyLocalRule",
+    "PolicyVersion",
     "Profile",
     "SlaAlertClaim",
     "Taluka",

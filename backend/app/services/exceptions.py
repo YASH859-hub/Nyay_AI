@@ -216,3 +216,13 @@ class DuplicateDecisionError(GrievanceApplicationError):
 class GrievanceAlreadyReopenedError(GrievanceApplicationError):
     status_code = 409
     error_code = "GRIEVANCE_ALREADY_REOPENED"
+
+
+class PolicyConflictError(GrievanceApplicationError):
+    status_code = 409
+    error_code = "POLICY_CONFLICT"
+
+
+class PolicyValidationError(GrievanceApplicationError):
+    status_code = 422
+    error_code = "POLICY_VALIDATION_FAILED"

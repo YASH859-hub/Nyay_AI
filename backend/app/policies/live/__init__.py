@@ -1,0 +1,41 @@
+"""Shared lightweight contracts for Extension 01 (Live Policy & Dynamic Schema)."""
+
+from .contracts import (
+    CONTRACT_VERSION,
+    POLICY_EVENT_NAMESPACE,
+    ActivePolicySummary,
+    DepartmentRoutingContext,
+    DynamicAnswerValidationResult,
+    DynamicFieldDefinition,
+    DynamicFieldType,
+    EffectivePolicy,
+    EvidenceMode,
+    FieldValidationCode,
+    FieldValidationIssue,
+    GrievancePolicyChangedEvent,
+    InMemoryFixtureLivePolicyResolver,
+    LivePolicyResolverPort,
+    PolicyChangeReconciliationHook,
+    SlaEvidencePolicyContext,
+    compute_policy_change_event_id,
+)
+
+__all__ = [
+    "ActivePolicySummary",
+    "CONTRACT_VERSION",
+    "DepartmentRoutingContext",
+    "DynamicAnswerValidationResult",
+    "DynamicFieldDefinition",
+    "DynamicFieldType",
+    "EffectivePolicy",
+    "EvidenceMode",
+    "FieldValidationCode",
+    "FieldValidationIssue",
+    "GrievancePolicyChangedEvent",
+    "InMemoryFixtureLivePolicyResolver",
+    "LivePolicyResolverPort",
+    "POLICY_EVENT_NAMESPACE",
+    "PolicyChangeReconciliationHook",
+    "SlaEvidencePolicyContext",
+    "compute_policy_change_event_id",
+]
