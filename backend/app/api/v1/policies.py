@@ -33,6 +33,11 @@ from ...services.live_policy import (
     GrievancePolicyService,
     LivePolicyAdminService,
 )
+from ...services.policy_reconciliation import (
+    PolicyReconciliationRegistry,
+    dispatch_pending_reconciliation_deliveries,
+    get_policy_reconciliation_registry,
+)
 from ..auth_dependencies import require_active_user, require_admin, require_citizen
 from ..dependencies import (
     get_reference_db,
@@ -290,6 +295,10 @@ async def admin_activate_policy_snapshot(
         Callable[[], AbstractContextManager[Session]],
         Depends(get_writable_session_opener),
     ],
+    reconciliation_registry: Annotated[
+        PolicyReconciliationRegistry,
+        Depends(get_policy_reconciliation_registry),
+    ],
     archive: UploadFile = File(...),
     version: str = Form(..., min_length=2, max_length=32),
     expected_policy_revision: str = Form(..., min_length=1, max_length=128),
@@ -300,16 +309,22 @@ async def admin_activate_policy_snapshot(
     load_res = load_policy_snapshot_from_zip(zip_bytes, requested_version=version)
 
     with open_writable_session() as session:
-        admin_service = LivePolicyAdminService(session)
+        admin_service = LivePolicyAdminService(
+            session,
+            reconciliation_registry=reconciliation_registry,
+        )
         result, emitted_events = admin_service.activate_snapshot(
             load_result=load_res,
             actor_user_id=admin_user.user_id,
             expected_policy_revision=expected_policy_revision,
             expected_snapshot_fingerprint=expected_snapshot_fingerprint,
         )
-    # Post-commit hook dispatch (zero external work inside DB tx)
+    # Post-commit durable delivery dispatch (zero external work inside DB tx)
     if emitted_events:
-        admin_service.dispatch_post_commit_hooks(emitted_events)
+        dispatch_pending_reconciliation_deliveries(
+            open_writable_session,
+            reconciliation_registry,
+        )
     return result
 
 

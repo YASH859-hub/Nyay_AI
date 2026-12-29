@@ -24,6 +24,7 @@ BEGIN
     END IF;
 
     FOREACH tbl_name IN ARRAY ARRAY[
+        'policy_reconciliation_deliveries',
         'grievance_policy_history',
         'grievance_field_answers',
         'grievance_effective_policies',
@@ -56,10 +57,12 @@ DROP TRIGGER IF EXISTS trg_policy_activation_events_prevent_truncate ON app.poli
 DROP TRIGGER IF EXISTS trg_policy_activation_events_prevent_delete ON app.policy_activation_events;
 DROP TRIGGER IF EXISTS trg_policy_activation_events_prevent_update ON app.policy_activation_events;
 
+DROP TRIGGER IF EXISTS trg_policy_reconciliation_deliveries_updated_at ON app.policy_reconciliation_deliveries;
 DROP TRIGGER IF EXISTS trg_grievance_field_answers_updated_at ON app.grievance_field_answers;
 DROP TRIGGER IF EXISTS trg_grievance_effective_policies_updated_at ON app.grievance_effective_policies;
 DROP TRIGGER IF EXISTS trg_policy_versions_updated_at ON app.policy_versions;
 
+DROP TABLE IF EXISTS app.policy_reconciliation_deliveries;
 DROP TABLE IF EXISTS app.grievance_policy_history;
 DROP TABLE IF EXISTS app.grievance_field_answers;
 DROP TABLE IF EXISTS app.grievance_effective_policies;

@@ -50,6 +50,10 @@ from .exceptions import (
     PolicyValidationError,
     ServiceUnavailableError,
 )
+from .policy_reconciliation import (
+    PolicyReconciliationRegistry,
+    build_reconciliation_intents,
+)
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -188,10 +192,12 @@ class LivePolicyAdminService:
         session: Session,
         *,
         hooks: Sequence[PolicyChangeReconciliationHook] = (),
+        reconciliation_registry: PolicyReconciliationRegistry | None = None,
     ) -> None:
         self._session = session
         self._repo = LivePolicyRepository(session)
         self._hooks = tuple(hooks)
+        self._registry = reconciliation_registry
 
     def _compute_impact_counts(
         self,
@@ -564,6 +570,17 @@ class LivePolicyAdminService:
             )
             if inserted and (r_chg or d_chg or rev_chg or new_eff.requires_follow_up):
                 emitted_events.append(event)
+                registered = (
+                    frozenset(self._registry.registered_names())
+                    if self._registry is not None
+                    else frozenset()
+                )
+                intents = build_reconciliation_intents(event)
+                self._repo.enqueue_reconciliation_deliveries(
+                    event=event,
+                    intents=intents,
+                    registered_consumers=registered,
+                )
 
         # 4. Append immutable activation audit event
         self._repo.record_activation_event(
@@ -732,7 +749,45 @@ class GrievancePolicyService:
         if payload.policy_revision is not None and payload.policy_revision != summary.policy_revision:
             raise PolicyConflictError(
                 "Active policy revision changed; refresh required fields and retry.",
-                error_code="STALE_POLICY_REVISION",
+                error_code="POLICY_REVISION_STALE",
+                fields=(
+                    {
+                        "field": "policy_revision",
+                        "active_policy_revision": summary.policy_revision,
+                        "active_policy_version": summary.policy_version,
+                        "message": "Refresh GET /api/v1/grievances/{id}/policy before retrying.",
+                    },
+                ),
+            )
+
+        # Reject unknown keys on incoming PATCH answers while preserving earlier stored answers
+        cat_rec = snapshot.categories.get(grievance.category_id)
+        active_req_fields = (
+            tuple(snapshot.fields[fid] for fid in cat_rec.required_field_ids if fid in snapshot.fields)
+            if cat_rec is not None
+            else ()
+        )
+        incoming_check = validate_dynamic_answers(
+            active_req_fields,
+            payload.answers,
+            reject_unknown_fields=True,
+        )
+        from ..policies.live.contracts import FieldValidationCode
+
+        unknown_incoming = [
+            iss
+            for iss in incoming_check.invalid_fields
+            if iss.code
+            in {FieldValidationCode.UNKNOWN_FIELD, FieldValidationCode.INVALID_ANSWER_OBJECT}
+        ]
+        if unknown_incoming:
+            raise PolicyValidationError(
+                "Submitted answers contain unsupported fields for the active policy.",
+                error_code="INVALID_DYNAMIC_ANSWERS",
+                fields=tuple(
+                    {"field": iss.field_id, "code": iss.code.value, "message": iss.message}
+                    for iss in unknown_incoming
+                ),
             )
 
         existing = self._repo.get_answers_for_grievance(grievance_id)

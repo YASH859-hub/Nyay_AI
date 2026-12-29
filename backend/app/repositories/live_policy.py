@@ -24,6 +24,7 @@ from ..models.live_policy import (
     PolicyDepartment,
     PolicyField,
     PolicyLocalRule,
+    PolicyReconciliationDelivery,
     PolicyVersion,
 )
 from ..policies.live.contracts import (
@@ -729,6 +730,57 @@ class LivePolicyRepository:
         res = self._session.execute(stmt)
         self._session.flush()
         return bool(res.rowcount and res.rowcount > 0)
+
+    def enqueue_reconciliation_deliveries(
+        self,
+        *,
+        event: GrievancePolicyChangedEvent,
+        intents: list[tuple[str, str]],
+        registered_consumers: frozenset[str] = frozenset(),
+    ) -> int:
+        """Persist durable idempotent reconciliation delivery intents inside the activation tx."""
+        if not intents:
+            return 0
+        payload_json = event.model_dump(mode="json")
+        inserted = 0
+        for consumer_name, idem_key in intents:
+            initial_status = (
+                "PENDING" if consumer_name in registered_consumers else "AWAITING_CONSUMER"
+            )
+            stmt = (
+                pg_insert(PolicyReconciliationDelivery)
+                .values(
+                    history_event_id=event.event_id,
+                    grievance_id=event.grievance_id,
+                    consumer_name=consumer_name,
+                    idempotency_key=idem_key,
+                    delivery_status=initial_status,
+                    attempt_count=0,
+                    max_attempts=5,
+                    payload=payload_json,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[PolicyReconciliationDelivery.idempotency_key]
+                )
+            )
+            res = self._session.execute(stmt)
+            if res.rowcount and res.rowcount > 0:
+                inserted += 1
+        self._session.flush()
+        return inserted
+
+    def list_reconciliation_deliveries_for_grievance(
+        self, grievance_id: UUID
+    ) -> list[PolicyReconciliationDelivery]:
+        stmt = (
+            select(PolicyReconciliationDelivery)
+            .where(PolicyReconciliationDelivery.grievance_id == grievance_id)
+            .order_by(
+                PolicyReconciliationDelivery.created_at.asc(),
+                PolicyReconciliationDelivery.consumer_name.asc(),
+            )
+        )
+        return list(self._session.execute(stmt).scalars().all())
 
     def record_activation_event(
         self,

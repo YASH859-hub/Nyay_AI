@@ -62,27 +62,115 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install backend dependencies
+        id: pip_install
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r backend/requirements.txt
           python -m pip check
 
-      - name: Verify PostgreSQL client tools
-        run: |
-          if ! command -v psql >/dev/null 2>&1 || ! command -v pg_isready >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y postgresql-client
-          fi
-          pg_isready -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test
-
-      - name: Bootstrap disposable DB and Migrations 004 through 013
+      - name: Verify PostgreSQL 17 client tools and isolated target
+        id: preflight
         env:
           PGPASSWORD: nyay_ci_grievance_disposable_only
         run: |
           set -euo pipefail
-          PSQL="psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
-          $PSQL -f scripts/sql/test/init_identity_test.sql
+          mkdir -p "${{ runner.temp }}/e01"
+          if ! command -v psql >/dev/null 2>&1 || ! command -v pg_isready >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          psql --version
+          pg_isready -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test -c "
+            DO \$\$
+            DECLARE
+              ver_num integer := pg_catalog.current_setting('server_version_num')::integer;
+            BEGIN
+              IF ver_num < 170000 OR ver_num >= 180000 THEN
+                RAISE EXCEPTION 'Expected PostgreSQL 17, got server_version_num=%', ver_num;
+              END IF;
+              IF pg_catalog.current_database() <> 'nyay_grievance_test' THEN
+                RAISE EXCEPTION 'Refusing non-disposable database: %', pg_catalog.current_database();
+              END IF;
+              IF pg_catalog.current_user <> 'nyay_grievance_test' THEN
+                RAISE EXCEPTION 'Unexpected database user: %', pg_catalog.current_user;
+              END IF;
+            END \$\$;
+          "
+
+      - name: Bootstrap disposable DB (init_grievance_test + pgvector init_phase_6_test) and verify baseline
+        id: bootstrap
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          set -euo pipefail
+          PSQL="psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
+
+          # FIX-01: Single compatible grievance bootstrap (never mix with init_identity_test.sql)
           $PSQL -f scripts/sql/test/init_grievance_test.sql
+
+          # Verify exact marker, required columns, and expected V1 baseline counts
+          $PSQL -c "
+            DO \$\$
+            DECLARE
+              marker_val text;
+              t_cnt int; d_cnt int; c_cnt int; h_cnt int;
+            BEGIN
+              SELECT marker INTO marker_val FROM app.test_environment_marker WHERE marker = 'nyay_grievance_test_v1' LIMIT 1;
+              IF marker_val IS DISTINCT FROM 'nyay_grievance_test_v1' THEN
+                RAISE EXCEPTION 'Unexpected test marker: %', marker_val;
+              END IF;
+              IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema='app' AND table_name='department_directory' AND column_name='jurisdiction_type'
+              ) THEN
+                RAISE EXCEPTION 'Missing column app.department_directory.jurisdiction_type';
+              END IF;
+              SELECT COUNT(*) INTO t_cnt FROM app.talukas;
+              SELECT COUNT(*) INTO d_cnt FROM app.department_directory;
+              SELECT COUNT(*) INTO c_cnt FROM app.grievance_category_master;
+              SELECT COUNT(*) INTO h_cnt FROM app.mock_grievance_history;
+              IF t_cnt <> 16 OR d_cnt <> 20 OR c_cnt <> 30 OR h_cnt <> 800 THEN
+                RAISE EXCEPTION 'Unexpected V1 baseline counts: talukas=%, depts=%, cats=%, history=%', t_cnt, d_cnt, c_cnt, h_cnt;
+              END IF;
+            END \$\$;
+          "
+
+          # FIX-02: Install pgvector extension + Phase 6 history columns before Migration 005
+          $PSQL -f scripts/sql/test/init_phase_6_test.sql
+
+          # Verify pgvector extension, schema, type, dims/norm functions, and cosine operator
+          $PSQL -c "
+            DO \$\$
+            DECLARE
+              ext_schema text;
+              dims int;
+              norm_val double precision;
+              cos_dist double precision;
+            BEGIN
+              SELECT n.nspname INTO ext_schema
+              FROM pg_catalog.pg_extension e
+              JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+              WHERE e.extname = 'vector';
+              IF ext_schema IS DISTINCT FROM 'extensions' THEN
+                RAISE EXCEPTION 'Expected vector extension in schema extensions, got %', ext_schema;
+              END IF;
+              EXECUTE 'SELECT extensions.vector_dims(''[1,0,0]''::extensions.vector)' INTO dims;
+              EXECUTE 'SELECT extensions.vector_norm(''[3,4,0]''::extensions.vector)' INTO norm_val;
+              EXECUTE 'SELECT ''[1,0,0]''::extensions.vector <=> ''[0,1,0]''::extensions.vector' INTO cos_dist;
+              IF dims <> 3 OR abs(norm_val - 5.0) > 1e-6 OR abs(cos_dist - 1.0) > 1e-6 THEN
+                RAISE EXCEPTION 'pgvector functional check failed: dims=%, norm=%, dist=%', dims, norm_val, cos_dist;
+              END IF;
+            END \$\$;
+          "
+
+      - name: Apply prerequisite Migrations 004 through 012 and capture baseline counts
+        id: migrations_prereq
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          set -euo pipefail
+          PSQL="psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
           for mig in \
             scripts/sql/migrations/004_identity_schema.sql \
             scripts/sql/migrations/005_history_embeddings.sql \
@@ -92,27 +180,101 @@ jobs:
             scripts/sql/migrations/009_ai_checkpoints.sql \
             scripts/sql/migrations/010_notification_outbox.sql \
             scripts/sql/migrations/011_grievance_evidence.sql \
-            scripts/sql/migrations/012_ai_system_audit.sql \
-            scripts/sql/migrations/013_live_policy_schema.sql; do
+            scripts/sql/migrations/012_ai_system_audit.sql; do
             echo "Applying $mig ..."
             $PSQL -f "$mig"
           done
-          # Re-apply Migration 013 to verify idempotency
+          $PSQL -Atc "SELECT (SELECT COUNT(*) FROM app.talukas) || ',' || (SELECT COUNT(*) FROM app.mock_grievance_history)" \
+            > "${{ runner.temp }}/e01/baseline_counts.txt"
+
+      - name: Apply Migration 013 twice, run read-only verification, and verify exact rollback refusal
+        id: migration_013
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          set -euo pipefail
+          PSQL="psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
           $PSQL -f scripts/sql/migrations/013_live_policy_schema.sql
-          # Read-only SQL verification
+          $PSQL -f scripts/sql/migrations/013_live_policy_schema.sql
           $PSQL -f scripts/sql/verification/extension_01_live_policy.sql
-          # Verify rollback refuses without explicit flag
-          if $PSQL -f scripts/sql/rollback/013_live_policy_schema.sql 2>/dev/null; then
-            echo "ERROR: Rollback 013 unexpectedly succeeded without guard!"
+
+          set +e
+          RB_OUT="$($PSQL -f scripts/sql/rollback/013_live_policy_schema.sql 2>&1)"
+          RB_RC=$?
+          set -e
+          echo "$RB_OUT"
+          if [ "$RB_RC" -eq 0 ]; then
+            echo "ERROR: Rollback 013 succeeded without app.allow_live_policy_rollback guard!"
             exit 1
           fi
-          echo "Guarded rollback refusal verified."
+          if ! echo "$RB_OUT" | grep -q "Rollback blocked: set app.allow_live_policy_rollback"; then
+            echo "ERROR: Rollback 013 failed for an unexpected reason instead of the explicit guard!"
+            exit 1
+          fi
+          echo "Guarded rollback refusal verified with exact expected message."
 
-      - name: Run Extension 01 offline, contract, and PostgreSQL 17 integration tests
+      - name: Run Extension 01 contract, offline, and PostgreSQL 17 integration tests
+        id: pytest_e01
         run: |
-          python -m pytest -q \
+          set -euo pipefail
+          python -m pytest -vv -rs \
             backend/tests/test_live_policy_contracts.py \
             backend/tests/test_live_policy_unit_and_demo.py \
+            backend/tests/test_live_policy_corrective_regressions.py \
+            --junitxml="${{ runner.temp }}/e01/junit_offline.xml"
+
+          python -m pytest -vv -rs \
             backend/tests/test_live_policy_postgres_integration.py \
-            -rs
+            --junitxml="${{ runner.temp }}/e01/junit_postgres.xml"
+
           python -m scripts.verify_live_policy
+
+      - name: Enforce strict JUnit accounting (zero skipped/failed/missing PG tests) and baseline preservation
+        id: accounting_and_preservation
+        env:
+          PGPASSWORD: nyay_ci_grievance_disposable_only
+        run: |
+          set -euo pipefail
+          python -c "
+          import xml.etree.ElementTree as ET, sys
+          for label, path, min_tests in (
+              ('offline', '${{ runner.temp }}/e01/junit_offline.xml', 10),
+              ('postgres_integration', '${{ runner.temp }}/e01/junit_postgres.xml', 5),
+          ):
+              root = ET.parse(path).getroot()
+              suite = root if root.tag == 'testsuite' else root.find('testsuite')
+              assert suite is not None, f'Missing testsuite in {label}'
+              tests = int(suite.attrib.get('tests', 0))
+              failures = int(suite.attrib.get('failures', 0))
+              errors = int(suite.attrib.get('errors', 0))
+              skipped = int(suite.attrib.get('skipped', 0))
+              print(f'{label}: tests={tests} failures={failures} errors={errors} skipped={skipped}')
+              if tests < min_tests or failures > 0 or errors > 0:
+                  sys.exit(f'JUnit gate failed for {label}')
+              if label == 'postgres_integration' and skipped > 0:
+                  sys.exit('JUnit gate failed: PostgreSQL integration tests were skipped!')
+          "
+
+          # Verify read-only SQL verification still passes post-tests and baseline talukas/history preserved
+          PSQL="psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
+          $PSQL -f scripts/sql/verification/extension_01_live_policy.sql
+          AFTER="$($PSQL -Atc "SELECT (SELECT COUNT(*) FROM app.talukas) || ',' || (SELECT COUNT(*) FROM app.mock_grievance_history)")"
+          BEFORE="$(cat "${{ runner.temp }}/e01/baseline_counts.txt")"
+          echo "Baseline talukas,history: before=$BEFORE after=$AFTER"
+          test "$BEFORE" = "$AFTER"
+
+      - name: Publish sanitized CI summary
+        if: always()
+        run: |
+          {
+            echo "### Extension 01 — Live Policy PostgreSQL 17 Summary"
+            echo ""
+            echo "| Stage | Status |"
+            echo "|---|---|"
+            echo "| Preflight PG17 | \`${{ steps.preflight.outcome }}\` |"
+            echo "| Bootstrap & pgvector | \`${{ steps.bootstrap.outcome }}\` |"
+            echo "| Migrations 004-012 | \`${{ steps.migrations_prereq.outcome }}\` |"
+            echo "| Migration 013 x2 + Audit + Rollback Guard | \`${{ steps.migration_013.outcome }}\` |"
+            echo "| E01 Offline + PG17 Integration + Verifier | \`${{ steps.pytest_e01.outcome }}\` |"
+            echo "| JUnit Accounting & Preservation | \`${{ steps.accounting_and_preservation.outcome }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

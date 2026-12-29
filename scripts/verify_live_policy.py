@@ -47,12 +47,13 @@ def _make_synthetic_zip(version: str, files: dict[str, str]) -> bytes:
 
 
 def _synthetic_v2_v4_csvs() -> dict[str, dict[str, str]]:
+    all_talukas = "All 16 sample talukas: Nanded; Ardhapur; Mudkhed; Bhokar; Biloli; Degloor; Kandhar; Loha; Naigaon; Hadgaon; Kinwat; Mahur; Dharmabad; Umri; Himayatnagar; Mukhed"
     depts = (
         "department_id,department_name,service_scope,jurisdiction_type,jurisdiction_mapping,contact_email_demo,contact_channel,mock_webhook_id,is_real_contact,notes\n"
-        "D001,Public Works Department,Roads,District-wide,Nanded,demo-pwd@example.invalid,Mock,MOCK-WEBHOOK-D001,False,Synthetic\n"
-        "D017,District Women Support Cell,Women safety,District-wide,Nanded,demo-women@example.invalid,Mock,MOCK-WEBHOOK-D017,False,Synthetic\n"
-        "D020,Civic Action Cell,Routine,District-wide,Nanded,demo-civic@example.invalid,Mock,MOCK-WEBHOOK-D020,False,Synthetic\n"
-        "D021,Road Inspection Cell,Roads,District-wide,Nanded,demo-roadcell@example.invalid,Mock,MOCK-WEBHOOK-D021,False,Synthetic\n"
+        f"D001,Public Works Department,Roads,District-wide,{all_talukas},demo-pwd@example.invalid,Mock,MOCK-WEBHOOK-D001,False,Synthetic\n"
+        f"D017,District Women Support Cell,Women safety,District-wide,{all_talukas},demo-women@example.invalid,Mock,MOCK-WEBHOOK-D017,False,Synthetic\n"
+        f"D020,Civic Action Cell,Routine,District-wide,{all_talukas},demo-civic@example.invalid,Mock,MOCK-WEBHOOK-D020,False,Synthetic\n"
+        f"D021,Road Inspection Cell,Roads,District-wide,{all_talukas},demo-roadcell@example.invalid,Mock,MOCK-WEBHOOK-D021,False,Synthetic\n"
     )
     fields_v2 = (
         "field_id,prompt,type,constraint\n"

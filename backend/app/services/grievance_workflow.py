@@ -369,9 +369,11 @@ class GrievanceWorkflowService:
     ) -> StaffGrievanceQueueItem:
         is_sensitive, identity_hiding, _ = effective_privacy_flags(row)
         redacted = is_sensitive or identity_hiding
+        eff_sla_days = row.resolved_sla_days
+        eff_sla_due_at = row.resolved_sla_due_at
         is_overdue, remaining_seconds = compute_sla_metrics(
             status=row.status,
-            sla_due_at=row.sla_due_at,
+            sla_due_at=eff_sla_due_at,
             now=now,
         )
         summary = _to_assignment_summary_unfiltered(active_assignment)
@@ -390,8 +392,8 @@ class GrievanceWorkflowService:
             status=GrievanceStatus(row.status),
             priority=GrievancePriority(row.priority),
             submitted_at=ensure_utc(row.submitted_at),
-            sla_days=row.sla_days,
-            sla_due_at=ensure_utc(row.sla_due_at),
+            sla_days=eff_sla_days,
+            sla_due_at=ensure_utc(eff_sla_due_at),
             is_overdue=is_overdue,
             remaining_seconds=remaining_seconds,
             is_sensitive=is_sensitive,
@@ -514,7 +516,7 @@ class GrievanceWorkflowService:
             active_assignment=project_assignment_summary(active_row, visibility),
             resolution=project_staff_resolution_summary(
                 resolution_row,
-                sla_due_at=grievance.sla_due_at,
+                sla_due_at=getattr(grievance, "resolved_sla_due_at", grievance.sla_due_at),
                 visibility=visibility,
             ),
             allowed_actions=allowed,
@@ -665,7 +667,7 @@ class GrievanceWorkflowService:
             active_assignment=replay_assignment_summary,
             resolution=project_staff_resolution_summary(
                 orig_resolution_row,
-                sla_due_at=grievance.sla_due_at,
+                sla_due_at=getattr(grievance, "resolved_sla_due_at", grievance.sla_due_at),
                 visibility=visibility,
             ),
             allowed_actions=allowed_now,
@@ -1537,7 +1539,7 @@ class GrievanceWorkflowService:
             ],
             resolution=project_staff_resolution_summary(
                 resolution_row,
-                sla_due_at=row.sla_due_at,
+                sla_due_at=row.resolved_sla_due_at,
                 visibility=visibility,
             ),
             audit_trail=[

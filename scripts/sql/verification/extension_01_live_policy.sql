@@ -24,10 +24,11 @@ BEGIN
       AND c.relname IN (
           'policy_versions', 'policy_departments', 'policy_fields',
           'policy_categories', 'policy_local_rules', 'policy_activation_events',
-          'grievance_effective_policies', 'grievance_field_answers', 'grievance_policy_history'
+          'grievance_effective_policies', 'grievance_field_answers', 'grievance_policy_history',
+          'policy_reconciliation_deliveries'
       );
-    IF tbl_cnt <> 9 THEN
-        RAISE EXCEPTION 'Expected 9 E01 live policy tables, found %.', tbl_cnt;
+    IF tbl_cnt <> 10 THEN
+        RAISE EXCEPTION 'Expected 10 E01 live policy tables, found %.', tbl_cnt;
     END IF;
 
     SELECT COUNT(*) INTO rls_cnt
@@ -38,10 +39,11 @@ BEGIN
       AND c.relname IN (
           'policy_versions', 'policy_departments', 'policy_fields',
           'policy_categories', 'policy_local_rules', 'policy_activation_events',
-          'grievance_effective_policies', 'grievance_field_answers', 'grievance_policy_history'
+          'grievance_effective_policies', 'grievance_field_answers', 'grievance_policy_history',
+          'policy_reconciliation_deliveries'
       );
-    IF rls_cnt <> 9 THEN
-        RAISE EXCEPTION 'Expected RLS enabled on all 9 E01 tables, found %.', rls_cnt;
+    IF rls_cnt <> 10 THEN
+        RAISE EXCEPTION 'Expected RLS enabled on all 10 E01 tables, found %.', rls_cnt;
     END IF;
 
     SELECT COUNT(*) INTO idx_cnt
@@ -74,7 +76,8 @@ BEGIN
         VALUES
             ('policy_versions'), ('policy_departments'), ('policy_fields'),
             ('policy_categories'), ('policy_local_rules'), ('policy_activation_events'),
-            ('grievance_effective_policies'), ('grievance_field_answers'), ('grievance_policy_history')
+            ('grievance_effective_policies'), ('grievance_field_answers'), ('grievance_policy_history'),
+            ('policy_reconciliation_deliveries')
     ) AS t(tbl)
     CROSS JOIN pg_catalog.pg_roles AS r
     WHERE r.rolname IN ('anon', 'authenticated')

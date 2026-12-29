@@ -426,6 +426,42 @@ CREATE TABLE IF NOT EXISTS app.grievance_policy_history (
         CHECK (supervisor_hours > 0 AND senior_officer_hours > 0)
 );
 
+CREATE TABLE IF NOT EXISTS app.policy_reconciliation_deliveries (
+    id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
+    history_event_id uuid NOT NULL,
+    grievance_id uuid NOT NULL,
+    consumer_name text NOT NULL,
+    idempotency_key text NOT NULL,
+    delivery_status text NOT NULL DEFAULT 'PENDING',
+    attempt_count integer NOT NULL DEFAULT 0,
+    max_attempts integer NOT NULL DEFAULT 5,
+    last_error_code text,
+    payload jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
+    updated_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
+    completed_at timestamptz,
+    CONSTRAINT policy_reconciliation_deliveries_idem_key UNIQUE (idempotency_key),
+    CONSTRAINT policy_reconciliation_deliveries_event_consumer_key UNIQUE (history_event_id, consumer_name),
+    CONSTRAINT policy_reconciliation_deliveries_history_fkey
+        FOREIGN KEY (history_event_id)
+        REFERENCES app.grievance_policy_history(event_id)
+        ON DELETE RESTRICT
+        ON UPDATE NO ACTION,
+    CONSTRAINT policy_reconciliation_deliveries_grievance_fkey
+        FOREIGN KEY (grievance_id)
+        REFERENCES app.grievances(id)
+        ON DELETE RESTRICT
+        ON UPDATE NO ACTION,
+    CONSTRAINT policy_reconciliation_deliveries_consumer_check
+        CHECK (consumer_name ~ '^[a-z0-9_]{3,64}$'),
+    CONSTRAINT policy_reconciliation_deliveries_status_check
+        CHECK (delivery_status IN ('PENDING', 'AWAITING_CONSUMER', 'COMPLETED', 'FAILED')),
+    CONSTRAINT policy_reconciliation_deliveries_attempts_check
+        CHECK (attempt_count >= 0 AND max_attempts >= 1 AND attempt_count <= max_attempts),
+    CONSTRAINT policy_reconciliation_deliveries_payload_obj_check
+        CHECK (pg_catalog.jsonb_typeof(payload) = 'object')
+);
+
 -- ============================================================
 -- SECTION 05 — INDEXES
 -- ============================================================
@@ -442,6 +478,10 @@ CREATE INDEX IF NOT EXISTS grievance_effective_policies_follow_up_idx
 
 CREATE INDEX IF NOT EXISTS grievance_policy_history_grievance_occurred_idx
     ON app.grievance_policy_history (grievance_id, occurred_at DESC);
+
+CREATE INDEX IF NOT EXISTS policy_reconciliation_deliveries_pending_idx
+    ON app.policy_reconciliation_deliveries (delivery_status, created_at ASC)
+    WHERE delivery_status IN ('PENDING', 'AWAITING_CONSUMER');
 
 -- ============================================================
 -- SECTION 06 — TRIGGERS (UPDATED_AT & APPEND-ONLY AUDIT GUARDS)
@@ -460,6 +500,11 @@ CREATE TRIGGER trg_grievance_effective_policies_updated_at
 DROP TRIGGER IF EXISTS trg_grievance_field_answers_updated_at ON app.grievance_field_answers;
 CREATE TRIGGER trg_grievance_field_answers_updated_at
     BEFORE UPDATE ON app.grievance_field_answers
+    FOR EACH ROW EXECUTE FUNCTION app.set_live_policy_updated_at();
+
+DROP TRIGGER IF EXISTS trg_policy_reconciliation_deliveries_updated_at ON app.policy_reconciliation_deliveries;
+CREATE TRIGGER trg_policy_reconciliation_deliveries_updated_at
+    BEFORE UPDATE ON app.policy_reconciliation_deliveries
     FOR EACH ROW EXECUTE FUNCTION app.set_live_policy_updated_at();
 
 DROP TRIGGER IF EXISTS trg_policy_activation_events_prevent_update ON app.policy_activation_events;
@@ -509,7 +554,8 @@ BEGIN
         'policy_activation_events',
         'grievance_effective_policies',
         'grievance_field_answers',
-        'grievance_policy_history'
+        'grievance_policy_history',
+        'policy_reconciliation_deliveries'
     ]
     LOOP
         EXECUTE pg_catalog.format('ALTER TABLE app.%I ENABLE ROW LEVEL SECURITY', tbl);
@@ -542,7 +588,8 @@ BEGIN
             ('policy_activation_events'),
             ('grievance_effective_policies'),
             ('grievance_field_answers'),
-            ('grievance_policy_history')
+            ('grievance_policy_history'),
+            ('policy_reconciliation_deliveries')
     ) AS e(tbl)
     WHERE pg_catalog.to_regclass('app.' || e.tbl) IS NULL;
 
@@ -557,7 +604,8 @@ BEGIN
       AND c.relname IN (
           'policy_versions', 'policy_departments', 'policy_fields',
           'policy_categories', 'policy_local_rules', 'policy_activation_events',
-          'grievance_effective_policies', 'grievance_field_answers', 'grievance_policy_history'
+          'grievance_effective_policies', 'grievance_field_answers', 'grievance_policy_history',
+          'policy_reconciliation_deliveries'
       )
       AND NOT c.relrowsecurity;
 
@@ -573,7 +621,8 @@ BEGIN
       AND c.relname IN (
           'policy_versions', 'policy_departments', 'policy_fields',
           'policy_categories', 'policy_local_rules', 'policy_activation_events',
-          'grievance_effective_policies', 'grievance_field_answers', 'grievance_policy_history'
+          'grievance_effective_policies', 'grievance_field_answers', 'grievance_policy_history',
+          'policy_reconciliation_deliveries'
       );
 
     IF leaked_policies > 0 THEN
@@ -585,7 +634,8 @@ BEGIN
         VALUES
             ('policy_versions'), ('policy_departments'), ('policy_fields'),
             ('policy_categories'), ('policy_local_rules'), ('policy_activation_events'),
-            ('grievance_effective_policies'), ('grievance_field_answers'), ('grievance_policy_history')
+            ('grievance_effective_policies'), ('grievance_field_answers'), ('grievance_policy_history'),
+            ('policy_reconciliation_deliveries')
     ) AS t(tbl)
     CROSS JOIN pg_catalog.pg_roles AS r
     WHERE r.rolname IN ('anon', 'authenticated')

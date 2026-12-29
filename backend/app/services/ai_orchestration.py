@@ -390,12 +390,16 @@ class AIOrchestrationService:
             if latest_fb is not None:
                 latest_feedback_decision = latest_fb.decision
 
+        eff_identity_protected = getattr(row, "effective_identity_protected", None) is True
         sensitive = bool(
             row.is_sensitive
             or row.identity_hiding
             or row.current_category_sensitive
             or row.current_category_identity_hiding
+            or eff_identity_protected
         )
+        eff_sla_days = int(getattr(row, "resolved_sla_days", row.sla_days))
+        eff_sla_due_at = getattr(row, "resolved_sla_due_at", row.sla_due_at)
         return {
             "grievance_id": str(row.id),
             "tracking_number": row.tracking_number,
@@ -405,10 +409,14 @@ class AIOrchestrationService:
             "taluka_name": row.taluka_name,
             "status": row.status,
             "priority": row.priority,
-            "sla_days": int(row.sla_days),
+            "sla_days": eff_sla_days,
             "submitted_at": row.submitted_at.isoformat(),
-            "sla_due_at": row.sla_due_at.isoformat(),
-            "is_sensitive": bool(row.is_sensitive or row.current_category_sensitive),
+            "sla_due_at": eff_sla_due_at.isoformat(),
+            "is_sensitive": bool(
+                row.is_sensitive
+                or row.current_category_sensitive
+                or eff_identity_protected
+            ),
             "identity_hiding": bool(row.identity_hiding or row.current_category_identity_hiding),
             "title": (
                 "Protected sensitive grievance title redacted."
