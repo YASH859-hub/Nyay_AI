@@ -1,4 +1,4 @@
-"""Extension 03 departmental task & hand-off loop coordination package."""
+"""Extension 03 & C028 routine resolution coordination package."""
 from backend.app.intelligence.coordination.department_tasks import (
     DepartmentTask,
     DepartmentTaskCoordinator,
@@ -19,14 +19,33 @@ from backend.app.intelligence.coordination.handoff_loops import (
     TransferRecord,
     TransferResult,
 )
+from backend.app.intelligence.coordination.routine_resolution import (
+    C028RoutineResolutionService,
+    DepartmentTransferPort,
+    MockDepartmentTransferAdapter,
+    PolicyRule,
+    RoutineAuditEntry,
+    RoutineGrievanceRecord,
+    RoutineResolutionOutcome,
+    RoutineResolutionStatus,
+    default_c028_policy_lookup,
+)
 
 __all__ = [
+    "C028RoutineResolutionService",
     "DepartmentTask",
     "DepartmentTaskCoordinator",
+    "DepartmentTransferPort",
     "EvidenceVerifier",
     "GrievanceClosureGateResult",
     "HandoffLoopDetector",
     "LoopInterventionAlert",
+    "MockDepartmentTransferAdapter",
+    "PolicyRule",
+    "RoutineAuditEntry",
+    "RoutineGrievanceRecord",
+    "RoutineResolutionOutcome",
+    "RoutineResolutionStatus",
     "TaskAuditEvent",
     "TaskBlockedError",
     "TaskBoard",
@@ -36,5 +55,6 @@ __all__ = [
     "TransferRecord",
     "TransferResult",
     "build_burst_pipeline_demo",
+    "default_c028_policy_lookup",
     "load_valid_departments",
 ]
