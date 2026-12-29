@@ -86,6 +86,122 @@ class LivePolicyRepository:
         stmt = select(PolicyVersion).where(PolicyVersion.policy_version == policy_version).limit(1)
         return self._session.execute(stmt).scalar_one_or_none()
 
+    def get_version_row_by_id(self, policy_version_id: UUID) -> PolicyVersion | None:
+        if not self.tables_present():
+            return None
+        return self._session.get(PolicyVersion, policy_version_id)
+
+    def get_department_by_id(self, department_id: str) -> Department | None:
+        return self._session.get(Department, department_id)
+
+    def get_category_by_id(self, category_id: str) -> GrievanceCategory | None:
+        return self._session.get(GrievanceCategory, category_id)
+
+    def load_snapshot_by_version_row(self, version_row: PolicyVersion) -> PolicySnapshot:
+        """Load any persisted PolicySnapshot (active or historical) by its PolicyVersion row."""
+        dept_rows = self._session.execute(
+            select(PolicyDepartment)
+            .where(PolicyDepartment.policy_version_id == version_row.id)
+            .order_by(PolicyDepartment.department_id)
+        ).scalars().all()
+        field_rows = self._session.execute(
+            select(PolicyField)
+            .where(PolicyField.policy_version_id == version_row.id)
+            .order_by(PolicyField.display_order, PolicyField.field_id)
+        ).scalars().all()
+        cat_rows = self._session.execute(
+            select(PolicyCategory)
+            .where(PolicyCategory.policy_version_id == version_row.id)
+            .order_by(PolicyCategory.category_id)
+        ).scalars().all()
+        rule_rows = self._session.execute(
+            select(PolicyLocalRule)
+            .where(PolicyLocalRule.policy_version_id == version_row.id)
+            .order_by(PolicyLocalRule.category_id, PolicyLocalRule.taluka_name)
+        ).scalars().all()
+
+        departments = {
+            d.department_id: PolicyDepartmentRecord(
+                department_id=d.department_id,
+                department_name=d.department_name,
+                service_scope=d.service_scope,
+                jurisdiction_type=d.jurisdiction_type,
+                jurisdiction_mapping=d.jurisdiction_mapping,
+                contact_email_demo=d.contact_email_demo,
+                contact_channel=d.contact_channel,
+                mock_webhook_id=d.mock_webhook_id,
+                is_real_contact=bool(d.is_real_contact),
+                notes=d.notes,
+            )
+            for d in dept_rows
+        }
+        fields = {
+            f.field_id: DynamicFieldDefinition(
+                field_id=f.field_id,
+                prompt=f.prompt,
+                type=DynamicFieldType(f.field_type),
+                required=True,
+                minimum=f.minimum_value,
+                maximum=f.maximum_value,
+                options=tuple(f.enum_options or ()),
+            )
+            for f in field_rows
+        }
+        categories = {
+            c.category_id: PolicyCategoryRecord(
+                category_id=c.category_id,
+                category=c.category,
+                subcategory=c.subcategory,
+                responsible_department_id=c.responsible_department_id,
+                responsible_department=c.responsible_department,
+                default_assignee=c.default_assignee,
+                sla_days=int(c.sla_days),
+                sensitive=bool(c.sensitive),
+                identity_hiding=bool(c.identity_hiding),
+                default_priority=str(c.default_priority),
+                auto_resolution_allowed=bool(c.auto_resolution_allowed),
+                policy_note=c.policy_note,
+                required_field_ids=tuple(str(x) for x in (c.required_field_ids or ())),
+                evidence_mode=EvidenceMode(c.evidence_mode),
+                supervisor_hours=int(c.supervisor_hours),
+                senior_officer_hours=int(c.senior_officer_hours),
+            )
+            for c in cat_rows
+        }
+        local_rules = {
+            (r.category_id, r.taluka_name): PolicyLocalRuleRecord(
+                category_id=r.category_id,
+                taluka_name=r.taluka_name,
+                department_id=r.department_id,
+                sla_days=int(r.sla_days),
+                require_review=bool(r.require_review),
+            )
+            for r in rule_rows
+        }
+        dept_assignees = {
+            d.department_id: f"{d.department_name} - Duty Officer (Demo)"
+            for d in departments.values()
+        }
+        for c in categories.values():
+            if c.responsible_department_id in dept_assignees and c.default_assignee:
+                dept_assignees[c.responsible_department_id] = c.default_assignee
+
+        return PolicySnapshot(
+            policy_version=version_row.policy_version,
+            snapshot_fingerprint=version_row.snapshot_fingerprint,
+            departments=departments,
+            categories=categories,
+            local_rules=local_rules,
+            fields=fields,
+            department_assignees=dept_assignees,
+        )
+
+    def load_snapshot_by_version_id(self, policy_version_id: UUID) -> PolicySnapshot | None:
+        version_row = self.get_version_row_by_id(policy_version_id)
+        if version_row is None:
+            return None
+        return self.load_snapshot_by_version_row(version_row)
+
     def load_baseline_v1_snapshot_from_db(self) -> tuple[PolicySnapshot, ActivePolicySummary]:
         """Build V1 snapshot dynamically from live app.department_directory & app.grievance_category_master."""
         dept_rows = self._session.execute(

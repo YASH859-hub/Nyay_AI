@@ -66,7 +66,11 @@ from scripts.ci.verify_extension_01_postgres import (
     compare_baseline_fingerprints,
     validate_disposable_database_url,
 )
-from scripts.verify_live_policy import _make_synthetic_zip, _synthetic_v2_v4_csvs
+from scripts.verify_live_policy import (
+    _make_synthetic_zip,
+    _synthetic_complete_v2_v4_csvs,
+    _synthetic_v2_v4_csvs,
+)
 
 pytestmark = [
     pytest.mark.integration,
@@ -198,17 +202,7 @@ def _isolated_disposable_db():
 
 
 def _build_local_packs():
-    packs = _synthetic_v2_v4_csvs()
-    packs["V3"]["local_rules.csv"] = (
-        "category_id,taluka,department_id,sla_days,require_review\n"
-        "C001,Ardhapur,D001,1,False\n"
-    )
-    packs["V4"]["local_rules.csv"] = (
-        "category_id,taluka,department_id,sla_days,require_review\n"
-        "C001,Mudkhed,D001,2,True\n"
-        "C017,Mudkhed,D017,1,False\n"
-    )
-    return packs
+    return _synthetic_complete_v2_v4_csvs()
 
 
 def _make_grievance_service(session, *, clock):
@@ -1198,3 +1192,353 @@ def test_pg_07_concurrent_policy_activation_versus_grievance_submission():
                     verify_session, clock=lambda: now
                 ).submit_grievance(ctx, retry_req, idempotency_key=uuid4())
                 assert r2.department_id == "D021" and r2.sla_days == 4
+
+
+# ---------------------------------------------------------------------------
+# TEST 8: FIX-01 Strict version columns, completeness & open-grievance coverage
+# ---------------------------------------------------------------------------
+
+
+def test_pg_08_fix01_strict_version_columns_completeness_and_open_case_coverage():
+    packs = _build_local_packs()
+    small_packs = _synthetic_v2_v4_csvs()
+    sub_dt = datetime(2026, 12, 29, 0, 0, tzinfo=UTC)
+
+    with _isolated_disposable_db() as (_, SessionLocal):
+        with SessionLocal() as session:
+            admin_id = _seed_user(session, role="ADMIN")
+            citizen_id = _seed_user(session, role="CITIZEN", taluka="Nanded")
+            _insert_v1_grievance(
+                session, citizen_id=citizen_id, status="SUBMITTED", submitted_at=sub_dt
+            )
+            session.commit()
+
+        # 1. Incomplete V2 snapshot (only 4 depts, 3 cats) rejected by validate, preview & activate
+        incomplete_v2_zip = _make_synthetic_zip("V2", small_packs["V2"])
+        with SessionLocal() as session:
+            svc = LivePolicyAdminService(session)
+            val_res = svc.validate_archive(zip_bytes=incomplete_v2_zip, requested_version="V2")
+            assert val_res.valid is False
+            assert any(e.code == "INCOMPLETE_CATEGORY_SET" for e in val_res.errors)
+
+            prev_res = svc.preview_archive(zip_bytes=incomplete_v2_zip, requested_version="V2")
+            assert prev_res.valid is False
+
+            v1_rev = DatabaseLivePolicyResolver(session).get_active_policy().policy_revision
+            raw_small_load = load_policy_snapshot_from_zip(
+                incomplete_v2_zip, requested_version="V2", enforce_completeness=False
+            )
+            assert raw_small_load.valid and raw_small_load.snapshot is not None
+            with pytest.raises(PolicyValidationError):
+                svc.activate_snapshot(
+                    load_result=raw_small_load,
+                    actor_user_id=admin_id,
+                    expected_policy_revision=v1_rev,
+                    expected_snapshot_fingerprint=raw_small_load.snapshot.snapshot_fingerprint,
+                )
+            session.rollback()
+            assert DatabaseLivePolicyResolver(session).get_active_policy().policy_version == "V1"
+
+        # 2. Valid complete V2 succeeds cleanly after invalid attempt
+        v2_rev = _activate_versions(
+            SessionLocal, admin_id=admin_id, packs=packs, versions=("V2",)
+        )
+
+        # 3. V3 missing evidence_mode column is rejected and leaves V2 active
+        v3_no_ev = dict(packs["V3"])
+        v3_no_ev_lines = v3_no_ev["grievance_category_master.csv"].splitlines()
+        v3_no_ev["grievance_category_master.csv"] = (
+            "\n".join(line.rsplit(",", 1)[0] for line in v3_no_ev_lines) + "\n"
+        )
+        v3_no_ev_zip = _make_synthetic_zip("V3", v3_no_ev)
+        with SessionLocal() as session:
+            val_v3 = LivePolicyAdminService(session).validate_archive(
+                zip_bytes=v3_no_ev_zip, requested_version="V3"
+            )
+            assert val_v3.valid is False
+            assert any(e.code == "MISSING_REQUIRED_COLUMN" for e in val_v3.errors)
+            assert DatabaseLivePolicyResolver(session).get_active_policy().policy_version == "V2"
+
+        # 4. Valid V3 succeeds, then V4 missing escalation_hours is rejected leaving V3 active
+        _activate_versions(SessionLocal, admin_id=admin_id, packs=packs, versions=("V3",))
+        v4_no_esc = dict(packs["V4"])
+        v4_no_esc_lines = v4_no_esc["grievance_category_master.csv"].splitlines()
+        v4_no_esc["grievance_category_master.csv"] = (
+            "\n".join(line.rsplit(",", 1)[0] for line in v4_no_esc_lines) + "\n"
+        )
+        with SessionLocal() as session:
+            val_v4 = LivePolicyAdminService(session).validate_archive(
+                zip_bytes=_make_synthetic_zip("V4", v4_no_esc), requested_version="V4"
+            )
+            assert val_v4.valid is False
+            assert any(e.code == "MISSING_REQUIRED_COLUMN" for e in val_v4.errors)
+            assert DatabaseLivePolicyResolver(session).get_active_policy().policy_version == "V3"
+
+
+# ---------------------------------------------------------------------------
+# TEST 9: FIX-02 Ordered policy activation & concurrent sequence safety
+# ---------------------------------------------------------------------------
+
+
+def test_pg_09_fix02_ordered_policy_activation_and_concurrent_sequence_safety():
+    packs = _build_local_packs()
+    sub_dt = datetime(2026, 12, 29, 0, 0, tzinfo=UTC)
+
+    with _isolated_disposable_db() as (_, SessionLocal):
+        with SessionLocal() as session:
+            admin_id = _seed_user(session, role="ADMIN")
+            citizen_id = _seed_user(session, role="CITIZEN", taluka="Nanded")
+            open_gid = _insert_v1_grievance(
+                session, citizen_id=citizen_id, status="SUBMITTED", submitted_at=sub_dt
+            )
+            v1_rev = DatabaseLivePolicyResolver(session).get_active_policy().policy_revision
+            session.commit()
+
+        v2_zip = _make_synthetic_zip("V2", packs["V2"])
+        v3_zip = _make_synthetic_zip("V3", packs["V3"])
+        v4_zip = _make_synthetic_zip("V4", packs["V4"])
+        v2_load = load_policy_snapshot_from_zip(v2_zip, requested_version="V2", enforce_completeness=True)
+        v3_load = load_policy_snapshot_from_zip(v3_zip, requested_version="V3", enforce_completeness=True)
+        v4_load = load_policy_snapshot_from_zip(v4_zip, requested_version="V4", enforce_completeness=True)
+        assert v2_load.snapshot and v3_load.snapshot and v4_load.snapshot
+
+        # 1. From V1, V1->V3 and V1->V4 rejected with 409 INVALID_POLICY_VERSION_TRANSITION
+        with SessionLocal() as session:
+            svc = LivePolicyAdminService(session)
+            prev_jump = svc.preview_archive(zip_bytes=v3_zip, requested_version="V3")
+            assert prev_jump.valid is False
+            assert any(e.code == "INVALID_POLICY_VERSION_TRANSITION" for e in prev_jump.errors)
+
+            for bad_load in (v3_load, v4_load):
+                with pytest.raises(PolicyConflictError) as exc_jump:
+                    svc.activate_snapshot(
+                        load_result=bad_load,
+                        actor_user_id=admin_id,
+                        expected_policy_revision=v1_rev,
+                        expected_snapshot_fingerprint=bad_load.snapshot.snapshot_fingerprint,  # type: ignore[union-attr]
+                    )
+                assert exc_jump.value.error_code == "INVALID_POLICY_VERSION_TRANSITION"
+                session.rollback()
+
+            # Zero reconciliation deliveries created by rejected transitions
+            assert LivePolicyRepository(session).list_reconciliation_deliveries_for_grievance(open_gid) == []
+
+        # 2. Concurrent admin race from V1: one activates V2, the other tries V3 -> V3 MUST be rejected
+        barrier = threading.Barrier(2)
+        race_results: dict[str, str] = {}
+        race_errors: list[Exception] = []
+        lock = threading.Lock()
+
+        def _try_activate(label: str, load_res):
+            try:
+                barrier.wait(timeout=10)
+                with SessionLocal() as s:
+                    try:
+                        act, _ = LivePolicyAdminService(s).activate_snapshot(
+                            load_result=load_res,
+                            actor_user_id=admin_id,
+                            expected_policy_revision=v1_rev,
+                            expected_snapshot_fingerprint=load_res.snapshot.snapshot_fingerprint,
+                        )
+                        s.commit()
+                        with lock:
+                            race_results[label] = f"activated:{act.active_version}"
+                    except PolicyConflictError as conflict:
+                        s.rollback()
+                        with lock:
+                            race_results[label] = f"conflict:{conflict.error_code}"
+            except Exception as exc:
+                with lock:
+                    race_errors.append(exc)
+
+        t_v2 = threading.Thread(target=_try_activate, args=("v2", v2_load))
+        t_v3 = threading.Thread(target=_try_activate, args=("v3", v3_load))
+        t_v2.start()
+        t_v3.start()
+        t_v2.join(timeout=20)
+        t_v3.join(timeout=20)
+
+        assert not race_errors, f"Concurrent activation race errors: {race_errors}"
+        assert race_results.get("v2") == "activated:V2"
+        assert race_results.get("v3") in {
+            "conflict:INVALID_POLICY_VERSION_TRANSITION",
+            "conflict:STALE_POLICY_REVISION",
+        }
+
+        # 3. From V2: V2->V4 rejected, same V2 with different content rejected, identical V2 replays, V2->V3->V4 succeeds
+        with SessionLocal() as session:
+            v2_rev = DatabaseLivePolicyResolver(session).get_active_policy().policy_revision
+            svc = LivePolicyAdminService(session)
+            with pytest.raises(PolicyConflictError) as exc_24:
+                svc.activate_snapshot(
+                    load_result=v4_load,
+                    actor_user_id=admin_id,
+                    expected_policy_revision=v2_rev,
+                    expected_snapshot_fingerprint=v4_load.snapshot.snapshot_fingerprint,
+                )
+            assert exc_24.value.error_code == "INVALID_POLICY_VERSION_TRANSITION"
+            session.rollback()
+
+            # Mutated V2 content -> POLICY_VERSION_CONTENT_CONFLICT
+            v2_mut = dict(packs["V2"])
+            v2_mut["grievance_category_master.csv"] = v2_mut["grievance_category_master.csv"].replace(
+                "Eligible,landmark", "MutatedNote,landmark", 1
+            )
+            v2_mut_load = load_policy_snapshot_from_zip(
+                _make_synthetic_zip("V2", v2_mut), requested_version="V2", enforce_completeness=True
+            )
+            assert v2_mut_load.snapshot is not None
+            with pytest.raises(PolicyConflictError) as exc_mut:
+                svc.activate_snapshot(
+                    load_result=v2_mut_load,
+                    actor_user_id=admin_id,
+                    expected_policy_revision=v2_rev,
+                    expected_snapshot_fingerprint=v2_mut_load.snapshot.snapshot_fingerprint,
+                )
+            assert exc_mut.value.error_code == "POLICY_VERSION_CONTENT_CONFLICT"
+            session.rollback()
+
+        # V2 -> V3 -> V4 succeeds; backward V4 -> V2 / V4 -> V3 rejected
+        v4_rev = _activate_versions(SessionLocal, admin_id=admin_id, packs=packs, versions=("V3", "V4"))
+        with SessionLocal() as session:
+            svc = LivePolicyAdminService(session)
+            for back_load in (v2_load, v3_load):
+                with pytest.raises(PolicyConflictError) as exc_back:
+                    svc.activate_snapshot(
+                        load_result=back_load,
+                        actor_user_id=admin_id,
+                        expected_policy_revision=v4_rev,
+                        expected_snapshot_fingerprint=back_load.snapshot.snapshot_fingerprint,  # type: ignore[union-attr]
+                    )
+                assert exc_back.value.error_code == "INVALID_POLICY_VERSION_TRANSITION"
+                session.rollback()
+
+
+# ---------------------------------------------------------------------------
+# TEST 10: FIX-03 CLOSED grievance historical policy preservation & reopening
+# ---------------------------------------------------------------------------
+
+
+def test_pg_10_fix03_closed_grievance_historical_policy_and_reopening_preservation():
+    from backend.app.schemas.auth import DepartmentMembershipSummary
+    from backend.app.schemas.identity import DepartmentRole
+    from backend.app.services.exceptions import GrievanceNotFoundError
+
+    packs = _build_local_packs()
+    sub_dt = datetime(2026, 12, 29, 0, 0, tzinfo=UTC)
+
+    with _isolated_disposable_db() as (_, SessionLocal):
+        with SessionLocal() as session:
+            admin_id = _seed_user(session, role="ADMIN")
+            citizen_id = _seed_user(session, role="CITIZEN", taluka="Nanded")
+            other_citizen_id = _seed_user(session, role="CITIZEN", taluka="Nanded")
+            staff_id = _seed_user(session, role="STAFF", taluka="Nanded")
+
+            # Legacy V1 CLOSED grievance (no effective policy row!)
+            legacy_closed_gid = _insert_v1_grievance(
+                session, citizen_id=citizen_id, status="CLOSED", submitted_at=sub_dt
+            )
+            # Open grievance that will be closed under V2 (Scenario A)
+            v2_closed_gid = _insert_v1_grievance(
+                session, citizen_id=citizen_id, status="SUBMITTED", submitted_at=sub_dt
+            )
+            # Open grievance that stays open through V4
+            open_gid = _insert_v1_grievance(
+                session, citizen_id=citizen_id, status="SUBMITTED", submitted_at=sub_dt
+            )
+            session.commit()
+
+        # Activate V2 -> v2_closed_gid and open_gid get V2 effective rows (D021, 4d, 2027-01-02)
+        _activate_versions(SessionLocal, admin_id=admin_id, packs=packs, versions=("V2",))
+
+        # Close v2_closed_gid while V2 is active
+        with SessionLocal() as session:
+            g_v2 = session.get(Grievance, v2_closed_gid)
+            assert g_v2 is not None
+            g_v2.status = "CLOSED"
+            session.commit()
+
+        # Activate V3 and V4
+        _activate_versions(SessionLocal, admin_id=admin_id, packs=packs, versions=("V3", "V4"))
+
+        citizen_ctx = AuthenticatedUserContext(
+            user_id=citizen_id,
+            platform_role=PlatformRole.CITIZEN,
+            is_active=True,
+            taluka_name="Nanded",
+            preferred_language=PreferredLanguage.ENGLISH,
+            department_memberships=(),
+        )
+        other_citizen_ctx = AuthenticatedUserContext(
+            user_id=other_citizen_id,
+            platform_role=PlatformRole.CITIZEN,
+            is_active=True,
+            taluka_name="Nanded",
+            preferred_language=PreferredLanguage.ENGLISH,
+            department_memberships=(),
+        )
+        staff_d001_ctx = AuthenticatedUserContext(
+            user_id=staff_id,
+            platform_role=PlatformRole.STAFF,
+            is_active=True,
+            taluka_name="Nanded",
+            preferred_language=PreferredLanguage.ENGLISH,
+            department_memberships=(
+                DepartmentMembershipSummary(
+                    department_id="D001", department_role=DepartmentRole.OFFICER
+                ),
+            ),
+        )
+
+        with SessionLocal() as session:
+            resolver = DatabaseLivePolicyResolver(session)
+            pol_svc = GrievancePolicyService(session)
+
+            # 1. Scenario B: Legacy V1 CLOSED grievance stays V1 / D001 / 5d / 2027-01-03, ZERO follow-up, ZERO DB writes!
+            eff_legacy = resolver.get_effective_policy_for_grievance(grievance_id=legacy_closed_gid)
+            assert eff_legacy.policy_version == "V1"
+            assert eff_legacy.effective_department_id == "D001"
+            assert eff_legacy.effective_sla_days == 5
+            assert eff_legacy.effective_deadline == sub_dt + timedelta(days=5)
+            assert eff_legacy.original_deadline == sub_dt + timedelta(days=5)
+            assert eff_legacy.requires_follow_up is False
+            assert eff_legacy.missing_fields == ()
+            assert eff_legacy.invalid_fields == ()
+            assert eff_legacy.required_fields == ()
+            assert LivePolicyRepository(session).get_effective_policy_row(legacy_closed_gid) is None
+
+            # Citizen & authorized D001 staff can inspect; other citizen is denied!
+            c_view = pol_svc.get_grievance_policy(citizen_ctx, legacy_closed_gid)
+            assert c_view.policy_version == "V1" and c_view.department_id == "D001"
+            s_view = pol_svc.get_grievance_policy(staff_d001_ctx, legacy_closed_gid)
+            assert s_view.policy_version == "V1" and s_view.department_id == "D001"
+            with pytest.raises(GrievanceNotFoundError):
+                pol_svc.get_grievance_policy(other_citizen_ctx, legacy_closed_gid)
+
+            # 2. Scenario A: V2-closed grievance preserves V2 (D021, 4d, 2027-01-02, V2 fields only, NO V3/V4 fields!)
+            eff_v2_closed = resolver.get_effective_policy_for_grievance(grievance_id=v2_closed_gid)
+            assert eff_v2_closed.policy_version == "V2"
+            assert eff_v2_closed.effective_department_id == "D021"
+            assert eff_v2_closed.effective_sla_days == 4
+            assert eff_v2_closed.effective_deadline == sub_dt + timedelta(days=4)
+            assert eff_v2_closed.requires_follow_up is False
+            assert eff_v2_closed.missing_fields == ()
+            assert [f.field_id for f in eff_v2_closed.required_fields] == ["landmark"]
+
+            # 3. Open grievance continues receiving active V4 (D021, 3d, 2027-01-01, 12|6)
+            eff_open = resolver.get_effective_policy_for_grievance(grievance_id=open_gid)
+            assert eff_open.policy_version == "V4"
+            assert eff_open.effective_department_id == "D021"
+            assert eff_open.effective_sla_days == 3
+            assert eff_open.effective_deadline == sub_dt + timedelta(days=3)
+
+            # 4. Authorized reopening of v2_closed_gid re-evaluates under active V4 while preserving original history
+            g_reopen = session.get(Grievance, v2_closed_gid)
+            assert g_reopen is not None
+            g_reopen.status = "REOPENED"
+            session.flush()
+            eff_reopened = resolver.get_effective_policy_for_grievance(grievance_id=v2_closed_gid)
+            assert eff_reopened.policy_version == "V4"
+            assert eff_reopened.effective_sla_days == 3
+            assert eff_reopened.original_submitted_at == sub_dt
+            assert eff_reopened.original_deadline == sub_dt + timedelta(days=5)

@@ -673,7 +673,7 @@ def test_r2_fix04_fix05_pg_integration_profile_completeness_and_independence_con
     assert "_ensure_complete_citizen_profile" in src
 
     # FIX-05: every mandatory test exists as an independent callable using isolated scratch DBs
-    assert len(REQUIRED_POSTGRES_INTEGRATION_TESTS) == 7
+    assert len(REQUIRED_POSTGRES_INTEGRATION_TESTS) == 10
     for fn_name in REQUIRED_POSTGRES_INTEGRATION_TESTS:
         fn = getattr(pg_mod, fn_name, None)
         assert callable(fn), f"Missing mandatory PG17 integration test {fn_name}"
@@ -734,7 +734,7 @@ def test_r2_fix06_strict_junit_accounting_multi_suite_identities_and_early_failu
     # 1. Valid single + multi-suite XML passes
     ok, results, probs = evaluate_e01_junit_reports(offline_xml=off_xml, postgres_xml=pg_xml)
     assert ok is True and probs == []
-    assert results["postgres_integration"].tests == 7
+    assert results["postgres_integration"].tests == 10
 
     # 2. Missing mandatory test identity fails even if total count == 7
     renamed_pg = pg_names[:-1] + ["test_pg_other_scenario"]
@@ -869,3 +869,400 @@ def test_r3_fix01_fix02_explicit_returning_and_zero_personal_paths():
     ):
         txt = (REPO_ROOT / "backend" / "tests" / test_file).read_text(encoding="utf-8")
         assert "C:\\Users\\" not in txt, f"Hardcoded personal path found in {test_file}"
+
+
+# ---------------------------------------------------------------------------
+# Round 4: FIX-01 (Strict Version Columns & Completeness), FIX-02 (Ordered
+# Activation), FIX-03 (Closed Grievance Historical Policy Preservation)
+# ---------------------------------------------------------------------------
+
+
+def test_r4_fix01_version_specific_required_columns_and_completeness_contract():
+    from backend.app.policies.live.loader import (
+        load_policy_snapshot_from_csv_texts,
+        validate_snapshot_completeness,
+    )
+    from scripts.verify_live_policy import _synthetic_complete_v2_v4_csvs
+
+    complete = _synthetic_complete_v2_v4_csvs()
+
+    # 1. Valid complete V2, V3, V4 accepted with enforce_completeness=True
+    for ver in ("V2", "V3", "V4"):
+        res = load_policy_snapshot_from_csv_texts(
+            policy_version=ver, csv_texts=complete[ver], enforce_completeness=True
+        )
+        assert res.valid is True and res.snapshot is not None, f"{ver} failed: {res.errors}"
+        assert validate_snapshot_completeness(res.snapshot) == ()
+
+    # 2. V3 missing evidence_mode column rejected
+    v3_no_ev = dict(complete["V3"])
+    v3_no_ev["grievance_category_master.csv"] = (
+        "\n".join(line.rsplit(",", 1)[0] for line in v3_no_ev["grievance_category_master.csv"].splitlines())
+        + "\n"
+    )
+    r_v3_no_ev = load_policy_snapshot_from_csv_texts(
+        policy_version="V3", csv_texts=v3_no_ev, enforce_completeness=True
+    )
+    assert r_v3_no_ev.valid is False
+    assert any(
+        e.code == "MISSING_REQUIRED_COLUMN" and "evidence_mode" in e.message
+        for e in r_v3_no_ev.errors
+    )
+
+    # 3. V4 missing escalation_hours column rejected
+    v4_no_esc = dict(complete["V4"])
+    v4_no_esc["grievance_category_master.csv"] = (
+        "\n".join(line.rsplit(",", 1)[0] for line in v4_no_esc["grievance_category_master.csv"].splitlines())
+        + "\n"
+    )
+    r_v4_no_esc = load_policy_snapshot_from_csv_texts(
+        policy_version="V4", csv_texts=v4_no_esc, enforce_completeness=True
+    )
+    assert r_v4_no_esc.valid is False
+    assert any(
+        e.code == "MISSING_REQUIRED_COLUMN" and "escalation_hours" in e.message
+        for e in r_v4_no_esc.errors
+    )
+
+    # 4. V4 missing evidence_mode column rejected
+    v4_no_ev = dict(complete["V4"])
+    v4_no_ev["grievance_category_master.csv"] = v4_no_ev["grievance_category_master.csv"].replace(
+        ",evidence_mode,", ",", 1
+    )
+    r_v4_no_ev = load_policy_snapshot_from_csv_texts(
+        policy_version="V4", csv_texts=v4_no_ev, enforce_completeness=True
+    )
+    assert r_v4_no_ev.valid is False
+    assert any(
+        e.code == "MISSING_REQUIRED_COLUMN" and "evidence_mode" in e.message
+        for e in r_v4_no_ev.errors
+    )
+
+    # 5. V4 invalid escalation_hours (zero / negative / malformed) rejected
+    for bad_esc in ("0|6", "-2|6", "12", "12|6|3", "abc|6"):
+        v4_bad_esc = dict(complete["V4"])
+        v4_bad_esc["grievance_category_master.csv"] = v4_bad_esc[
+            "grievance_category_master.csv"
+        ].replace(",12|6", f",{bad_esc}", 1)
+        r_bad = load_policy_snapshot_from_csv_texts(
+            policy_version="V4", csv_texts=v4_bad_esc, enforce_completeness=True
+        )
+        assert r_bad.valid is False
+        assert any(e.code == "INVALID_ESCALATION_HOURS" for e in r_bad.errors)
+
+    # 6. Incomplete V3 missing C001 and its local rules rejected
+    v3_no_c001 = dict(complete["V3"])
+    v3_no_c001["grievance_category_master.csv"] = (
+        "\n".join(
+            l
+            for l in v3_no_c001["grievance_category_master.csv"].splitlines()
+            if not l.startswith("C001,")
+        )
+        + "\n"
+    )
+    v3_no_c001["local_rules.csv"] = (
+        "\n".join(
+            l
+            for l in v3_no_c001["local_rules.csv"].splitlines()
+            if not l.startswith("C001,")
+        )
+        + "\n"
+    )
+    r_no_c001 = load_policy_snapshot_from_csv_texts(
+        policy_version="V3", csv_texts=v3_no_c001, enforce_completeness=True
+    )
+    assert r_no_c001.valid is False
+    codes = {e.code for e in r_no_c001.errors}
+    assert "MISSING_REQUIRED_CATEGORY" in codes
+    assert "INCOMPLETE_CATEGORY_SET" in codes
+    assert "INCOMPLETE_LOCAL_RULES" in codes
+
+    # 7. Missing required department rejected
+    small_v2 = _synthetic_v2_v4_csvs()["V2"]
+    r_small = load_policy_snapshot_from_csv_texts(
+        policy_version="V2", csv_texts=small_v2, enforce_completeness=True
+    )
+    assert r_small.valid is False
+    assert any(e.code == "MISSING_REQUIRED_DEPARTMENT" for e in r_small.errors)
+
+
+def test_r4_fix02_ordered_policy_activation_sequence_helper_and_service_guards():
+    from backend.app.services.live_policy import (
+        LivePolicyAdminService,
+        expected_next_policy_version,
+    )
+    from scripts.verify_live_policy import _synthetic_complete_v2_v4_csvs
+
+    assert expected_next_policy_version("V1") == "V2"
+    assert expected_next_policy_version("V2") == "V3"
+    assert expected_next_policy_version("V3") == "V4"
+    assert expected_next_policy_version("V4") == "V5"
+
+    complete = _synthetic_complete_v2_v4_csvs()
+    v2_load = load_policy_snapshot_from_zip(
+        _make_synthetic_zip("V2", complete["V2"]), requested_version="V2", enforce_completeness=True
+    )
+    v3_load = load_policy_snapshot_from_zip(
+        _make_synthetic_zip("V3", complete["V3"]), requested_version="V3", enforce_completeness=True
+    )
+    v4_load = load_policy_snapshot_from_zip(
+        _make_synthetic_zip("V4", complete["V4"]), requested_version="V4", enforce_completeness=True
+    )
+    assert v2_load.snapshot and v3_load.snapshot and v4_load.snapshot
+
+    class _StubRepo:
+        def __init__(self, active_ver: str, active_snap):
+            self.active_ver = active_ver
+            self.active_snap = active_snap
+            self.active_rev = f"{active_ver.lower()}-{active_snap.snapshot_fingerprint[:12]}"
+            self.open_grievances: list[object] = []
+
+        def tables_present(self):
+            return True
+
+        def acquire_exclusive_policy_lock(self):
+            return None
+
+        def load_active_snapshot(self):
+            return (
+                self.active_snap,
+                ActivePolicySummary(
+                    policy_version=self.active_ver,
+                    policy_revision=self.active_rev,
+                    activated_at=datetime(2026, 12, 29, 0, 0, tzinfo=UTC),
+                    category_count=len(self.active_snap.categories),
+                    department_count=len(self.active_snap.departments),
+                    field_count=len(self.active_snap.fields),
+                    local_rule_count=len(self.active_snap.local_rules),
+                    snapshot_fingerprint=self.active_snap.snapshot_fingerprint,
+                ),
+                uuid4(),
+            )
+
+        def get_version_row_by_name(self, name):
+            return None
+
+        def list_open_grievances(self):
+            return self.open_grievances
+
+    # Reject V1 -> V3, V1 -> V4, V2 -> V4, V3 -> V2, V4 -> V2, V4 -> V3
+    for active_ver, active_snap, bad_load, exp_next in (
+        ("V1", v2_load.snapshot, v3_load, "V2"),
+        ("V1", v2_load.snapshot, v4_load, "V2"),
+        ("V2", v2_load.snapshot, v4_load, "V3"),
+        ("V3", v3_load.snapshot, v2_load, "V4"),
+        ("V4", v4_load.snapshot, v2_load, "V5"),
+        ("V4", v4_load.snapshot, v3_load, "V5"),
+    ):
+        repo = _StubRepo(active_ver, active_snap)
+        svc = LivePolicyAdminService(None)  # type: ignore[arg-type]
+        svc._repo = repo  # type: ignore[assignment]
+        with pytest.raises(PolicyConflictError) as exc_info:
+            svc.activate_snapshot(
+                load_result=bad_load,
+                actor_user_id=uuid4(),
+                expected_policy_revision=repo.active_rev,
+                expected_snapshot_fingerprint=bad_load.snapshot.snapshot_fingerprint,  # type: ignore[union-attr]
+            )
+        assert exc_info.value.error_code == "INVALID_POLICY_VERSION_TRANSITION"
+        assert exc_info.value.fields[0]["active_version"] == active_ver
+        assert exc_info.value.fields[0]["requested_version"] == bad_load.snapshot.policy_version  # type: ignore[union-attr]
+        assert exc_info.value.fields[0]["expected_next_version"] == exp_next
+
+    # Open grievance referencing a removed category -> rejected cleanly!
+    repo_open = _StubRepo("V2", v2_load.snapshot)
+    repo_open.open_grievances = [
+        SimpleNamespace(id=uuid4(), category_id="C999", taluka_name="Nanded")
+    ]
+    svc_open = LivePolicyAdminService(None)  # type: ignore[arg-type]
+    svc_open._repo = repo_open  # type: ignore[assignment]
+    with pytest.raises(PolicyValidationError) as exc_cov:
+        svc_open.activate_snapshot(
+            load_result=v3_load,
+            actor_user_id=uuid4(),
+            expected_policy_revision=repo_open.active_rev,
+            expected_snapshot_fingerprint=v3_load.snapshot.snapshot_fingerprint,
+        )
+    assert any(f.get("code") == "OPEN_GRIEVANCE_CATEGORY_REMOVED" for f in exc_cov.value.fields)
+
+
+def test_r4_fix03_closed_grievance_historical_policy_scenario_a_b_and_staff_redaction():
+    from backend.app.services.live_policy import (
+        DatabaseLivePolicyResolver,
+        GrievancePolicyService,
+    )
+    from scripts.verify_live_policy import _synthetic_complete_v2_v4_csvs
+
+    complete = _synthetic_complete_v2_v4_csvs()
+    v2_snap = load_policy_snapshot_from_zip(
+        _make_synthetic_zip("V2", complete["V2"]), requested_version="V2", enforce_completeness=True
+    ).snapshot
+    v4_snap = load_policy_snapshot_from_zip(
+        _make_synthetic_zip("V4", complete["V4"]), requested_version="V4", enforce_completeness=True
+    ).snapshot
+    assert v2_snap and v4_snap
+
+    sub_dt = datetime(2026, 12, 29, 0, 0, tzinfo=UTC)
+    citizen_id = uuid4()
+    legacy_gid = uuid4()
+    v2_closed_gid = uuid4()
+    v2_ver_id = uuid4()
+
+    legacy_g = SimpleNamespace(
+        id=legacy_gid,
+        citizen_id=citizen_id,
+        category_id="C001",
+        department_id="D001",
+        taluka_name="Nanded",
+        status="CLOSED",
+        priority="HIGH",
+        sla_days=5,
+        sla_due_at=sub_dt + timedelta(days=5),
+        submitted_at=sub_dt,
+        updated_at=sub_dt + timedelta(days=2),
+        is_sensitive=False,
+        identity_hiding=False,
+        auto_resolution_allowed=True,
+        version=2,
+    )
+    v2_closed_g = SimpleNamespace(
+        id=v2_closed_gid,
+        citizen_id=citizen_id,
+        category_id="C017",
+        department_id="D017",
+        taluka_name="Nanded",
+        status="CLOSED",
+        priority="CRITICAL",
+        sla_days=1,
+        sla_due_at=sub_dt + timedelta(days=1),
+        submitted_at=sub_dt,
+        updated_at=sub_dt + timedelta(hours=6),
+        is_sensitive=True,
+        identity_hiding=True,
+        auto_resolution_allowed=False,
+        version=3,
+    )
+    v2_eff_row = SimpleNamespace(
+        grievance_id=v2_closed_gid,
+        policy_version_id=v2_ver_id,
+        policy_version="V2",
+        policy_revision=f"v2-{v2_snap.snapshot_fingerprint[:12]}",
+        effective_department_id="D017",
+        effective_department_name="District Women Support Cell",
+        effective_assignee="District Women Support Cell - Duty Officer (Demo)",
+        mock_webhook_id="MOCK-WEBHOOK-D017",
+        effective_sla_days=1,
+        original_submitted_at=sub_dt,
+        original_deadline=sub_dt + timedelta(days=1),
+        effective_deadline=sub_dt + timedelta(days=1),
+        local_rule_applied=False,
+        sensitive=True,
+        identity_hiding=True,
+        identity_protected=True,
+        master_auto_resolution_allowed=False,
+        human_review_required=True,
+        auto_resolution_eligible=False,
+        review_reasons=["SENSITIVE_CATEGORY", "IDENTITY_HIDING_CATEGORY"],
+        missing_fields=[],
+        invalid_fields=[],
+        requires_follow_up=False,
+        evidence_mode="ORIGINAL",
+        supervisor_hours=24,
+        senior_officer_hours=12,
+        resolved_at=sub_dt,
+    )
+
+    class _ClosedStubRepo:
+        def get_grievance_by_id(self, gid):
+            return {legacy_gid: legacy_g, v2_closed_gid: v2_closed_g}.get(gid)
+
+        def load_active_snapshot(self):
+            return (
+                v4_snap,
+                ActivePolicySummary(
+                    policy_version="V4",
+                    policy_revision=f"v4-{v4_snap.snapshot_fingerprint[:12]}",
+                    activated_at=sub_dt,
+                    category_count=len(v4_snap.categories),
+                    department_count=len(v4_snap.departments),
+                    field_count=len(v4_snap.fields),
+                    local_rule_count=len(v4_snap.local_rules),
+                    snapshot_fingerprint=v4_snap.snapshot_fingerprint,
+                ),
+                uuid4(),
+            )
+
+        def get_answers_for_grievance(self, gid):
+            if gid == v2_closed_gid:
+                return {"recurring": True, "private_note": "Sensitive citizen detail"}
+            return {}
+
+        def get_effective_policy_row(self, gid):
+            return v2_eff_row if gid == v2_closed_gid else None
+
+        def load_snapshot_by_version_id(self, vid):
+            return v2_snap if vid == v2_ver_id else None
+
+        def get_version_row_by_name(self, name):
+            return None
+
+        def get_category_by_id(self, cid):
+            return SimpleNamespace(category="Roads and Infrastructure", subcategory="Potholes / damaged roads")
+
+        def get_department_by_id(self, did):
+            return SimpleNamespace(department_name="Public Works Department", mock_webhook_id="MOCK-WEBHOOK-D001")
+
+    stub = _ClosedStubRepo()
+    resolver = DatabaseLivePolicyResolver(None)  # type: ignore[arg-type]
+    resolver._repo = stub  # type: ignore[assignment]
+
+    # Scenario B: Legacy CLOSED grievance does NOT adopt V4 D021 / 3d / missing_fields!
+    eff_leg = resolver.get_effective_policy_for_grievance(grievance_id=legacy_gid)
+    assert eff_leg.policy_version == "V1"
+    assert eff_leg.effective_department_id == "D001"
+    assert eff_leg.effective_sla_days == 5
+    assert eff_leg.effective_deadline == sub_dt + timedelta(days=5)
+    assert eff_leg.requires_follow_up is False
+    assert eff_leg.missing_fields == ()
+    assert eff_leg.required_fields == ()
+
+    # Scenario A: V2-closed protected grievance uses V2 fields only & redacts free-text answers for staff!
+    eff_v2 = resolver.get_effective_policy_for_grievance(grievance_id=v2_closed_gid)
+    assert eff_v2.policy_version == "V2"
+    assert eff_v2.identity_protected is True
+    assert eff_v2.human_review_required is True
+    assert eff_v2.auto_resolution_eligible is False
+    assert eff_v2.requires_follow_up is False
+    assert [f.field_id for f in eff_v2.required_fields] == ["recurring"]
+
+    pol_svc = GrievancePolicyService(None)  # type: ignore[arg-type]
+    pol_svc._repo = stub  # type: ignore[assignment]
+    pol_svc._resolver = resolver
+
+    from backend.app.schemas.auth import DepartmentMembershipSummary
+    from backend.app.schemas.identity import DepartmentRole
+
+    staff_ctx = AuthenticatedUserContext(
+        user_id=uuid4(),
+        platform_role=PlatformRole.STAFF,
+        is_active=True,
+        taluka_name="Nanded",
+        preferred_language=PreferredLanguage.ENGLISH,
+        department_memberships=(
+            DepartmentMembershipSummary(department_id="D017", department_role=DepartmentRole.OFFICER),
+        ),
+    )
+    staff_resp = pol_svc.get_grievance_policy(staff_ctx, v2_closed_gid)
+    assert staff_resp.submitted_answers["private_note"] == "[REDACTED]"
+    assert staff_resp.submitted_answers["recurring"] is True
+
+    citizen_ctx = AuthenticatedUserContext(
+        user_id=citizen_id,
+        platform_role=PlatformRole.CITIZEN,
+        is_active=True,
+        taluka_name="Nanded",
+        preferred_language=PreferredLanguage.ENGLISH,
+        department_memberships=(),
+    )
+    cit_resp = pol_svc.get_grievance_policy(citizen_ctx, v2_closed_gid)
+    assert cit_resp.submitted_answers["private_note"] == "Sensitive citizen detail"

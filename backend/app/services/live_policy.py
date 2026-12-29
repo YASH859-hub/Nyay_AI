@@ -24,6 +24,7 @@ from ..policies.live.loader import (
     PolicyLoadResult,
     PolicySnapshot,
     load_policy_snapshot_from_zip,
+    validate_snapshot_completeness,
 )
 from ..policies.live.resolver import resolve_effective_policy
 from ..policies.live.validator import validate_dynamic_answers
@@ -40,6 +41,7 @@ from ..schemas.live_policy import (
     GrievanceAnswersPatchResponse,
     GrievancePolicyCitizenResponse,
     GrievancePolicyStaffResponse,
+    PolicyValidationErrorItem,
 )
 from .exceptions import (
     GrievanceNotFoundError,
@@ -60,6 +62,16 @@ def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
+
+
+def expected_next_policy_version(active_version: str) -> str:
+    """Return the deterministic next sequential policy version (V1->V2->V3->V4->...)."""
+    cleaned = active_version.strip().upper()
+    if len(cleaned) >= 2 and cleaned.startswith("V") and cleaned[1:].isdigit():
+        num = int(cleaned[1:])
+        if num >= 1:
+            return f"V{num + 1}"
+    raise ValueError(f"Unsupported active policy version format: {active_version!r}")
 
 
 class DatabaseLivePolicyResolver:
@@ -127,22 +139,66 @@ class DatabaseLivePolicyResolver:
         stored_answers = self._repo.get_answers_for_grievance(grievance_id)
         eff_row = self._repo.get_effective_policy_row(grievance_id)
 
-        # For CLOSED grievances, preserve persisted historical policy snapshot if recorded.
+        # FIX-03 Scenario A: CLOSED grievance with persisted historical effective policy row.
+        # Resolve category/field definitions from the HISTORICAL policy version (never current active snapshot!),
+        # preserve historical department/deadline/evidence/revision, never weaken current privacy protections,
+        # and never introduce newly required follow-up questions on completed history.
         if grievance.status == "CLOSED" and eff_row is not None:
-            cat = snapshot.categories.get(grievance.category_id)
-            req_fields = (
-                tuple(snapshot.fields[fid] for fid in cat.required_field_ids if fid in snapshot.fields)
-                if cat is not None
+            hist_snap = self._repo.load_snapshot_by_version_id(eff_row.policy_version_id)
+            hist_cat = (
+                hist_snap.categories.get(grievance.category_id)
+                if hist_snap is not None
+                else None
+            )
+            cur_cat = snapshot.categories.get(grievance.category_id)
+            hist_req_fields = (
+                tuple(
+                    hist_snap.fields[fid]
+                    for fid in hist_cat.required_field_ids
+                    if fid in hist_snap.fields
+                )
+                if (hist_snap is not None and hist_cat is not None)
                 else ()
+            )
+            sensitive = bool(
+                eff_row.sensitive
+                or grievance.is_sensitive
+                or (cur_cat.sensitive if cur_cat is not None else False)
+            )
+            identity_hiding = bool(
+                eff_row.identity_hiding
+                or grievance.identity_hiding
+                or (cur_cat.identity_hiding if cur_cat is not None else False)
+            )
+            identity_protected = bool(sensitive or identity_hiding)
+            human_review_required = bool(
+                eff_row.human_review_required or identity_protected
+            )
+            auto_resolution_eligible = bool(
+                eff_row.auto_resolution_eligible
+                and not identity_protected
+                and not human_review_required
             )
             return EffectivePolicy(
                 policy_version=eff_row.policy_version,
                 policy_revision=eff_row.policy_revision,
                 category_id=grievance.category_id,
-                category=cat.category if cat else grievance.category_id,
-                subcategory=cat.subcategory if cat else grievance.category_id,
+                category=(
+                    hist_cat.category
+                    if hist_cat is not None
+                    else (cur_cat.category if cur_cat is not None else grievance.category_id)
+                ),
+                subcategory=(
+                    hist_cat.subcategory
+                    if hist_cat is not None
+                    else (cur_cat.subcategory if cur_cat is not None else grievance.category_id)
+                ),
                 taluka_name=grievance.taluka_name,
-                master_department_id=cat.responsible_department_id if cat else eff_row.effective_department_id,
+                master_department_id=(
+                    hist_cat.responsible_department_id
+                    if hist_cat is not None
+                    else eff_row.effective_department_id
+                ),
                 effective_department_id=eff_row.effective_department_id,
                 effective_department_name=eff_row.effective_department_name,
                 effective_assignee=eff_row.effective_assignee,
@@ -153,24 +209,152 @@ class DatabaseLivePolicyResolver:
                 original_deadline=_ensure_utc(eff_row.original_deadline),
                 effective_deadline=_ensure_utc(eff_row.effective_deadline),
                 local_rule_applied=bool(eff_row.local_rule_applied),
-                sensitive=bool(eff_row.sensitive),
-                identity_hiding=bool(eff_row.identity_hiding),
-                identity_protected=bool(eff_row.identity_protected),
+                sensitive=sensitive,
+                identity_hiding=identity_hiding,
+                identity_protected=identity_protected,
                 master_auto_resolution_allowed=bool(eff_row.master_auto_resolution_allowed),
-                human_review_required=bool(eff_row.human_review_required),
-                auto_resolution_eligible=bool(eff_row.auto_resolution_eligible),
+                human_review_required=human_review_required,
+                auto_resolution_eligible=auto_resolution_eligible,
                 review_reasons=tuple(str(r) for r in (eff_row.review_reasons or ())),
-                required_fields=req_fields,
-                missing_fields=tuple(str(x) for x in (eff_row.missing_fields or ())),
-                invalid_fields=tuple(
-                    FieldValidationIssue.model_validate(item)
-                    for item in (eff_row.invalid_fields or ())
-                ),
-                requires_follow_up=bool(eff_row.requires_follow_up),
+                required_fields=hist_req_fields,
+                missing_fields=(),
+                invalid_fields=(),
+                requires_follow_up=False,
                 evidence_mode=EvidenceMode(eff_row.evidence_mode),
                 supervisor_hours=int(eff_row.supervisor_hours),
                 senior_officer_hours=int(eff_row.senior_officer_hours),
                 resolved_at=_ensure_utc(eff_row.resolved_at),
+            )
+
+        # FIX-03 Scenario B: Legacy CLOSED grievance without a persisted effective policy row.
+        # Derive strictly read-only historical projection from the immutable grievance snapshot
+        # (and read-only V1 baseline/master display names if available); NEVER write to DB on GET,
+        # NEVER apply V2-V4 routing/deadlines/follow-up fields, and NEVER weaken current privacy protections.
+        if grievance.status == "CLOSED":
+            v1_row = self._repo.get_version_row_by_name("V1")
+            v1_snap = (
+                self._repo.load_snapshot_by_version_row(v1_row)
+                if v1_row is not None
+                else None
+            )
+            hist_cat = (
+                v1_snap.categories.get(grievance.category_id)
+                if v1_snap is not None
+                else None
+            )
+            hist_dept = (
+                v1_snap.departments.get(grievance.department_id)
+                if v1_snap is not None
+                else None
+            )
+            db_cat = (
+                self._repo.get_category_by_id(grievance.category_id)
+                if hist_cat is None
+                else None
+            )
+            db_dept = (
+                self._repo.get_department_by_id(grievance.department_id)
+                if hist_dept is None
+                else None
+            )
+            cur_cat = snapshot.categories.get(grievance.category_id)
+
+            dept_name = (
+                hist_dept.department_name
+                if hist_dept is not None
+                else (
+                    db_dept.department_name
+                    if db_dept is not None
+                    else grievance.department_id
+                )
+            )
+            assignee = (
+                v1_snap.department_assignees.get(grievance.department_id)
+                if v1_snap is not None
+                else None
+            ) or (
+                hist_cat.default_assignee
+                if hist_cat is not None and hist_cat.default_assignee
+                else f"{dept_name} - Duty Officer (Demo)"
+            )
+            mock_webhook = (
+                hist_dept.mock_webhook_id
+                if hist_dept is not None
+                else (db_dept.mock_webhook_id if db_dept is not None else None)
+            )
+            sensitive = bool(
+                grievance.is_sensitive
+                or (cur_cat.sensitive if cur_cat is not None else False)
+            )
+            identity_hiding = bool(
+                grievance.identity_hiding
+                or (cur_cat.identity_hiding if cur_cat is not None else False)
+            )
+            identity_protected = bool(sensitive or identity_hiding)
+            master_auto = bool(grievance.auto_resolution_allowed)
+            human_review_required = bool(identity_protected or not master_auto)
+            auto_resolution_eligible = bool(
+                master_auto and not identity_protected and not human_review_required
+            )
+            reasons: list[str] = []
+            if sensitive:
+                reasons.append("SENSITIVE_CATEGORY")
+            if identity_hiding:
+                reasons.append("IDENTITY_HIDING_CATEGORY")
+            if not master_auto:
+                reasons.append("AUTO_RESOLUTION_DISABLED_BY_MASTER")
+
+            return EffectivePolicy(
+                policy_version="V1",
+                policy_revision=(
+                    v1_row.policy_revision if v1_row is not None else "v1-historical"
+                ),
+                category_id=grievance.category_id,
+                category=(
+                    hist_cat.category
+                    if hist_cat is not None
+                    else (
+                        db_cat.category
+                        if db_cat is not None
+                        else (cur_cat.category if cur_cat is not None else grievance.category_id)
+                    )
+                ),
+                subcategory=(
+                    hist_cat.subcategory
+                    if hist_cat is not None
+                    else (
+                        db_cat.subcategory
+                        if db_cat is not None
+                        else (cur_cat.subcategory if cur_cat is not None else grievance.category_id)
+                    )
+                ),
+                taluka_name=grievance.taluka_name,
+                master_department_id=grievance.department_id,
+                effective_department_id=grievance.department_id,
+                effective_department_name=dept_name,
+                effective_assignee=assignee,
+                mock_webhook_id=mock_webhook,
+                master_sla_days=int(grievance.sla_days),
+                effective_sla_days=int(grievance.sla_days),
+                original_submitted_at=_ensure_utc(grievance.submitted_at),
+                original_deadline=_ensure_utc(grievance.sla_due_at),
+                effective_deadline=_ensure_utc(grievance.sla_due_at),
+                local_rule_applied=False,
+                sensitive=sensitive,
+                identity_hiding=identity_hiding,
+                identity_protected=identity_protected,
+                master_auto_resolution_allowed=master_auto,
+                human_review_required=human_review_required,
+                auto_resolution_eligible=auto_resolution_eligible,
+                review_reasons=tuple(reasons),
+                required_fields=(),
+                missing_fields=(),
+                invalid_fields=(),
+                requires_follow_up=False,
+                evidence_mode=EvidenceMode.ORIGINAL,
+                supervisor_hours=24,
+                senior_officer_hours=12,
+                resolved_at=_ensure_utc(grievance.updated_at),
             )
 
         return resolve_effective_policy(
@@ -199,6 +383,56 @@ class LivePolicyAdminService:
         self._hooks = tuple(hooks)
         self._registry = reconciliation_registry
 
+    def _validate_open_grievance_coverage(
+        self, target_snapshot: PolicySnapshot
+    ) -> tuple[PolicyValidationErrorItem, ...]:
+        """Reject any candidate snapshot that drops a category/department needed by open cases."""
+        open_grievances = self._repo.list_open_grievances()
+        missing_categories: dict[str, int] = {}
+        missing_departments: dict[str, int] = {}
+        for g in open_grievances:
+            cat = target_snapshot.categories.get(g.category_id)
+            if cat is None:
+                missing_categories[g.category_id] = (
+                    missing_categories.get(g.category_id, 0) + 1
+                )
+                continue
+            rule = target_snapshot.local_rules.get((g.category_id, g.taluka_name))
+            eff_dept_id = rule.department_id if rule is not None else cat.responsible_department_id
+            if eff_dept_id not in target_snapshot.departments:
+                missing_departments[eff_dept_id] = (
+                    missing_departments.get(eff_dept_id, 0) + 1
+                )
+
+        errors: list[PolicyValidationErrorItem] = []
+        for cid, count in sorted(missing_categories.items()):
+            errors.append(
+                PolicyValidationErrorItem(
+                    file="grievance_category_master.csv",
+                    line=None,
+                    identifier=cid,
+                    code="OPEN_GRIEVANCE_CATEGORY_REMOVED",
+                    message=(
+                        f"Category {cid} cannot be removed because {count} active "
+                        "open grievance(s) reference it."
+                    ),
+                )
+            )
+        for did, count in sorted(missing_departments.items()):
+            errors.append(
+                PolicyValidationErrorItem(
+                    file="department_directory.csv",
+                    line=None,
+                    identifier=did,
+                    code="OPEN_GRIEVANCE_DEPARTMENT_REMOVED",
+                    message=(
+                        f"Department {did} cannot be removed because {count} active "
+                        "open grievance(s) route to it."
+                    ),
+                )
+            )
+        return tuple(errors)
+
     def _compute_impact_counts(
         self,
         *,
@@ -215,8 +449,6 @@ class LivePolicyAdminService:
         review_changes = 0
 
         for g in open_grievances:
-            if g.category_id not in target_snapshot.categories:
-                continue
             answers = self._repo.get_answers_for_grievance(g.id)
             prev_row = self._repo.get_effective_policy_row(g.id)
             if prev_row is not None:
@@ -279,6 +511,7 @@ class LivePolicyAdminService:
         load_res = load_policy_snapshot_from_zip(
             zip_bytes,
             requested_version=requested_version,
+            enforce_completeness=True,
         )
         if not load_res.valid or load_res.snapshot is None:
             return AdminPolicyValidateResponse(
@@ -290,6 +523,16 @@ class LivePolicyAdminService:
                 errors=list(load_res.errors),
             )
         snap = load_res.snapshot
+        coverage_errors = self._validate_open_grievance_coverage(snap)
+        if coverage_errors:
+            return AdminPolicyValidateResponse(
+                valid=False,
+                requested_version=snap.policy_version,
+                active_version=active_summary.policy_version,
+                active_revision=active_summary.policy_revision,
+                snapshot_fingerprint=None,
+                errors=list(coverage_errors),
+            )
         return AdminPolicyValidateResponse(
             valid=True,
             requested_version=snap.policy_version,
@@ -313,6 +556,7 @@ class LivePolicyAdminService:
         load_res = load_policy_snapshot_from_zip(
             zip_bytes,
             requested_version=requested_version,
+            enforce_completeness=True,
         )
         if not load_res.valid or load_res.snapshot is None:
             return AdminPolicyPreviewResponse(
@@ -324,6 +568,65 @@ class LivePolicyAdminService:
                 errors=list(load_res.errors),
             )
         target_snap = load_res.snapshot
+        coverage_errors = self._validate_open_grievance_coverage(target_snap)
+        if coverage_errors:
+            return AdminPolicyPreviewResponse(
+                current_version=active_summary.policy_version,
+                current_revision=active_summary.policy_revision,
+                requested_version=target_snap.policy_version,
+                valid=False,
+                snapshot_fingerprint=None,
+                errors=list(coverage_errors),
+            )
+
+        # Informative sequential transition check in preview (without mutating state)
+        is_identical_replay = (
+            target_snap.policy_version == active_summary.policy_version
+            and target_snap.snapshot_fingerprint == active_summary.snapshot_fingerprint
+        )
+        if not is_identical_replay:
+            if target_snap.policy_version == active_summary.policy_version:
+                return AdminPolicyPreviewResponse(
+                    current_version=active_summary.policy_version,
+                    current_revision=active_summary.policy_revision,
+                    requested_version=target_snap.policy_version,
+                    valid=False,
+                    snapshot_fingerprint=target_snap.snapshot_fingerprint,
+                    errors=[
+                        PolicyValidationErrorItem(
+                            file="snapshot",
+                            line=None,
+                            identifier=target_snap.policy_version,
+                            code="POLICY_VERSION_CONTENT_CONFLICT",
+                            message=(
+                                f"Policy version {target_snap.policy_version} is already active "
+                                "with different content."
+                            ),
+                        )
+                    ],
+                )
+            expected_next = expected_next_policy_version(active_summary.policy_version)
+            if target_snap.policy_version != expected_next:
+                return AdminPolicyPreviewResponse(
+                    current_version=active_summary.policy_version,
+                    current_revision=active_summary.policy_revision,
+                    requested_version=target_snap.policy_version,
+                    valid=False,
+                    snapshot_fingerprint=target_snap.snapshot_fingerprint,
+                    errors=[
+                        PolicyValidationErrorItem(
+                            file="snapshot",
+                            line=None,
+                            identifier=target_snap.policy_version,
+                            code="INVALID_POLICY_VERSION_TRANSITION",
+                            message=(
+                                f"Cannot activate {target_snap.policy_version} while "
+                                f"{active_summary.policy_version} is active; expected {expected_next}."
+                            ),
+                        )
+                    ],
+                )
+
         target_rev = f"{target_snap.policy_version.lower()}-{target_snap.snapshot_fingerprint[:12]}"
         counts = self._compute_impact_counts(
             current_snapshot=current_snap,
@@ -371,6 +674,23 @@ class LivePolicyAdminService:
             )
 
         target_snap = load_result.snapshot
+        # Enforce full replacement completeness unconditionally on activation (no test-mode bypasses)
+        comp_errors = validate_snapshot_completeness(target_snap)
+        if comp_errors:
+            raise PolicyValidationError(
+                "Policy snapshot failed replacement completeness validation and was not activated.",
+                fields=tuple(
+                    {
+                        "file": err.file,
+                        "line": str(err.line or ""),
+                        "identifier": err.identifier or "",
+                        "code": err.code,
+                        "message": err.message,
+                    }
+                    for err in comp_errors[:20]
+                ),
+            )
+
         if target_snap.snapshot_fingerprint != expected_snapshot_fingerprint.strip().lower():
             raise PolicyConflictError(
                 "Uploaded snapshot fingerprint does not match the validated fingerprint.",
@@ -417,11 +737,38 @@ class LivePolicyAdminService:
                 [],
             )
 
+        # Reject same active version with different content
+        if active_summary.policy_version == target_snap.policy_version:
+            raise PolicyConflictError(
+                f"Policy version {target_snap.policy_version} is already active with different content.",
+                error_code="POLICY_VERSION_CONTENT_CONFLICT",
+            )
+
         # Reject stale expected_policy_revision
         if active_summary.policy_revision != expected_policy_revision.strip():
             raise PolicyConflictError(
                 "Active policy revision has changed since preview; re-validate and preview again.",
                 error_code="STALE_POLICY_REVISION",
+            )
+
+        # FIX-02: Enforce deterministic ordered version transition inside exclusive lock (V1->V2->V3->V4)
+        expected_next = expected_next_policy_version(active_summary.policy_version)
+        if target_snap.policy_version != expected_next:
+            raise PolicyConflictError(
+                f"Policy version {target_snap.policy_version} cannot be activated while "
+                f"{active_summary.policy_version} is active; expected {expected_next}.",
+                error_code="INVALID_POLICY_VERSION_TRANSITION",
+                fields=(
+                    {
+                        "active_version": active_summary.policy_version,
+                        "requested_version": target_snap.policy_version,
+                        "expected_next_version": expected_next,
+                        "message": (
+                            f"Expected next sequential policy version {expected_next} "
+                            f"after {active_summary.policy_version}."
+                        ),
+                    },
+                ),
             )
 
         # Reject different content claiming an already-activated version name
@@ -435,6 +782,23 @@ class LivePolicyAdminService:
             raise PolicyConflictError(
                 f"Policy version {target_snap.policy_version} was already activated previously.",
                 error_code="POLICY_VERSION_ALREADY_USED",
+            )
+
+        # FIX-01: Reject candidate snapshot if any open grievance would lose its category/department mapping
+        coverage_errors = self._validate_open_grievance_coverage(target_snap)
+        if coverage_errors:
+            raise PolicyValidationError(
+                "Candidate policy snapshot drops category or department coverage required by active open grievances.",
+                fields=tuple(
+                    {
+                        "file": err.file,
+                        "line": str(err.line or ""),
+                        "identifier": err.identifier or "",
+                        "code": err.code,
+                        "message": err.message,
+                    }
+                    for err in coverage_errors[:20]
+                ),
             )
 
         # Ensure V1 baseline exists in app.policy_versions for clean audit lineage
@@ -466,8 +830,6 @@ class LivePolicyAdminService:
         emitted_events: list[GrievancePolicyChangedEvent] = []
 
         for g in open_grievances:
-            if g.category_id not in target_snap.categories:
-                continue
             existing_answers = self._repo.get_answers_for_grievance(g.id)
             prev_row = self._repo.get_effective_policy_row(g.id)
             if prev_row is not None:
@@ -682,6 +1044,15 @@ class GrievancePolicyService:
 
         eff = self._resolver.get_effective_policy_for_grievance(grievance_id=grievance_id)
         submitted_answers = self._repo.get_answers_for_grievance(grievance_id)
+        visible_answers: dict[str, Any] = dict(submitted_answers)
+        if not is_citizen and eff.identity_protected:
+            text_field_ids = {
+                f.field_id for f in eff.required_fields if f.type.value == "text"
+            }
+            visible_answers = {
+                k: ("[REDACTED]" if (k in text_field_ids or isinstance(v, str)) else v)
+                for k, v in submitted_answers.items()
+            }
         assert eff.original_submitted_at is not None
         assert eff.original_deadline is not None
         assert eff.effective_deadline is not None
@@ -702,7 +1073,7 @@ class GrievancePolicyService:
             "identity_protected": eff.identity_protected,
             "requires_follow_up": eff.requires_follow_up,
             "required_fields": list(eff.required_fields),
-            "submitted_answers": submitted_answers,
+            "submitted_answers": visible_answers,
             "missing_fields": list(eff.missing_fields),
             "invalid_fields": list(eff.invalid_fields),
             "grievance_version": int(grievance.version),

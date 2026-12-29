@@ -52,6 +52,117 @@ MAX_ZIP_COMPRESSED_BYTES = 5 * 1024 * 1024  # 5 MiB
 MAX_ZIP_UNCOMPRESSED_BYTES = 20 * 1024 * 1024  # 20 MiB
 MAX_ZIP_ENTRIES = 128
 
+OFFICIAL_VERSION_COMPLETENESS: dict[str, dict[str, object]] = {
+    "V2": {
+        "department_count": 28,
+        "required_department_ids": tuple(f"D{i:03d}" for i in range(1, 29)),
+        "category_count": 40,
+        "required_category_ids": tuple(f"C{i:03d}" for i in range(1, 41)),
+        "local_rule_count": 160,
+    },
+    "V3": {
+        "department_count": 28,
+        "required_department_ids": tuple(f"D{i:03d}" for i in range(1, 29)),
+        "category_count": 50,
+        "required_category_ids": tuple(f"C{i:03d}" for i in range(1, 51)),
+        "local_rule_count": 200,
+    },
+    "V4": {
+        "department_count": 28,
+        "required_department_ids": tuple(f"D{i:03d}" for i in range(1, 29)),
+        "category_count": 60,
+        "required_category_ids": tuple(f"C{i:03d}" for i in range(1, 61)),
+        "local_rule_count": 240,
+    },
+}
+
+
+def validate_snapshot_completeness(
+    snapshot: PolicySnapshot,
+) -> tuple[PolicyValidationErrorItem, ...]:
+    """Enforce official replacement snapshot ID sets and completeness counts for V2-V4."""
+    spec = OFFICIAL_VERSION_COMPLETENESS.get(snapshot.policy_version)
+    if spec is None:
+        return ()
+
+    errors: list[PolicyValidationErrorItem] = []
+    req_depts: tuple[str, ...] = spec["required_department_ids"]  # type: ignore[assignment]
+    exp_dept_count: int = spec["department_count"]  # type: ignore[assignment]
+    missing_depts = [d for d in req_depts if d not in snapshot.departments]
+    for dept_id in missing_depts[:10]:
+        errors.append(
+            PolicyValidationErrorItem(
+                file="department_directory.csv",
+                line=None,
+                identifier=dept_id,
+                code="MISSING_REQUIRED_DEPARTMENT",
+                message=(
+                    f"Required department {dept_id} is missing from "
+                    f"{snapshot.policy_version} replacement snapshot."
+                ),
+            )
+        )
+    if len(snapshot.departments) != exp_dept_count:
+        errors.append(
+            PolicyValidationErrorItem(
+                file="department_directory.csv",
+                line=None,
+                identifier=snapshot.policy_version,
+                code="INCOMPLETE_DEPARTMENT_SET",
+                message=(
+                    f"{snapshot.policy_version} requires {exp_dept_count} departments, "
+                    f"found {len(snapshot.departments)}."
+                ),
+            )
+        )
+
+    req_cats: tuple[str, ...] = spec["required_category_ids"]  # type: ignore[assignment]
+    exp_cat_count: int = spec["category_count"]  # type: ignore[assignment]
+    missing_cats = [c for c in req_cats if c not in snapshot.categories]
+    for cat_id in missing_cats[:10]:
+        errors.append(
+            PolicyValidationErrorItem(
+                file="grievance_category_master.csv",
+                line=None,
+                identifier=cat_id,
+                code="MISSING_REQUIRED_CATEGORY",
+                message=(
+                    f"Required category {cat_id} is missing from "
+                    f"{snapshot.policy_version} replacement snapshot."
+                ),
+            )
+        )
+    if len(snapshot.categories) != exp_cat_count:
+        errors.append(
+            PolicyValidationErrorItem(
+                file="grievance_category_master.csv",
+                line=None,
+                identifier=snapshot.policy_version,
+                code="INCOMPLETE_CATEGORY_SET",
+                message=(
+                    f"{snapshot.policy_version} requires {exp_cat_count} categories, "
+                    f"found {len(snapshot.categories)}."
+                ),
+            )
+        )
+
+    exp_rules_count: int = spec["local_rule_count"]  # type: ignore[assignment]
+    if len(snapshot.local_rules) != exp_rules_count:
+        errors.append(
+            PolicyValidationErrorItem(
+                file="local_rules.csv",
+                line=None,
+                identifier=snapshot.policy_version,
+                code="INCOMPLETE_LOCAL_RULES",
+                message=(
+                    f"{snapshot.policy_version} requires {exp_rules_count} local rules, "
+                    f"found {len(snapshot.local_rules)}."
+                ),
+            )
+        )
+
+    return tuple(errors)
+
 _FIELD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _INT_RANGE_RE = re.compile(r"^(-?[0-9]+)\.\.(-?[0-9]+)$")
 _REAL_CONTACT_DOMAINS = (
@@ -233,6 +344,7 @@ def load_policy_snapshot_from_csv_texts(
     csv_texts: dict[str, str],
     allowed_talukas: frozenset[str] = CANONICAL_NANDED_TALUKAS,
     require_all_four_files: bool = True,
+    enforce_completeness: bool = False,
 ) -> PolicyLoadResult:
     """Parse and strictly validate a complete replacement policy snapshot from CSV texts."""
     version_clean = policy_version.strip()
@@ -566,8 +678,13 @@ def load_policy_snapshot_from_csv_texts(
         "auto_resolution_allowed",
         "policy_note",
     }
+    ver_num = int(version_clean[1:])
     if require_all_four_files:
         cat_required_cols = cat_required_cols | {"required_fields"}
+    if ver_num >= 3:
+        cat_required_cols = cat_required_cols | {"evidence_mode"}
+    if ver_num >= 4:
+        cat_required_cols = cat_required_cols | {"escalation_hours"}
     missing_cat_cols = sorted(cat_required_cols - cat_headers)
     has_evidence_mode_col = "evidence_mode" in cat_headers
     has_escalation_col = "escalation_hours" in cat_headers
@@ -934,6 +1051,15 @@ def load_policy_snapshot_from_csv_texts(
         fields=fields,
         department_assignees=dept_assignees,
     )
+    if enforce_completeness:
+        comp_errors = validate_snapshot_completeness(snapshot)
+        if comp_errors:
+            return PolicyLoadResult(
+                valid=False,
+                requested_version=version_clean,
+                snapshot=None,
+                errors=comp_errors,
+            )
     return PolicyLoadResult(
         valid=True,
         requested_version=version_clean,
@@ -948,6 +1074,7 @@ def load_policy_snapshot_from_dir(
     policy_version: str | None = None,
     allowed_talukas: frozenset[str] = CANONICAL_NANDED_TALUKAS,
     require_all_four_files: bool = True,
+    enforce_completeness: bool = False,
 ) -> PolicyLoadResult:
     """Load and validate a complete replacement policy snapshot from a folder."""
     base = Path(directory)
@@ -962,6 +1089,7 @@ def load_policy_snapshot_from_dir(
         csv_texts=csv_texts,
         allowed_talukas=allowed_talukas,
         require_all_four_files=require_all_four_files,
+        enforce_completeness=enforce_completeness,
     )
 
 
@@ -989,6 +1117,7 @@ def load_policy_snapshot_from_zip(
     *,
     requested_version: str,
     allowed_talukas: frozenset[str] = CANONICAL_NANDED_TALUKAS,
+    enforce_completeness: bool = False,
 ) -> PolicyLoadResult:
     """Safely extract and validate one policy version snapshot from an uploaded ZIP archive.
 
@@ -1267,4 +1396,5 @@ def load_policy_snapshot_from_zip(
         csv_texts=csv_texts,
         allowed_talukas=allowed_talukas,
         require_all_four_files=True,
+        enforce_completeness=enforce_completeness,
     )

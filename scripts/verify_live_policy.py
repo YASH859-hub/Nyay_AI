@@ -102,6 +102,155 @@ def _synthetic_v2_v4_csvs() -> dict[str, dict[str, str]]:
     }
 
 
+def _synthetic_complete_v2_v4_csvs() -> dict[str, dict[str, str]]:
+    """Generate full-contract synthetic replacement snapshots (V2: 28/40/160, V3: 28/50/200, V4: 28/60/240).
+
+    Preserves all official demonstration rules for C001, C017, C028, Nanded, Hadgaon, Ardhapur, and Mudkhed
+    without copying any external dataset files.
+    """
+    from backend.app.policies.live.loader import CANONICAL_NANDED_TALUKAS
+
+    base = _synthetic_v2_v4_csvs()
+    talukas_sorted = sorted(CANONICAL_NANDED_TALUKAS)
+    all_talukas = "All 16 sample talukas: " + "; ".join(talukas_sorted)
+
+    # 28 synthetic departments D001..D028
+    dept_lines = [
+        "department_id,department_name,service_scope,jurisdiction_type,jurisdiction_mapping,contact_email_demo,contact_channel,mock_webhook_id,is_real_contact,notes",
+        f"D001,Public Works Department,Roads,District-wide,{all_talukas},demo-pwd@example.invalid,Mock,MOCK-WEBHOOK-D001,False,Synthetic",
+    ]
+    special_depts = {
+        17: ("District Women Support Cell", "Women safety"),
+        20: ("Civic Action Cell", "Routine"),
+        21: ("Road Inspection Cell", "Roads"),
+    }
+    for i in range(2, 29):
+        did = f"D{i:03d}"
+        name, scope = special_depts.get(i, (f"Synthetic Department {did}", f"Scope {did}"))
+        dept_lines.append(
+            f"{did},{name},{scope},District-wide,{all_talukas},demo-{did.lower()}@example.invalid,Mock,MOCK-WEBHOOK-{did},False,Synthetic"
+        )
+    depts_csv = "\n".join(dept_lines) + "\n"
+
+    def _build_cats(version: str, total_cats: int) -> str:
+        header = (
+            "category_id,category,subcategory,responsible_department_id,responsible_department,"
+            "default_assignee,sla_days,sensitive,identity_hiding,default_priority,"
+            "auto_resolution_allowed,policy_note,required_fields"
+        )
+        if version in {"V3", "V4"}:
+            header += ",evidence_mode"
+        if version == "V4":
+            header += ",escalation_hours"
+
+        rows = [header]
+        # Preserve exact demo rows for C001, C017, C028
+        if version == "V2":
+            special = {
+                1: "C001,Roads and Infrastructure,Potholes / damaged roads,D021,Road Inspection Cell,Road Inspection Cell - Duty Officer (Demo),4,False,False,HIGH,True,Eligible,landmark",
+                17: "C017,Women and Child Welfare,Women safety,D017,District Women Support Cell,District Women Support Cell - Duty Officer (Demo),1,True,True,CRITICAL,False,Human review required,recurring",
+                28: "C028,Civic Services,Routine notice,D020,Civic Action Cell,Civic Action Cell - Duty Officer (Demo),3,False,False,MEDIUM,True,Eligible,affected_sites",
+            }
+        elif version == "V3":
+            special = {
+                1: "C001,Roads and Infrastructure,Potholes / damaged roads,D021,Road Inspection Cell,Road Inspection Cell - Duty Officer (Demo),2,False,False,HIGH,True,Eligible,landmark|access_blocked,before_after",
+                17: "C017,Women and Child Welfare,Women safety,D017,District Women Support Cell,District Women Support Cell - Duty Officer (Demo),1,True,True,CRITICAL,False,Human review required,recurring,officer_note",
+                28: "C028,Civic Services,Routine notice,D020,Civic Action Cell,Civic Action Cell - Duty Officer (Demo),3,False,False,MEDIUM,True,Eligible,affected_sites,officer_note",
+            }
+        else:
+            special = {
+                1: "C001,Roads and Infrastructure,Potholes / damaged roads,D021,Road Inspection Cell,Road Inspection Cell - Duty Officer (Demo),3,False,False,HIGH,True,Eligible,landmark|access_blocked|days_seen,before_after,12|6",
+                17: "C017,Women and Child Welfare,Women safety,D017,District Women Support Cell,District Women Support Cell - Duty Officer (Demo),1,True,True,CRITICAL,False,Human review required,recurring,officer_note,4|2",
+                28: "C028,Civic Services,Routine notice,D020,Civic Action Cell,Civic Action Cell - Duty Officer (Demo),3,False,False,MEDIUM,True,Eligible,affected_sites,officer_note,24|12",
+            }
+
+        for idx in range(1, total_cats + 1):
+            if idx in special:
+                rows.append(special[idx])
+                continue
+            cid = f"C{idx:03d}"
+            dept_num = ((idx - 1) % 28) + 1
+            did = f"D{dept_num:03d}"
+            dname = special_depts.get(dept_num, (f"Synthetic Department {did}", ""))[0] if dept_num != 1 else "Public Works Department"
+            line = (
+                f"{cid},Synthetic Category {cid},Subcategory {cid},{did},{dname},"
+                f"{dname} - Duty Officer (Demo),4,False,False,MEDIUM,True,Routine,landmark"
+            )
+            if version in {"V3", "V4"}:
+                line += ",officer_note"
+            if version == "V4":
+                line += ",24|12"
+            rows.append(line)
+        return "\n".join(rows) + "\n"
+
+    def _build_rules(
+        version: str,
+        total_cats: int,
+        target_count: int,
+        seed_rules: list[tuple[str, str, str, int, bool]],
+    ) -> str:
+        header = "category_id,taluka,department_id,sla_days,require_review"
+        lines = [header]
+        seen: set[tuple[str, str]] = set()
+        for cid, tal, did, sla, rev in seed_rules:
+            seen.add((cid, tal))
+            lines.append(f"{cid},{tal},{did},{sla},{rev}")
+        # Fill deterministic synthetic local rules on non-C001/non-C017 categories to match exact count
+        for cat_idx in range(2, total_cats + 1):
+            if cat_idx == 17:
+                continue
+            if len(seen) >= target_count:
+                break
+            cid = f"C{cat_idx:03d}"
+            for tal in talukas_sorted:
+                if len(seen) >= target_count:
+                    break
+                if (cid, tal) in seen:
+                    continue
+                seen.add((cid, tal))
+                lines.append(f"{cid},{tal},D001,3,False")
+        return "\n".join(lines) + "\n"
+
+    return {
+        "V2": {
+            "department_directory.csv": depts_csv,
+            "grievance_category_master.csv": _build_cats("V2", 40),
+            "local_rules.csv": _build_rules(
+                "V2",
+                40,
+                160,
+                [("C001", "Hadgaon", "D001", 3, True), ("C028", "Nanded", "D020", 3, True)],
+            ),
+            "fields.csv": base["V2"]["fields.csv"],
+        },
+        "V3": {
+            "department_directory.csv": depts_csv,
+            "grievance_category_master.csv": _build_cats("V3", 50),
+            "local_rules.csv": _build_rules(
+                "V3",
+                50,
+                200,
+                [("C001", "Ardhapur", "D001", 1, False)],
+            ),
+            "fields.csv": base["V3"]["fields.csv"],
+        },
+        "V4": {
+            "department_directory.csv": depts_csv,
+            "grievance_category_master.csv": _build_cats("V4", 60),
+            "local_rules.csv": _build_rules(
+                "V4",
+                60,
+                240,
+                [
+                    ("C001", "Mudkhed", "D001", 2, True),
+                    ("C017", "Mudkhed", "D017", 1, False),
+                ],
+            ),
+            "fields.csv": base["V4"]["fields.csv"],
+        },
+    }
+
+
 def run_verification(*, dataset_dir: Path | None = None) -> int:
     checks: list[tuple[str, bool, str]] = []
 

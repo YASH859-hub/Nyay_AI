@@ -57,6 +57,9 @@ REQUIRED_POSTGRES_INTEGRATION_TESTS: tuple[str, ...] = (
     "test_pg_05_fix05_sla_monitor_evaluates_effective_deadline",
     "test_pg_06_concurrent_submissions_serialize_cleanly_under_policy_lock",
     "test_pg_07_concurrent_policy_activation_versus_grievance_submission",
+    "test_pg_08_fix01_strict_version_columns_completeness_and_open_case_coverage",
+    "test_pg_09_fix02_ordered_policy_activation_and_concurrent_sequence_safety",
+    "test_pg_10_fix03_closed_grievance_historical_policy_and_reopening_preservation",
 )
 
 MIN_OFFLINE_TESTS = 20

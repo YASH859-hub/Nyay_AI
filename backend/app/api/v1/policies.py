@@ -306,7 +306,11 @@ async def admin_activate_policy_snapshot(
 ) -> AdminPolicyActivateResponse:
     set_private_cache_headers(response)
     zip_bytes = await _read_bounded_archive(archive)
-    load_res = load_policy_snapshot_from_zip(zip_bytes, requested_version=version)
+    load_res = load_policy_snapshot_from_zip(
+        zip_bytes,
+        requested_version=version,
+        enforce_completeness=True,
+    )
 
     with open_writable_session() as session:
         admin_service = LivePolicyAdminService(
