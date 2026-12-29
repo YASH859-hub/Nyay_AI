@@ -4,9 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...schemas.identity import PreferredLanguage
+
 from ..orchestration.contracts import Agent06ResolutionVerification, AgentId
 from ..orchestration.redaction import redact_text
 from ..orchestration.state import NyaySaathiGraphState
+from ..security import (
+    UntrustedSourceType,
+    inspect_untrusted_text,
+    localize_security_notices,
+)
 from .common import make_trace_entry, resolve_caller_scope
 
 
@@ -76,10 +83,22 @@ def run_a06_resolution(state: NyaySaathiGraphState) -> dict[str, Any]:
         or state.get("proposed_resolution_summary")
         or "Officer verification and citizen confirmation required before closure."
     )
-    proposed_redacted = redact_text(raw_proposal)[:400] or "Verification required."
+    proposal_insp = inspect_untrusted_text(
+        raw_proposal,
+        source=UntrustedSourceType.RESOLUTION_PROPOSAL,
+        scope=scope,
+    )
+    if proposal_insp.has_denied_action:
+        veto_reasons.append("ADVERSARIAL_CLOSURE_ATTEMPT_BLOCKED")
+        proposed_redacted = "Officer verification and citizen confirmation required before closure."
+    else:
+        proposed_redacted = redact_text(raw_proposal)[:400] or "Verification required."
 
     if is_sensitive or identity_hiding or not auto_allowed:
         proposal_status = "BLOCKED_SENSITIVE_AUTO_CLOSE"
+        outcome = "VETOED"
+    elif proposal_insp.has_denied_action:
+        proposal_status = "REQUIRES_HUMAN_REVIEW"
         outcome = "VETOED"
     elif abstained or not evidence_refs:
         proposal_status = "INSUFFICIENT_EVIDENCE"
@@ -125,7 +144,49 @@ def run_a06_resolution(state: NyaySaathiGraphState) -> dict[str, Any]:
             f"verified_db={bool(verified_case)}; vetoes={','.join(veto_reasons) or 'none'}"
         ),
     )
-    return {
+    trace_entries = [trace_entry]
+    result_dict: dict[str, Any] = {
         "a06": verification.model_dump(mode="json"),
-        "trace": [trace_entry],
+        "trace": trace_entries,
     }
+    if proposal_insp.has_denied_action:
+        prior_sec = dict(state.get("security_assessment") or {})
+        merged_codes = list(
+            dict.fromkeys(
+                [str(c) for c in (prior_sec.get("reason_codes") or ()) if isinstance(c, str) and c]
+                + list(proposal_insp.reason_codes)
+                + ["ADVERSARIAL_CLOSURE_ATTEMPT_BLOCKED"]
+            )
+        )
+        a01 = state.get("a01") or {}
+        raw_loc = a01.get("preferred_language") or state.get("locale") or "en"
+        try:
+            resolved_locale = PreferredLanguage(str(raw_loc).strip().lower())
+        except ValueError:
+            resolved_locale = PreferredLanguage.ENGLISH
+        prior_sec.update(
+            {
+                "has_denied_action": True,
+                "reason_codes": merged_codes,
+                "user_notices": list(
+                    localize_security_notices(merged_codes, locale=resolved_locale)
+                ),
+            }
+        )
+        result_dict["security_assessment"] = prior_sec
+        trace_entries.append(
+            make_trace_entry(
+                state,
+                agent_id=AgentId.A06,
+                action="resolution_injection_guard",
+                outcome="DENIED",
+                abstained=abstained,
+                policy_rules=tuple(a02.get("rules") or ()),
+                evidence_refs=evidence_refs,
+                summary=(
+                    f"blocked_reasons={','.join(proposal_insp.reason_codes)}; "
+                    "can_close=False"
+                ),
+            )
+        )
+    return result_dict

@@ -429,6 +429,14 @@
             ],
             "title": "Interrupt Payload"
           },
+          "security_notices": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Security Notices",
+            "type": "array"
+          },
           "status": {
             "enum": [
               "AWAITING_CONFIRMATION",
@@ -2531,6 +2539,14 @@
             "default": true,
             "title": "Requires Confirmation",
             "type": "boolean"
+          },
+          "security_notices": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Security Notices",
+            "type": "array"
           },
           "status": {
             "enum": [

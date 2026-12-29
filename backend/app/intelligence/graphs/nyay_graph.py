@@ -318,6 +318,8 @@ def build_nyay_saathi_graph(
         updated_state["locale"] = a01_recheck["locale"]
         updated_state["requires_clarification"] = a01_recheck["requires_clarification"]
         updated_state["risk_conflict_detected"] = a01_recheck["risk_conflict_detected"]
+        if a01_recheck.get("security_assessment") is not None:
+            updated_state["security_assessment"] = a01_recheck["security_assessment"]
         append_local_trace(updated_state, list(a01_recheck.get("trace") or ()), extra_traces)
 
         a02_recheck = run_a02_policy(
@@ -384,6 +386,7 @@ def build_nyay_saathi_graph(
                 "confirmation_payload": _build_confirmation_payload(updated_state),
                 "submission_ready": False,
                 "halted_reason": "DEPARTMENT_SCOPE_DENIED",
+                "security_assessment": updated_state.get("security_assessment"),
                 "trace": [*extra_traces, denied_trace],
             }
 
@@ -410,6 +413,8 @@ def build_nyay_saathi_graph(
                     retrieval_port=retrieval_port,
                 )
                 updated_state["a03"] = a03_recheck["a03"]
+                if a03_recheck.get("security_assessment") is not None:
+                    updated_state["security_assessment"] = a03_recheck["security_assessment"]
                 append_local_trace(updated_state, list(a03_recheck.get("trace") or ()), extra_traces)
             updated_state["a04"] = None
             a04_recheck = run_a04_incidents(
@@ -439,6 +444,8 @@ def build_nyay_saathi_graph(
             ):
                 a06_recheck = run_a06_resolution(updated_state)  # type: ignore[arg-type]
                 updated_state["a06"] = a06_recheck.get("a06")
+                if a06_recheck.get("security_assessment") is not None:
+                    updated_state["security_assessment"] = a06_recheck["security_assessment"]
                 append_local_trace(updated_state, list(a06_recheck.get("trace") or ()), extra_traces)
 
         refreshed_payload = _build_confirmation_payload(updated_state)
@@ -457,6 +464,7 @@ def build_nyay_saathi_graph(
             "taluka_hint_invalid": updated_state.get("taluka_hint_invalid", False),
             "risk_conflict_detected": updated_state.get("risk_conflict_detected", False),
             "survival_risk_detected": updated_state.get("survival_risk_detected", False),
+            "security_assessment": updated_state.get("security_assessment"),
             "confirmation_payload": refreshed_payload,
         }
 
