@@ -256,7 +256,9 @@ def _sample_jpg(color: tuple[int, int, int] = (20, 120, 200)) -> bytes:
     return buf.getvalue()
 
 
-def test_full_evidence_lifecycle_rbac_privacy_notification_and_workflow_atomicity() -> None:
+def test_full_evidence_lifecycle_rbac_privacy_notification_and_workflow_atomicity(
+    monkeypatch,
+) -> None:
     engine, SessionLocal, opener_factory, ids = _build_sqlite_env()
     try:
         storage = InMemoryEvidenceStorageAdapter()
@@ -401,6 +403,7 @@ def test_full_evidence_lifecycle_rbac_privacy_notification_and_workflow_atomicit
                 GrievanceResolveRequest(
                     expected_version=4,
                     public_resolution_summary="Road repaired cleanly and inspected on site.",
+                    internal_resolution_notes="Synthetic note: repair inspected at the location.",
                     resolution_attachment_ids=[res_ev.attachment.attachment_id],
                 ),
                 idempotency_key=uuid.uuid4(),
@@ -417,6 +420,46 @@ def test_full_evidence_lifecycle_rbac_privacy_notification_and_workflow_atomicit
         assert len(comp1.original_evidence) == 1
         assert len(comp1.resolution_cycles) == 1
         assert len(comp1.resolution_cycles[0].resolution_evidence) == 1
+        assert "Synthetic note: repair inspected at the location." not in comp1.model_dump_json()
+        assessments = ev_svc.assess_grievance_evidence(sup1_ctx, gid)
+        assert len(assessments) == 1
+        assert assessments[0].before_attachment_id == up1.attachment.attachment_id
+        assert assessments[0].after_attachment_id == res_ev.attachment.attachment_id
+        assert assessments[0].officer_note == "Synthetic note: repair inspected at the location."
+        assert assessments[0].result.repair_proven is False
+
+        def _override_reference_db():
+            s = SessionLocal()
+            try:
+                yield s
+            except BaseException:
+                s.rollback()
+                raise
+            finally:
+                s.close()
+
+        try:
+            app.dependency_overrides[get_current_user] = lambda: sup1_ctx
+            app.dependency_overrides[get_reference_db] = _override_reference_db
+            app.dependency_overrides[evidence_api_mod.get_evidence_storage] = lambda: storage
+            monkeypatch.setattr(evidence_api_mod, "get_settings", lambda: settings)
+
+            with TestClient(app) as client:
+                assessment_resp = client.get(
+                    f"/api/v1/staff/grievances/{gid}/evidence-assessment"
+                )
+            assert assessment_resp.status_code == 200
+            assessment_body = assessment_resp.json()
+            assert assessment_body["grievance_id"] == str(gid)
+            assert len(assessment_body["pairs"]) == 1
+            pair = assessment_body["pairs"][0]
+            assert pair["before_attachment_id"] == str(up1.attachment.attachment_id)
+            assert pair["after_attachment_id"] == str(res_ev.attachment.attachment_id)
+            assert pair["repair_proven"] is False
+            assert pair["officer_note"] == "Synthetic note: repair inspected at the location."
+        finally:
+            app.dependency_overrides.clear()
+
         res_id = comp1.resolution_cycles[0].resolution_id
 
         # Citizen uploads dispute evidence -> links atomically in /dispute -> preserves cycle history
@@ -547,6 +590,7 @@ def test_evidence_api_endpoints_disabled_and_enabled_fastapi_roundtrip(monkeypat
     engine, SessionLocal, _, ids = _build_sqlite_env()
     storage = InMemoryEvidenceStorageAdapter()
     c1_ctx = _ctx_citizen(ids["c1"])
+    sup1_ctx = _ctx_staff(ids["sup1"], "D001", DepartmentRole.SUPERVISOR, ids["sup1_mem"])
 
     def _override_db():
         s = SessionLocal()
@@ -635,6 +679,15 @@ def test_evidence_api_endpoints_disabled_and_enabled_fastapi_roundtrip(monkeypat
             comp_resp = client.get(f"/api/v1/grievances/{gid}/evidence-comparison")
             assert comp_resp.status_code == 200
             assert len(comp_resp.json()["original_evidence"]) == 1
+
+            app.dependency_overrides[get_current_user] = lambda: sup1_ctx
+            assessment_resp = client.get(
+                f"/api/v1/staff/grievances/{gid}/evidence-assessment"
+            )
+            assert assessment_resp.status_code == 200
+            assert assessment_resp.json()["grievance_id"] == str(gid)
+            assert assessment_resp.json()["pairs"] == []
+            app.dependency_overrides[get_current_user] = lambda: c1_ctx
 
             del_resp = client.delete(f"/api/v1/attachments/{att_id}")
             assert del_resp.status_code == 200 and del_resp.json()["upload_status"] == "DELETED"

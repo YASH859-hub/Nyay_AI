@@ -110,6 +110,7 @@ def test_speech_transcribe_endpoint_rbac_validation_fallback_and_intake_handoff(
             json={
                 "transcript": "हदगाव बाजारात पाण्याची पाइपलाइन फुटली आहे +91 9876543210",
                 "language_code": "mr",
+                "language_probability": 0.96,
             },
         )
 
@@ -206,7 +207,7 @@ def test_speech_transcribe_endpoint_rbac_validation_fallback_and_intake_handoff(
             )
             speech_res = client.post(
                 "/api/v1/ai/speech/transcribe",
-                data={"locale": "mr", "consent": "true"},
+                data={"locale": "auto", "consent": "true"},
                 files={"file": ("clip.wav", wav(), "audio/wav")},
             )
             assert speech_res.status_code == 200
@@ -215,6 +216,9 @@ def test_speech_transcribe_endpoint_rbac_validation_fallback_and_intake_handoff(
             assert speech_body["editable"] is True
             assert speech_body["needs_review"] is True
             assert speech_body["language"] == "mr-IN"
+            assert speech_body["language_probability"] == 0.96
+            assert speech_body["language_detection_method"] == "automatic"
+            assert speech_body["language_fallback_used"] is False
             assert "9876543210" not in speech_body["complaint_text"]
             assert "[REDACTED_NUMBER]" in speech_body["complaint_text"]
             assert "sarvam-secret-test-key" not in speech_res.text
@@ -251,3 +255,62 @@ def test_speech_transcribe_endpoint_rbac_validation_fallback_and_intake_handoff(
             assert confirmed.json()["submission_ready"] is True
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(
+    "language,phrase",
+    [
+        ("mr-IN", "माझ्या गावात पाणी येत नाही"),
+        ("hi-IN", "मेरे गाँव में पानी नहीं आ रहा है"),
+        ("en-IN", "There is no water in my village"),
+    ],
+)
+def test_automatic_language_detection(language, phrase):
+    def handler(request):
+        assert request.url.path == "/speech-to-text"
+        assert request.headers["api-subscription-key"] == "test-key"
+
+        body = request.read()
+        assert b'name="language_code"\r\n\r\nunknown' in body
+
+        return httpx.Response(
+            200,
+            json={
+                "transcript": phrase,
+                "language_code": language,
+                "language_probability": 0.96,
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = transcribe(
+            wav(), "audio/wav", "auto", True, "test-key", client
+        )
+
+    assert result.text == phrase
+    assert result.language == language
+    assert result.language_probability == 0.96
+    assert result.language_detection_method == "automatic"
+    assert result.language_fallback_used is False
+    assert result.editable is True
+
+
+def test_automatic_detection_unsupported_language():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "transcript": "ગુજરાતીમાં ફરિયાદ",
+                "language_code": "gu-IN",
+                "language_probability": 0.99,
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = transcribe(
+            wav(), "audio/wav", "auto", True, "test-key", client
+        )
+
+    assert result.language is None
+    assert result.language_fallback_used is True
+    assert result.language_probability == 0.99

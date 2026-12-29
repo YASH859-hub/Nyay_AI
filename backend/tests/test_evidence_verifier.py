@@ -62,6 +62,7 @@ def test_anonymous_evidence_endpoints_require_authentication_401() -> None:
             ("GET", f"/api/v1/grievances/{gid}/evidence-comparison"),
             ("GET", f"/api/v1/attachments/{aid}/access"),
             ("DELETE", f"/api/v1/attachments/{aid}"),
+            ("GET", f"/api/v1/staff/grievances/{gid}/evidence-assessment"),
         ):
             r = client.request(method, path)
             assert r.status_code == 401
