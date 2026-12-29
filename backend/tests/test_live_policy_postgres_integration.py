@@ -1,12 +1,19 @@
-"""Isolated PostgreSQL 17 integration, concurrency & fault-injection tests for Extension 01."""
+"""Isolated PostgreSQL 17 integration, concurrency & fault-injection tests for Extension 01.
+
+Every test runs against its own freshly cloned disposable PostgreSQL 17 database
+(`CREATE DATABASE nyay_grievance_test_e01_<hex> WITH TEMPLATE nyay_grievance_test`),
+ensuring 100% execution-order independence without disabling triggers, deleting
+append-only audit rows, or mutating the shared baseline template database.
+"""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 import os
+import re
 import threading
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,7 +24,6 @@ from sqlalchemy.orm import sessionmaker
 from backend.app.automation.sla_monitor import ScheduledSlaMonitor
 from backend.app.core.config import Settings
 from backend.app.models.grievance import Grievance
-from backend.app.models.live_policy import PolicyReconciliationDelivery
 from backend.app.policies.live import EvidenceMode, GrievancePolicyChangedEvent
 from backend.app.policies.live.loader import load_policy_snapshot_from_zip
 from backend.app.repositories import (
@@ -52,6 +58,14 @@ from backend.app.services.policy_reconciliation import (
     PolicyReconciliationRegistry,
     dispatch_pending_reconciliation_deliveries,
 )
+from scripts.ci.verify_extension_01_postgres import (
+    EXPECTED_TEST_DB,
+    EXPECTED_TEST_MARKER,
+    EXPECTED_TEST_USER,
+    capture_baseline_fingerprints,
+    compare_baseline_fingerprints,
+    validate_disposable_database_url,
+)
 from scripts.verify_live_policy import _make_synthetic_zip, _synthetic_v2_v4_csvs
 
 pytestmark = [
@@ -62,53 +76,125 @@ pytestmark = [
     ),
 ]
 
-_APPROVED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-_EXPECTED_TEST_PORT = 54331
-_EXPECTED_TEST_DB = "nyay_grievance_test"
-_EXPECTED_TEST_USER = "nyay_grievance_test"
-_EXPECTED_TEST_MARKER = "nyay_grievance_test_v1"
+_SCRATCH_DB_PREFIX = "nyay_grievance_test_e01_"
+_SCRATCH_DB_PATTERN = re.compile(r"^nyay_grievance_test_e01_[0-9a-f]{12}$")
 
 
-def _validated_disposable_engine():
-    """Strictly verify isolated local PostgreSQL 17 test database before any mutation."""
-    if os.getenv("TEST_DISPOSABLE_MUTATION", "").strip().lower() != "true":
-        raise RuntimeError("TEST_DISPOSABLE_MUTATION=true is required for E01 PG17 tests.")
-    raw_url = os.environ["TEST_DATABASE_URL"]
+def _replace_db_in_validated_url(raw_url: str, target_db: str) -> str:
     parsed = urlsplit(raw_url)
-    host = (parsed.hostname or "").casefold()
-    db_name = parsed.path.lstrip("/")
-    if host not in _APPROVED_LOOPBACK_HOSTS:
-        raise RuntimeError(f"Refusing non-loopback host {host!r} for E01 PG17 integration tests.")
-    if parsed.port != _EXPECTED_TEST_PORT:
-        raise RuntimeError(f"TEST_DATABASE_URL port must be {_EXPECTED_TEST_PORT}, got {parsed.port!r}.")
-    if db_name != _EXPECTED_TEST_DB or parsed.username != _EXPECTED_TEST_USER:
-        raise RuntimeError("TEST_DATABASE_URL must target isolated nyay_grievance_test DB/user.")
+    return urlunsplit(
+        (parsed.scheme, parsed.netloc, f"/{target_db}", parsed.query, parsed.fragment)
+    )
 
-    engine = create_engine(raw_url, pool_pre_ping=True)
-    with engine.connect() as conn:
-        cur_db, cur_user, ver_num = conn.execute(
-            text(
-                "SELECT pg_catalog.current_database(), pg_catalog.current_user, "
-                "pg_catalog.current_setting('server_version_num')::integer"
+
+def _validated_disposable_engine(raw_url: str | None = None):
+    """Strictly verify isolated local PostgreSQL 17 test database before any mutation."""
+    if os.getenv("RUN_DB_INTEGRATION_TESTS", "").strip().lower() != "true":
+        raise RuntimeError(
+            "RUN_DB_INTEGRATION_TESTS=true is required for E01 PG17 tests."
+        )
+    if os.getenv("TEST_DISPOSABLE_MUTATION", "").strip().lower() != "true":
+        raise RuntimeError(
+            "TEST_DISPOSABLE_MUTATION=true is required for E01 PG17 tests."
+        )
+    validated_url = validate_disposable_database_url(
+        raw_url if raw_url is not None else os.getenv("TEST_DATABASE_URL")
+    )
+
+    engine = create_engine(validated_url, pool_pre_ping=True)
+    try:
+        with engine.connect() as conn:
+            cur_db, cur_user, ver_num = conn.execute(
+                text(
+                    "SELECT pg_catalog.current_database(), CURRENT_USER, "
+                    "pg_catalog.current_setting('server_version_num')::integer"
+                )
+            ).one()
+            if cur_db != EXPECTED_TEST_DB or cur_user != EXPECTED_TEST_USER:
+                raise RuntimeError(
+                    f"Connected DB/user mismatch: {cur_db!r}/{cur_user!r}."
+                )
+            if int(ver_num) < 170000 or int(ver_num) >= 180000:
+                raise RuntimeError(
+                    f"Expected PostgreSQL 17, got server_version_num={ver_num}."
+                )
+            marker = conn.execute(
+                text(
+                    "SELECT marker FROM app.test_environment_marker "
+                    "WHERE marker = :m LIMIT 1"
+                ),
+                {"m": EXPECTED_TEST_MARKER},
+            ).scalar_one_or_none()
+            if marker != EXPECTED_TEST_MARKER:
+                raise RuntimeError(
+                    f"Missing required disposable DB marker {EXPECTED_TEST_MARKER!r}."
+                )
+        return engine
+    except Exception:
+        engine.dispose()
+        raise
+
+
+@contextmanager
+def _isolated_disposable_db():
+    """Clone validated nyay_grievance_test into a dedicated per-test PG17 scratch DB."""
+    base_url = validate_disposable_database_url(os.getenv("TEST_DATABASE_URL"))
+    base_engine = _validated_disposable_engine(base_url)
+    base_engine.dispose()
+
+    scratch_db = f"{_SCRATCH_DB_PREFIX}{uuid4().hex[:12]}"
+    if not _SCRATCH_DB_PATTERN.fullmatch(scratch_db):
+        raise RuntimeError("Generated scratch database name failed safety validation.")
+
+    admin_url = _replace_db_in_validated_url(base_url, "postgres")
+    admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT", pool_pre_ping=True)
+    try:
+        with admin_engine.connect() as conn:
+            conn.execute(
+                text(f'CREATE DATABASE "{scratch_db}" WITH TEMPLATE "{EXPECTED_TEST_DB}"')
             )
-        ).one()
-        if cur_db != _EXPECTED_TEST_DB or cur_user != _EXPECTED_TEST_USER:
-            engine.dispose()
-            raise RuntimeError(f"Connected DB/user mismatch: {cur_db!r}/{cur_user!r}.")
-        if ver_num < 170000 or ver_num >= 180000:
-            engine.dispose()
-            raise RuntimeError(f"Expected PostgreSQL 17, got server_version_num={ver_num}.")
-        marker = conn.execute(
-            text(
-                "SELECT marker FROM app.test_environment_marker "
-                "WHERE marker = :m LIMIT 1"
-            ),
-            {"m": _EXPECTED_TEST_MARKER},
-        ).scalar_one_or_none()
-        if marker != _EXPECTED_TEST_MARKER:
-            engine.dispose()
-            raise RuntimeError(f"Missing required disposable DB marker {_EXPECTED_TEST_MARKER!r}.")
-    return engine
+    finally:
+        admin_engine.dispose()
+
+    scratch_url = _replace_db_in_validated_url(base_url, scratch_db)
+    test_engine = create_engine(scratch_url, pool_pre_ping=True)
+    try:
+        with test_engine.connect() as conn:
+            cur_db, cur_user, ver_num = conn.execute(
+                text(
+                    "SELECT pg_catalog.current_database(), CURRENT_USER, "
+                    "pg_catalog.current_setting('server_version_num')::integer"
+                )
+            ).one()
+            if cur_db != scratch_db or cur_user != EXPECTED_TEST_USER:
+                raise RuntimeError("Isolated scratch database identity mismatch.")
+            if int(ver_num) < 170000 or int(ver_num) >= 180000:
+                raise RuntimeError(f"Expected PG17 in scratch DB, got {ver_num}.")
+            marker = conn.execute(
+                text(
+                    "SELECT marker FROM app.test_environment_marker "
+                    "WHERE marker = :m LIMIT 1"
+                ),
+                {"m": EXPECTED_TEST_MARKER},
+            ).scalar_one_or_none()
+            if marker != EXPECTED_TEST_MARKER:
+                raise RuntimeError("Scratch DB missing disposable marker.")
+
+        SessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
+        yield test_engine, SessionLocal
+    finally:
+        test_engine.dispose()
+        if _SCRATCH_DB_PATTERN.fullmatch(scratch_db):
+            cleanup_engine = create_engine(
+                admin_url, isolation_level="AUTOCOMMIT", pool_pre_ping=True
+            )
+            try:
+                with cleanup_engine.connect() as conn:
+                    conn.execute(
+                        text(f'DROP DATABASE IF EXISTS "{scratch_db}" WITH (FORCE)')
+                    )
+            finally:
+                cleanup_engine.dispose()
 
 
 def _build_local_packs():
@@ -120,36 +206,9 @@ def _build_local_packs():
     packs["V4"]["local_rules.csv"] = (
         "category_id,taluka,department_id,sla_days,require_review\n"
         "C001,Mudkhed,D001,2,True\n"
+        "C017,Mudkhed,D017,1,False\n"
     )
     return packs
-
-
-def _reset_live_policy_tables_for_isolated_test(engine) -> None:
-    """Reset mutable E01 version/reconciliation state cleanly between tests in disposable CI DB."""
-    with engine.begin() as conn:
-        conn.execute(text("DELETE FROM app.policy_reconciliation_deliveries"))
-        conn.execute(text("DELETE FROM app.grievance_field_answers"))
-        conn.execute(text("DELETE FROM app.grievance_effective_policies"))
-        # Note: append-only history & activation_events stay preserved; only deactivate policy_versions rows
-        # and give each test unique version transitions or fresh disposable grievances.
-
-
-def _seed_user(session, *, role: str, taluka: str = "Nanded") -> UUID:
-    uid = uuid4()
-    session.execute(
-        text("INSERT INTO auth.users (id, email) VALUES (:id, :email) ON CONFLICT (id) DO NOTHING"),
-        {"id": uid, "email": f"{role.lower()}-{uid.hex[:8]}@example.invalid"},
-    )
-    session.execute(
-        text(
-            "INSERT INTO app.profiles (id, platform_role, display_name, preferred_language, taluka_name, is_active) "
-            "VALUES (:id, :role, :name, 'en', :taluka, true) "
-            "ON CONFLICT (id) DO UPDATE SET platform_role = EXCLUDED.platform_role, is_active = true, taluka_name = EXCLUDED.taluka_name"
-        ),
-        {"id": uid, "role": role, "name": f"Test {role}", "taluka": taluka},
-    )
-    session.flush()
-    return uid
 
 
 def _make_grievance_service(session, *, clock):
@@ -165,7 +224,99 @@ def _make_grievance_service(session, *, clock):
     )
 
 
-def _insert_v1_grievance(session, *, citizen_id: UUID, status: str = "SUBMITTED", submitted_at: datetime) -> UUID:
+def _seed_user(
+    session,
+    *,
+    role: str,
+    taluka: str = "Nanded",
+    preferred_language: str = "en",
+    display_name: str | None = None,
+) -> UUID:
+    """Seed synthetic auth user + complete app.profiles row and verify readback & completeness."""
+    uid = uuid4()
+    resolved_name = display_name or f"Synthetic {role} {taluka}"
+    session.execute(
+        text(
+            "INSERT INTO auth.users (id, email) "
+            "VALUES (:id, :email) ON CONFLICT (id) DO NOTHING"
+        ),
+        {"id": uid, "email": f"{role.lower()}-{uid.hex[:8]}@example.invalid"},
+    )
+    session.execute(
+        text(
+            "INSERT INTO app.profiles "
+            "(id, platform_role, display_name, preferred_language, taluka_name, is_active) "
+            "VALUES (:id, :role, :name, :lang, :taluka, true) "
+            "ON CONFLICT (id) DO UPDATE SET "
+            "platform_role = EXCLUDED.platform_role, "
+            "display_name = EXCLUDED.display_name, "
+            "preferred_language = EXCLUDED.preferred_language, "
+            "taluka_name = EXCLUDED.taluka_name, "
+            "is_active = EXCLUDED.is_active"
+        ),
+        {
+            "id": uid,
+            "role": role,
+            "name": resolved_name,
+            "lang": preferred_language,
+            "taluka": taluka,
+        },
+    )
+    session.flush()
+
+    # FIX-04: Explicit database readback & production completeness verification
+    stored = ProfileRepository(session).get_profile_by_id(uid)
+    assert stored is not None, "Seeded profile was not persisted."
+    assert stored.id == uid
+    assert stored.platform_role == role
+    assert stored.display_name == resolved_name
+    assert stored.preferred_language == preferred_language
+    assert stored.taluka_name == taluka
+    assert stored.is_active is True
+
+    if role == PlatformRole.CITIZEN.value:
+        svc = _make_grievance_service(session, clock=lambda: datetime.now(UTC))
+        svc._ensure_complete_citizen_profile(uid)
+
+    return uid
+
+
+def _activate_versions(
+    SessionLocal,
+    *,
+    admin_id: UUID,
+    packs: dict[str, dict[str, str]],
+    versions: tuple[str, ...],
+) -> str:
+    """Explicitly activate the requested policy sequence and return the final active revision."""
+    with SessionLocal() as session:
+        cur_rev = DatabaseLivePolicyResolver(session).get_active_policy().policy_revision
+
+    for ver in versions:
+        load_res = load_policy_snapshot_from_zip(
+            _make_synthetic_zip(ver, packs[ver]), requested_version=ver
+        )
+        assert load_res.valid and load_res.snapshot is not None
+        with SessionLocal() as session:
+            act, _ = LivePolicyAdminService(session).activate_snapshot(
+                load_result=load_res,
+                actor_user_id=admin_id,
+                expected_policy_revision=cur_rev,
+                expected_snapshot_fingerprint=load_res.snapshot.snapshot_fingerprint,
+            )
+            session.commit()
+            cur_rev = act.policy_revision
+    return cur_rev
+
+
+def _insert_v1_grievance(
+    session,
+    *,
+    citizen_id: UUID,
+    status: str = "SUBMITTED",
+    submitted_at: datetime,
+    taluka_name: str = "Nanded",
+) -> UUID:
     gid = uuid4()
     sla_due_at = submitted_at + timedelta(days=5)
     trk = f"NYAY-2026-E01{gid.hex[:9].upper()}"
@@ -178,8 +329,10 @@ def _insert_v1_grievance(session, *, citizen_id: UUID, status: str = "SUBMITTED"
                 sla_due_at, is_sensitive, identity_hiding, auto_resolution_allowed,
                 submission_channel, submitted_at
             ) VALUES (
-                :id, :trk, :cid, 'Pothole near bus stand', 'Large pothole near main bus stand causing hazard.',
-                'en', 'C001', 'D001', 'Nanded', :status, 'HIGH', 5, :due, false, false, true, 'WEB', :sub
+                :id, :trk, :cid, 'Pothole near bus stand',
+                'Large pothole near main bus stand causing commuter hazard.',
+                'en', 'C001', 'D001', :taluka, :status, 'HIGH', 5, :due,
+                false, false, true, 'WEB', :sub
             )
             """
         ),
@@ -187,6 +340,7 @@ def _insert_v1_grievance(session, *, citizen_id: UUID, status: str = "SUBMITTED"
             "id": gid,
             "trk": trk,
             "cid": citizen_id,
+            "taluka": taluka_name,
             "status": status,
             "due": sla_due_at,
             "sub": submitted_at,
@@ -197,39 +351,48 @@ def _insert_v1_grievance(session, *, citizen_id: UUID, status: str = "SUBMITTED"
 
 
 # ---------------------------------------------------------------------------
-# TEST 1: Full V1 -> V2 -> invalid V3 -> V3 -> V4 lifecycle, FIX-05 & append-only triggers
+# TEST 1: Independent V1 -> V2 -> invalid V3 (all 4) -> V3 -> V4 lifecycle,
+#         FIX-05 effective SLA propagation, append-only triggers & preservation
 # ---------------------------------------------------------------------------
 
 
 def test_pg_01_v1_to_v4_lifecycle_effective_deadlines_and_append_only_triggers():
-    engine = _validated_disposable_engine()
-    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     packs = _build_local_packs()
     sub_dt = datetime(2026, 12, 29, 0, 0, tzinfo=UTC)
 
-    try:
+    with _isolated_disposable_db() as (engine, SessionLocal):
+        with engine.connect() as conn:
+            fp_before = capture_baseline_fingerprints(conn)
+
         with SessionLocal() as session:
             admin_id = _seed_user(session, role="ADMIN")
-            citizen_id = _seed_user(session, role="CITIZEN")
-            open_gid = _insert_v1_grievance(session, citizen_id=citizen_id, status="SUBMITTED", submitted_at=sub_dt)
-            closed_gid = _insert_v1_grievance(session, citizen_id=citizen_id, status="CLOSED", submitted_at=sub_dt)
+            citizen_id = _seed_user(session, role="CITIZEN", taluka="Nanded")
+            open_gid = _insert_v1_grievance(
+                session, citizen_id=citizen_id, status="SUBMITTED", submitted_at=sub_dt
+            )
+            closed_gid = _insert_v1_grievance(
+                session, citizen_id=citizen_id, status="CLOSED", submitted_at=sub_dt
+            )
             session.commit()
+            orig_tracking = session.get(Grievance, open_gid).tracking_number  # type: ignore[union-attr]
 
-        # Verify V1 active initially
+        # 1. Verify clean V1 baseline
         with SessionLocal() as session:
             v1_active = DatabaseLivePolicyResolver(session).get_active_policy()
             assert v1_active.policy_version == "V1"
             v1_rev = v1_active.policy_revision
 
-        # Preview V2 (must not mutate)
+        # 2. Preview V2 (must not mutate active policy)
         v2_zip = _make_synthetic_zip("V2", packs["V2"])
         with SessionLocal() as session:
-            prev = LivePolicyAdminService(session).preview_archive(zip_bytes=v2_zip, requested_version="V2")
+            prev = LivePolicyAdminService(session).preview_archive(
+                zip_bytes=v2_zip, requested_version="V2"
+            )
             assert prev.valid and prev.snapshot_fingerprint is not None
             v2_fp = prev.snapshot_fingerprint
             assert DatabaseLivePolicyResolver(session).get_active_policy().policy_version == "V1"
 
-        # Stale revision & fingerprint mismatch -> 409
+        # 3. Stale revision & fingerprint mismatch -> 409 PolicyConflictError
         v2_load = load_policy_snapshot_from_zip(v2_zip, requested_version="V2")
         with SessionLocal() as session:
             svc = LivePolicyAdminService(session)
@@ -249,7 +412,7 @@ def test_pg_01_v1_to_v4_lifecycle_effective_deadlines_and_append_only_triggers()
                 )
             session.rollback()
 
-        # Activate V2 atomically
+        # 4. Activate V2 atomically
         with SessionLocal() as session:
             act_v2, _ = LivePolicyAdminService(session).activate_snapshot(
                 load_result=v2_load,
@@ -265,17 +428,25 @@ def test_pg_01_v1_to_v4_lifecycle_effective_deadlines_and_append_only_triggers()
             g_open = session.get(Grievance, open_gid)
             g_closed = session.get(Grievance, closed_gid)
             assert g_open is not None and g_closed is not None
+            assert g_open.tracking_number == orig_tracking
             assert g_open.department_id == "D021"
             assert g_open.sla_days == 5 and g_open.sla_due_at == sub_dt + timedelta(days=5)
             assert g_closed.department_id == "D001"
-            proj = GrievanceRepository(session).get_for_staff_departments(frozenset({"D021"}), open_gid)
+            proj = GrievanceRepository(session).get_for_staff_departments(
+                frozenset({"D021"}), open_gid
+            )
             assert proj is not None
             assert proj.resolved_sla_days == 4
             assert proj.resolved_sla_due_at == sub_dt + timedelta(days=4)
-            # D001 staff can NO LONGER see the rerouted case!
-            assert GrievanceRepository(session).get_for_staff_departments(frozenset({"D001"}), open_gid) is None
+            # Previous department D001 loses access immediately after rerouting
+            assert (
+                GrievanceRepository(session).get_for_staff_departments(
+                    frozenset({"D001"}), open_gid
+                )
+                is None
+            )
 
-        # Repeat V2 activation -> idempotent replay, zero duplicate events
+        # 5. Repeated V2 activation -> idempotent replay, zero duplicate events
         with SessionLocal() as session:
             replay, replay_evs = LivePolicyAdminService(session).activate_snapshot(
                 load_result=v2_load,
@@ -286,22 +457,52 @@ def test_pg_01_v1_to_v4_lifecycle_effective_deadlines_and_append_only_triggers()
             session.commit()
             assert replay.idempotent_replay is True and replay_evs == []
 
-        # Invalid V3 leaves V2 active
-        bad_v3 = dict(packs["V3"])
-        bad_v3["grievance_category_master.csv"] = bad_v3["grievance_category_master.csv"].replace("D021", "D999", 1)
-        bad_load = load_policy_snapshot_from_zip(_make_synthetic_zip("V3", bad_v3), requested_version="V3")
-        with SessionLocal() as session:
-            with pytest.raises(PolicyValidationError):
-                LivePolicyAdminService(session).activate_snapshot(
-                    load_result=bad_load,
-                    actor_user_id=admin_id,
-                    expected_policy_revision=act_v2.policy_revision,
-                    expected_snapshot_fingerprint="a" * 64,
-                )
-            session.rollback()
-            assert DatabaseLivePolicyResolver(session).get_active_policy().policy_version == "V2"
+        # 6. All four invalid V3 failure classes leave V2 intact with zero partial activation
+        invalid_variants: list[dict[str, str]] = []
+        v3_dup = dict(packs["V3"])
+        v3_dup["grievance_category_master.csv"] += (
+            "C001,Roads,Dup,D021,Road Inspection Cell,Officer,2,False,False,HIGH,True,Note,landmark,before_after\n"
+        )
+        invalid_variants.append(v3_dup)
 
-        # Patch V2 answer (landmark) + optimistic concurrency 409 check
+        v3_dept = dict(packs["V3"])
+        v3_dept["grievance_category_master.csv"] = v3_dept[
+            "grievance_category_master.csv"
+        ].replace("D021", "D999", 1)
+        invalid_variants.append(v3_dept)
+
+        v3_field = dict(packs["V3"])
+        v3_field["grievance_category_master.csv"] = v3_field[
+            "grievance_category_master.csv"
+        ].replace("landmark|access_blocked", "landmark|nonexistent_field", 1)
+        invalid_variants.append(v3_field)
+
+        v3_unsafe = dict(packs["V3"])
+        v3_unsafe["grievance_category_master.csv"] = v3_unsafe[
+            "grievance_category_master.csv"
+        ].replace("True,True,CRITICAL,False", "True,True,CRITICAL,True", 1)
+        invalid_variants.append(v3_unsafe)
+
+        for variant in invalid_variants:
+            bad_load = load_policy_snapshot_from_zip(
+                _make_synthetic_zip("V3", variant), requested_version="V3"
+            )
+            assert not bad_load.valid
+            with SessionLocal() as session:
+                with pytest.raises(PolicyValidationError):
+                    LivePolicyAdminService(session).activate_snapshot(
+                        load_result=bad_load,
+                        actor_user_id=admin_id,
+                        expected_policy_revision=act_v2.policy_revision,
+                        expected_snapshot_fingerprint="a" * 64,
+                    )
+                session.rollback()
+                assert (
+                    DatabaseLivePolicyResolver(session).get_active_policy().policy_version
+                    == "V2"
+                )
+
+        # 7. Citizen submits V2 landmark answer; optimistic concurrency 409 & unknown key 422
         citizen_ctx = AuthenticatedUserContext(
             user_id=citizen_id,
             platform_role=PlatformRole.CITIZEN,
@@ -316,7 +517,9 @@ def test_pg_01_v1_to_v4_lifecycle_effective_deadlines_and_append_only_triggers()
                 GrievancePolicyService(session).patch_grievance_answers(
                     citizen_ctx,
                     open_gid,
-                    GrievanceAnswersPatchRequest(expected_version=cur_ver + 5, answers={"landmark": "Bus Stand"}),
+                    GrievanceAnswersPatchRequest(
+                        expected_version=cur_ver + 5, answers={"landmark": "Bus Stand"}
+                    ),
                 )
             with pytest.raises(PolicyValidationError):
                 GrievancePolicyService(session).patch_grievance_answers(
@@ -340,8 +543,10 @@ def test_pg_01_v1_to_v4_lifecycle_effective_deadlines_and_append_only_triggers()
             session.commit()
             assert patched.requires_follow_up is False
 
-        # Activate V3 -> verify effective deadline 2026-12-31 AND staff overdue queue + SLA monitor (FIX-05)!
-        v3_load = load_policy_snapshot_from_zip(_make_synthetic_zip("V3", packs["V3"]), requested_version="V3")
+        # 8. Activate V3 -> 2d deadline (2026-12-31), landmark retained, only access_blocked requested
+        v3_load = load_policy_snapshot_from_zip(
+            _make_synthetic_zip("V3", packs["V3"]), requested_version="V3"
+        )
         assert v3_load.valid and v3_load.snapshot is not None
         with SessionLocal() as session:
             act_v3, _ = LivePolicyAdminService(session).activate_snapshot(
@@ -352,25 +557,34 @@ def test_pg_01_v1_to_v4_lifecycle_effective_deadlines_and_append_only_triggers()
             )
             session.commit()
 
-        # Check at 2027-01-01 (overdue under V3 2d=2026-12-31, NOT overdue under original V1 5d=2027-01-03!)
         eval_clock = datetime(2027, 1, 1, 0, 0, tzinfo=UTC)
         with SessionLocal() as session:
+            eff_v3 = DatabaseLivePolicyResolver(session).get_effective_policy_for_grievance(
+                grievance_id=open_gid
+            )
+            assert eff_v3.missing_fields == ("access_blocked",)
+            assert eff_v3.evidence_mode is EvidenceMode.BEFORE_AFTER
+
             overdue_page = GrievanceRepository(session).list_for_staff_departments(
                 frozenset({"D021"}),
                 filters=StaffGrievanceFilters(overdue=True),
                 now=eval_clock,
             )
             assert any(item.id == open_gid for item in overdue_page.items)
-            sla_cands = NotificationRepository(session).list_active_grievances_for_sla(limit=100)
+            sla_cands = NotificationRepository(session).list_active_grievances_for_sla(
+                limit=100
+            )
             matched_cand = next(c for c in sla_cands if c.grievance_id == open_gid)
             assert matched_cand.sla_days == 2
             assert matched_cand.sla_due_at == sub_dt + timedelta(days=2)
 
-        # Activate V4 -> verify 3d deadline (2027-01-01), evidence before_after, escalation 12|6
-        v4_load = load_policy_snapshot_from_zip(_make_synthetic_zip("V4", packs["V4"]), requested_version="V4")
+        # 9. Activate V4 -> 3d deadline (2027-01-01), evidence before_after, escalation 12|6
+        v4_load = load_policy_snapshot_from_zip(
+            _make_synthetic_zip("V4", packs["V4"]), requested_version="V4"
+        )
         assert v4_load.valid and v4_load.snapshot is not None
         with SessionLocal() as session:
-            act_v4, _ = LivePolicyAdminService(session).activate_snapshot(
+            LivePolicyAdminService(session).activate_snapshot(
                 load_result=v4_load,
                 actor_user_id=admin_id,
                 expected_policy_revision=act_v3.policy_revision,
@@ -379,7 +593,9 @@ def test_pg_01_v1_to_v4_lifecycle_effective_deadlines_and_append_only_triggers()
             session.commit()
 
         with SessionLocal() as session:
-            eff_v4 = DatabaseLivePolicyResolver(session).get_effective_policy_for_grievance(grievance_id=open_gid)
+            eff_v4 = DatabaseLivePolicyResolver(session).get_effective_policy_for_grievance(
+                grievance_id=open_gid
+            )
             assert eff_v4.policy_version == "V4"
             assert eff_v4.effective_sla_days == 3
             assert eff_v4.effective_deadline == sub_dt + timedelta(days=3)
@@ -388,31 +604,42 @@ def test_pg_01_v1_to_v4_lifecycle_effective_deadlines_and_append_only_triggers()
             assert eff_v4.escalation_hours_str == "12|6"
             assert eff_v4.missing_fields == ("access_blocked", "days_seen")
 
-            # Append-only triggers reject DELETE on audit & history tables
-            with pytest.raises(DBAPIError):
-                session.execute(text("DELETE FROM app.policy_activation_events"))
-            session.rollback()
-            with pytest.raises(DBAPIError):
-                session.execute(text("DELETE FROM app.grievance_policy_history"))
-            session.rollback()
-    finally:
-        engine.dispose()
+            # Append-only triggers reject UPDATE, DELETE, and TRUNCATE on both audit tables
+            for stmt in (
+                "UPDATE app.policy_activation_events SET event_status = 'FAILED'",
+                "DELETE FROM app.policy_activation_events",
+                "TRUNCATE TABLE app.policy_activation_events",
+                "UPDATE app.grievance_policy_history SET policy_version = 'V9'",
+                "DELETE FROM app.grievance_policy_history",
+            ):
+                with pytest.raises(DBAPIError):
+                    session.execute(text(stmt))
+                session.rollback()
+
+        with engine.connect() as conn:
+            fp_after = capture_baseline_fingerprints(conn)
+        ok, problems = compare_baseline_fingerprints(fp_before, fp_after)
+        assert ok, f"Baseline preservation drift detected: {problems}"
 
 
 # ---------------------------------------------------------------------------
-# TEST 2: FIX-03 Local rule submission receipt & DB consistency under active V4
+# TEST 2: FIX-03 Local rule submission receipt & protected override guard
 # ---------------------------------------------------------------------------
 
 
 def test_pg_02_fix03_local_rule_submission_receipt_matches_persisted_row():
-    engine = _validated_disposable_engine()
-    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    packs = _build_local_packs()
     now = datetime(2026, 12, 29, 8, 0, tzinfo=UTC)
 
-    try:
+    with _isolated_disposable_db() as (_, SessionLocal):
         with SessionLocal() as session:
+            admin_id = _seed_user(session, role="ADMIN")
             citizen_id = _seed_user(session, role="CITIZEN", taluka="Mudkhed")
             session.commit()
+
+        active_rev = _activate_versions(
+            SessionLocal, admin_id=admin_id, packs=packs, versions=("V2", "V3", "V4")
+        )
 
         citizen_ctx = AuthenticatedUserContext(
             user_id=citizen_id,
@@ -423,8 +650,6 @@ def test_pg_02_fix03_local_rule_submission_receipt_matches_persisted_row():
             department_memberships=(),
         )
         with SessionLocal() as session:
-            active = DatabaseLivePolicyResolver(session).get_active_policy()
-            assert active.policy_version == "V4"
             svc = _make_grievance_service(session, clock=lambda: now)
             req = GrievanceCreateRequest(
                 title="Road pothole in Mudkhed",
@@ -432,7 +657,7 @@ def test_pg_02_fix03_local_rule_submission_receipt_matches_persisted_row():
                 category_id="C001",
                 taluka_name="Mudkhed",
                 original_language=PreferredLanguage.ENGLISH,
-                policy_revision=active.policy_revision,
+                policy_revision=active_rev,
                 answers={"landmark": "Market Gate", "access_blocked": False, "days_seen": 3},
             )
             ikey = uuid4()
@@ -445,28 +670,59 @@ def test_pg_02_fix03_local_rule_submission_receipt_matches_persisted_row():
             assert receipt.sla_due_at == now + timedelta(days=2)
             assert receipt.auto_resolution_allowed is False
 
+            # Persisted DB row matches receipt
+            stored = session.get(Grievance, receipt.grievance_id)
+            assert stored is not None
+            assert stored.department_id == "D001"
+            assert stored.sla_days == 2
+            assert stored.auto_resolution_allowed is False
+
             # Replay returns identical receipt
-            replay_r, was_replayed = svc.submit_grievance(citizen_ctx, req, idempotency_key=ikey)
+            replay_r, was_replayed = svc.submit_grievance(
+                citizen_ctx, req, idempotency_key=ikey
+            )
             assert was_replayed is True
             assert replay_r == receipt
-    finally:
-        engine.dispose()
+
+            # Protected C017 in Mudkhed has local require_review=False, which MUST NOT weaken master protection
+            c017_req = GrievanceCreateRequest(
+                title="Protected welfare grievance in Mudkhed",
+                description="Sensitive women safety grievance in Mudkhed requiring strict human review.",
+                category_id="C017",
+                taluka_name="Mudkhed",
+                original_language=PreferredLanguage.ENGLISH,
+                policy_revision=active_rev,
+                answers={"recurring": True},
+            )
+            r_prot, _ = svc.submit_grievance(citizen_ctx, c017_req, idempotency_key=uuid4())
+            assert r_prot.is_sensitive is True
+            assert r_prot.identity_hiding is True
+            assert r_prot.auto_resolution_allowed is False
+            eff_prot = DatabaseLivePolicyResolver(session).get_effective_policy_for_grievance(
+                grievance_id=r_prot.grievance_id
+            )
+            assert eff_prot.human_review_required is True
+            assert eff_prot.auto_resolution_eligible is False
 
 
 # ---------------------------------------------------------------------------
-# TEST 3: FIX-04 Stale policy revision, unknown keys, and urgent protected submission
+# TEST 3: FIX-04 Stale policy revision, unknown keys, and urgent protected intake
 # ---------------------------------------------------------------------------
 
 
 def test_pg_03_fix04_stale_revision_unknown_keys_and_urgent_protected_intake():
-    engine = _validated_disposable_engine()
-    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    packs = _build_local_packs()
     now = datetime(2026, 12, 29, 9, 0, tzinfo=UTC)
 
-    try:
+    with _isolated_disposable_db() as (_, SessionLocal):
         with SessionLocal() as session:
-            citizen_id = _seed_user(session, role="CITIZEN")
+            admin_id = _seed_user(session, role="ADMIN")
+            citizen_id = _seed_user(session, role="CITIZEN", taluka="Nanded")
             session.commit()
+
+        active_rev = _activate_versions(
+            SessionLocal, admin_id=admin_id, packs=packs, versions=("V2", "V3", "V4")
+        )
 
         citizen_ctx = AuthenticatedUserContext(
             user_id=citizen_id,
@@ -477,7 +733,6 @@ def test_pg_03_fix04_stale_revision_unknown_keys_and_urgent_protected_intake():
             department_memberships=(),
         )
         with SessionLocal() as session:
-            active = DatabaseLivePolicyResolver(session).get_active_policy()
             svc = _make_grievance_service(session, clock=lambda: now)
 
             # 1. Stale revision rejected 409 without consuming idempotency key
@@ -497,77 +752,111 @@ def test_pg_03_fix04_stale_revision_unknown_keys_and_urgent_protected_intake():
             session.rollback()
 
             # Retrying same key with current revision succeeds
-            fresh_req = stale_req.model_copy(update={"policy_revision": active.policy_revision})
+            fresh_req = stale_req.model_copy(update={"policy_revision": active_rev})
             receipt, _ = svc.submit_grievance(citizen_ctx, fresh_req, idempotency_key=ikey)
             assert receipt.department_id == "D021" and receipt.sla_days == 3
 
             # 2. Unknown answer key -> 422 INVALID_DYNAMIC_ANSWERS
             bad_ans_req = fresh_req.model_copy(
-                update={"answers": {"landmark": "Station", "access_blocked": False, "days_seen": 2, "evil_key": 1}}
+                update={
+                    "answers": {
+                        "landmark": "Station",
+                        "access_blocked": False,
+                        "days_seen": 2,
+                        "evil_key": 1,
+                    }
+                }
             )
             with pytest.raises(PolicyValidationError) as exc_bad:
                 svc.submit_grievance(citizen_ctx, bad_ans_req, idempotency_key=uuid4())
             assert exc_bad.value.error_code == "INVALID_DYNAMIC_ANSWERS"
             session.rollback()
 
-            # 3. Protected C017 with missing answers -> recorded immediately!
+            # 3. Ordinary missing required answers -> 422 DYNAMIC_ANSWERS_INCOMPLETE
+            missing_req = fresh_req.model_copy(update={"answers": {"landmark": "Station"}})
+            with pytest.raises(PolicyValidationError) as exc_miss:
+                svc.submit_grievance(citizen_ctx, missing_req, idempotency_key=uuid4())
+            assert exc_miss.value.error_code == "DYNAMIC_ANSWERS_INCOMPLETE"
+            session.rollback()
+
+            # 4. Protected C017 with missing answers -> recorded immediately with follow-up!
             c017_req = GrievanceCreateRequest(
                 title="Urgent safety concern",
                 description="Immediate safety concern requiring urgent human intervention.",
                 category_id="C017",
                 taluka_name="Nanded",
                 original_language=PreferredLanguage.ENGLISH,
-                policy_revision=active.policy_revision,
+                policy_revision=active_rev,
                 answers={},
             )
             r_c017, _ = svc.submit_grievance(citizen_ctx, c017_req, idempotency_key=uuid4())
             assert r_c017.is_sensitive is True
             assert r_c017.auto_resolution_allowed is False
-    finally:
-        engine.dispose()
+            eff_c017 = DatabaseLivePolicyResolver(session).get_effective_policy_for_grievance(
+                grievance_id=r_c017.grievance_id
+            )
+            assert eff_c017.requires_follow_up is True
 
 
 # ---------------------------------------------------------------------------
-# TEST 4: FIX-06 Durable reconciliation deliveries, consumer failure, recovery & rollback
+# TEST 4: FIX-06 Durable reconciliation deliveries, consumer failure & recovery
 # ---------------------------------------------------------------------------
 
 
 def test_pg_04_fix06_durable_reconciliation_deliveries_failure_and_recovery():
-    engine = _validated_disposable_engine()
-    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    packs = _build_local_packs()
+    sub_dt = datetime(2026, 12, 29, 0, 0, tzinfo=UTC)
 
-    @contextmanager
-    def _open_tx():
-        s = SessionLocal()
-        try:
-            yield s
-            s.commit()
-        except Exception:
-            s.rollback()
-            raise
-        finally:
-            s.close()
+    with _isolated_disposable_db() as (_, SessionLocal):
+        with SessionLocal() as session:
+            admin_id = _seed_user(session, role="ADMIN")
+            citizen_id = _seed_user(session, role="CITIZEN", taluka="Nanded")
+            _insert_v1_grievance(
+                session, citizen_id=citizen_id, status="SUBMITTED", submitted_at=sub_dt
+            )
+            session.commit()
 
-    try:
-        # 1. Confirm previously activated events created durable AWAITING_CONSUMER deliveries (unregistered consumers!)
+        # V1 -> V2 (routing + deadline change: Deven E03 + Raj E05/E07)
+        # V2 -> V3 (deadline-only change: Raj E05/E07 ONLY, zero extra Deven work orders)
+        _activate_versions(
+            SessionLocal, admin_id=admin_id, packs=packs, versions=("V2", "V3")
+        )
+
+        @contextmanager
+        def _open_tx():
+            s = SessionLocal()
+            try:
+                yield s
+                s.commit()
+            except Exception:
+                s.rollback()
+                raise
+            finally:
+                s.close()
+
+        # 1. Unregistered consumers remain honestly AWAITING_CONSUMER (zero false completions)
         empty_registry = PolicyReconciliationRegistry()
         summary_unreg = dispatch_pending_reconciliation_deliveries(_open_tx, empty_registry)
-        assert summary_unreg.scanned >= 1
-        assert summary_unreg.awaiting_consumer == summary_unreg.scanned
+        assert summary_unreg.scanned == 3  # V2: Deven+Raj (2), V3: Raj only (1)
+        assert summary_unreg.awaiting_consumer == 3
         assert summary_unreg.completed == 0
 
-        # 2. Register Deven (failing once!) and Raj (succeeding!) -> Raj completes, Deven stays PENDING for recovery
+        # 2. Flaky Deven fails once; Raj succeeds -> Raj completes, Deven stays PENDING
         deven_calls = {"n": 0}
         raj_events: list[GrievancePolicyChangedEvent] = []
 
         class _FlakyDeven:
-            def on_grievance_policy_changed(self, event: GrievancePolicyChangedEvent) -> None:
+            def on_grievance_policy_changed(
+                self, event: GrievancePolicyChangedEvent
+            ) -> None:
                 deven_calls["n"] += 1
                 if deven_calls["n"] == 1:
                     raise RuntimeError("transient_e03_timeout")
 
         class _OkRaj:
-            def on_grievance_policy_changed(self, event: GrievancePolicyChangedEvent) -> None:
+            def on_grievance_policy_changed(
+                self, event: GrievancePolicyChangedEvent
+            ) -> None:
                 raj_events.append(event)
 
         reg = PolicyReconciliationRegistry()
@@ -575,76 +864,195 @@ def test_pg_04_fix06_durable_reconciliation_deliveries_failure_and_recovery():
         reg.register(RAJ_E05_E07_CONSUMER, _OkRaj())
 
         s1 = dispatch_pending_reconciliation_deliveries(_open_tx, reg)
-        assert s1.completed >= 1  # Raj succeeded even though Deven threw!
-        assert s1.retry_pending >= 1  # Deven preserved as PENDING (never dropped!)
+        assert s1.completed == 2  # Both Raj deliveries completed despite Deven exception
+        assert s1.retry_pending == 1  # Deven preserved durably as PENDING
+        assert s1.failed == 0
 
-        # 3. Recovery pass -> Deven now succeeds and completes cleanly; zero duplicate Raj calls!
+        # 3. Recovery pass -> Deven now succeeds; zero duplicate Raj calls!
         raj_count_before = len(raj_events)
         s2 = dispatch_pending_reconciliation_deliveries(_open_tx, reg)
-        assert s2.completed >= 1
+        assert s2.completed == 1
         assert s2.retry_pending == 0 and s2.failed == 0
         assert len(raj_events) == raj_count_before
 
-        # 4. Third pass -> zero remaining work (idempotent!)
+        # 4. Third pass -> idempotent zero remaining work
         s3 = dispatch_pending_reconciliation_deliveries(_open_tx, reg)
         assert s3.scanned == 0
-    finally:
-        engine.dispose()
 
 
 # ---------------------------------------------------------------------------
-# TEST 5: FIX-05 ScheduledSlaMonitor uses effective deadline from live policy
+# TEST 5: FIX-05 ScheduledSlaMonitor evaluates effective deadline (not stale V1)
 # ---------------------------------------------------------------------------
 
 
 def test_pg_05_fix05_sla_monitor_evaluates_effective_deadline():
-    engine = _validated_disposable_engine()
-    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-    # Use a clock past V4 3-day effective deadline (2027-01-01) so monitor creates SLA alerts
-    now = datetime(2027, 1, 2, 0, 0, tzinfo=UTC)
+    packs = _build_local_packs()
+    sub_dt = datetime(2026, 12, 29, 0, 0, tzinfo=UTC)
+    # 2027-01-01 is past V3 2-day effective deadline (2026-12-31), BEFORE V1 5-day deadline (2027-01-03)!
+    eval_now = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
 
-    try:
+    with _isolated_disposable_db() as (_, SessionLocal):
+        with SessionLocal() as session:
+            admin_id = _seed_user(session, role="ADMIN")
+            citizen_id = _seed_user(session, role="CITIZEN", taluka="Nanded")
+            _insert_v1_grievance(
+                session, citizen_id=citizen_id, status="SUBMITTED", submitted_at=sub_dt
+            )
+            session.commit()
+
+        _activate_versions(
+            SessionLocal, admin_id=admin_id, packs=packs, versions=("V2", "V3")
+        )
+
         monitor = ScheduledSlaMonitor(
             SessionLocal,
-            settings=Settings(_env_file=None, sla_monitor_enabled=True, notifications_enabled=True),
-            clock=lambda: now,
+            settings=Settings(
+                _env_file=None, sla_monitor_enabled=True, notifications_enabled=True
+            ),
+            clock=lambda: eval_now,
             enabled=True,
         )
         run1 = monitor.run_once()
-        assert run1.scanned >= 1
-        assert run1.claims_created >= 1
+        assert run1.scanned == 1
+        assert run1.claims_created == 1
         # Second run at same clock creates zero duplicate claims
         run2 = monitor.run_once()
         assert run2.claims_created == 0
-    finally:
-        engine.dispose()
 
 
 # ---------------------------------------------------------------------------
-# TEST 6: Concurrent submission serialization under shared policy advisory lock
+# TEST 6: Concurrent submissions serialize cleanly without cross-citizen leakage
 # ---------------------------------------------------------------------------
 
 
 def test_pg_06_concurrent_submissions_serialize_cleanly_under_policy_lock():
-    engine = _validated_disposable_engine()
-    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    packs = _build_local_packs()
     now = datetime(2026, 12, 29, 10, 0, tzinfo=UTC)
 
-    try:
+    with _isolated_disposable_db() as (_, SessionLocal):
         with SessionLocal() as session:
-            c1 = _seed_user(session, role="CITIZEN")
-            c2 = _seed_user(session, role="CITIZEN")
-            active_rev = DatabaseLivePolicyResolver(session).get_active_policy().policy_revision
+            admin_id = _seed_user(session, role="ADMIN")
+            c_nanded = _seed_user(session, role="CITIZEN", taluka="Nanded")
+            c_mudkhed = _seed_user(session, role="CITIZEN", taluka="Mudkhed")
             session.commit()
 
-        barrier = threading.Barrier(2)
-        results: list[UUID] = []
-        errors: list[Exception] = []
+        active_rev = _activate_versions(
+            SessionLocal, admin_id=admin_id, packs=packs, versions=("V2", "V3", "V4")
+        )
 
-        def _worker(cid: UUID):
+        barrier = threading.Barrier(2)
+        results: dict[str, tuple[UUID, str]] = {}
+        errors: list[Exception] = []
+        lock = threading.Lock()
+
+        def _worker(label: str, cid: UUID, taluka: str):
             try:
                 ctx = AuthenticatedUserContext(
                     user_id=cid,
+                    platform_role=PlatformRole.CITIZEN,
+                    is_active=True,
+                    taluka_name=taluka,
+                    preferred_language=PreferredLanguage.ENGLISH,
+                    department_memberships=(),
+                )
+                req = GrievanceCreateRequest(
+                    title=f"Concurrent pothole in {taluka}",
+                    description=f"Testing concurrent submission for {taluka} under active V4 lock.",
+                    category_id="C001",
+                    taluka_name=taluka,
+                    original_language=PreferredLanguage.ENGLISH,
+                    policy_revision=active_rev,
+                    answers={
+                        "landmark": f"{taluka} Chowk",
+                        "access_blocked": False,
+                        "days_seen": 2,
+                    },
+                )
+                barrier.wait(timeout=10)
+                with SessionLocal() as s:
+                    r, _ = _make_grievance_service(s, clock=lambda: now).submit_grievance(
+                        ctx, req, idempotency_key=uuid4()
+                    )
+                    with lock:
+                        results[label] = (r.grievance_id, r.tracking_number)
+            except Exception as exc:
+                with lock:
+                    errors.append(exc)
+
+        t1 = threading.Thread(target=_worker, args=("nanded", c_nanded, "Nanded"))
+        t2 = threading.Thread(target=_worker, args=("mudkhed", c_mudkhed, "Mudkhed"))
+        t1.start()
+        t2.start()
+        t1.join(timeout=20)
+        t2.join(timeout=20)
+
+        assert not t1.is_alive() and not t2.is_alive(), "Worker thread did not terminate cleanly."
+        assert not errors, f"Concurrent submission errors: {errors}"
+        assert len(results) == 2
+
+        gid_n, trk_n = results["nanded"]
+        gid_m, trk_m = results["mudkhed"]
+        assert gid_n != gid_m
+        assert trk_n != trk_m
+
+        # Verify committed records via a fresh session with zero cross-citizen leakage
+        with SessionLocal() as verify_session:
+            row_n = verify_session.get(Grievance, gid_n)
+            row_m = verify_session.get(Grievance, gid_m)
+            assert row_n is not None and row_m is not None
+            assert row_n.citizen_id == c_nanded and row_n.taluka_name == "Nanded"
+            assert row_n.department_id == "D021" and row_n.sla_days == 3
+            assert row_m.citizen_id == c_mudkhed and row_m.taluka_name == "Mudkhed"
+            assert row_m.department_id == "D001" and row_m.sla_days == 2
+
+
+# ---------------------------------------------------------------------------
+# TEST 7: Concurrent policy activation (exclusive lock) vs submission (shared lock)
+# ---------------------------------------------------------------------------
+
+
+def test_pg_07_concurrent_policy_activation_versus_grievance_submission():
+    packs = _build_local_packs()
+    now = datetime(2026, 12, 29, 11, 0, tzinfo=UTC)
+
+    with _isolated_disposable_db() as (_, SessionLocal):
+        with SessionLocal() as session:
+            admin_id = _seed_user(session, role="ADMIN")
+            citizen_id = _seed_user(session, role="CITIZEN", taluka="Nanded")
+            v1_rev = DatabaseLivePolicyResolver(session).get_active_policy().policy_revision
+            session.commit()
+
+        v2_load = load_policy_snapshot_from_zip(
+            _make_synthetic_zip("V2", packs["V2"]), requested_version="V2"
+        )
+        assert v2_load.valid and v2_load.snapshot is not None
+
+        barrier = threading.Barrier(2)
+        outcome: dict[str, object] = {}
+        errors: list[Exception] = []
+        lock = threading.Lock()
+
+        def _activator():
+            try:
+                barrier.wait(timeout=10)
+                with SessionLocal() as s:
+                    act, _ = LivePolicyAdminService(s).activate_snapshot(
+                        load_result=v2_load,
+                        actor_user_id=admin_id,
+                        expected_policy_revision=v1_rev,
+                        expected_snapshot_fingerprint=v2_load.snapshot.snapshot_fingerprint,
+                    )
+                    s.commit()
+                    with lock:
+                        outcome["v2_rev"] = act.policy_revision
+            except Exception as exc:
+                with lock:
+                    errors.append(exc)
+
+        def _submitter():
+            try:
+                ctx = AuthenticatedUserContext(
+                    user_id=citizen_id,
                     platform_role=PlatformRole.CITIZEN,
                     is_active=True,
                     taluka_name="Nanded",
@@ -652,31 +1060,87 @@ def test_pg_06_concurrent_submissions_serialize_cleanly_under_policy_lock():
                     department_memberships=(),
                 )
                 req = GrievanceCreateRequest(
-                    title="Concurrent pothole submission",
-                    description="Testing concurrent submission under active V4 shared advisory lock.",
+                    title="Race pothole submission",
+                    description="Concurrent submission racing with V1 to V2 policy activation.",
                     category_id="C001",
                     taluka_name="Nanded",
                     original_language=PreferredLanguage.ENGLISH,
-                    policy_revision=active_rev,
-                    answers={"landmark": "Main Chowk", "access_blocked": False, "days_seen": 2},
+                    policy_revision=v1_rev,
+                    answers={},
                 )
                 barrier.wait(timeout=10)
                 with SessionLocal() as s:
-                    r, _ = _make_grievance_service(s, clock=lambda: now).submit_grievance(
-                        ctx, req, idempotency_key=uuid4()
-                    )
-                    results.append(r.grievance_id)
+                    try:
+                        r, _ = _make_grievance_service(s, clock=lambda: now).submit_grievance(
+                            ctx, req, idempotency_key=uuid4()
+                        )
+                        with lock:
+                            outcome["submit_status"] = "committed_before_v2"
+                            outcome["grievance_id"] = r.grievance_id
+                    except PolicyConflictError as conflict:
+                        s.rollback()
+                        assert conflict.error_code == "POLICY_REVISION_STALE"
+                        with lock:
+                            outcome["submit_status"] = "rejected_stale_after_v2"
             except Exception as exc:
-                errors.append(exc)
+                with lock:
+                    errors.append(exc)
 
-        t1 = threading.Thread(target=_worker, args=(c1,))
-        t2 = threading.Thread(target=_worker, args=(c2,))
-        t1.start()
-        t2.start()
-        t1.join(timeout=20)
-        t2.join(timeout=20)
+        t_act = threading.Thread(target=_activator)
+        t_sub = threading.Thread(target=_submitter)
+        t_act.start()
+        t_sub.start()
+        t_act.join(timeout=20)
+        t_sub.join(timeout=20)
 
-        assert not errors, f"Concurrent submission errors: {errors}"
-        assert len(results) == 2 and len(set(results)) == 2
-    finally:
-        engine.dispose()
+        assert not t_act.is_alive() and not t_sub.is_alive(), "Concurrent thread hung."
+        assert not errors, f"Unexpected concurrent errors: {errors}"
+        assert "v2_rev" in outcome
+        assert outcome.get("submit_status") in {
+            "committed_before_v2",
+            "rejected_stale_after_v2",
+        }
+
+        # Verify strict serializability in a fresh session regardless of winning interleaving
+        with SessionLocal() as verify_session:
+            active = DatabaseLivePolicyResolver(verify_session).get_active_policy()
+            assert active.policy_version == "V2"
+            if outcome["submit_status"] == "committed_before_v2":
+                gid = outcome["grievance_id"]
+                assert isinstance(gid, UUID)
+                g = verify_session.get(Grievance, gid)
+                assert g is not None
+                # Must have been atomically reassessed to V2 (D021, 4d)
+                assert g.department_id == "D021"
+                eff = DatabaseLivePolicyResolver(
+                    verify_session
+                ).get_effective_policy_for_grievance(grievance_id=gid)
+                assert eff.policy_version == "V2" and eff.effective_sla_days == 4
+            else:
+                # Zero corrupt partial grievances left behind; retry under V2 succeeds
+                count = verify_session.execute(
+                    text("SELECT COUNT(*) FROM app.grievances WHERE citizen_id = :cid"),
+                    {"cid": citizen_id},
+                ).scalar_one()
+                assert count == 0
+                ctx = AuthenticatedUserContext(
+                    user_id=citizen_id,
+                    platform_role=PlatformRole.CITIZEN,
+                    is_active=True,
+                    taluka_name="Nanded",
+                    preferred_language=PreferredLanguage.ENGLISH,
+                    department_memberships=(),
+                )
+                retry_req = GrievanceCreateRequest(
+                    title="Race pothole submission",
+                    description="Concurrent submission retrying cleanly with active V2 revision.",
+                    category_id="C001",
+                    taluka_name="Nanded",
+                    original_language=PreferredLanguage.ENGLISH,
+                    policy_revision=active.policy_revision,
+                    answers={"landmark": "Bus Stand"},
+                )
+                r2, _ = _make_grievance_service(
+                    verify_session, clock=lambda: now
+                ).submit_grievance(ctx, retry_req, idempotency_key=uuid4())
+                assert r2.department_id == "D021" and r2.sla_days == 4

@@ -60,9 +60,13 @@ def test_fix01_fix02_ci_workflow_avoids_identity_collision_and_verifies_pgvector
     assert "psql -X -v ON_ERROR_STOP=1" in wf_text
     assert "app.test_environment_marker" in wf_text
     assert "nyay_grievance_test_v1" in wf_text
-    assert "vector_dims" in wf_text and "vector_norm" in wf_text and "<=>" in wf_text
+    assert "vector_dims" in wf_text and "vector_norm" in wf_text
+    assert "OPERATOR(extensions.<=>)" in wf_text
     assert "Rollback blocked: set app.allow_live_policy_rollback" in wf_text
-    assert "PostgreSQL integration tests were skipped" in wf_text
+    assert "scripts.ci.verify_extension_01_postgres check-junit" in wf_text
+    assert "scripts.ci.verify_extension_01_postgres capture-fingerprint" in wf_text
+    assert "scripts.ci.verify_extension_01_postgres compare-fingerprint" in wf_text
+    assert "scripts.ci.verify_extension_01_postgres write-summary" in wf_text
 
 
 # ---------------------------------------------------------------------------
@@ -588,3 +592,199 @@ def test_fix06_reconciliation_intents_filter_unchanged_routing_and_keep_payloads
     assert len(received) == 1
     reg.unregister(DEVEN_E03_CONSUMER)
     assert reg.get(DEVEN_E03_CONSUMER) is None
+
+
+# ---------------------------------------------------------------------------
+# FIX-01 / FIX-02 / FIX-03 (Round 2): SQL special expressions, pgvector operator,
+# disposable DSN safety & secret redaction
+# ---------------------------------------------------------------------------
+
+
+def test_r2_fix01_fix02_fix03_no_invalid_pg_catalog_current_user_and_valid_pgvector_operator():
+    import yaml
+
+    wf_path = REPO_ROOT / ".github" / "workflows" / "extension-01-live-policy-postgres.yml"
+    wf_text = wf_path.read_text(encoding="utf-8")
+    parsed_wf = yaml.safe_load(wf_text)
+    assert isinstance(parsed_wf, dict) and "jobs" in parsed_wf
+
+    files_to_audit = (
+        wf_path,
+        REPO_ROOT / "backend" / "tests" / "test_live_policy_postgres_integration.py",
+        REPO_ROOT / "scripts" / "ci" / "verify_extension_01_postgres.py",
+        REPO_ROOT / "scripts" / "sql" / "migrations" / "013_live_policy_schema.sql",
+        REPO_ROOT / "scripts" / "sql" / "rollback" / "013_live_policy_schema.sql",
+        REPO_ROOT / "scripts" / "sql" / "verification" / "extension_01_live_policy.sql",
+    )
+    for path in files_to_audit:
+        content = path.read_text(encoding="utf-8")
+        assert "pg_catalog.current_user" not in content.lower(), (
+            f"Invalid pg_catalog.current_user found in {path.name}"
+        )
+        assert "pg_catalog.coalesce(" not in content.lower(), (
+            f"Invalid pg_catalog.coalesce found in {path.name}"
+        )
+
+    assert "IF CURRENT_USER <> 'nyay_grievance_test'" in wf_text
+    assert "OPERATOR(extensions.<=>)" in wf_text
+    assert "cos_ortho" in wf_text and "cos_same" in wf_text
+    assert "IS NULL" in wf_text
+    assert "t.typname = 'vector'" in wf_text
+
+
+def test_r2_fix02_disposable_database_url_validation_and_secret_redaction():
+    from scripts.ci.verify_extension_01_postgres import validate_disposable_database_url
+
+    secret_pw = "SUPER_SECRET_CANARY_PW_9911"
+    valid_url = (
+        f"postgresql+psycopg://nyay_grievance_test:{secret_pw}@127.0.0.1:54331/nyay_grievance_test"
+    )
+    assert validate_disposable_database_url(valid_url) == valid_url
+
+    unsafe_urls = (
+        "",
+        f"postgresql+psycopg://nyay_grievance_test:{secret_pw}@db.example.supabase.co:54331/nyay_grievance_test",
+        f"postgresql+psycopg://nyay_grievance_test:{secret_pw}@127.0.0.1:5432/nyay_grievance_test",
+        f"postgresql+psycopg://nyay_grievance_test:{secret_pw}@127.0.0.1:54331/postgres",
+        f"postgresql+psycopg://postgres:{secret_pw}@127.0.0.1:54331/nyay_grievance_test",
+        f"postgresql+psycopg://nyay_grievance_test:{secret_pw}@127.0.0.1,evil.example.com:54331/nyay_grievance_test",
+        f"postgresql+psycopg://nyay_grievance_test:{secret_pw}@127.0.0.1:54331/nyay_grievance_test?host=evil.example.com",
+        f"postgresql+psycopg://nyay_grievance_test:{secret_pw}@127.0.0.1:54331/nyay_grievance_test?service=hosted_prod",
+        f"postgresql+psycopg://nyay_grievance_test:{secret_pw}@127.0.0.1:54331/nyay_grievance_test?options=-c+search_path=public",
+        f"postgresql+psycopg://nyay_grievance_test:{secret_pw}@127.0.0.1:54331/nyay_grievance_test?target_session_attrs=read-write",
+    )
+    for bad in unsafe_urls:
+        with pytest.raises(RuntimeError) as exc_info:
+            validate_disposable_database_url(bad)
+        assert secret_pw not in str(exc_info.value)
+
+
+def test_r2_fix04_fix05_pg_integration_profile_completeness_and_independence_contract():
+    import backend.tests.test_live_policy_postgres_integration as pg_mod
+    from scripts.ci.verify_extension_01_postgres import REQUIRED_POSTGRES_INTEGRATION_TESTS
+
+    src = (
+        REPO_ROOT / "backend" / "tests" / "test_live_policy_postgres_integration.py"
+    ).read_text(encoding="utf-8")
+    # FIX-04: complete profile upsert + completeness validation
+    assert "display_name = EXCLUDED.display_name" in src
+    assert "preferred_language = EXCLUDED.preferred_language" in src
+    assert "taluka_name = EXCLUDED.taluka_name" in src
+    assert "_ensure_complete_citizen_profile" in src
+
+    # FIX-05: every mandatory test exists as an independent callable using isolated scratch DBs
+    assert len(REQUIRED_POSTGRES_INTEGRATION_TESTS) == 7
+    for fn_name in REQUIRED_POSTGRES_INTEGRATION_TESTS:
+        fn = getattr(pg_mod, fn_name, None)
+        assert callable(fn), f"Missing mandatory PG17 integration test {fn_name}"
+    assert src.count("with _isolated_disposable_db()") >= len(REQUIRED_POSTGRES_INTEGRATION_TESTS)
+
+
+def test_r2_fix06_strict_junit_accounting_multi_suite_identities_and_early_failure_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from scripts.ci.verify_extension_01_postgres import (
+        MIN_OFFLINE_TESTS,
+        REQUIRED_POSTGRES_INTEGRATION_TESTS,
+        compare_baseline_fingerprints,
+        compute_rows_sha256,
+        evaluate_e01_junit_reports,
+        main as ci_main,
+    )
+
+    def _make_xml(names: list[str], *, skipped: set[str] | None = None, failed: set[str] | None = None, multi: bool = False) -> str:
+        skipped = skipped or set()
+        failed = failed or set()
+
+        def _tc_xml(n: str) -> str:
+            if n in skipped:
+                return f'<testcase name="{n}"><skipped message="skipped"/></testcase>'
+            if n in failed:
+                return f'<testcase name="{n}"><failure message="boom"/></testcase>'
+            return f'<testcase name="{n}"/>'
+
+        if not multi:
+            body = "".join(_tc_xml(n) for n in names)
+            return (
+                f'<testsuite name="pytest" tests="{len(names)}" '
+                f'failures="{len(failed)}" errors="0" skipped="{len(skipped)}">{body}</testsuite>'
+            )
+        half = max(1, len(names) // 2)
+        p1, p2 = names[:half], names[half:]
+        s1 = (
+            f'<testsuite name="s1" tests="{len(p1)}" failures="0" errors="0" skipped="0">'
+            + "".join(_tc_xml(n) for n in p1)
+            + "</testsuite>"
+        )
+        s2 = (
+            f'<testsuite name="s2" tests="{len(p2)}" failures="0" errors="0" skipped="0">'
+            + "".join(_tc_xml(n) for n in p2)
+            + "</testsuite>"
+        )
+        return f"<testsuites>{s1}{s2}</testsuites>"
+
+    off_names = [f"test_offline_{i}" for i in range(MIN_OFFLINE_TESTS + 2)]
+    pg_names = list(REQUIRED_POSTGRES_INTEGRATION_TESTS)
+
+    off_xml = tmp_path / "offline.xml"
+    pg_xml = tmp_path / "pg.xml"
+    off_xml.write_text(_make_xml(off_names), encoding="utf-8")
+    pg_xml.write_text(_make_xml(pg_names, multi=True), encoding="utf-8")
+
+    # 1. Valid single + multi-suite XML passes
+    ok, results, probs = evaluate_e01_junit_reports(offline_xml=off_xml, postgres_xml=pg_xml)
+    assert ok is True and probs == []
+    assert results["postgres_integration"].tests == 7
+
+    # 2. Missing mandatory test identity fails even if total count == 7
+    renamed_pg = pg_names[:-1] + ["test_pg_other_scenario"]
+    pg_xml.write_text(_make_xml(renamed_pg), encoding="utf-8")
+    ok, _, probs = evaluate_e01_junit_reports(offline_xml=off_xml, postgres_xml=pg_xml)
+    assert ok is False and any("missing mandatory test scenarios" in p for p in probs)
+
+    # 3. Skipped PG test fails
+    pg_xml.write_text(_make_xml(pg_names, skipped={pg_names[0]}), encoding="utf-8")
+    ok, _, probs = evaluate_e01_junit_reports(offline_xml=off_xml, postgres_xml=pg_xml)
+    assert ok is False and any("skipped" in p for p in probs)
+
+    # 4. Failed PG test fails
+    pg_xml.write_text(_make_xml(pg_names, failed={pg_names[1]}), encoding="utf-8")
+    ok, _, probs = evaluate_e01_junit_reports(offline_xml=off_xml, postgres_xml=pg_xml)
+    assert ok is False and any("failures=1" in p for p in probs)
+
+    # 5. Malformed / empty XML fails
+    pg_xml.write_text("<testsuite broken", encoding="utf-8")
+    ok, _, probs = evaluate_e01_junit_reports(offline_xml=off_xml, postgres_xml=pg_xml)
+    assert ok is False and any("malformed" in p for p in probs)
+
+    # 6. Early failure write-summary handles missing files cleanly and NEVER reports PASS
+    summary_out = tmp_path / "step_summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_out))
+    rc = ci_main(
+        [
+            "write-summary",
+            "--offline",
+            str(tmp_path / "missing_off.xml"),
+            "--postgres",
+            str(tmp_path / "missing_pg.xml"),
+            "--stage",
+            "Preflight PG17=failure",
+        ]
+    )
+    assert rc == 0
+    md = summary_out.read_text(encoding="utf-8")
+    assert "`FAIL`" in md and "`PASS`" not in md
+
+    # 7. Deterministic fingerprint detects content drift even when row counts stay 16 and 800
+    t_rows = [(f"Taluka-{i}",) for i in range(16)]
+    h_rows_1 = [(f"G{i:04d}", "orig text") for i in range(800)]
+    h_rows_2 = list(h_rows_1)
+    h_rows_2[42] = ("G0042", "mutated text")
+    _, t_sha = compute_rows_sha256("app.talukas", ("name",), t_rows)
+    _, h_sha1 = compute_rows_sha256("app.mock_grievance_history", ("grievance_id", "complaint_text"), h_rows_1)
+    _, h_sha2 = compute_rows_sha256("app.mock_grievance_history", ("grievance_id", "complaint_text"), h_rows_2)
+    fp1 = {"talukas": {"count": 16, "sha256": t_sha}, "mock_grievance_history": {"count": 800, "sha256": h_sha1}}
+    fp2 = {"talukas": {"count": 16, "sha256": t_sha}, "mock_grievance_history": {"count": 800, "sha256": h_sha2}}
+    assert compare_baseline_fingerprints(fp1, fp1) == (True, [])
+    ok_cmp, cmp_probs = compare_baseline_fingerprints(fp1, fp2)
+    assert ok_cmp is False and any("content digest drifted" in p for p in cmp_probs)
