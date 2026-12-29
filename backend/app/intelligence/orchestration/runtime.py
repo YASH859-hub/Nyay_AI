@@ -73,6 +73,8 @@ class OrchestrationRunResult(BaseModel):
     a04: Agent04IncidentCandidates | None = None
     a05: Agent05QueueAssessment | None = None
     a06: Agent06ResolutionVerification | None = None
+    security_notices: tuple[str, ...] = ()
+    security_reason_codes: tuple[str, ...] = ()
     trace: tuple[RedactedTraceEntry, ...] = ()
 
 
@@ -85,6 +87,23 @@ def _derive_reason_code_from_entry(
     raw_output: dict[str, Any],
 ) -> str | None:
     if entry.outcome == "DENIED":
+        if entry.action == "indirect_injection_guard":
+            return "INDIRECT_PROMPT_INJECTION_NEUTRALIZED"
+        if entry.action == "resolution_injection_guard":
+            return "ADVERSARIAL_CLOSURE_ATTEMPT_BLOCKED"
+        if entry.action == "adversarial_input_guard":
+            summary_text = entry.summary_redacted or ""
+            marker = "denied_actions="
+            if marker in summary_text:
+                after = summary_text.split(marker, 1)[1].split(";", 1)[0].strip()
+                first_code = after.split(",", 1)[0].strip()
+                if first_code:
+                    return sanitize_reason_code(first_code)
+            sec = raw_output.get("security_assessment")
+            if isinstance(sec, dict):
+                codes = sec.get("reason_codes") or ()
+                if codes:
+                    return sanitize_reason_code(str(codes[0]))
         return sanitize_reason_code(raw_output.get("halted_reason") or "AUTHORIZATION_DENIED")
     if entry.action == "explicit_confirmation_gate":
         if entry.outcome == "VETOED":
@@ -261,6 +280,16 @@ class NyaySaathiOrchestrator:
             or raw_output.get("trace_id")
             or "trace-unset"
         )
+        sec = raw_output.get("security_assessment")
+        sec_notices: tuple[str, ...] = ()
+        sec_codes: tuple[str, ...] = ()
+        if isinstance(sec, dict):
+            sec_notices = tuple(
+                str(n) for n in (sec.get("user_notices") or ()) if isinstance(n, str) and n
+            )
+            sec_codes = tuple(
+                str(c) for c in (sec.get("reason_codes") or ()) if isinstance(c, str) and c
+            )
         return OrchestrationRunResult(
             thread_id=thread_id,
             trace_id=str(logical_trace),
@@ -276,6 +305,8 @@ class NyaySaathiOrchestrator:
             a04=_parse_agent(Agent04IncidentCandidates, raw_output.get("a04")),
             a05=_parse_agent(Agent05QueueAssessment, raw_output.get("a05")),
             a06=_parse_agent(Agent06ResolutionVerification, raw_output.get("a06")),
+            security_notices=sec_notices,
+            security_reason_codes=sec_codes,
             trace=trace_items,
         )
 

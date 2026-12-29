@@ -120,6 +120,7 @@ class AIOrchestrationResponse(BaseModel):
     a04: Agent04IncidentCandidates | None = None
     a05: Agent05QueueAssessment | None = None
     a06: Agent06ResolutionVerification | None = None
+    security_notices: tuple[str, ...] = ()
     trace: tuple[RedactedTraceEntry, ...] = ()
 
 
@@ -194,6 +195,7 @@ class CitizenAIIntakeResponse(BaseModel):
     human_review_required: StrictBool = True
     draft: CitizenAIIntakeDraft | None = None
     clarification: CitizenAIClarification | None = None
+    security_notices: tuple[str, ...] = ()
 
 
 class AISpeechTranscribeResponse(BaseModel):
