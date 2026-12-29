@@ -64,6 +64,11 @@ _EVENT_TITLES: dict[str, str] = {
     "SLA_WARNING": "SLA deadline warning",
     "RESOLUTION_PROPOSED": "Resolution proposed",
     "GRIEVANCE_REOPENED": "Grievance reopened by citizen",
+    "CITIZEN_INFORMATION_REQUESTED": "Citizen information requested",
+    "CITIZEN_REMINDER": "Citizen reminder sent",
+    "RESOLUTION_CONFIRMATION_REMINDER": "Resolution confirmation reminder sent",
+    "CITIZEN_RESPONSE_RECEIVED": "Citizen follow-up response received",
+    "HUMAN_INTERVENTION_REQUIRED": "Urgent human intervention required",
     "REMINDER": "Action reminder",
     "ESCALATION": "Grievance escalated",
 }

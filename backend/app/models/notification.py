@@ -31,7 +31,7 @@ class NotificationOutbox(Base):
         UniqueConstraint("event_id", name="notification_outbox_event_id_key"),
         UniqueConstraint("action_key", name="notification_outbox_action_key_key"),
         CheckConstraint(
-            "event_type IN ('GRIEVANCE_REGISTERED', 'GRIEVANCE_ASSIGNED', 'SLA_WARNING', 'RESOLUTION_PROPOSED', 'GRIEVANCE_REOPENED')",
+            "event_type IN ('GRIEVANCE_REGISTERED', 'GRIEVANCE_ASSIGNED', 'SLA_WARNING', 'RESOLUTION_PROPOSED', 'GRIEVANCE_REOPENED', 'CITIZEN_INFORMATION_REQUESTED', 'CITIZEN_REMINDER', 'RESOLUTION_CONFIRMATION_REMINDER', 'CITIZEN_RESPONSE_RECEIVED', 'HUMAN_INTERVENTION_REQUIRED')",
             name="notification_outbox_event_type_check",
         ),
         CheckConstraint(
@@ -43,7 +43,7 @@ class NotificationOutbox(Base):
             name="notification_outbox_preferred_language_check",
         ),
         CheckConstraint(
-            "template IN ('grievance_registered', 'grievance_assigned', 'sla_warning', 'resolution_proposed', 'grievance_reopened')",
+            "template IN ('grievance_registered', 'grievance_assigned', 'sla_warning', 'resolution_proposed', 'grievance_reopened', 'citizen_information_requested', 'citizen_reminder', 'resolution_confirmation_reminder', 'citizen_response_received', 'human_intervention_required')",
             name="notification_outbox_template_check",
         ),
         Index(

@@ -19,8 +19,18 @@ class DeliveryEvent(BaseModel):
     trace_id: str = Field(min_length=1, max_length=100)
     alias: Literal["citizen-demo", "supervisor-demo", "department-demo"]
     locale: Literal["mr", "hi", "en"]
-    template: Literal["grievance_registered", "grievance_assigned", "sla_warning",
-                      "resolution_proposed", "grievance_reopened"]
+    template: Literal[
+        "grievance_registered",
+        "grievance_assigned",
+        "sla_warning",
+        "resolution_proposed",
+        "grievance_reopened",
+        "citizen_information_requested",
+        "citizen_reminder",
+        "resolution_confirmation_reminder",
+        "citizen_response_received",
+        "human_intervention_required",
+    ]
     channel: Channel
 
 
