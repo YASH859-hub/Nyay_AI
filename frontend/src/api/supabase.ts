@@ -2,6 +2,12 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
 let client: SupabaseClient | null = null
 
+export function isSupabaseConfigured(): boolean {
+  const url = import.meta.env.VITE_SUPABASE_URL
+  const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+  return Boolean(url && key)
+}
+
 export function getSupabase(): SupabaseClient {
   if (client) return client
 
@@ -27,12 +33,19 @@ export async function signIn(email: string, password: string) {
   return getSupabase().auth.signInWithPassword({ email, password })
 }
 
-export async function signUp(email: string, password: string, displayName: string) {
+export async function signUp(
+  email: string,
+  password: string,
+  displayName: string,
+  preferredLanguage?: 'en' | 'hi' | 'mr',
+) {
   return getSupabase().auth.signUp({
     email,
     password,
     options: {
-      data: { display_name: displayName },
+      data: preferredLanguage
+        ? { display_name: displayName, preferred_language: preferredLanguage }
+        : { display_name: displayName },
     },
   })
 }

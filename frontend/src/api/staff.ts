@@ -1,0 +1,356 @@
+import { api } from "./client";
+
+export type Language = "en" | "hi" | "mr";
+
+export type GrievanceStatus =
+  | "SUBMITTED"
+  | "ASSIGNED"
+  | "IN_PROGRESS"
+  | "RESOLVED"
+  | "CLOSED"
+  | "REOPENED";
+
+export type GrievancePriority = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+
+export type WorkflowAction = "ASSIGN" | "REASSIGN" | "START_WORK" | "RESOLVE";
+
+export type EvidenceType =
+  | "CITIZEN_INITIAL"
+  | "CITIZEN_ADDITIONAL"
+  | "OFFICER_RESOLUTION"
+  | "CITIZEN_DISPUTE"
+  | "CITIZEN_REOPEN";
+
+export type AttachmentUploadStatus =
+  | "PENDING"
+  | "READY"
+  | "LINKED"
+  | "FAILED"
+  | "DELETE_PENDING"
+  | "DELETED"
+  | "EXPIRED";
+
+export type EvidenceVariant = "thumbnail" | "full";
+
+export type PaginatedResponse<T> = {
+  items: T[];
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  has_next: boolean;
+  has_previous: boolean;
+};
+
+export type StaffAssignmentSummary = {
+  assignment_id: string;
+  officer_membership_id: string;
+  officer_display_name: string | null;
+  assigned_by_membership_id: string;
+  assigned_by_display_name: string | null;
+  department_id: string;
+  assigned_at: string;
+  is_active: boolean;
+  ended_at: string | null;
+};
+
+export type StaffResolutionSummary = {
+  resolution_id: string;
+  assignment_id: string;
+  resolution_cycle: number;
+  resolved_by_membership_id: string;
+  resolved_by_display_name: string | null;
+  public_resolution_summary: string;
+  internal_resolution_notes: string | null;
+  resolved_at: string;
+  resolved_within_sla: boolean;
+};
+
+export type StaffReopeningSummary = {
+  reopening_id: string;
+  resolution_id: string;
+  resolution_cycle: number;
+  reopening_source: "RESOLUTION_DISPUTE" | "CLOSED_GRIEVANCE_REOPEN";
+  reason: string | null;
+  previous_status: GrievanceStatus;
+  resulting_version: number;
+  reopened_at: string;
+};
+
+export type StaffGrievanceQueueItem = {
+  grievance_id: string;
+  tracking_number: string;
+  title: string | null;
+  content_redacted: boolean;
+  category_id: string;
+  category: string;
+  subcategory: string;
+  department_id: string;
+  department_name: string;
+  taluka_name: string;
+  original_language: Language;
+  status: GrievanceStatus;
+  priority: GrievancePriority;
+  submitted_at: string;
+  sla_days: number;
+  sla_due_at: string;
+  is_overdue: boolean;
+  remaining_seconds: number;
+  is_sensitive: boolean;
+  identity_hiding: boolean;
+  active_assignment: StaffAssignmentSummary | null;
+  is_assigned: boolean;
+};
+
+export type StaffGrievanceDetail = StaffGrievanceQueueItem & {
+  description: string | null;
+  location_description: string | null;
+  auto_resolution_allowed: boolean;
+  submission_channel: "WEB";
+  updated_at: string;
+  version: number;
+  resolution: StaffResolutionSummary | null;
+  allowed_actions: WorkflowAction[];
+  workflow_restricted: boolean;
+  workflow_restriction_reason: string | null;
+  reopening_count: number;
+  latest_reopening: StaffReopeningSummary | null;
+};
+
+export type StaffWorkflowActionResponse = {
+  grievance_id: string;
+  tracking_number: string;
+  action: WorkflowAction;
+  previous_status: GrievanceStatus;
+  status: GrievanceStatus;
+  version: number;
+  department_id: string;
+  active_assignment: StaffAssignmentSummary | null;
+  resolution: StaffResolutionSummary | null;
+  allowed_actions: WorkflowAction[];
+  workflow_restricted: boolean;
+  idempotent_replay: boolean;
+  updated_at: string;
+};
+
+export type StaffWorkflowAssignmentHistoryItem = {
+  assignment_id: string;
+  officer_membership_id: string;
+  officer_display_name: string | null;
+  assigned_by_membership_id: string;
+  assigned_by_display_name: string | null;
+  department_id: string;
+  assigned_at: string;
+  assignment_reason: string | null;
+  is_active: boolean;
+  ended_at: string | null;
+  ended_by_membership_id: string | null;
+  ended_by_display_name: string | null;
+  end_reason: string | null;
+};
+
+export type StaffWorkflowAuditItem = {
+  audit_id: string;
+  action_type: WorkflowAction;
+  previous_status: GrievanceStatus;
+  new_status: GrievanceStatus;
+  actor_membership_id: string;
+  actor_display_name: string | null;
+  actor_role_snapshot: "OFFICER" | "SUPERVISOR";
+  department_id: string;
+  target_officer_membership_id: string | null;
+  target_officer_display_name: string | null;
+  internal_reason: string | null;
+  grievance_version: number;
+  occurred_at: string;
+};
+
+export type StaffGrievanceWorkflowHistoryResponse = {
+  grievance_id: string;
+  tracking_number: string;
+  department_id: string;
+  status: GrievanceStatus;
+  version: number;
+  workflow_restricted: boolean;
+  workflow_restriction_reason: string | null;
+  active_assignment: StaffAssignmentSummary | null;
+  assignment_history: StaffWorkflowAssignmentHistoryItem[];
+  resolution: StaffResolutionSummary | null;
+  audit_trail: StaffWorkflowAuditItem[];
+  allowed_actions: WorkflowAction[];
+  reopening_count: number;
+  latest_reopening: StaffReopeningSummary | null;
+};
+
+export type AttachmentResponse = {
+  attachment_id: string;
+  grievance_id: string;
+  evidence_type: EvidenceType;
+  upload_status: AttachmentUploadStatus;
+  mime_type: string;
+  file_size_bytes: number;
+  width: number;
+  height: number;
+  thumbnail_available: boolean;
+  caption: string | null;
+  assignment_id: string | null;
+  resolution_id: string | null;
+  feedback_id: string | null;
+  reopening_id: string | null;
+  content_sha256: string;
+  created_at: string;
+  finalized_at: string | null;
+  version: number;
+  restricted_by_privacy: boolean;
+  access_allowed: boolean;
+};
+
+export type AttachmentListResponse = {
+  items: AttachmentResponse[];
+  page: number;
+  page_size: number;
+  total: number;
+  has_more: boolean;
+};
+
+export type EvidenceAccessResponse = {
+  attachment_id: string;
+  variant: EvidenceVariant;
+  access_url: string;
+  expires_in_seconds: number;
+};
+
+export type EvidenceComparisonCycleResponse = {
+  resolution_id: string;
+  resolution_cycle: number;
+  resolved_at: string;
+  resolution_evidence: AttachmentResponse[];
+  dispute_evidence: AttachmentResponse[];
+  reopening_evidence: AttachmentResponse[];
+};
+
+export type EvidenceComparisonResponse = {
+  grievance_id: string;
+  original_evidence: AttachmentResponse[];
+  additional_evidence: AttachmentResponse[];
+  resolution_cycles: EvidenceComparisonCycleResponse[];
+};
+
+export type StaffQueueParams = {
+  page?: number;
+  page_size?: number;
+  department_id?: string;
+  status?: GrievanceStatus;
+  category_id?: string;
+  priority?: GrievancePriority;
+  overdue?: boolean;
+};
+
+export type AttachmentListParams = {
+  page?: number;
+  page_size?: number;
+  evidence_type?: EvidenceType;
+  resolution_id?: string;
+};
+
+export type StartWorkPayload = {
+  expected_version: number;
+};
+
+export type ResolvePayload = {
+  expected_version: number;
+  public_resolution_summary: string;
+  internal_resolution_notes?: string | null;
+  resolution_attachment_ids?: string[];
+};
+
+export const staffApi = {
+  getStaffQueue: (params?: StaffQueueParams) =>
+    api.get<PaginatedResponse<StaffGrievanceQueueItem>>(
+      "/staff/grievances",
+      { params },
+    ),
+
+  getAssignedToMe: (params?: StaffQueueParams) =>
+    api.get<PaginatedResponse<StaffGrievanceQueueItem>>(
+      "/staff/grievances/assigned-to-me",
+      { params },
+    ),
+
+  getStaffGrievance: (grievanceId: string) =>
+    api.get<StaffGrievanceDetail>(
+      `/staff/grievances/${encodeURIComponent(grievanceId)}`,
+    ),
+
+  startWork: (
+    grievanceId: string,
+    payload: StartWorkPayload,
+    idempotencyKey: string,
+  ) =>
+    api.post<StaffWorkflowActionResponse>(
+      `/staff/grievances/${encodeURIComponent(grievanceId)}/start`,
+      payload,
+      { headers: { "Idempotency-Key": idempotencyKey } },
+    ),
+
+  resolve: (
+    grievanceId: string,
+    payload: ResolvePayload,
+    idempotencyKey: string,
+  ) =>
+    api.post<StaffWorkflowActionResponse>(
+      `/staff/grievances/${encodeURIComponent(grievanceId)}/resolve`,
+      payload,
+      { headers: { "Idempotency-Key": idempotencyKey } },
+    ),
+
+  getWorkflowHistory: (grievanceId: string) =>
+    api.get<StaffGrievanceWorkflowHistoryResponse>(
+      `/staff/grievances/${encodeURIComponent(grievanceId)}/workflow`,
+    ),
+
+  listAttachments: (
+    grievanceId: string,
+    params?: AttachmentListParams,
+  ) =>
+    api.get<AttachmentListResponse>(
+      `/grievances/${encodeURIComponent(grievanceId)}/attachments`,
+      { params },
+    ),
+
+  getEvidenceAccess: (
+    attachmentId: string,
+    variant: EvidenceVariant = "thumbnail",
+  ) =>
+    api.get<EvidenceAccessResponse>(
+      `/attachments/${encodeURIComponent(attachmentId)}/access`,
+      { params: { variant } },
+    ),
+
+  getEvidenceComparison: (grievanceId: string) =>
+    api.get<EvidenceComparisonResponse>(
+      `/grievances/${encodeURIComponent(grievanceId)}/evidence-comparison`,
+    ),
+
+  uploadResolutionEvidence: (
+    grievanceId: string,
+    formData: FormData,
+    expectedVersion: number,
+    idempotencyKey: string,
+    caption?: string,
+  ) => {
+    formData.set("expected_version", String(expectedVersion));
+    if (caption !== undefined) formData.set("caption", caption);
+
+    return api.post<AttachmentResponse>(
+      `/staff/grievances/${encodeURIComponent(grievanceId)}/resolution-evidence`,
+      formData,
+      {
+        headers: {
+          "Content-Type": undefined,
+          "Idempotency-Key": idempotencyKey,
+        },
+      },
+    );
+  },
+};

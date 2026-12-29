@@ -1,0 +1,188 @@
+﻿import { useCallback, useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import axios from "axios";
+import {
+  ArrowLeft, ShieldCheck, FileText, UploadCloud, CheckCircle2,
+  AlertCircle, RefreshCw, LockKeyhole, ClipboardCheck
+} from "lucide-react";
+import { staffApi, type StaffGrievanceDetail } from "../../api/staff";
+import "./update-grievance.css";
+
+export default function UpdateGrievance() {
+  const { id = "" } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const [record, setRecord] = useState<StaffGrievanceDetail | null>(null);
+  const [summary, setSummary] = useState("");
+  const [notes, setNotes] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [uploadedAttachmentIds, setUploadedAttachmentIds] = useState<string[]>([]);
+
+  const load = useCallback(async () => {
+    if (!id) return;
+    setLoading(true);
+    setError("");
+    try {
+      const response = await staffApi.getStaffGrievance(id);
+      setRecord(response.data);
+    } catch {
+      setError("Unable to load grievance. Check your access and try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function startWork() {
+    if (!record?.allowed_actions.includes("START_WORK")) return;
+    if (!window.confirm("Start work on this grievance?")) return;
+    setBusy(true);
+    setError("");
+    try {
+      await staffApi.startWork(id, { expected_version: record.version }, crypto.randomUUID());
+      setSuccess("Work started successfully.");
+      await load();
+    } catch (e) {
+      const status = axios.isAxiosError(e) ? e.response?.status : undefined;
+      if (status === 409) {
+        setError("Version conflict detected. Refresh the grievance and retry.");
+      } else {
+        setError((e as Error).message || "Unable to start work.");
+      }
+      await load();
+    } finally { setBusy(false); }
+  }
+
+  async function uploadEvidence() {
+    if (!record || !files.length || record.is_sensitive || record.identity_hiding) return;
+    setBusy(true);
+    setError("");
+    try {
+      for (const file of files) {
+        const form = new FormData();
+        form.append("file", file);
+        const response = await staffApi.uploadResolutionEvidence(
+          id, form, record.version, crypto.randomUUID(), file.name
+        );
+        setUploadedAttachmentIds((current) => [
+          ...current,
+          response.data.attachment_id,
+        ]);
+      }
+      setFiles([]);
+      setSuccess("Evidence uploaded successfully.");
+      await load();
+    } catch (e) {
+      const status = axios.isAxiosError(e) ? e.response?.status : undefined;
+      if (status === 409) {
+        setError("Evidence upload conflict detected. Refresh the grievance and retry.");
+      } else {
+        setError((e as Error).message || "Evidence upload failed.");
+      }
+      await load();
+    } finally { setBusy(false); }
+  }
+
+  async function resolveGrievance() {
+    if (!record?.allowed_actions.includes("RESOLVE")) return;
+    if (summary.trim().length < 20) {
+      setError("Resolution summary must contain at least 20 characters.");
+      return;
+    }
+    if (!window.confirm("Confirm grievance resolution?")) return;
+    setBusy(true);
+    setError("");
+    try {
+      await staffApi.resolve(id, {
+        expected_version: record.version,
+        public_resolution_summary: summary.trim(),
+        internal_resolution_notes: notes.trim() || null,
+        resolution_attachment_ids: uploadedAttachmentIds
+      }, crypto.randomUUID());
+      setSuccess("Resolution submitted successfully.");
+      await load();
+    } catch (e) {
+      const status = axios.isAxiosError(e) ? e.response?.status : undefined;
+      if (status === 409) {
+        setError("Version conflict detected. Refresh the grievance and retry.");
+      } else {
+        setError((e as Error).message || "Resolution submission failed.");
+      }
+      await load();
+    } finally { setBusy(false); }
+  }
+
+  if (loading) return <main className="ug-state"><RefreshCw className="ug-spin" /> Loading grievance...</main>;
+  if (!record) return <main className="ug-state"><AlertCircle /><p>{error}</p><button onClick={() => navigate(-1)}>Go back</button></main>;
+
+  const restricted = record.is_sensitive || record.identity_hiding;
+  const canResolve = record.allowed_actions.includes("RESOLVE");
+  const canStart = record.allowed_actions.includes("START_WORK");
+  const canUpload = record.status === "IN_PROGRESS" && !restricted;
+
+  return (
+    <main className="ug-page">
+      <header className="ug-top">
+        <button className="ug-back" onClick={() => navigate(`/officer/grievances/${id}`)}><ArrowLeft size={17} /> Back to grievance</button>
+        <span className="ug-secure"><ShieldCheck size={16} /> AUTHORISED OFFICER WORKSPACE</span>
+      </header>
+
+      <section className="ug-heading">
+        <div><span className="ug-eyebrow">CASE MANAGEMENT / WORKFLOW</span><h1>Update Grievance</h1><p>Manage work progress and record the resolution.</p></div>
+        <div className="ug-reference"><span>TRACKING NUMBER</span><strong>{record.tracking_number}</strong><small>Version {record.version}</small></div>
+      </section>
+
+      {error && <div className="ug-alert error"><AlertCircle size={17} />{error}</div>}
+      {success && <div className="ug-alert success"><CheckCircle2 size={17} />{success}</div>}
+
+      {restricted && <div className="ug-privacy"><LockKeyhole size={18} />This grievance has additional privacy restrictions. Evidence upload is disabled.</div>}
+
+      <div className="ug-layout">
+        <section className="ug-main">
+          <article className="ug-card">
+            <div className="ug-card-title"><div className="ug-icon"><ClipboardCheck size={19} /></div><div><span>WORKFLOW ACTION</span><h2>Case progress</h2></div></div>
+            <div className="ug-status-row"><div><span>Current status</span><strong>{record.status.replaceAll("_", " ")}</strong></div><div><span>Priority</span><strong>{record.priority}</strong></div></div>
+            {canStart && <button className="ug-primary" disabled={busy} onClick={() => void startWork()}><CheckCircle2 size={17} /> Start Work</button>}
+            {!canStart && <p className="ug-help">Start Work action is not currently available.</p>}
+          </article>
+
+          <article className="ug-card">
+            <div className="ug-card-title"><div className="ug-icon"><FileText size={19} /></div><div><span>RESOLUTION RECORD</span><h2>Resolution details</h2></div></div>
+            <label className="ug-label" htmlFor="ug-summary">Public resolution summary *</label>
+            <p className="ug-help">This summary becomes part of the citizen-facing resolution record. Minimum 20 characters.</p>
+            <textarea id="ug-summary" value={summary} onChange={e => setSummary(e.target.value)} maxLength={2000} placeholder="Describe the action taken and outcome..." />
+            <div className="ug-counter">{summary.length}/2000</div>
+            <label className="ug-label" htmlFor="ug-notes">Internal officer notes</label>
+            <p className="ug-help">Internal notes are not included in the public summary.</p>
+            <textarea id="ug-notes" value={notes} onChange={e => setNotes(e.target.value)} maxLength={2000} placeholder="Internal observations or administrative notes..." />
+            <div className="ug-counter">{notes.length}/2000</div>
+          </article>
+
+          <article className="ug-card">
+            <div className="ug-card-title"><div className="ug-icon"><UploadCloud size={19} /></div><div><span>SUPPORTING DOCUMENTATION</span><h2>Resolution evidence</h2></div></div>
+            {!canUpload ? <div className="ug-privacy"><LockKeyhole size={17} />Evidence upload is available only for in-progress, non-restricted grievances.</div> : <>
+              <label className="ug-drop"><UploadCloud size={25} /><strong>Select supporting files</strong><span>Choose files from your device</span><input type="file" multiple onChange={e => setFiles(Array.from(e.target.files || []))} /></label>
+              {files.map((file, index) => <p className="ug-file" key={`${file.name}-${index}`}>{file.name}</p>)}
+              <button className="ug-secondary" disabled={busy || !files.length} onClick={() => void uploadEvidence()}><UploadCloud size={17} /> Upload evidence</button>
+            </>}
+          </article>
+        </section>
+
+        <aside className="ug-side">
+          <article className="ug-card ug-summary-card">
+            <span className="ug-eyebrow">SUBMISSION CHECK</span><h2>Resolution readiness</h2>
+            <div className="ug-check"><CheckCircle2 size={17} /><span>Workflow permission</span><strong>{canResolve ? "Available" : "Unavailable"}</strong></div>
+            <div className="ug-check"><CheckCircle2 size={17} /><span>Public summary</span><strong>{summary.trim().length >= 20 ? "Ready" : "Required"}</strong></div>
+            <div className="ug-check"><CheckCircle2 size={17} /><span>Privacy policy</span><strong>{restricted ? "Restricted" : "Applied"}</strong></div>
+            <button className="ug-primary ug-resolve" disabled={busy || !canResolve || restricted || summary.trim().length < 20} onClick={() => void resolveGrievance()}><CheckCircle2 size={17} /> Submit Resolution</button>
+            <p className="ug-footnote">All submissions are subject to backend authorisation and workflow validation.</p>
+          </article>
+        </aside>
+      </div>
+    </main>
+  );
+}
