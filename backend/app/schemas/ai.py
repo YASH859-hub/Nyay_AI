@@ -30,6 +30,16 @@ class AIIntakeAnalyzeRequest(BaseModel):
     title: str | None = Field(default=None, min_length=5, max_length=200, repr=False)
     category_id_hint: str | None = Field(default=None, min_length=1, max_length=100)
     taluka_hint: str | None = Field(default=None, min_length=1, max_length=200)
+    suggested_device_taluka: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description=(
+            "Optional canonical taluka suggestion previously returned by POST /api/v1/location/resolve. "
+            "Never accepts raw GPS coordinates, never overrides an explicit taluka_hint, and always "
+            "requires explicit citizen confirmation."
+        ),
+    )
     location_description: str | None = Field(default=None, max_length=500, repr=False)
     survival_risk_hint: StrictBool | None = None
     top_k: StrictInt = Field(default=3, ge=1, le=15)

@@ -2,15 +2,20 @@
 
 Key architectural guarantees:
 - Authoritative taluka validation uses the live `app.talukas` master via TalukaRepository/TalukaService.
-- Deterministic normalization only (never uses an LLM, never guesses from district/city/postcode).
+- Deterministic normalization only (never uses an LLM, never guesses from district/city/municipality/postcode).
+- Defense-in-depth sanitization of all provider-returned administrative candidates.
+- Contradictory district or state evidence is detected and rejected as AMBIGUOUS (never MATCHED).
+- Verified country (IN) + state (Maharashtra) + district (Nanded) context is required before MATCHED.
+- Subdistrict qualifiers (`Sub-District`, `उपजिल्हा`, `Taluka`, `Taluk`, `Tehsil`, etc.) are processed
+  before district-echo rejection (`Nanded District`, `नांदेड जिल्हा`).
 - Side-effect free with respect to citizen profiles and grievances.
 - Privacy-hardened: never logs or caches raw coordinates, raw user IDs, or provider responses.
-- Supports future grievance location assistance and future GIS boundary providers without API changes.
+- Supports future grievance location assistance, shared-store rate limiters, and future GIS boundary providers.
 """
 
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import hashlib
@@ -18,6 +23,7 @@ import math
 import re
 import threading
 import time
+from typing import Protocol, runtime_checkable
 
 from ..core.config import Settings, get_settings
 from ..integrations.geocoding import (
@@ -27,6 +33,11 @@ from ..integrations.geocoding import (
     NormalizedAdministrativeCandidate,
     ReverseGeocodingProvider,
     build_geocoding_provider,
+    sanitize_administrative_label,
+    sanitize_candidate,
+)
+from ..core.coordinate_privacy import (
+    contains_precise_coordinates,
 )
 from ..intelligence.orchestration.redaction import canonicalize_taluka
 from ..repositories import PaginationRequest, TalukaRepository
@@ -58,6 +69,8 @@ _NANDED_DISTRICT_ALIASES = frozenset(
         "nanded",
         "nanded district",
         "district nanded",
+        "dist nanded",
+        "dist. nanded",
         "नांदेड",
         "नांदेड जिल्हा",
         "जिल्हा नांदेड",
@@ -79,9 +92,11 @@ _EXTRA_TALUKA_ALIASES: dict[str, str] = {
     "अर्धापुर": "Ardhapur",
     "हिमायतनगर": "Himayatnagar",
 }
+# Subdistrict qualifiers MUST be checked and stripped BEFORE district-echo detection
+# so "Hadgaon Sub-District" and "हदगाव उपजिल्हा" are recognized as subdistrict evidence.
 _SUBDISTRICT_SUFFIX_RE = re.compile(
-    r"(?:\bsub[\s-]?district\b|\btaluka\b|\btehsil\b|\btahsil\b|\bblock\b|"
-    r"तालुका|तालुक्यात|तहसील|उपजिल्हा)",
+    r"(?:\bsub[\s-]?district\b|\btaluka\b|\btaluk\b|\btehsil\b|\btahsil\b|\bblock\b|"
+    r"उप[\s-]?जिल्हा|तालुका|तालुक्यात|तहसील)",
     flags=re.IGNORECASE,
 )
 _DISTRICT_SUFFIX_RE = re.compile(
@@ -106,8 +121,15 @@ def _is_nanded_district(district: str | None) -> bool | None:
     return _normalize_label_key(district) in _NANDED_DISTRICT_ALIASES
 
 
+def _has_subdistrict_qualifier(label: str) -> bool:
+    return _SUBDISTRICT_SUFFIX_RE.search(label) is not None
+
+
 def _is_district_echo(label: str) -> bool:
-    """Return True if a subdistrict field literally contains a district qualifier (e.g. 'Nanded District')."""
+    """Return True if a subdistrict field carries a district qualifier (e.g. 'Nanded District')
+    without being a valid subdistrict qualifier (e.g. 'Hadgaon Sub-District' or 'हदगाव उपजिल्हा')."""
+    if _has_subdistrict_qualifier(label):
+        return False
     return _DISTRICT_SUFFIX_RE.search(label) is not None
 
 
@@ -120,13 +142,14 @@ def _resolve_single_taluka_candidate(
     if not cleaned:
         return None
 
-    # 1. Reuse existing canonical EN/HI/MR taluka normalization
+    # 1. Strip reviewed subdistrict qualifiers FIRST (handles Sub-District, उपजिल्हा, Taluk, etc.)
+    stripped = _SUBDISTRICT_SUFFIX_RE.sub("", cleaned).strip(" ,-")
+
+    # 2. Reuse existing canonical EN/HI/MR taluka normalization
     canonical, _ = canonicalize_taluka(cleaned, supported_talukas)
     if canonical is not None:
         return canonical
 
-    # 2. Strip extended subdistrict suffixes (e.g. 'Sub-District', 'Block', 'उपजिल्हा')
-    stripped = _SUBDISTRICT_SUFFIX_RE.sub("", cleaned).strip(" ,-")
     if stripped:
         canonical_stripped, _ = canonicalize_taluka(stripped, supported_talukas)
         if canonical_stripped is not None:
@@ -145,12 +168,22 @@ def _hash_user_key(user_id: str) -> str:
     return hashlib.sha256(f"loc-rl:{user_id}".encode("utf-8")).hexdigest()[:24]
 
 
+@runtime_checkable
+class LocationRateLimiterProtocol(Protocol):
+    """Provider-independent rate-limiter contract enabling future shared-store (e.g. Redis) backends."""
+
+    def check_and_consume(self, *, user_id: str, consume_provider_slot: bool = True) -> None: ...
+
+    def reset(self) -> None: ...
+
+
 class InMemoryLocationRateLimiter:
     """Thread-safe per-user sliding-window + provider-wide throttle for location resolution.
 
-    Deployment note: In-memory throttling applies per backend worker/process.
-    For multi-worker or multi-instance production deployments, combine with API
-    gateway / reverse-proxy limits or a shared store.
+    Deployment note: In-memory throttling applies per backend worker/process only.
+    It does NOT provide global enforcement across multiple workers or replicas.
+    For multi-worker/multi-replica deployments, combine with API gateway/reverse-proxy
+    throttling or implement `LocationRateLimiterProtocol` backed by a shared store (e.g. Redis).
     """
 
     def __init__(
@@ -159,6 +192,7 @@ class InMemoryLocationRateLimiter:
         per_user_per_minute: int = 10,
         provider_requests_per_second: float = 1.0,
         clock: Callable[[], float] = time.monotonic,
+        max_tracked_users: int = 2048,
     ) -> None:
         self._per_user_limit = max(1, int(per_user_per_minute))
         self._window_seconds = 60.0
@@ -168,29 +202,51 @@ class InMemoryLocationRateLimiter:
             else 0.0
         )
         self._clock = clock
+        self._max_tracked_users = max(16, int(max_tracked_users))
         self._lock = threading.Lock()
-        self._user_hits: dict[str, deque[float]] = {}
+        self._user_hits: OrderedDict[str, deque[float]] = OrderedDict()
         self._last_provider_hit: float | None = None
+
+    def _cleanup_stale_locked(self, cutoff: float) -> None:
+        """Remove expired buckets and enforce a hard memory bound inside the lock."""
+        stale_keys = [
+            k for k, q in self._user_hits.items() if not q or q[-1] <= cutoff
+        ]
+        for k in stale_keys:
+            self._user_hits.pop(k, None)
+        # Hard LRU bound even when many distinct users are active simultaneously
+        while len(self._user_hits) > self._max_tracked_users:
+            self._user_hits.popitem(last=False)
 
     def check_and_consume(self, *, user_id: str, consume_provider_slot: bool = True) -> None:
         """Enforce per-user and optional provider-wide rate limits or raise LocationRateLimitError."""
-        now = float(self._clock())
         user_key = _hash_user_key(user_id)
-        cutoff = now - self._window_seconds
 
         with self._lock:
-            # 1. Per-user sliding 60s window
-            hits = self._user_hits.setdefault(user_key, deque())
-            while hits and hits[0] <= cutoff:
-                hits.popleft()
-            if len(hits) >= self._per_user_limit:
+            # Read monotonic clock inside the lock so concurrent checks see consistent ordering
+            now = float(self._clock())
+            cutoff = now - self._window_seconds
+
+            # Always keep memory bounded, including under repeated provider-throttle rejections
+            if len(self._user_hits) >= self._max_tracked_users:
+                self._cleanup_stale_locked(cutoff)
+
+            # 1. Per-user sliding 60s window (logically independent of provider-wide throttle)
+            hits = self._user_hits.get(user_key)
+            if hits is not None:
+                while hits and hits[0] <= cutoff:
+                    hits.popleft()
+                if not hits:
+                    self._user_hits.pop(user_key, None)
+                    hits = None
+            if hits is not None and len(hits) >= self._per_user_limit:
                 retry_after = max(1, int(math.ceil(hits[0] + self._window_seconds - now)))
                 raise LocationRateLimitError(
                     "Too many location resolution requests. Please enter your taluka manually or retry shortly.",
                     retry_after_seconds=retry_after,
                 )
 
-            # 2. Provider-wide throttle (protects external provider usage policy)
+            # 2. Provider-wide throttle (protects external provider usage policy across all users)
             if (
                 consume_provider_slot
                 and self._provider_min_interval > 0.0
@@ -206,17 +262,23 @@ class InMemoryLocationRateLimiter:
                         retry_after_seconds=retry_after,
                     )
 
+            if hits is None:
+                hits = deque()
+                self._user_hits[user_key] = hits
+            else:
+                self._user_hits.move_to_end(user_key)
             hits.append(now)
+
             if consume_provider_slot:
                 self._last_provider_hit = now
 
-            # Opportunistic cleanup of stale user buckets to keep memory bounded
-            if len(self._user_hits) > 2048:
-                stale_keys = [
-                    k for k, q in self._user_hits.items() if not q or q[-1] <= cutoff
-                ]
-                for k in stale_keys:
-                    self._user_hits.pop(k, None)
+            if len(self._user_hits) > self._max_tracked_users:
+                self._cleanup_stale_locked(cutoff)
+
+    @property
+    def tracked_user_count(self) -> int:
+        with self._lock:
+            return len(self._user_hits)
 
     def reset(self) -> None:
         with self._lock:
@@ -277,10 +339,16 @@ def classify_administrative_candidate(
 ) -> LocationResolveResponse:
     """Deterministically validate a provider-normalized location against Nanded district & app.talukas.
 
-    Never guesses a taluka from district name, nearest city, or postal code.
-    Never treats missing district information as proof of being outside Nanded.
+    Strict geographic rules:
+    - Sanitizes every provider field defensively (even if constructed outside Nominatim adapter).
+    - Contradictory state or district candidates return AMBIGUOUS (never MATCHED).
+    - Verified country=IN AND state=Maharashtra AND district=Nanded are ALL required for MATCHED.
+    - Missing country, state, or district returns PARTIAL/UNRESOLVED with supported_district=None.
+    - Verified non-IN, non-Maharashtra, or non-Nanded district returns OUTSIDE_SERVICE_AREA.
+    - Never guesses a taluka from district name, municipality, city, village, or postal code.
     """
-    if not candidate.resolved:
+    safe = sanitize_candidate(candidate)
+    if not safe.resolved:
         return LocationResolveResponse(
             resolution_status="UNRESOLVED",
             location=ResolvedAdministrativeLocation(),
@@ -292,16 +360,16 @@ def classify_administrative_candidate(
         )
 
     base_location = ResolvedAdministrativeLocation(
-        country_code=candidate.country_code,
-        state=candidate.state,
-        district=candidate.district,
+        country_code=safe.country_code,
+        state=safe.state,
+        district=safe.district,
         taluka_name=None,
-        locality=candidate.locality,
-        postal_code=candidate.postal_code,
+        locality=safe.locality,
+        postal_code=safe.postal_code,
     )
 
-    # 1. Country check (if provided and clearly outside India -> OUTSIDE_SERVICE_AREA)
-    if candidate.country_code is not None and candidate.country_code.upper() != "IN":
+    # 1. Country check: verified non-IN -> OUTSIDE_SERVICE_AREA; missing country -> cannot verify MATCHED
+    if safe.country_code is not None and safe.country_code.upper() != "IN":
         return LocationResolveResponse(
             resolution_status="OUTSIDE_SERVICE_AREA",
             location=base_location,
@@ -312,9 +380,22 @@ def classify_administrative_candidate(
             reason_code="OUTSIDE_NANDED_DISTRICT",
         )
 
-    # 2. State check (if provided and clearly outside Maharashtra -> OUTSIDE_SERVICE_AREA)
-    in_mh = _is_maharashtra(candidate.state)
-    if in_mh is False:
+    # 2. Evaluate ALL state candidates to detect conflicting state evidence
+    all_states = safe.state_candidates or ((safe.state,) if safe.state else ())
+    mh_flags = [_is_maharashtra(st) for st in all_states]
+    has_mh_true = any(flag is True for flag in mh_flags)
+    has_mh_false = any(flag is False for flag in mh_flags)
+    if has_mh_true and has_mh_false:
+        return LocationResolveResponse(
+            resolution_status="AMBIGUOUS",
+            location=base_location.model_copy(update={"state": None, "district": None}),
+            supported_district=None,
+            taluka_valid=False,
+            requires_confirmation=True,
+            manual_entry_allowed=True,
+            reason_code="ADMINISTRATIVE_AREA_UNVERIFIED",
+        )
+    if has_mh_false and not has_mh_true:
         return LocationResolveResponse(
             resolution_status="OUTSIDE_SERVICE_AREA",
             location=base_location,
@@ -325,9 +406,22 @@ def classify_administrative_candidate(
             reason_code="OUTSIDE_NANDED_DISTRICT",
         )
 
-    # 3. District check (strictly required before validating any taluka candidate!)
-    in_nanded = _is_nanded_district(candidate.district)
-    if in_nanded is False:
+    # 3. Evaluate ALL district candidates to detect contradictory districts (e.g. Nanded + Pune)
+    all_districts = safe.district_candidates or ((safe.district,) if safe.district else ())
+    nanded_flags = [_is_nanded_district(dist) for dist in all_districts]
+    has_nanded_true = any(flag is True for flag in nanded_flags)
+    has_nanded_false = any(flag is False for flag in nanded_flags)
+    if has_nanded_true and has_nanded_false:
+        return LocationResolveResponse(
+            resolution_status="AMBIGUOUS",
+            location=base_location.model_copy(update={"district": None}),
+            supported_district=None,
+            taluka_valid=False,
+            requires_confirmation=True,
+            manual_entry_allowed=True,
+            reason_code="ADMINISTRATIVE_AREA_UNVERIFIED",
+        )
+    if has_nanded_false and not has_nanded_true:
         return LocationResolveResponse(
             resolution_status="OUTSIDE_SERVICE_AREA",
             location=base_location,
@@ -338,8 +432,8 @@ def classify_administrative_candidate(
             reason_code="OUTSIDE_NANDED_DISTRICT",
         )
 
-    if in_nanded is None:
-        # District cannot be verified -> NEVER assume Nanded and NEVER claim outside district!
+    # 4. Require verified country (IN), state (Maharashtra), AND district (Nanded) before MATCHED
+    if safe.country_code is None or not has_mh_true or not has_nanded_true:
         return LocationResolveResponse(
             resolution_status="PARTIAL",
             location=base_location,
@@ -350,20 +444,21 @@ def classify_administrative_candidate(
             reason_code="ADMINISTRATIVE_AREA_UNVERIFIED",
         )
 
-    # District is verified as Nanded (canonicalized to "Nanded")
+    # Country=IN, State=Maharashtra, District=Nanded are all independently verified
     nanded_location_base = base_location.model_copy(
         update={
-            "country_code": candidate.country_code or "IN",
-            "state": "Maharashtra" if in_mh is True else candidate.state,
+            "country_code": "IN",
+            "state": "Maharashtra",
             "district": "Nanded",
         }
     )
 
-    # 4. Evaluate subdistrict/taluka-level candidates against authoritative `app.talukas`
-    #    Ignore district-qualified echoes like "Nanded District" / "नांदेड जिल्हा".
+    # 5. Evaluate subdistrict/taluka-level candidates against authoritative `app.talukas`.
+    #    Valid subdistrict qualifiers (Sub-District, उपजिल्हा, Taluka, Taluk, Tehsil) are
+    #    processed BEFORE district-echo exclusion (Nanded District, नांदेड जिल्हा).
     matched_talukas: list[str] = []
     unmatched_subdistricts: list[str] = []
-    for raw_sub in candidate.subdistrict_candidates:
+    for raw_sub in safe.subdistrict_candidates:
         cleaned = " ".join(raw_sub.strip().split())
         if not cleaned or _is_district_echo(cleaned):
             continue
@@ -428,7 +523,7 @@ class LocationResolutionService:
         provider: ReverseGeocodingProvider,
         supported_talukas: Sequence[str],
         max_accuracy_meters: float = 1000.0,
-        rate_limiter: InMemoryLocationRateLimiter | None = None,
+        rate_limiter: LocationRateLimiterProtocol | None = None,
         enabled: bool = True,
     ) -> None:
         self._provider = provider
@@ -502,7 +597,7 @@ def build_location_service_from_settings(
     supported_talukas: Sequence[str],
     settings: Settings | None = None,
     provider: ReverseGeocodingProvider | None = None,
-    rate_limiter: InMemoryLocationRateLimiter | None = None,
+    rate_limiter: LocationRateLimiterProtocol | None = None,
 ) -> LocationResolutionService:
     """Build LocationResolutionService using configured provider & rate limiter (zero network on build)."""
     cfg = settings or get_settings()
@@ -537,7 +632,9 @@ class IncidentLocationDecision:
 
     Invariants:
     - Never mutates or automatically overwrites the citizen's saved residential profile.
-    - Never automatically overwrites an explicitly provided grievance incident location.
+    - Never automatically overwrites an explicitly provided valid grievance incident location.
+    - Explicitly provided INVALID or AMBIGUOUS incident location requires clarification and
+      is NEVER silently replaced with device GPS or saved residential profile.
     - Always preserves manual selection of supported Nanded talukas, even when outside Nanded.
     """
 
@@ -549,37 +646,36 @@ class IncidentLocationDecision:
     manual_entry_allowed: bool = True
     profile_overwrite_blocked: bool = True
     explicit_incident_preserved: bool = False
+    explicit_incident_invalid: bool = False
+    clarification_required: bool = False
 
 
 def resolve_incident_location_suggestion(
     *,
     saved_residential_taluka: str | None,
-    device_resolution: LocationResolveResponse | None,
-    explicit_incident_taluka: str | None,
+    device_resolution: LocationResolveResponse | None = None,
+    explicit_incident_taluka: str | None = None,
     supported_talukas: Sequence[str],
+    device_suggested_taluka: str | None = None,
 ) -> IncidentLocationDecision:
     """Determine an editable incident taluka suggestion without overwriting profile or explicit input.
 
-    Precedence rules:
-    1. An explicitly provided valid grievance incident taluka is ALWAYS preserved and never
-       overwritten by current device GPS or by the citizen's saved residential profile.
-    2. Otherwise, if a foreground device resolution returned MATCHED with a valid canonical
-       taluka in `app.talukas`, propose it as an editable CURRENT_DEVICE_SUGGESTION requiring
-       explicit citizen confirmation.
-    3. Otherwise (e.g., citizen is travelling OUTSIDE_SERVICE_AREA, GPS denied, or ambiguous),
-       do NOT auto-fill or auto-overwrite; preserve manual selection of all supported Nanded
-       talukas and keep `saved_residential_taluka` untouched for reference only.
+    Strict precedence rules:
+    A. Explicit valid incident taluka -> PRESERVE IT (`CONFIRMED_INCIDENT_LOCATION`).
+    B. Explicit non-empty INVALID or ambiguous incident taluka -> REQUIRE CLARIFICATION
+       (`explicit_incident_invalid=True`, `clarification_required=True`); NEVER silently
+       replace with device GPS or saved residential profile!
+    C. Missing (None or whitespace-only) incident taluka with valid canonical device
+       suggestion -> return editable `CURRENT_DEVICE_SUGGESTION` (`requires_confirmation=True`).
+    D. Missing incident taluka with denied permission or outside Nanded -> return None with
+       `manual_entry_allowed=True`, keeping `saved_residential_taluka` untouched for reference only.
     """
     canonical_saved = (
         _resolve_single_taluka_candidate(saved_residential_taluka, supported_talukas)
         if saved_residential_taluka and saved_residential_taluka.strip()
         else None
     )
-    canonical_explicit = (
-        _resolve_single_taluka_candidate(explicit_incident_taluka, supported_talukas)
-        if explicit_incident_taluka and explicit_incident_taluka.strip()
-        else None
-    )
+
     canonical_device: str | None = None
     if (
         device_resolution is not None
@@ -591,19 +687,57 @@ def resolve_incident_location_suggestion(
             device_resolution.location.taluka_name,
             supported_talukas,
         )
+    elif (
+        device_suggested_taluka
+        and device_suggested_taluka.strip()
+        and not contains_precise_coordinates(device_suggested_taluka)
+        and sanitize_administrative_label(device_suggested_taluka) is not None
+    ):
+        canonical_device = _resolve_single_taluka_candidate(
+            device_suggested_taluka,
+            supported_talukas,
+        )
 
-    if canonical_explicit is not None:
+    explicit_supplied = (
+        isinstance(explicit_incident_taluka, str) and bool(explicit_incident_taluka.strip())
+    )
+    if explicit_supplied:
+        assert explicit_incident_taluka is not None
+        canonical_explicit: str | None = None
+        if not contains_precise_coordinates(explicit_incident_taluka):
+            canonical_explicit = _resolve_single_taluka_candidate(
+                explicit_incident_taluka,
+                supported_talukas,
+            )
+        if canonical_explicit is not None:
+            # Rule A: Valid explicit incident taluka is ALWAYS preserved
+            return IncidentLocationDecision(
+                saved_residential_taluka=canonical_saved,
+                current_device_taluka=canonical_device,
+                suggested_incident_taluka=canonical_explicit,
+                effective_origin="CONFIRMED_INCIDENT_LOCATION",
+                requires_confirmation=False,
+                manual_entry_allowed=True,
+                profile_overwrite_blocked=True,
+                explicit_incident_preserved=True,
+                explicit_incident_invalid=False,
+                clarification_required=False,
+            )
+        # Rule B: Explicit non-empty unrecognized/invalid incident taluka -> clarify, NEVER replace with GPS!
         return IncidentLocationDecision(
             saved_residential_taluka=canonical_saved,
             current_device_taluka=canonical_device,
-            suggested_incident_taluka=canonical_explicit,
-            effective_origin="CONFIRMED_INCIDENT_LOCATION",
-            requires_confirmation=False,
+            suggested_incident_taluka=None,
+            effective_origin=None,
+            requires_confirmation=True,
             manual_entry_allowed=True,
             profile_overwrite_blocked=True,
-            explicit_incident_preserved=True,
+            explicit_incident_preserved=False,
+            explicit_incident_invalid=True,
+            clarification_required=True,
         )
 
+    # Rule C: Missing incident location + valid device suggestion -> editable suggestion requiring confirmation
     if canonical_device is not None:
         return IncidentLocationDecision(
             saved_residential_taluka=canonical_saved,
@@ -614,8 +748,11 @@ def resolve_incident_location_suggestion(
             manual_entry_allowed=True,
             profile_overwrite_blocked=True,
             explicit_incident_preserved=False,
+            explicit_incident_invalid=False,
+            clarification_required=False,
         )
 
+    # Rule D/E: Missing incident location + denied permission or outside Nanded -> manual selection preserved
     return IncidentLocationDecision(
         saved_residential_taluka=canonical_saved,
         current_device_taluka=None,
@@ -625,4 +762,6 @@ def resolve_incident_location_suggestion(
         manual_entry_allowed=True,
         profile_overwrite_blocked=True,
         explicit_incident_preserved=False,
+        explicit_incident_invalid=False,
+        clarification_required=False,
     )

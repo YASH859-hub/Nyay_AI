@@ -5,7 +5,14 @@ from __future__ import annotations
 import httpx
 
 from ...core.config import Settings, get_settings
-from .base import NormalizedAdministrativeCandidate, ReverseGeocodingProvider
+from .base import (
+    NormalizedAdministrativeCandidate,
+    ReverseGeocodingProvider,
+    sanitize_administrative_label,
+    sanitize_candidate,
+    sanitize_country_code,
+    sanitize_postal_code,
+)
 from .disabled import DisabledGeocodingProvider
 from .exceptions import (
     GeocodingConfigurationError,
@@ -13,7 +20,10 @@ from .exceptions import (
     GeocodingError,
     GeocodingUnavailableError,
 )
-from .nominatim import NominatimCompatibleGeocodingProvider
+from .nominatim import (
+    NominatimCompatibleGeocodingProvider,
+    ensure_geocoding_http_log_boundary_installed,
+)
 
 
 def build_geocoding_provider(
@@ -61,4 +71,9 @@ __all__ = [
     "NormalizedAdministrativeCandidate",
     "ReverseGeocodingProvider",
     "build_geocoding_provider",
+    "ensure_geocoding_http_log_boundary_installed",
+    "sanitize_administrative_label",
+    "sanitize_candidate",
+    "sanitize_country_code",
+    "sanitize_postal_code",
 ]

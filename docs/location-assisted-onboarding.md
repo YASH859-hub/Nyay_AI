@@ -354,3 +354,44 @@ No precise location (latitude, longitude, accuracy radius, `geo:` URI, house num
   - `sanitize_trace_metadata()` in `redaction.py` drops `latitude`, `longitude`, `lat`, `lon`, `lng`, `coords`, `coordinates`, `accuracy_meters`, `gps`, `geolocation`, `permission_state`, and `location_permission` keys.
 - **Notification Workflows (Outbox / n8n / DeliveryEvent)**:
   - `DeliveryEvent` (`backend/app/automation/events.py`) enforces `extra="forbid"` with only allowlisted delivery metadata (`event_id`, `action_key`, `delivery_id`, `trace_id`, `alias`, `locale`, `template`, `channel`) and carries zero coordinates or precise address data.
+- **Outbound HTTP Logging & Provider Retention Boundary**:
+  - `NominatimCompatibleGeocodingProvider` wraps outbound HTTPX/HTTPCore calls in a thread-safe, `ContextVar`-scoped logging and OpenTelemetry HTTP auto-instrumentation suppression boundary so raw coordinates, query strings, API keys, and headers never enter application logs or trace URL attributes while unrelated HTTPX logging continues normally.
+  - Every provider-returned administrative string is treated as untrusted input and validated before truncation (rejecting coordinates, house/street addresses, emails, phones, URLs, secrets, HTML/JSON markup, and control characters).
+  - **Operator responsibility**: Because the approved geocoding provider receives `(latitude, longitude)` to perform reverse geocoding, operators MUST review the provider's access-log retention, IP/query-string redaction, and data processing terms before enabling `LOCATION_ENABLED=true` in production.
+
+---
+
+## 17. Frontend Handoff Checklist & Backend vs. Frontend Precedence Boundary (Haroon — `dev/haroon`)
+
+### Strict Browser Privacy Rules
+1. **No Browser Storage of Coordinates**: Never write `latitude`, `longitude`, `accuracy_meters`, or raw `GeolocationPosition` objects into `localStorage`, `sessionStorage`, `IndexedDB`, cookies, or URL query parameters. Keep coordinates only in transient in-memory component state during the `POST /api/v1/location/resolve` call and discard immediately after response.
+2. **No Analytics / Error-Tracker Leakage**: Never attach raw GPS coordinates, `accuracy_meters`, or browser permission error payloads to frontend analytics, crash reporters, or console logs.
+3. **No Raw GPS Sent to AI Intake**: Only send the citizen-confirmed canonical Nanded taluka name (or optional non-authoritative `suggested_device_taluka` returned by `POST /api/v1/location/resolve`) to `POST /api/v1/ai/intake/analyze` — never `latitude` or `longitude`.
+4. **HTTP `429` & `Retry-After` Handling**: The backend exposes `Retry-After` via `Access-Control-Expose-Headers: Retry-After` for approved frontend origins. On `429 LOCATION_RATE_LIMITED`, read `response.headers.get("Retry-After")` to disable the "Use my current location" button for the cooldown period while keeping manual `GET /api/v1/talukas` selection immediately usable.
+5. **HTTP `503` Fallback**: On `503 LOCATION_SERVICE_DISABLED` or `503 LOCATION_SERVICE_UNAVAILABLE`, gracefully hide/disable the retry button with a non-blocking message and keep manual taluka selection active so account creation and grievance registration never fail.
+6. **Geographic Uncertainty Handling**:
+   - `LOW_ACCURACY` -> offer "Retry GPS" or manual taluka selector.
+   - `AMBIGUOUS` (including contradictory district/state responses or conflicting taluka candidates) -> do not auto-select; show manual dropdown.
+   - `PARTIAL` (including municipality-only or missing country/state context) -> show safe hint if present; require manual dropdown selection.
+   - `OUTSIDE_SERVICE_AREA` -> inform citizen device is outside Nanded while keeping all 16 supported Nanded talukas selectable manually.
+
+### Backend vs. Frontend Precedence Responsibility Matrix
+
+| Rule | Enforced By Backend | Required In Frontend (`dev/haroon`) |
+|---|---|---|
+| Browser permission request / revocation / `denied` fallback | Cannot grant or read browser permission; rejects `permission_state` fields (`422`) | Manage foreground one-shot `getCurrentPosition`, handle all 6 states, keep manual dropdown active |
+| Saved residential profile preservation (`app.profiles.taluka_name`) | `POST /api/v1/location/resolve` and `POST /api/v1/ai/intake/analyze` NEVER mutate `app.profiles` | Only call `PATCH /api/v1/profiles/me` on explicit profile save; never auto-save on travel |
+| Explicit valid grievance incident taluka preserved | `resolve_incident_location_suggestion()` in `AIOrchestrationService` preserves `taluka_hint` over `suggested_device_taluka` and `current_user.taluka_name` | Do not overwrite a user-selected incident taluka when "Use my current location" runs later unless user clicks "Replace" |
+| Explicit invalid incident taluka requires clarification | `resolve_incident_location_suggestion()` sets `explicit_incident_invalid=True`, `clarification_required=True` and refuses silent GPS or profile fallback | Display clarification prompt and manual Nanded taluka selector; never silently swap in GPS |
+| Missing incident taluka + valid device suggestion | Accepts optional `suggested_device_taluka` on `POST /api/v1/ai/intake/analyze`, still pauses at `AWAITING_CONFIRMATION` (`submission_ready=false`) | Show suggested taluka as editable pre-fill and require explicit citizen confirmation before submission |
+
+---
+
+## 18. Rate-Limiting Deployment Readiness (Single-Worker vs. Multi-Worker)
+
+- **Built-in Limiter (`InMemoryLocationRateLimiter`)**: Thread-safe per-user sliding 60s window (`LOCATION_RATE_LIMIT_PER_MINUTE=10`) + provider-wide throttle (`LOCATION_PROVIDER_RATE_LIMIT_PER_SECOND=1.0`), hashed user keys (zero raw UUIDs or coordinates), and bounded LRU user tracking (`max_tracked_users=2048` with stale cleanup even during provider-throttle bursts).
+- **Important Multi-Worker Limitation**: In-memory limiting is **process-local only** and does **NOT** enforce global limits across multiple Uvicorn/Gunicorn workers or horizontal replicas.
+- **Required Production Deployment Options Before Scaling Workers**:
+  1. **Single-worker deployment**: Existing `InMemoryLocationRateLimiter` enforces both per-user and provider-wide limits accurately.
+  2. **Multi-worker / multi-replica deployment**: Enforce provider-wide throttling at the API gateway / reverse proxy (or centralized geocoding proxy), and/or implement the existing `LocationRateLimiterProtocol` interface backed by a shared store (e.g., Redis) before scaling beyond 1 worker.
+- **Geocoder Operational Limitations**: Reverse geocoding from OSM/Nominatim or commercial providers can misclassify points near taluka borders, lag behind administrative reorganizations, or return incomplete address hierarchies; it is strictly advisory and never authoritative over `app.talukas` or explicit citizen confirmation.

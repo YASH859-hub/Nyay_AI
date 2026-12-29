@@ -248,6 +248,20 @@
             "title": "Raw Text",
             "type": "string"
           },
+          "suggested_device_taluka": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional canonical taluka suggestion previously returned by POST /api/v1/location/resolve. Never accepts raw GPS coordinates, never overrides an explicit taluka_hint, and always requires explicit citizen confirmation.",
+            "title": "Suggested Device Taluka"
+          },
           "survival_risk_hint": {
             "anyOf": [
               {

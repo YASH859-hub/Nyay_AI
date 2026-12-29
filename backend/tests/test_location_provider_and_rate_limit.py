@@ -234,3 +234,298 @@ def test_location_rate_limiter_per_user_window_provider_throttle_and_hashed_keys
     # Advance past 60s window -> user A allowed again
     now[0] += 61.0
     limiter.check_and_consume(user_id=raw_uid_a)
+
+
+# ---------------------------------------------------------------------------
+# FIX-02: Actual NominatimCompatibleGeocodingProvider HTTPX/HTTPCore log privacy
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("scenario", "handler", "expect_error"),
+    [
+        (
+            "http_200",
+            lambda req: httpx.Response(
+                200,
+                json={
+                    "address": {
+                        "country_code": "in",
+                        "state": "Maharashtra",
+                        "state_district": "Nanded",
+                        "subdistrict": "Hadgaon",
+                        "suburb": "Hadgaon Town",
+                    }
+                },
+            ),
+            False,
+        ),
+        ("http_301", lambda req: httpx.Response(301, headers={"Location": "https://evil.invalid/?lat=19.138311"}), True),
+        ("http_302", lambda req: httpx.Response(302, headers={"Location": "https://evil.invalid/?lon=77.321044"}), True),
+        ("http_400", lambda req: httpx.Response(400, text="bad lat=19.138311 lon=77.321044"), True),
+        ("http_401", lambda req: httpx.Response(401, text=f"unauthorized {_SECRET_API_KEY}"), True),
+        ("http_403", lambda req: httpx.Response(403, text="forbidden"), True),
+        ("http_429", lambda req: httpx.Response(429, text="rate limit"), True),
+        ("http_500", lambda req: httpx.Response(500, text="server crash 19.138311"), True),
+        ("http_503", lambda req: httpx.Response(503, text="unavailable 77.321044"), True),
+        (
+            "read_timeout",
+            lambda req: (_ for _ in ()).throw(
+                httpx.ReadTimeout(f"timeout {_BASE_URL}/reverse?lat=19.138311&lon=77.321044&key={_SECRET_API_KEY}")
+            ),
+            True,
+        ),
+        (
+            "connect_error",
+            lambda req: (_ for _ in ()).throw(
+                httpx.ConnectError(f"failed {_BASE_URL}/reverse?lat=19.138311")
+            ),
+            True,
+        ),
+        ("invalid_json", lambda req: httpx.Response(200, text="<html>19.138311, 77.321044</html>"), True),
+        ("malformed_payload", lambda req: httpx.Response(200, json=["19.138311"]), True),
+        ("oversized_response", lambda req: httpx.Response(200, content=b"{" + b"19.138311" * 1000 + b"}"), True),
+    ],
+)
+def test_nominatim_httpx_and_httpcore_logging_never_leaks_coords_or_secrets(
+    scenario: str,
+    handler,
+    expect_error: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    provider = NominatimCompatibleGeocodingProvider(
+        base_url=_BASE_URL,
+        user_agent="NyaySaathi-LogTest/1.0",
+        api_key=_SECRET_API_KEY,
+        max_response_bytes=1024,
+        transport=httpx.MockTransport(handler),
+    )
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG):
+        if expect_error:
+            with pytest.raises(GeocodingUnavailableError):
+                provider.reverse_geocode(latitude=_SYNTH_LAT, longitude=_SYNTH_LON)
+        else:
+            cand = provider.reverse_geocode(latitude=_SYNTH_LAT, longitude=_SYNTH_LON)
+            assert cand.resolved is True
+
+    combined_logs = "\n".join(rec.getMessage() for rec in caplog.records)
+    for forbidden in (
+        "19.138311",
+        "77.321044",
+        "19.1383",
+        "77.3210",
+        "lat%3D",
+        "lon%3D",
+        _SECRET_API_KEY,
+        _BASE_URL,
+        "X-API-Key",
+        "evil.invalid",
+    ):
+        assert forbidden not in combined_logs, f"Leaked {forbidden!r} in scenario={scenario}"
+
+    # Verify safe structured operational diagnostic WAS emitted
+    assert "operation=reverse_geocode" in combined_logs
+    assert "provider=nominatim" in combined_logs
+    assert "correlation_id=geo-" in combined_logs
+
+
+def test_httpx_log_boundary_preserves_unrelated_httpx_logging_and_thread_safety(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Prove unrelated HTTPX requests still emit INFO logs AND concurrent geocoding calls
+    never leak coordinates across threads."""
+    from concurrent.futures import ThreadPoolExecutor
+    import logging
+
+    # 1. Concurrent geocoding calls under DEBUG logging leak ZERO coordinates
+    provider = NominatimCompatibleGeocodingProvider(
+        base_url=_BASE_URL,
+        user_agent="NyaySaathi-ThreadTest/1.0",
+        api_key=_SECRET_API_KEY,
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json={"address": {"country_code": "in", "state": "Maharashtra", "state_district": "Nanded", "subdistrict": "Hadgaon"}},
+            )
+        ),
+    )
+
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG):
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [
+                pool.submit(
+                    provider.reverse_geocode,
+                    latitude=19.110001 + i * 0.001,
+                    longitude=77.310001 + i * 0.001,
+                )
+                for i in range(12)
+            ]
+            for fut in futs:
+                assert fut.result().resolved is True
+
+    geo_logs = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert "19.11" not in geo_logs
+    assert "77.31" not in geo_logs
+    assert _SECRET_API_KEY not in geo_logs
+
+    # 2. Unrelated HTTPX client request OUTSIDE geocoding still logs normally at INFO!
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="httpx"):
+        with httpx.Client(
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, text="ok"))
+        ) as unrelated_client:
+            r = unrelated_client.get("https://public-health.example.invalid/ping")
+            assert r.status_code == 200
+    unrelated_logs = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert "public-health.example.invalid/ping" in unrelated_logs
+
+
+# ---------------------------------------------------------------------------
+# FIX-04: Untrusted geocoding provider output sanitization
+# ---------------------------------------------------------------------------
+def test_provider_sanitizes_untrusted_malicious_administrative_fields() -> None:
+    from backend.app.integrations.geocoding import NormalizedAdministrativeCandidate
+    from backend.app.intelligence.orchestration.contracts import CatalogPolicyMasterAdapter
+    from backend.app.services.location import classify_administrative_candidate
+
+    talukas = CatalogPolicyMasterAdapter.DEFAULT_TALUKAS
+
+    # 1. Coordinate-containing suburb & village + precise residential address in locality
+    #    with independently valid Nanded/Hadgaon evidence -> unsafe locality dropped, safe taluka kept!
+    for malicious_locality in (
+        "19.123456, 77.123456",
+        "19.123456 77.123456",
+        "House 42, Example Street",
+        "Flat 302, Gandhi Lane",
+        "https://evil.example/track",
+        "citizen@example.com",
+        "+91 9876543210",
+        f"sk-live-{_SECRET_API_KEY}",
+        "<script>alert(1)</script>",
+        "Vishnupuri\r\nX-Injected: 1",
+        "A" * 250 + " 19.123456, 77.123456",
+        12345,
+        {"nested": "object"},
+    ):
+        provider = NominatimCompatibleGeocodingProvider(
+            base_url=_BASE_URL,
+            user_agent="NyaySaathi-SanitizeTest/1.0",
+            transport=httpx.MockTransport(
+                lambda req, loc=malicious_locality: httpx.Response(
+                    200,
+                    json={
+                        "address": {
+                            "country_code": "in",
+                            "state": "Maharashtra",
+                            "state_district": "Nanded",
+                            "subdistrict": "Hadgaon",
+                            "suburb": loc,
+                            "village": loc,
+                        }
+                    },
+                )
+            ),
+        )
+        cand = provider.reverse_geocode(latitude=_SYNTH_LAT, longitude=_SYNTH_LON)
+        assert cand.locality is None
+        res = classify_administrative_candidate(cand, supported_talukas=talukas)
+        assert res.resolution_status == "MATCHED"
+        assert res.location.taluka_name == "Hadgaon"
+        assert res.location.locality is None
+
+    # 2. Sensitive information in state/district/subdistrict -> NEVER contributes to MATCHED!
+    direct_unsafe = NormalizedAdministrativeCandidate(
+        country_code="IN",
+        state="Maharashtra <script>",
+        district="Nanded 19.123456, 77.123456",
+        subdistrict_candidates=("Hadgaon api_key=secret123",),
+        locality="House 42, Example Street",
+        postal_code="9876543210",
+    )
+    res_unsafe = classify_administrative_candidate(direct_unsafe, supported_talukas=talukas)
+    assert res_unsafe.resolution_status != "MATCHED"
+    assert res_unsafe.taluka_valid is False
+    assert res_unsafe.location.state is None
+    assert res_unsafe.location.district is None
+    assert res_unsafe.location.locality is None
+    assert res_unsafe.location.postal_code is None
+    # Dataclass repr must NOT dump raw untrusted strings
+    assert "House 42" not in repr(direct_unsafe)
+    assert "19.123456" not in repr(direct_unsafe)
+
+    # 3. Valid Marathi, Hindi, and English labels are preserved cleanly
+    valid_mr = NormalizedAdministrativeCandidate(
+        country_code="IN",
+        state="महाराष्ट्र",
+        district="नांदेड जिल्हा",
+        subdistrict_candidates=("हदगाव उपजिल्हा",),
+        locality="विष्णुपुरी",
+        postal_code="431606",
+    )
+    res_mr = classify_administrative_candidate(valid_mr, supported_talukas=talukas)
+    assert res_mr.resolution_status == "MATCHED"
+    assert res_mr.location.taluka_name == "Hadgaon"
+    assert res_mr.location.locality == "विष्णुपुरी"
+
+
+# ---------------------------------------------------------------------------
+# IMP-03: Rate limiter boundaries, stale cleanup, bounded memory & thread safety
+# ---------------------------------------------------------------------------
+def test_rate_limiter_boundaries_low_accuracy_bounded_memory_and_concurrency() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    now = [100.0]
+    limiter = InMemoryLocationRateLimiter(
+        per_user_per_minute=2,
+        provider_requests_per_second=1.0,
+        clock=lambda: now[0],
+        max_tracked_users=20,
+    )
+
+    # Low-accuracy request consumes user quota but NOT provider slot -> another user can call immediately!
+    limiter.check_and_consume(user_id="user-low", consume_provider_slot=False)
+    limiter.check_and_consume(user_id="user-real", consume_provider_slot=True)
+
+    # Exact 60.0s window boundary: hits[0] <= now - 60.0 expires cleanly
+    now[0] += 10.0
+    limiter.check_and_consume(user_id="user-real", consume_provider_slot=True)
+    now[0] += 50.0  # exactly 60.0s after first hit at 100.0 -> allowed!
+    limiter.check_and_consume(user_id="user-real", consume_provider_slot=True)
+
+    # Stale bucket cleanup & hard bounded memory even under repeated provider-throttle rejections
+    for i in range(40):
+        now[0] += 2.0
+        limiter.check_and_consume(user_id=f"synthetic-user-{i}", consume_provider_slot=True)
+    assert limiter.tracked_user_count <= 20
+    # Verify stale cleanup runs even when provider throttle rejects
+    now[0] += 0.1
+    with pytest.raises(LocationRateLimitError):
+        limiter.check_and_consume(user_id="burst-user", consume_provider_slot=True)
+    assert limiter.tracked_user_count <= 20
+    # Verify no raw user IDs or coordinates appear in limiter internal keys
+    assert all(not k.startswith("synthetic-user-") for k in limiter._user_hits)
+
+    # Thread safety under concurrent synthetic requests
+    conc_limiter = InMemoryLocationRateLimiter(
+        per_user_per_minute=5,
+        provider_requests_per_second=0.0,  # isolate per-user concurrency safety
+        clock=lambda: 500.0,
+    )
+    successes = 0
+    rejections = 0
+
+    def _hit(_):
+        try:
+            conc_limiter.check_and_consume(user_id="same-concurrent-user", consume_provider_slot=False)
+            return "ok"
+        except LocationRateLimitError:
+            return "rl"
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(_hit, range(20)))
+    successes = results.count("ok")
+    rejections = results.count("rl")
+    assert successes == 5
+    assert rejections == 15

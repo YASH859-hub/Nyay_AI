@@ -17,6 +17,8 @@ import math
 import re
 from typing import Any, Literal
 
+from ...core.coordinate_privacy import contains_precise_coordinates
+
 ORCHESTRATION_VERSION = "nyay-langgraph-v9.6.5"
 POLICY_VERSION = "nyay-master-policy-v9"
 
@@ -140,6 +142,8 @@ ALLOWED_LANGFUSE_METADATA_KEYS = frozenset(
 
 def contains_forbidden_telemetry_pattern(value: str) -> bool:
     """Return True if a string matches any forbidden PII, secret, URL, JWT, coord, or non-ASCII pattern."""
+    if contains_precise_coordinates(value):
+        return True
     return any(pattern.search(value) is not None for pattern in _FORBIDDEN_PATTERNS)
 
 

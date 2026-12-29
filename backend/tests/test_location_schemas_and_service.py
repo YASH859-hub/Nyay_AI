@@ -621,3 +621,379 @@ def test_cross_pipeline_precise_location_redaction_and_rejection() -> None:
                 "latitude": 19.1383,
             }
         )
+
+
+# ---------------------------------------------------------------------------
+# FIX-03: Comprehensive parameterized coordinate redaction & false-positive safety
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "sample",
+    [
+        "Issue at 19.123456, 77.123456 near borewell",
+        "Issue at 19.123456 77.123456 near borewell",
+        "Issue at 19.123456\u00a077.123456 near borewell",
+        "Issue at 19.123456;77.123456 near borewell",
+        "Issue at 19.123456 / 77.123456 near borewell",
+        "Issue at 19.123456° N, 77.123456° E near borewell",
+        "Issue at 19.123456 N 77.123456 E near borewell",
+        "Issue at N 19.123456 E 77.123456 near borewell",
+        "Issue at lat=19.123456 lon=77.123456 near borewell",
+        "Issue at lat 19.123456 lon 77.123456 near borewell",
+        "Issue at latitude: 19.123456 longitude: 77.123456 near borewell",
+        'Location {"latitude":19.123456,"longitude":77.123456} reported',
+        'Location {"lat":19.123456,"lng":77.123456} reported',
+        "Location geo:19.123456,77.123456 reported",
+        "Map https://maps.google.com/?q=19.123456,77.123456 here",
+        "Map https://www.google.com/maps/@19.123456,77.123456,16z here",
+        "Query ?lat=19.123456&lon=77.123456 here",
+        "DMS 19°08'18.0\"N 77°19'15.6\"E near well",
+        "DMS 19°08′18″N, 77°19′15″E near well",
+        "Negative -19.123456, -77.123456 test",
+        "Negative -19.123456 -77.123456 test",
+        "माझ्या गावात 19.123456, 77.123456 येथे पाणी गळती आहे",
+        "हमारे गांव में lat 19.123456 lon 77.123456 पर सड़क खराब है",
+    ],
+)
+def test_fix03_coordinate_redaction_covers_all_formats_and_is_idempotent(sample: str) -> None:
+    from backend.app.intelligence.observability.privacy import (
+        contains_forbidden_telemetry_pattern,
+    )
+    from backend.app.intelligence.orchestration.redaction import redact_text
+
+    assert contains_forbidden_telemetry_pattern(sample) is True
+    first = redact_text(sample)
+    assert "[REDACTED_LOCATION]" in first
+    for leaked in ("19.123456", "77.123456", "19°08", "77°19", "maps.google.com"):
+        assert leaked not in first
+    # Idempotent under repeated redaction
+    assert redact_text(first) == first
+
+
+def test_fix03_preserves_ordinary_grievance_numbers_and_scrubs_nested_metadata() -> None:
+    from backend.app.intelligence.orchestration.redaction import (
+        redact_text,
+        sanitize_trace_metadata,
+    )
+
+    ordinary = (
+        "Tracking NYAY-2026-ABCD1234EFGH dated 12/05/2026 at 06:30 AM to 08:00 AM, "
+        "SLA 7 days (3.5 days elapsed), Ward 14 near NH-61, pipe 1.5 inch, "
+        "damage Rs 1500.50 / 2000.00 in Hadgaon taluka."
+    )
+    redacted = redact_text(ordinary)
+    assert "[REDACTED_LOCATION]" not in redacted
+    for preserved in (
+        "NYAY-2026-ABCD1234EFGH",
+        "12/05/2026",
+        "06:30",
+        "08:00",
+        "3.5 days",
+        "Ward 14",
+        "NH-61",
+        "1.5 inch",
+        "1500.50",
+        "2000.00",
+        "Hadgaon",
+    ):
+        assert preserved in redacted
+
+    # Nested dict & list metadata scrubbing with normalized key comparison
+    nested_safe = sanitize_trace_metadata(
+        {
+            "safe_step": "ok",
+            "nested": {
+                "Lat-itude": 19.123456,
+                "GPS_Location": "19.123456 77.123456",
+                "Permission-State": "granted",
+                "note": "Pipe near 19.123456, 77.123456 in Hadgaon",
+            },
+            "items": ["19.123456 77.123456", "Hadgaon"],
+        }
+    )
+    assert "Lat-itude" not in nested_safe["nested"]
+    assert "GPS_Location" not in nested_safe["nested"]
+    assert "Permission-State" not in nested_safe["nested"]
+    assert "19.123456" not in str(nested_safe)
+    assert "77.123456" not in str(nested_safe)
+    assert "Hadgaon" in nested_safe["nested"]["note"]
+
+
+# ---------------------------------------------------------------------------
+# FIX-05: Geographic matching & taluka validation full matrix + paginated repo
+# ---------------------------------------------------------------------------
+def test_fix05_geographic_matrix_contradictions_missing_context_and_qualifiers() -> None:
+    from backend.app.integrations.geocoding import NominatimCompatibleGeocodingProvider
+    import httpx
+
+    # 1. All 16 supported Nanded talukas match cleanly
+    assert len(SUPPORTED_NANDED_TALUKAS) == 16
+    for taluka in SUPPORTED_NANDED_TALUKAS:
+        res = classify_administrative_candidate(
+            NormalizedAdministrativeCandidate(
+                country_code="IN",
+                state="Maharashtra",
+                district="Nanded",
+                subdistrict_candidates=(f"{taluka} Taluka",),
+            ),
+            supported_talukas=SUPPORTED_NANDED_TALUKAS,
+        )
+        assert res.resolution_status == "MATCHED"
+        assert res.location.taluka_name == taluka
+        assert res.taluka_valid is True
+
+    # 2. Hadgaon Sub-District & हदगाव उपजिल्हा & Taluk qualifier -> MATCHED Hadgaon
+    for sub in ("Hadgaon Sub-District", "Hadgaon Subdistrict", "हदगाव उपजिल्हा", "Hadgaon Taluk"):
+        res = classify_administrative_candidate(
+            NormalizedAdministrativeCandidate(
+                country_code="IN",
+                state="Maharashtra",
+                district="Nanded",
+                subdistrict_candidates=(sub,),
+            ),
+            supported_talukas=SUPPORTED_NANDED_TALUKAS,
+        )
+        assert res.resolution_status == "MATCHED", f"Failed for qualifier {sub!r}"
+        assert res.location.taluka_name == "Hadgaon"
+
+    # 3. Contradictory district fields (state_district=Nanded, district=Pune, taluka=Hadgaon) -> AMBIGUOUS!
+    prov_contra = NominatimCompatibleGeocodingProvider(
+        base_url="https://geo.example.invalid",
+        user_agent="NyaySaathi-GeoTest/1.0",
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json={
+                    "address": {
+                        "country_code": "in",
+                        "state": "Maharashtra",
+                        "state_district": "Nanded",
+                        "district": "Pune",
+                        "taluka": "Hadgaon",
+                    }
+                },
+            )
+        ),
+    )
+    res_contra = classify_administrative_candidate(
+        prov_contra.reverse_geocode(latitude=19.13, longitude=77.32),
+        supported_talukas=SUPPORTED_NANDED_TALUKAS,
+    )
+    assert res_contra.resolution_status == "AMBIGUOUS"
+    assert res_contra.taluka_valid is False
+    assert res_contra.location.taluka_name is None
+    assert res_contra.supported_district is None
+
+    # 4. Conflicting state evidence (state=Maharashtra + ISO3166-2-lvl4=IN-KA) -> AMBIGUOUS!
+    res_state_conflict = classify_administrative_candidate(
+        NormalizedAdministrativeCandidate(
+            country_code="IN",
+            state="Maharashtra",
+            state_candidates=("Maharashtra", "Karnataka"),
+            district="Nanded",
+            subdistrict_candidates=("Hadgaon",),
+        ),
+        supported_talukas=SUPPORTED_NANDED_TALUKAS,
+    )
+    assert res_state_conflict.resolution_status == "AMBIGUOUS"
+    assert res_state_conflict.taluka_valid is False
+
+    # 5. Municipality-only evidence (municipality=Nanded, no taluka field) -> PARTIAL!
+    prov_muni = NominatimCompatibleGeocodingProvider(
+        base_url="https://geo.example.invalid",
+        user_agent="NyaySaathi-GeoTest/1.0",
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json={
+                    "address": {
+                        "country_code": "in",
+                        "state": "Maharashtra",
+                        "state_district": "Nanded",
+                        "municipality": "Nanded",
+                    }
+                },
+            )
+        ),
+    )
+    res_muni = classify_administrative_candidate(
+        prov_muni.reverse_geocode(latitude=19.13, longitude=77.32),
+        supported_talukas=SUPPORTED_NANDED_TALUKAS,
+    )
+    assert res_muni.resolution_status == "PARTIAL"
+    assert res_muni.taluka_valid is False
+    assert res_muni.location.taluka_name is None
+    assert res_muni.reason_code == "TALUKA_NOT_IDENTIFIED"
+
+    # 6. Missing country AND/OR missing state with district=Nanded & taluka=Hadgaon -> PARTIAL (never MATCHED!)
+    for cc, st in ((None, None), ("IN", None), (None, "Maharashtra")):
+        res_missing_ctx = classify_administrative_candidate(
+            NormalizedAdministrativeCandidate(
+                country_code=cc,
+                state=st,
+                district="Nanded",
+                subdistrict_candidates=("Hadgaon",),
+            ),
+            supported_talukas=SUPPORTED_NANDED_TALUKAS,
+        )
+        assert res_missing_ctx.resolution_status == "PARTIAL"
+        assert res_missing_ctx.taluka_valid is False
+        assert res_missing_ctx.location.taluka_name is None
+        assert res_missing_ctx.supported_district is None
+        assert res_missing_ctx.reason_code == "ADMINISTRATIVE_AREA_UNVERIFIED"
+
+    # 7. Live master missing a formerly recognized alias target ("Degloor" removed) -> NOT matched!
+    reduced_master = tuple(t for t in SUPPORTED_NANDED_TALUKAS if t != "Degloor")
+    res_removed = classify_administrative_candidate(
+        NormalizedAdministrativeCandidate(
+            country_code="IN",
+            state="Maharashtra",
+            district="Nanded",
+            subdistrict_candidates=("Deglur",),
+        ),
+        supported_talukas=reduced_master,
+    )
+    assert res_removed.resolution_status == "PARTIAL"
+    assert res_removed.taluka_valid is False
+    assert res_removed.reason_code == "TALUKA_NOT_SUPPORTED"
+
+
+def test_fix05_real_taluka_service_paginated_repository_loads_all_pages() -> None:
+    """Exercise the REAL TalukaService + load_supported_talukas_from_repository across multiple pages."""
+    from types import SimpleNamespace
+    from backend.app.repositories.pagination import PaginationRequest, build_page
+    from backend.app.services.location import load_supported_talukas_from_repository
+
+    all_rows = [
+        SimpleNamespace(
+            taluka_id=f"T{i+1:02d}",
+            name=name,
+            district="Nanded",
+            state="Maharashtra",
+            is_active=True,
+        )
+        for i, name in enumerate(SUPPORTED_NANDED_TALUKAS)
+    ]
+
+    class _FakePaginatedTalukaRepo:
+        def __init__(self) -> None:
+            self.pages_requested: list[int] = []
+
+        def list_all(self, pagination):
+            self.pages_requested.append(pagination.page)
+            # Simulate 6 items per page across 3 pages (16 total)
+            chunk_size = 6
+            start = (pagination.page - 1) * chunk_size
+            items = tuple(all_rows[start : start + chunk_size])
+            return build_page(
+                PaginationRequest(page=pagination.page, page_size=chunk_size),
+                total=len(all_rows),
+                items=items,
+            )
+
+    repo = _FakePaginatedTalukaRepo()
+    loaded = load_supported_talukas_from_repository(repo)  # type: ignore[arg-type]
+    assert loaded == SUPPORTED_NANDED_TALUKAS
+    assert repo.pages_requested == [1, 2, 3]
+
+
+# ---------------------------------------------------------------------------
+# FIX-06: Extreme numeric direct schema validation
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        {"latitude": 10**400, "longitude": 77.32},
+        {"latitude": -(10**400), "longitude": 77.32},
+        {"latitude": 19.13, "longitude": 10**400},
+        {"latitude": 19.13, "longitude": -(10**400)},
+        {"latitude": 19.13, "longitude": 77.32, "accuracy_meters": 10**400},
+        {"latitude": float("inf"), "longitude": 77.32},
+        {"latitude": float("-inf"), "longitude": 77.32},
+        {"latitude": float("nan"), "longitude": 77.32},
+        {"latitude": True, "longitude": 77.32},
+        {"latitude": "19.13", "longitude": 77.32},
+        {"latitude": None, "longitude": 77.32},
+        {"latitude": 19.13, "longitude": 77.32, "accuracy_meters": 0},
+        {"latitude": 19.13, "longitude": 77.32, "accuracy_meters": -1.5},
+        {"latitude": 19.13, "longitude": 77.32, "accuracy_meters": 100001.0},
+    ],
+)
+def test_fix06_extreme_numeric_schema_validation_raises_validation_error(bad_payload: dict) -> None:
+    with pytest.raises(ValidationError):
+        LocationResolveRequest.model_validate(bad_payload)
+
+
+def test_fix06_valid_zero_and_boundary_coordinates_accepted() -> None:
+    for lat, lon in ((0, 0), (-90.0, -180.0), (90.0, 180.0), (19.1383, 77.3210)):
+        req = LocationResolveRequest(latitude=lat, longitude=lon, accuracy_meters=100000.0)
+        assert req.latitude == float(lat)
+        assert req.longitude == float(lon)
+
+
+# ---------------------------------------------------------------------------
+# IMP-02: Explicit invalid incident taluka requires clarification (never GPS overwrite)
+# ---------------------------------------------------------------------------
+def test_imp02_invalid_explicit_incident_taluka_requires_clarification_without_gps_overwrite() -> None:
+    from backend.app.services.location import resolve_incident_location_suggestion
+
+    matched_hadgaon = classify_administrative_candidate(
+        NormalizedAdministrativeCandidate(
+            country_code="IN",
+            state="Maharashtra",
+            district="Nanded",
+            subdistrict_candidates=("Hadgaon",),
+        ),
+        supported_talukas=SUPPORTED_NANDED_TALUKAS,
+    )
+
+    # Invalid explicit incident taluka + valid GPS suggestion -> MUST clarify, NOT silently use Hadgaon!
+    dec_invalid = resolve_incident_location_suggestion(
+        saved_residential_taluka="Kinwat",
+        device_resolution=matched_hadgaon,
+        explicit_incident_taluka="UnrecognizedManualTaluka",
+        supported_talukas=SUPPORTED_NANDED_TALUKAS,
+    )
+    assert dec_invalid.explicit_incident_invalid is True
+    assert dec_invalid.clarification_required is True
+    assert dec_invalid.suggested_incident_taluka is None
+    assert dec_invalid.effective_origin is None
+    assert dec_invalid.requires_confirmation is True
+    assert dec_invalid.saved_residential_taluka == "Kinwat"
+    assert dec_invalid.current_device_taluka == "Hadgaon"
+    assert dec_invalid.profile_overwrite_blocked is True
+
+    # Whitespace-only incident input is treated as missing -> editable GPS suggestion allowed
+    dec_ws = resolve_incident_location_suggestion(
+        saved_residential_taluka="Kinwat",
+        device_resolution=matched_hadgaon,
+        explicit_incident_taluka="   ",
+        supported_talukas=SUPPORTED_NANDED_TALUKAS,
+    )
+    assert dec_ws.explicit_incident_invalid is False
+    assert dec_ws.clarification_required is False
+    assert dec_ws.suggested_incident_taluka == "Hadgaon"
+    assert dec_ws.effective_origin == "CURRENT_DEVICE_SUGGESTION"
+    assert dec_ws.requires_confirmation is True
+
+    # Previously supported taluka removed from live master -> requires clarification, no GPS overwrite!
+    reduced = tuple(t for t in SUPPORTED_NANDED_TALUKAS if t != "Biloli")
+    dec_removed = resolve_incident_location_suggestion(
+        saved_residential_taluka="Kinwat",
+        device_resolution=matched_hadgaon,
+        explicit_incident_taluka="Biloli",
+        supported_talukas=reduced,
+    )
+    assert dec_removed.explicit_incident_invalid is True
+    assert dec_removed.clarification_required is True
+    assert dec_removed.suggested_incident_taluka is None
+
+    # Denied permission (device_resolution=None) -> manual selection preserved
+    dec_denied = resolve_incident_location_suggestion(
+        saved_residential_taluka="Kinwat",
+        device_resolution=None,
+        explicit_incident_taluka=None,
+        supported_talukas=SUPPORTED_NANDED_TALUKAS,
+    )
+    assert dec_denied.suggested_incident_taluka is None
+    assert dec_denied.manual_entry_allowed is True
+    assert dec_denied.saved_residential_taluka == "Kinwat"

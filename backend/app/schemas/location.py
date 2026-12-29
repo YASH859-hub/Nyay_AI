@@ -57,7 +57,10 @@ def _validate_strict_finite_number(
     without echoing the numeric coordinate value in error messages."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{field_name} must be a finite numeric value.")
-    num = float(value)
+    try:
+        num = float(value)
+    except (OverflowError, ValueError, TypeError):
+        raise ValueError(f"{field_name} must be a finite numeric value.") from None
     if not math.isfinite(num):
         raise ValueError(f"{field_name} must be a finite numeric value.")
     if minimum is not None and num < minimum:

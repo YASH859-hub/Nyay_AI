@@ -29,6 +29,7 @@ from backend.app.schemas.identity import DepartmentRole, PlatformRole, Preferred
 from backend.app.services.location import (
     InMemoryLocationRateLimiter,
     LocationResolutionService,
+    reset_shared_location_rate_limiter,
 )
 
 SUPPORTED_NANDED_TALUKAS = CatalogPolicyMasterAdapter.DEFAULT_TALUKAS
@@ -93,8 +94,10 @@ class _SpyProvider:
 @pytest.fixture(autouse=True)
 def _clean_overrides():
     app.dependency_overrides.clear()
+    reset_shared_location_rate_limiter()
     yield
     app.dependency_overrides.clear()
+    reset_shared_location_rate_limiter()
 
 
 # ---------------------------------------------------------------------------
@@ -168,9 +171,11 @@ def test_location_api_active_incomplete_citizen_releases_db_before_provider_and_
             open_db_sessions -= 1
 
     spy = _SpyProvider(on_call=lambda: sessions_open_during_provider.append(open_db_sessions))
+    clock_now = [1000.0]
     limiter = InMemoryLocationRateLimiter(
         per_user_per_minute=2,
-        provider_requests_per_second=100.0,
+        provider_requests_per_second=1.0,
+        clock=lambda: clock_now[0],
     )
     enabled_settings = Settings(
         _env_file=None,
@@ -243,29 +248,48 @@ def test_location_api_active_incomplete_citizen_releases_db_before_provider_and_
     assert str(_CANARY_LON) not in caplog.text
     assert _CANARY_API_KEY not in caplog.text
 
-    # 47. Client role/extra field injection rejected (422) without echoing coordinates
+    # 47. Client role/extra field injection rejected (422) without echoing coordinates,
+    #     consuming rate-limit capacity, or invoking the provider
     r_extra = client.post(
         "/api/v1/location/resolve",
         json={"latitude": _CANARY_LAT, "longitude": _CANARY_LON, "role": "ADMIN"},
     )
     assert r_extra.status_code == 422
+    assert r_extra.headers.get("cache-control") == "no-store, private"
     assert str(_CANARY_LAT) not in r_extra.text
     assert str(_CANARY_LON) not in r_extra.text
+    assert spy.call_count == 1
 
-    # 48. Rate limiting via HTTP API -> 429 + Retry-After + LOCATION_RATE_LIMITED
+    # 48. Deterministic per-user rate limiting via fake monotonic clock (no provider throttle interference):
+    #     advance beyond 1.0s provider throttle -> 2nd valid call succeeds (200)
+    clock_now[0] += 2.0
     r_second = client.post(
         "/api/v1/location/resolve",
         json={"latitude": _CANARY_LAT, "longitude": _CANARY_LON},
     )
     assert r_second.status_code == 200
+    assert spy.call_count == 2
+
+    # Advance beyond 1.0s provider throttle again so 3rd call hits ONLY the per-user 60s window -> 429
+    clock_now[0] += 2.0
     r_third = client.post(
         "/api/v1/location/resolve",
         json={"latitude": _CANARY_LAT, "longitude": _CANARY_LON},
     )
     assert r_third.status_code == 429
     assert r_third.json()["error"]["code"] == "LOCATION_RATE_LIMITED"
-    assert int(r_third.headers["retry-after"]) >= 1
+    assert int(r_third.headers["retry-after"]) >= 50
     assert r_third.headers.get("cache-control") == "no-store, private"
+    assert spy.call_count == 2
+
+    # Advance past the 60s sliding window -> next valid call succeeds (200)
+    clock_now[0] += 61.0
+    r_after_window = client.post(
+        "/api/v1/location/resolve",
+        json={"latitude": _CANARY_LAT, "longitude": _CANARY_LON},
+    )
+    assert r_after_window.status_code == 200
+    assert spy.call_count == 3
 
 
 # ---------------------------------------------------------------------------
@@ -531,3 +555,369 @@ def test_a01_intake_scrubs_precise_coordinates_before_llm_prompt_and_extraction(
     assert "[REDACTED_LOCATION]" in captured_prompts[0]
     assert str(_CANARY_LAT) not in (out["a01"].get("description_redacted") or "")
     assert str(_CANARY_LON) not in (out["a01"].get("location_description_redacted") or "")
+
+
+def test_production_session_factory_path_closes_readonly_session_before_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify the REAL production session-opening path (not dependency override) enforces
+    SET TRANSACTION READ ONLY and closes the session before external HTTP geocoding."""
+    events: list[str] = []
+
+    class _FakeScalar:
+        def __init__(self, value):
+            self._value = value
+
+        def scalar_one(self):
+            return self._value
+
+    class _FakeConn:
+        def execute(self, stmt):
+            sql_text = str(stmt)
+            if "SET TRANSACTION READ ONLY" in sql_text:
+                events.append("set_ro")
+                return _FakeScalar(None)
+            if "SHOW transaction_read_only" in sql_text:
+                events.append("show_ro")
+                return _FakeScalar("on")
+            raise AssertionError(f"Unexpected SQL: {sql_text}")
+
+    class _FakeSession:
+        def connection(self):
+            return _FakeConn()
+
+        def rollback(self):
+            events.append("rollback")
+
+        def close(self):
+            events.append("session_closed")
+
+    def _fake_session_factory():
+        events.append("session_opened")
+        return _FakeSession()
+
+    spy = _SpyProvider(on_call=lambda: events.append("provider_called"))
+    clock_now = [100.0]
+    limiter = InMemoryLocationRateLimiter(
+        per_user_per_minute=10,
+        provider_requests_per_second=1.0,
+        clock=lambda: clock_now[0],
+    )
+    enabled_settings = Settings(
+        _env_file=None,
+        location_enabled=True,
+        location_provider="nominatim",
+        location_geocoding_base_url="https://geo.example.invalid",
+        location_geocoding_user_agent="NyaySaathi-Test/1.0",
+    )
+    monkeypatch.setattr(location_api_mod, "get_settings", lambda: enabled_settings)
+    monkeypatch.setattr(location_api_mod, "get_session_factory", lambda: _fake_session_factory)
+    monkeypatch.setattr(location_api_mod, "build_geocoding_provider", lambda cfg: spy)
+    monkeypatch.setattr(location_api_mod, "get_shared_location_rate_limiter", lambda cfg: limiter)
+    monkeypatch.setattr(
+        location_api_mod,
+        "load_supported_talukas_from_repository",
+        lambda repo: SUPPORTED_NANDED_TALUKAS,
+    )
+    # Intentionally do NOT override get_reference_db so production get_session_factory() runs!
+    app.dependency_overrides[get_current_user] = lambda: _make_user(display_name=None, taluka_name=None)
+
+    client = TestClient(app)
+    resp = client.post("/api/v1/location/resolve", json={"latitude": _CANARY_LAT, "longitude": _CANARY_LON})
+    assert resp.status_code == 200
+    assert events == ["session_opened", "set_ro", "show_ro", "session_closed", "provider_called"]
+
+
+def test_cors_exposes_retry_after_and_enforces_private_headers_across_status_codes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """IMP-01: Allowed origin sees Retry-After exposed via CORS; unauthorized origin gets no access;
+    401/403/422/429/503/200 location responses consistently apply private/no-store headers."""
+    from backend.app.core.config import get_settings
+
+    allowed_origin = get_settings().cors_allowed_origins[0]
+    evil_origin = "https://untrusted-evil.example"
+
+    clock_now = [500.0]
+    limiter = InMemoryLocationRateLimiter(
+        per_user_per_minute=1,
+        provider_requests_per_second=1.0,
+        clock=lambda: clock_now[0],
+    )
+    spy = _SpyProvider()
+    enabled_settings = Settings(
+        _env_file=None,
+        location_enabled=True,
+        location_provider="nominatim",
+        location_geocoding_base_url="https://geo.example.invalid",
+        location_geocoding_user_agent="NyaySaathi-Test/1.0",
+    )
+    monkeypatch.setattr(location_api_mod, "get_settings", lambda: enabled_settings)
+    monkeypatch.setattr(location_api_mod, "build_geocoding_provider", lambda cfg: spy)
+    monkeypatch.setattr(location_api_mod, "get_shared_location_rate_limiter", lambda cfg: limiter)
+    monkeypatch.setattr(
+        location_api_mod,
+        "load_supported_talukas_from_repository",
+        lambda repo: SUPPORTED_NANDED_TALUKAS,
+    )
+
+    def _ref_db():
+        yield object()
+
+    client = TestClient(app)
+
+    # Preflight OPTIONS for allowed origin
+    r_opt = client.options(
+        "/api/v1/location/resolve",
+        headers={
+            "Origin": allowed_origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization, Content-Type",
+        },
+    )
+    assert r_opt.status_code == 200
+    assert r_opt.headers.get("access-control-allow-origin") == allowed_origin
+
+    # 401 unauthenticated includes private cache-control
+    r_401 = client.post(
+        "/api/v1/location/resolve",
+        headers={"Origin": allowed_origin},
+        json={"latitude": _CANARY_LAT, "longitude": _CANARY_LON},
+    )
+    assert r_401.status_code == 401
+    assert r_401.headers.get("cache-control") == "no-store, private"
+    assert r_401.headers.get("access-control-allow-origin") == allowed_origin
+
+    # 403 staff includes private cache-control & rejects unauthorized origin
+    app.dependency_overrides[get_current_user] = lambda: _make_user(
+        role=PlatformRole.STAFF, dept_role=DepartmentRole.OFFICER
+    )
+    r_403 = client.post(
+        "/api/v1/location/resolve",
+        headers={"Origin": evil_origin},
+        json={"latitude": _CANARY_LAT, "longitude": _CANARY_LON},
+    )
+    assert r_403.status_code == 403
+    assert r_403.headers.get("cache-control") == "no-store, private"
+    assert "access-control-allow-origin" not in r_403.headers
+
+    # Active citizen: 200 then 429 with Retry-After exposed to allowed origin
+    app.dependency_overrides[get_current_user] = lambda: _make_user()
+    app.dependency_overrides[get_reference_db] = _ref_db
+
+    r_200 = client.post(
+        "/api/v1/location/resolve",
+        headers={"Origin": allowed_origin},
+        json={"latitude": _CANARY_LAT, "longitude": _CANARY_LON},
+    )
+    assert r_200.status_code == 200
+    assert r_200.headers.get("cache-control") == "no-store, private"
+    assert r_200.headers.get("access-control-allow-origin") == allowed_origin
+    assert "retry-after" in (r_200.headers.get("access-control-expose-headers") or "").lower()
+
+    clock_now[0] += 2.0
+    r_429 = client.post(
+        "/api/v1/location/resolve",
+        headers={"Origin": allowed_origin},
+        json={"latitude": _CANARY_LAT, "longitude": _CANARY_LON},
+    )
+    assert r_429.status_code == 429
+    assert int(r_429.headers["retry-after"]) >= 1
+    assert r_429.headers.get("access-control-allow-origin") == allowed_origin
+    assert "retry-after" in (r_429.headers.get("access-control-expose-headers") or "").lower()
+    assert r_429.headers.get("cache-control") == "no-store, private"
+    assert "authorization" in (r_429.headers.get("vary") or "").lower()
+    assert "origin" in (r_429.headers.get("vary") or "").lower()
+
+    # Unauthorized origin on 429 gets NO CORS grant
+    r_429_evil = client.post(
+        "/api/v1/location/resolve",
+        headers={"Origin": evil_origin},
+        json={"latitude": _CANARY_LAT, "longitude": _CANARY_LON},
+    )
+    assert r_429_evil.status_code == 429
+    assert "access-control-allow-origin" not in r_429_evil.headers
+
+
+def test_extreme_numeric_json_inputs_return_422_never_500_and_never_call_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FIX-06: Extreme integers (10**400), huge exponents, inf/nan, booleans, and malformed JSON
+    must return sanitized 422 without HTTP 500 or provider calls."""
+    spy = _SpyProvider()
+    enabled_settings = Settings(
+        _env_file=None,
+        location_enabled=True,
+        location_provider="nominatim",
+        location_geocoding_base_url="https://geo.example.invalid",
+        location_geocoding_user_agent="NyaySaathi-Test/1.0",
+    )
+    monkeypatch.setattr(location_api_mod, "get_settings", lambda: enabled_settings)
+    monkeypatch.setattr(location_api_mod, "build_geocoding_provider", lambda cfg: spy)
+    app.dependency_overrides[get_current_user] = lambda: _make_user()
+
+    client = TestClient(app, raise_server_exceptions=False)
+    huge_int = "1" + ("0" * 400)
+    raw_payloads = [
+        f'{{"latitude": {huge_int}, "longitude": 77.32}}',
+        f'{{"latitude": -{huge_int}, "longitude": 77.32}}',
+        f'{{"latitude": 19.13, "longitude": {huge_int}}}',
+        f'{{"latitude": 19.13, "longitude": -{huge_int}}}',
+        f'{{"latitude": 19.13, "longitude": 77.32, "accuracy_meters": {huge_int}}}',
+        '{"latitude": 1e400, "longitude": 77.32}',
+        '{"latitude": -1e400, "longitude": 77.32}',
+        '{"latitude": 19.13, "longitude": 1e400}',
+        '{"latitude": true, "longitude": 77.32}',
+        '{"latitude": "19.138345", "longitude": 77.32}',
+        '{"latitude": null, "longitude": 77.32}',
+        '{"latitude": 19.13, "longitude": 77.32, "accuracy_meters": 0}',
+        '{"latitude": 19.13, "longitude": 77.32, "accuracy_meters": -5}',
+        '{"latitude": 19.13, "longitude": 77.32, "accuracy_meters": 100001}',
+        '{"latitude": 19.13, broken json',
+    ]
+    for raw_body in raw_payloads:
+        resp = client.post(
+            "/api/v1/location/resolve",
+            content=raw_body.encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status_code == 422, f"Expected 422 for {raw_body[:40]}, got {resp.status_code}"
+        assert resp.json()["error"]["code"] == "VALIDATION_ERROR"
+        assert resp.headers.get("cache-control") == "no-store, private"
+        assert "19.138345" not in resp.text
+        assert huge_int[:30] not in resp.text
+    assert spy.call_count == 0
+
+
+def test_ai_orchestration_production_precedence_and_checkpoint_coordinate_redaction() -> None:
+    """IMP-02 & FIX-03: Verify real AIOrchestrationService enforces incident location precedence
+    AND scrubs all GPS coordinate formats from A01 prompts, initial & resumed checkpoints,
+    interrupt payloads, AI_SYSTEM audit store, and Langfuse telemetry."""
+    from langgraph.checkpoint.memory import MemorySaver
+
+    from backend.app.database.catalog import load_catalog
+    from backend.app.intelligence.observability import InMemoryObservabilityAdapter
+    from backend.app.intelligence.orchestration.contracts import CatalogPolicyMasterAdapter
+    from backend.app.repositories.ai_audit import InMemoryAIAuditStore
+    from backend.app.schemas.ai import (
+        AIConfirmationClarifications,
+        AIIntakeAnalyzeRequest,
+        AIIntakeConfirmRequest,
+    )
+    from backend.app.services.ai_audit import AIAuditService
+    from backend.app.services.ai_orchestration import AIOrchestrationService
+
+    catalog = load_catalog()
+    valid_cat_id = next(iter(catalog.categories.keys()))
+    master = CatalogPolicyMasterAdapter(catalog)
+    cp = MemorySaver()
+    audit_store = InMemoryAIAuditStore()
+    audit_svc = AIAuditService(memory_store=audit_store)
+    obs = InMemoryObservabilityAdapter()
+
+    svc = AIOrchestrationService(
+        master_port=master,
+        llm_client=None,
+        checkpointer=cp,
+        audit_service=audit_svc,
+        observability=obs,
+    )
+    citizen = _make_user(display_name="रमेश देशमुख", taluka_name="Kinwat")
+
+    # Case 1: Invalid explicit taluka_hint MUST require clarification — NEVER silently replaced by GPS ("Hadgaon") or profile ("Kinwat")!
+    r_invalid = svc.analyze_citizen_intake(
+        citizen,
+        AIIntakeAnalyzeRequest(
+            raw_text=(
+                "Streetlight outage near 19.123456 77.123456 and 19°08'18\"N 77°19'15\"E "
+                "and https://maps.google.com/?q=19.123456,77.123456 since two days."
+            ),
+            title="Streetlight outage in lane",
+            category_id_hint=valid_cat_id,
+            taluka_hint="NonexistentManualTaluka",
+            suggested_device_taluka="Hadgaon",
+            location_description="lat 19.123456 lon 77.123456 near temple",
+        ),
+    )
+    assert r_invalid.status == "CLARIFICATION_REQUIRED"
+    assert "taluka_name" in r_invalid.draft.missing_fields
+    assert r_invalid.draft.taluka_name is None
+    assert citizen.taluka_name == "Kinwat"
+
+    # Inspect initial checkpoint state in MemorySaver: zero raw coordinates!
+    ckpt_initial = cp.get({"configurable": {"thread_id": r_invalid.thread_id}})
+    ckpt_initial_blob = json.dumps(ckpt_initial, default=str)
+    for leaked in ("19.123456", "77.123456", "19°08", "maps.google.com"):
+        assert leaked not in ckpt_initial_blob
+        assert leaked not in json.dumps(r_invalid.model_dump(mode="json"))
+
+    # Case 2: Resume with clarification containing another coordinate format + explicit valid taluka
+    r_resumed = svc.confirm_citizen_intake(
+        citizen,
+        thread_id=r_invalid.thread_id,
+        payload=AIIntakeConfirmRequest(
+            confirmed=True,
+            clarifications=AIConfirmationClarifications(
+                taluka_name="Loha",
+                location_description='{"latitude":19.123456,"longitude":77.123456} near bus stand',
+            ),
+        ),
+    )
+    ckpt_resumed = cp.get({"configurable": {"thread_id": r_invalid.thread_id}})
+    ckpt_resumed_blob = json.dumps(ckpt_resumed, default=str)
+    for leaked in ("19.123456", "77.123456"):
+        assert leaked not in ckpt_resumed_blob
+        assert leaked not in json.dumps(r_resumed.model_dump(mode="json"))
+    assert r_resumed.draft.taluka_name == "Loha"
+    assert citizen.taluka_name == "Kinwat"
+
+    # Case 3: Missing explicit taluka_hint + valid suggested_device_taluka -> editable suggestion requiring confirmation
+    r_suggested = svc.analyze_citizen_intake(
+        citizen,
+        AIIntakeAnalyzeRequest(
+            raw_text="Water pipeline leakage near main square causing flooding since yesterday morning.",
+            title="Water pipeline leakage near square",
+            category_id_hint=valid_cat_id,
+            taluka_hint=None,
+            suggested_device_taluka="Hadgaon",
+        ),
+    )
+    assert r_suggested.status == "AWAITING_CONFIRMATION"
+    assert r_suggested.submission_ready is False
+    assert r_suggested.requires_confirmation is True
+    assert r_suggested.draft.taluka_name == "Hadgaon"
+    assert citizen.taluka_name == "Kinwat"
+
+    # Case 4: Valid explicit taluka_hint="Biloli" is preserved over suggested_device_taluka="Hadgaon" & profile="Kinwat"
+    r_explicit = svc.analyze_citizen_intake(
+        citizen,
+        AIIntakeAnalyzeRequest(
+            raw_text="Drainage blockage causing water logging on the road for three days.",
+            title="Drainage blockage on road",
+            category_id_hint=valid_cat_id,
+            taluka_hint="Biloli",
+            suggested_device_taluka="Hadgaon",
+        ),
+    )
+    assert r_explicit.draft.taluka_name == "Biloli"
+    assert r_explicit.submission_ready is False
+    assert citizen.taluka_name == "Kinwat"
+
+    # Verify AI_SYSTEM audit store & Langfuse observations contain ZERO coordinates!
+    audit_blob = json.dumps(
+        [(r.__dict__, [e.__dict__ for e in audit_store.list_events_for_run(r.id)]) for r in audit_store.list_runs()],
+        default=str,
+    )
+    obs_blob = json.dumps(
+        {
+            "traces": obs.traces,
+            "observations": obs.observations,
+            "generations": obs.generations,
+            "fallbacks": obs.fallbacks,
+            "failures": obs.failures,
+        },
+        default=str,
+    )
+    for leaked in ("19.123456", "77.123456", "19°08", "maps.google.com"):
+        assert leaked not in audit_blob
+        assert leaked not in obs_blob
