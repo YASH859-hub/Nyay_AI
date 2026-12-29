@@ -147,6 +147,7 @@ def demo_c028_routine_resolution() -> None:
             title="Wrong department routing",
         )
         adapter.seed_grievance(orig)
+        adapter.seed_grievance(c028)
         service = C028RoutineResolutionService(adapter)
         out = service.process_routing_correction(
             c028_ticket=c028,

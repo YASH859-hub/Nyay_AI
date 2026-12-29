@@ -14,6 +14,7 @@ from .evidence import (
 from .grievance_feedback import router as grievance_feedback_router
 from .grievance_workflow import department_workflow_router, staff_workflow_router
 from .grievances import router as grievances_router
+from .hotspots import hotspots_router
 from .location import router as location_router
 from .policies import (
     admin_policies_router,
@@ -37,6 +38,7 @@ router.include_router(department_workflow_router)
 router.include_router(grievance_evidence_router)
 router.include_router(grievance_feedback_router)
 router.include_router(grievances_router)
+router.include_router(hotspots_router)
 router.include_router(location_router)
 router.include_router(policies_router)
 router.include_router(grievance_policy_router)

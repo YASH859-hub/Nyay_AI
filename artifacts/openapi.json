@@ -3473,6 +3473,51 @@
         "title": "CitizenTimelineEvent",
         "type": "object"
       },
+      "CrossCategoryLinkSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "category_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Category Ids",
+            "type": "array"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "issue_family": {
+            "title": "Issue Family",
+            "type": "string"
+          },
+          "locality": {
+            "title": "Locality",
+            "type": "string"
+          },
+          "supporting_grievance_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supporting Grievance Ids",
+            "type": "array"
+          },
+          "taluka": {
+            "title": "Taluka",
+            "type": "string"
+          }
+        },
+        "required": [
+          "taluka",
+          "locality",
+          "category_ids",
+          "issue_family",
+          "explanation",
+          "supporting_grievance_ids"
+        ],
+        "title": "CrossCategoryLinkSchema",
+        "type": "object"
+      },
       "CurrentUserResponse": {
         "additionalProperties": false,
         "description": "Sanitized response payload returned by GET /api/v1/auth/me.",
@@ -5011,6 +5056,69 @@
         "title": "GrievanceReceiptResponse",
         "type": "object"
       },
+      "GrievanceReferenceSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "category_id": {
+            "title": "Category Id",
+            "type": "string"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "grievance_id": {
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "locality": {
+            "title": "Locality",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "taluka": {
+            "title": "Taluka",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "category_id",
+          "department_id",
+          "taluka",
+          "locality",
+          "submitted_at",
+          "status",
+          "resolved_at"
+        ],
+        "title": "GrievanceReferenceSchema",
+        "type": "object"
+      },
       "GrievanceReopenRequest": {
         "additionalProperties": false,
         "description": "Strict payload for POST /api/v1/grievances/{id}/reopen.",
@@ -5249,6 +5357,188 @@
           "why_relevant_redacted"
         ],
         "title": "HistoricalEvidenceItem",
+        "type": "object"
+      },
+      "HotspotAnalysisResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "enum": [
+              "SINGLE_INCIDENT_MULTIPLE_REPORTS",
+              "RECURRING_HOTSPOT",
+              "SEPARATE_INCIDENTS",
+              "INSUFFICIENT_DATA"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "cross_category_links": {
+            "items": {
+              "$ref": "#/components/schemas/CrossCategoryLinkSchema"
+            },
+            "title": "Cross Category Links",
+            "type": "array"
+          },
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentEpisodeSchema"
+            },
+            "title": "Episodes",
+            "type": "array"
+          },
+          "excluded_retry_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Retry Ids",
+            "type": "array"
+          },
+          "hotspot_localities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hotspot Localities",
+            "type": "array"
+          },
+          "possible_root_causes": {
+            "items": {
+              "$ref": "#/components/schemas/RootCauseHypothesisSchema"
+            },
+            "title": "Possible Root Causes",
+            "type": "array"
+          },
+          "preventive_inspections": {
+            "items": {
+              "$ref": "#/components/schemas/PreventiveInspectionSchema"
+            },
+            "title": "Preventive Inspections",
+            "type": "array"
+          },
+          "privacy_excluded_count": {
+            "title": "Privacy Excluded Count",
+            "type": "integer"
+          },
+          "requires_human_review": {
+            "default": true,
+            "title": "Requires Human Review",
+            "type": "boolean"
+          },
+          "supporting_references": {
+            "items": {
+              "$ref": "#/components/schemas/GrievanceReferenceSchema"
+            },
+            "title": "Supporting References",
+            "type": "array"
+          },
+          "uncertainty_explanation": {
+            "title": "Uncertainty Explanation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "classification",
+          "episodes",
+          "hotspot_localities",
+          "cross_category_links",
+          "possible_root_causes",
+          "uncertainty_explanation",
+          "preventive_inspections",
+          "supporting_references",
+          "excluded_retry_ids",
+          "privacy_excluded_count"
+        ],
+        "title": "HotspotAnalysisResponse",
+        "type": "object"
+      },
+      "IncidentEpisodeSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "category_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Category Ids",
+            "type": "array"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "episode_id": {
+            "title": "Episode Id",
+            "type": "string"
+          },
+          "grievance_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Grievance Ids",
+            "type": "array"
+          },
+          "issue_family": {
+            "title": "Issue Family",
+            "type": "string"
+          },
+          "locality": {
+            "title": "Locality",
+            "type": "string"
+          },
+          "repaired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repaired At"
+          },
+          "report_count": {
+            "title": "Report Count",
+            "type": "integer"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "taluka": {
+            "title": "Taluka",
+            "type": "string"
+          },
+          "was_repaired": {
+            "title": "Was Repaired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "episode_id",
+          "taluka",
+          "locality",
+          "issue_family",
+          "start_date",
+          "end_date",
+          "report_count",
+          "grievance_ids",
+          "category_ids",
+          "was_repaired",
+          "repaired_at"
+        ],
+        "title": "IncidentEpisodeSchema",
         "type": "object"
       },
       "LocationResolveRequest": {
@@ -5965,6 +6255,53 @@
         "title": "PreferredLanguage",
         "type": "string"
       },
+      "PreventiveInspectionSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_dispatched": {
+            "default": false,
+            "title": "Auto Dispatched",
+            "type": "boolean"
+          },
+          "inspection_scope": {
+            "title": "Inspection Scope",
+            "type": "string"
+          },
+          "locality": {
+            "title": "Locality",
+            "type": "string"
+          },
+          "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          },
+          "recommended_departments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recommended Departments",
+            "type": "array"
+          },
+          "requires_officer_review": {
+            "default": true,
+            "title": "Requires Officer Review",
+            "type": "boolean"
+          },
+          "taluka": {
+            "title": "Taluka",
+            "type": "string"
+          }
+        },
+        "required": [
+          "taluka",
+          "locality",
+          "recommended_departments",
+          "inspection_scope",
+          "rationale"
+        ],
+        "title": "PreventiveInspectionSchema",
+        "type": "object"
+      },
       "Preview": {
         "additionalProperties": false,
         "description": "Synthetic policy inputs only. Never trust caller-supplied scores for a write.",
@@ -6333,6 +6670,47 @@
           }
         },
         "title": "ResolvedAdministrativeLocation",
+        "type": "object"
+      },
+      "RootCauseHypothesisSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence_level": {
+            "enum": [
+              "LOW",
+              "MODERATE"
+            ],
+            "title": "Confidence Level",
+            "type": "string"
+          },
+          "cross_category_supported": {
+            "title": "Cross Category Supported",
+            "type": "boolean"
+          },
+          "hypothesis": {
+            "title": "Hypothesis",
+            "type": "string"
+          },
+          "supporting_grievance_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supporting Grievance Ids",
+            "type": "array"
+          },
+          "uncertainty_note": {
+            "title": "Uncertainty Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hypothesis",
+          "supporting_grievance_ids",
+          "cross_category_supported",
+          "confidence_level",
+          "uncertainty_note"
+        ],
+        "title": "RootCauseHypothesisSchema",
         "type": "object"
       },
       "StaffAssignmentSummary": {
@@ -11677,6 +12055,166 @@
         "summary": "Update authenticated citizen profile",
         "tags": [
           "Citizen Profiles"
+        ]
+      }
+    },
+    "/api/v1/staff/analytics/hotspots": {
+      "get": {
+        "operationId": "getStaffRecurringHotspots",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "taluka_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Taluka Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "episode_window_days",
+            "required": false,
+            "schema": {
+              "default": 14,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Episode Window Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "recurrence_gap_days",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "maximum": 180,
+              "minimum": 1,
+              "title": "Recurrence Gap Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_hotspot_episodes",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 20,
+              "minimum": 2,
+              "title": "Min Hotspot Episodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_history",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include History",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HotspotAnalysisResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Analyze recurring grievance hotspots and officer-review inspection proposals",
+        "tags": [
+          "Recurring Hotspots (E06)"
         ]
       }
     },
