@@ -111,3 +111,38 @@ def test_load_query_embeddings_json(tmp_path):
     qfile.write_text(json.dumps({"Q1": _basis(0)}), encoding="utf-8")
     loaded = _load_query_embeddings(qfile)
     assert loaded is not None and len(loaded["Q1"]) == DEFAULT_EMBEDDING_DIMENSION
+
+
+def test_fix06_cli_missing_file_and_reranker_validation(tmp_path):
+    import pytest
+    from scripts.evaluate_retrieval import evaluate_stages, main
+
+    # Missing explicit query embeddings file returns nonzero exit code.
+    rc = main(["--query-embeddings", str(tmp_path / "missing.json"), "--stages", "dense_only"])
+    assert rc == 1
+
+    # Empty / unknown stage rejected.
+    assert main(["--stages"]) == 1
+    assert main(["--stages", "nonexistent_stage"]) == 1
+
+    # Explicitly requested hybrid_reranked without reranker fails closed unless allow_degraded=True.
+    queries = load_eval_queries()[:1]
+    q_embs = {queries[0]["query_id"]: _basis(0)}
+    with pytest.raises(ValueError, match="requires a configured reranker"):
+        evaluate_stages(
+            queries=queries,
+            records=profile_and_split().eligible_evidence[:2],
+            query_embeddings=q_embs,
+            stages=["hybrid_reranked"],
+        )
+
+    # With allow_degraded=True it explicitly reports unavailable_stages instead of pretending success.
+    degraded = evaluate_stages(
+        queries=queries,
+        records=profile_and_split().eligible_evidence[:2],
+        query_embeddings=q_embs,
+        stages=["lexical_only", "hybrid_reranked"],
+        allow_degraded=True,
+    )
+    assert "hybrid_reranked" in degraded["unavailable_stages"]
+    assert "hybrid_reranked" not in degraded["executed_stages"]

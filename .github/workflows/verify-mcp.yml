@@ -1,0 +1,82 @@
+name: Verify MCP Server & Retrieval Evaluation
+
+on:
+  push:
+    branches: [dev/deven, develop]
+  pull_request:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mcp-offline-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RUN_DB_INTEGRATION_TESTS: "false"
+      RUN_REAL_EMBEDDING_TESTS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r backend/requirements.txt
+      - run: python -m compileall -q backend scripts mcp_server
+      - run: python -c "from mcp_server.server import app; assert app is not None; app.openapi(); print('MCP OpenAPI PASS')"
+      - run: python -m pytest -q backend/tests/test_mcp_scope.py backend/tests/test_evaluate_retrieval.py backend/tests/test_mock_department.py backend/tests/test_retrieval.py backend/tests/test_hybrid_search.py backend/tests/test_incidents.py -rs
+      - run: python -m scripts.verify_mcp
+
+  mcp-docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build MCP Docker image
+        run: docker build --no-cache -f mcp_server/Dockerfile -t nyay-saathi-mcp:ci .
+      - name: Check dependencies and OpenAPI inside image
+        run: |
+          docker run --rm --label nyay-ci-owner=verify-mcp nyay-saathi-mcp:ci python -m pip check
+          docker run --rm --label nyay-ci-owner=verify-mcp nyay-saathi-mcp:ci python -c "from mcp_server.server import app; assert app is not None; app.openapi(); print('Docker OpenAPI PASS')"
+      - name: Start, probe, restart, and clean up container
+        env:
+          EPHEMERAL_SECRET: "ci-ephemeral-mcp-test-secret-32chars"
+        run: |
+          set -e
+          NAME="nyay-mcp-ci-${{ github.run_id }}"
+          cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run -d --name "$NAME" --label nyay-ci-owner=verify-mcp \
+            -p 127.0.0.1:8010:8010 \
+            -e MCP_JWT_SECRET="$EPHEMERAL_SECRET" \
+            nyay-saathi-mcp:ci
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:8010/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8010/health
+          curl -sf http://127.0.0.1:8010/openapi.json >/dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8010/ready)" = "503"
+          docker restart "$NAME"
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:8010/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8010/health
+
+  retrieval-evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r backend/requirements.txt
+      - run: python -m scripts.evaluate_retrieval --top-k 3
+      - name: Reject missing query embeddings file
+        run: |
+          if python -m scripts.evaluate_retrieval --query-embeddings /tmp/does-not-exist.json --stages dense_only; then
+            exit 1
+          fi

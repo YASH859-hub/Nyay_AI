@@ -1,8 +1,8 @@
-"""Short-lived server-signed JWT authentication and CallerScope enforcement (D13).
+"""Short-lived server-signed JWT authentication and CallerScope enforcement (FIX-03).
 
 Never trusts unsigned raw headers or client-supplied authorization claims.
-Rejects missing, malformed, expired, bad-signature, wrong-issuer, or wrong-audience
-tokens with ``ScopeDeniedError`` (code: ``SCOPE_DENIED``).
+Rejects missing, malformed, expired, bad-signature, wrong-issuer, wrong-audience,
+oversized-lifetime, or invalid-agent tokens with ``ScopeDeniedError`` / ``AuthError``.
 """
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -18,16 +19,26 @@ DEFAULT_ISSUER = "nyay-saathi-fastapi"
 DEFAULT_AUDIENCE = "nyay-saathi-mcp"
 DEFAULT_TTL_SECONDS = 300
 MAX_TTL_SECONDS = 900
+CLOCK_SKEW_SECONDS = 30
 
 ALLOWED_ROLES = frozenset({"CITIZEN", "OFFICER", "SUPERVISOR", "SYSTEM_AGENT"})
+APPROVED_AGENT_IDS = frozenset({"A01", "A02", "A03", "A04", "A05", "A06"})
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class ScopeDeniedError(PermissionError):
-    """Raised when a caller token or scope check fails."""
+    """Raised when an authenticated or unauthenticated caller lacks permission."""
 
-    def __init__(self, message: str = "Caller is not authorized to access this resource.") -> None:
+    def __init__(
+        self,
+        message: str = "Caller is not authorized to access this resource.",
+        *,
+        error_code: str = "SCOPE_DENIED",
+        http_status: int = 403,
+    ) -> None:
         super().__init__(message)
-        self.error_code = "SCOPE_DENIED"
+        self.error_code = error_code
+        self.http_status = http_status
 
 
 @dataclass(frozen=True)
@@ -59,6 +70,10 @@ def _validate_secret(secret: str) -> bytes:
     return secret.encode("utf-8")
 
 
+def _is_clean_token(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and not _CONTROL_RE.search(value)
+
+
 def mint_caller_scope_jwt(
     scope: CallerScope,
     *,
@@ -71,6 +86,10 @@ def mint_caller_scope_jwt(
     """Mint a short-lived HS256 JWT encoding verified ``CallerScope`` claims."""
     if scope.role not in ALLOWED_ROLES:
         raise ValueError(f"Unsupported role: {scope.role!r}")
+    if scope.agent_id is not None and scope.agent_id not in APPROVED_AGENT_IDS:
+        raise ValueError(f"Unsupported agent_id: {scope.agent_id!r}")
+    if scope.role == "SYSTEM_AGENT" and scope.agent_id not in APPROVED_AGENT_IDS:
+        raise ValueError("SYSTEM_AGENT requires a valid approved agent_id.")
     if isinstance(ttl_seconds, bool) or not (1 <= ttl_seconds <= MAX_TTL_SECONDS):
         raise ValueError(f"ttl_seconds must be between 1 and {MAX_TTL_SECONDS}.")
 
@@ -110,9 +129,9 @@ def verify_caller_scope_jwt(
     audience: str = DEFAULT_AUDIENCE,
     now_epoch: int | None = None,
 ) -> CallerScope:
-    """Verify HS256 JWT signature, expiry, issuer, audience, and scope claims."""
+    """Verify HS256 JWT signature, iat/exp/lifetime, issuer, audience, and scope claims."""
     if not isinstance(token, str) or not token.strip():
-        raise ScopeDeniedError("Missing caller scope token.")
+        raise ScopeDeniedError("Missing caller scope token.", error_code="SCOPE_DENIED", http_status=401)
 
     raw = token.strip()
     if raw.lower().startswith("bearer "):
@@ -120,7 +139,7 @@ def verify_caller_scope_jwt(
 
     parts = raw.split(".")
     if len(parts) != 3 or not all(parts):
-        raise ScopeDeniedError("Malformed caller scope token.")
+        raise ScopeDeniedError("Malformed caller scope token.", error_code="SCOPE_DENIED", http_status=401)
 
     h_b64, p_b64, s_b64 = parts
     try:
@@ -128,55 +147,72 @@ def verify_caller_scope_jwt(
         payload = json.loads(_b64url_decode(p_b64).decode("utf-8"))
         provided_sig = _b64url_decode(s_b64)
     except Exception:
-        raise ScopeDeniedError("Invalid caller scope token encoding.") from None
+        raise ScopeDeniedError("Invalid caller scope token encoding.", error_code="SCOPE_DENIED", http_status=401) from None
 
     if not isinstance(header, dict) or header.get("alg") != "HS256":
-        raise ScopeDeniedError("Unsupported token algorithm.")
+        raise ScopeDeniedError("Unsupported token algorithm.", error_code="SCOPE_DENIED", http_status=401)
     if not isinstance(payload, dict):
-        raise ScopeDeniedError("Invalid token payload.")
+        raise ScopeDeniedError("Invalid token payload.", error_code="SCOPE_DENIED", http_status=401)
 
     key = _validate_secret(secret)
     signing_input = f"{h_b64}.{p_b64}".encode("ascii")
     expected_sig = hmac.new(key, signing_input, hashlib.sha256).digest()
     if not hmac.compare_digest(provided_sig, expected_sig):
-        raise ScopeDeniedError("Invalid caller scope token signature.")
+        raise ScopeDeniedError("Invalid caller scope token signature.", error_code="SCOPE_DENIED", http_status=401)
 
     now = int(time.time()) if now_epoch is None else int(now_epoch)
+    iat = payload.get("iat")
     exp = payload.get("exp")
+    if isinstance(iat, bool) or not isinstance(iat, (int, float)):
+        raise ScopeDeniedError("Missing or invalid iat claim.", error_code="SCOPE_DENIED", http_status=401)
     if isinstance(exp, bool) or not isinstance(exp, (int, float)) or exp <= now:
-        raise ScopeDeniedError("Caller scope token has expired.")
+        raise ScopeDeniedError("Caller scope token has expired.", error_code="SCOPE_DENIED", http_status=401)
+    if iat > now + CLOCK_SKEW_SECONDS:
+        raise ScopeDeniedError("Caller scope token issued in the future.", error_code="SCOPE_DENIED", http_status=401)
+    if exp - iat <= 0 or exp - iat > MAX_TTL_SECONDS:
+        raise ScopeDeniedError("Caller scope token lifetime exceeds limit.", error_code="SCOPE_DENIED", http_status=401)
     if payload.get("iss") != issuer or payload.get("aud") != audience:
-        raise ScopeDeniedError("Caller scope token issuer or audience mismatch.")
+        raise ScopeDeniedError("Caller scope token issuer or audience mismatch.", error_code="SCOPE_DENIED", http_status=401)
 
     caller_id = payload.get("sub")
     role = payload.get("role")
     trace_id = payload.get("trace_id")
-    if not isinstance(caller_id, str) or not caller_id.strip():
-        raise ScopeDeniedError("Missing caller_id claim.")
+    if not _is_clean_token(caller_id):
+        raise ScopeDeniedError("Missing caller_id claim.", error_code="SCOPE_DENIED", http_status=401)
     if role not in ALLOWED_ROLES:
-        raise ScopeDeniedError("Invalid caller role claim.")
-    if not isinstance(trace_id, str) or not trace_id.strip():
-        raise ScopeDeniedError("Missing trace_id claim.")
+        raise ScopeDeniedError("Invalid caller role claim.", error_code="SCOPE_DENIED", http_status=403)
+    if not _is_clean_token(trace_id):
+        raise ScopeDeniedError("Missing trace_id claim.", error_code="SCOPE_DENIED", http_status=401)
+
+    agent_id = payload.get("agent_id")
+    if agent_id is not None and agent_id not in APPROVED_AGENT_IDS:
+        raise ScopeDeniedError("Unknown agent_id claim.", error_code="SCOPE_DENIED", http_status=403)
+    if role == "SYSTEM_AGENT" and agent_id is None:
+        raise ScopeDeniedError("SYSTEM_AGENT requires an approved agent_id.", error_code="SCOPE_DENIED", http_status=403)
 
     def _parse_allowlist(claim_name: str) -> frozenset[str] | None:
         raw_list = payload.get(claim_name)
         if raw_list is None:
             return None
-        if not isinstance(raw_list, list) or not all(isinstance(v, str) and v.strip() for v in raw_list):
-            raise ScopeDeniedError(f"Invalid {claim_name} claim.")
+        if not isinstance(raw_list, list) or not all(_is_clean_token(v) for v in raw_list):
+            raise ScopeDeniedError(f"Invalid {claim_name} claim.", error_code="SCOPE_DENIED", http_status=403)
         return frozenset(v.strip() for v in raw_list)
 
     include_sensitive = payload.get("include_sensitive", False)
     if type(include_sensitive) is not bool:
-        raise ScopeDeniedError("Invalid include_sensitive claim.")
+        raise ScopeDeniedError("Invalid include_sensitive claim.", error_code="SCOPE_DENIED", http_status=403)
+
+    case_id = payload.get("case_id")
+    if case_id is not None and not _is_clean_token(case_id):
+        raise ScopeDeniedError("Invalid case_id claim.", error_code="SCOPE_DENIED", http_status=403)
 
     return CallerScope(
         caller_id=caller_id.strip(),
         role=role,
-        agent_id=payload.get("agent_id"),
+        agent_id=agent_id,
         allowed_departments=_parse_allowlist("allowed_departments"),
         allowed_talukas=_parse_allowlist("allowed_talukas"),
         include_sensitive=include_sensitive,
-        case_id=payload.get("case_id"),
+        case_id=case_id.strip() if isinstance(case_id, str) else None,
         trace_id=trace_id.strip(),
     )

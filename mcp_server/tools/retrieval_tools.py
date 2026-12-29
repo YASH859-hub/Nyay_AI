@@ -1,11 +1,10 @@
-"""A03 historical retrieval read-only MCP tools (D13)."""
+"""A03 historical retrieval read-only MCP tools (FIX-03 / FIX-04 / FIX-07)."""
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from backend.app.intelligence.agents.retrieval import retrieve_similar_grievances
-from backend.app.intelligence.retrieval.scope import RetrievalScope, is_record_in_scope
+from backend.app.intelligence.retrieval.scope import RetrievalScope, _normalize_status, is_record_in_scope
 from backend.app.intelligence.retrieval.sparse_search import search_sparse_local
 from mcp_server.auth import CallerScope, ScopeDeniedError
 
@@ -16,8 +15,15 @@ def _bound_k(raw_k: Any, default: int = 3) -> int:
     if raw_k is None:
         return default
     if isinstance(raw_k, bool) or not isinstance(raw_k, int):
-        return default
+        raise ValueError("k must be an integer.")
     return max(1, min(MAX_K, raw_k))
+
+
+def _require_internal_retrieval_access(scope: CallerScope) -> None:
+    if scope.role == "CITIZEN":
+        raise ScopeDeniedError("Citizens cannot directly invoke internal retrieval tools.")
+    if scope.role in {"OFFICER", "SUPERVISOR"} and scope.allowed_departments is None:
+        raise ScopeDeniedError("Staff caller requires explicit department jurisdiction.")
 
 
 def semantic_search(
@@ -28,7 +34,10 @@ def semantic_search(
     embedding_service: Any = None,
     records: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    # Always enforce completed_only=True and verified CallerScope (never trust caller include_sensitive).
+    _require_internal_retrieval_access(scope)
+    # Lazy import keeps MCP startup lean and CI-safe.
+    from backend.app.intelligence.agents.retrieval import retrieve_similar_grievances
+
     return retrieve_similar_grievances(
         str(arguments.get("query", "")),
         category_id=arguments.get("category_id"),
@@ -52,6 +61,7 @@ def lexical_search(
     *,
     records: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
+    _require_internal_retrieval_access(scope)
     r_scope = RetrievalScope(
         category_id=arguments.get("category_id"),
         department_id=arguments.get("department_id"),
@@ -69,14 +79,15 @@ def lexical_search(
     )
     if not hits:
         return {
-            "results": [],
+            "matches": [],
+            "retrieval_available": True,
             "abstained": True,
             "reason": "insufficient_evidence",
         }
     return {
-        "results": [
+        "matches": [
             {
-                "history_id": h.grievance_id,
+                "reference_id": h.grievance_id,
                 "evidence_reference": h.evidence_reference,
                 "category_id": h.category_id,
                 "department_id": h.department_id,
@@ -87,6 +98,7 @@ def lexical_search(
             }
             for h in hits
         ],
+        "retrieval_available": True,
         "abstained": False,
         "reason": None,
     }
@@ -98,10 +110,13 @@ def get_historical_case(
     *,
     history_by_id: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
+    _require_internal_retrieval_access(scope)
     history_id = str(arguments.get("history_id", "")).strip()
+    if not history_id:
+        raise ValueError("history_id is required.")
     record = history_by_id.get(history_id)
     if record is None:
-        return {"status": "error", "error_code": "NOT_FOUND", "message": "Historical case not found."}
+        raise LookupError("Historical case not found.")
 
     r_scope = RetrievalScope(
         allowed_departments=scope.allowed_departments,
@@ -113,11 +128,11 @@ def get_historical_case(
         raise ScopeDeniedError("Caller is not authorized to access this record.")
 
     return {
-        "history_id": history_id,
+        "reference_id": history_id,
         "category_id": record["category_id"],
         "department_id": record["department_id"],
         "taluka": record.get("taluka_name") or record.get("broad_location_taluka"),
-        "status": record["status"],
+        "grievance_status": _normalize_status(record["status"]),
         "complaint_text_redacted": record.get("complaint_text_redacted", ""),
         "resolution_text_redacted": record.get("resolution_text_redacted", ""),
         "resolution_actor": record.get("resolution_actor"),

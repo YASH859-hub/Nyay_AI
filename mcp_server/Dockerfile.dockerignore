@@ -1,0 +1,36 @@
+# Scoped build context for mcp_server/Dockerfile (FIX-02).
+# Keeps root .dockerignore untouched for the main backend image.
+**
+!mcp_server/
+!mcp_server/**
+!backend/
+!backend/__init__.py
+!backend/app/
+!backend/app/__init__.py
+!backend/app/schemas/
+!backend/app/schemas/__init__.py
+!backend/app/schemas/embedding.py
+!backend/app/intelligence/
+!backend/app/intelligence/__init__.py
+!backend/app/intelligence/retrieval/
+!backend/app/intelligence/retrieval/**
+!backend/app/intelligence/incidents/
+!backend/app/intelligence/incidents/**
+!backend/app/intelligence/agents/
+!backend/app/intelligence/agents/__init__.py
+!backend/app/intelligence/agents/retrieval.py
+!backend/app/intelligence/agents/incident.py
+!data/
+!data/raw/
+!data/raw/*.csv
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.log
+**/artifacts/
+**/data/processed/
+**/.git/
+**/.venv/
