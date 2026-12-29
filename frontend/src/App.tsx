@@ -15,13 +15,25 @@ import Administration from "./pages/Administration";
 import CitizenDashboard from "./pages/citizen/CitizenDashboard";
 import SubmitGrievance from "./pages/citizen/SubmitGrievance";
 import MyGrievances from "./pages/citizen/MyGrievances";
-import GrievanceDetails from "./pages/citizen/GrievanceDetails";
+import CitizenGrievanceDetails from "./pages/citizen/GrievanceDetails";
+import UpdateGrievance from "./pages/officer/UpdateGrievance";
+import OfficerGrievanceDetails from "./pages/officer/GrievanceDetails";
 import TrackGrievance from "./pages/citizen/TrackGrievance";
 import CitizenProfile from "./pages/citizen/CitizenProfile";
 import HelpSupport from "./pages/citizen/HelpSupport";
 import CitizenProtectedRoute from "./components/citizen/CitizenProtectedRoute";
 import PublicHeader from "./components/PublicHeader";
 import { Alert, Button, Card } from "./components/ui";
+import { useAuth } from "./auth/AuthContext";
+import OfficerProtectedRoute from "./auth/OfficerProtectedRoute";
+import OfficerDashboard from "./pages/officer/OfficerDashboard";
+import DepartmentQueue from "./pages/officer/DepartmentQueue";
+import AssignedToMe from "./pages/officer/AssignedToMe";
+import Escalations from "./pages/officer/Escalations";
+import ReportsAnalytics from "./pages/officer/ReportsAnalytics";
+import MyProfile from "./pages/officer/MyProfile";
+import Notifications from "./pages/officer/Notifications";
+import OfficerPageShell from "./components/officer/OfficerPageShell";
 
 function Landing() {
   const { t } = useLanguage();
@@ -116,6 +128,7 @@ const loginConfig = {
 function Login({ role }: { role: keyof typeof loginConfig }) {
   const { t } = useLanguage();
   const navigate = useNavigate();
+  const { refreshUser } = useAuth();
   const config = loginConfig[role];
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
@@ -160,6 +173,11 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
 
       if (role === "citizen") {
         navigate("/citizen/dashboard", { replace: true });
+        return;
+      }
+      if (role === "officer") {
+        await refreshUser();
+        navigate("/officer/dashboard", { replace: true });
         return;
       }
       setAuthSuccess(t("authSuccess"));
@@ -265,7 +283,7 @@ function App() {
           path="/citizen/grievance/:id"
           element={
             <CitizenProtectedRoute>
-              <GrievanceDetails />
+              <CitizenGrievanceDetails />
             </CitizenProtectedRoute>
           }
         />
@@ -295,6 +313,17 @@ function App() {
         />
         <Route path="/administration" element={<Administration />} />
         <Route path="/login/officer" element={<Login role="officer" />} />
+                        <Route element={<OfficerProtectedRoute />}>
+          <Route path="/officer/dashboard" element={<OfficerPageShell><OfficerDashboard /></OfficerPageShell>} />
+          <Route path="/officer/queue" element={<OfficerPageShell><DepartmentQueue /></OfficerPageShell>} />
+          <Route path="/officer/assigned" element={<OfficerPageShell><AssignedToMe /></OfficerPageShell>} />
+          <Route path="/officer/escalations" element={<OfficerPageShell><Escalations /></OfficerPageShell>} />
+          <Route path="/officer/reports" element={<OfficerPageShell><ReportsAnalytics /></OfficerPageShell>} />
+          <Route path="/officer/profile" element={<OfficerPageShell><MyProfile /></OfficerPageShell>} />
+          <Route path="/officer/notifications" element={<OfficerPageShell><Notifications /></OfficerPageShell>} />
+          <Route path="/officer/grievances/:id" element={<OfficerPageShell><OfficerGrievanceDetails /></OfficerPageShell>} />
+          <Route path="/officer/grievances/:id/update" element={<OfficerPageShell><UpdateGrievance /></OfficerPageShell>} />
+        </Route>
         <Route path="/login/supervisor" element={<Login role="supervisor" />} />
         <Route path="/login/admin" element={<Login role="admin" />} />
         <Route path="*" element={<Landing />} />
@@ -304,4 +333,3 @@ function App() {
 }
 
 export default App;
-

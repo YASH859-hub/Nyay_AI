@@ -10,7 +10,7 @@ export interface DepartmentMembership {
 
 export interface CurrentUser {
   user_id: string
-  display_name: string
+  display_name: string | null
   platform_role: PlatformRole
   preferred_language: 'en' | 'hi' | 'mr'
   taluka_name: string | null
