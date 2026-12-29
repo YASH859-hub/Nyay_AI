@@ -1,0 +1,253 @@
+name: Deploy Backend to Azure Container Apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target GitHub Environment (staging or production)"
+        required: true
+        default: "staging"
+        type: choice
+        options:
+          - staging
+          - production
+      verify_database_health:
+        description: "Verify live /api/v1/health/database returns HTTP 200 after deployment"
+        required: true
+        default: true
+        type: boolean
+  push:
+    branches: [develop]
+    paths:
+      - "backend/**"
+      - "data/raw/**"
+      - ".dockerignore"
+      - "docker-compose.yml"
+      - "scripts/run_notification_dispatcher.py"
+      - "scripts/run_sla_monitor.py"
+      - ".github/workflows/deploy-azure-backend.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azure-backend-${{ inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-smoke-test:
+    name: Build & Hardened Container Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NYAY_IGNORE_ENV_FILE: "true"
+      RUN_DB_INTEGRATION_TESTS: "false"
+      RUN_REAL_EMBEDDING_TESTS: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies and run offline gates
+        run: |
+          python -m pip install -r backend/requirements.txt
+          python -m pytest -q backend/tests/test_docker_hardening.py -rs
+          python -m pytest -q backend/tests -m "not integration" -rs
+          python -m scripts.verify_location
+
+      - name: Validate docker-compose configuration
+        run: docker compose config --quiet
+
+      - name: Build hardened backend image
+        run: |
+          docker build \
+            --file backend/Dockerfile \
+            --build-arg "GIT_SHA=${{ github.sha }}" \
+            --tag "nyay-saathi-backend:ci-${{ github.sha }}" \
+            .
+
+      - name: Smoke test hardened read-only non-root container
+        run: |
+          set -euo pipefail
+          IMAGE="nyay-saathi-backend:ci-${{ github.sha }}"
+          CONTAINER="nyay-backend-smoke-${{ github.run_id }}"
+          cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          # 1. Confirm non-root UID 10001 and zero pip dependency conflicts inside image
+          UID_VAL="$(docker run --rm "$IMAGE" id -u)"
+          test "$UID_VAL" = "10001"
+          docker run --rm "$IMAGE" python -m pip check
+
+          # 2. Start container with strict read-only rootfs, dropped capabilities, and no-new-privileges
+          docker run -d \
+            --name "$CONTAINER" \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            -p 127.0.0.1:8000:8000 \
+            -e APP_ENV=production \
+            -e NYAY_IGNORE_ENV_FILE=true \
+            -e LLM_PROVIDER=disabled \
+            "$IMAGE"
+
+          # 3. Wait for /health liveness probe
+          READY="false"
+          for _ in $(seq 1 25); do
+            if curl -sf http://127.0.0.1:8000/health >/dev/null; then
+              READY="true"
+              break
+            fi
+            sleep 1
+          done
+          test "$READY" = "true"
+
+          curl -sf http://127.0.0.1:8000/health
+          echo ""
+          curl -sf http://127.0.0.1:8000/openapi.json >/dev/null
+
+          # 4. Unconfigured database health probe must fail closed with HTTP 503 (never 500)
+          DB_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/v1/health/database)"
+          test "$DB_CODE" = "503"
+
+          # 5. Confirm graceful restart & clean recovery
+          docker restart "$CONTAINER"
+          READY="false"
+          for _ in $(seq 1 25); do
+            if curl -sf http://127.0.0.1:8000/health >/dev/null; then
+              READY="true"
+              break
+            fi
+            sleep 1
+          done
+          test "$READY" = "true"
+
+  deploy-azure:
+    name: Push to ACR & Deploy Azure Container App
+    needs: build-and-smoke-test
+    # Runs on manual workflow_dispatch OR automatically on develop ONLY when AZURE_DEPLOY_ENABLED == 'true'
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/develop' && vars.AZURE_DEPLOY_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment || 'staging' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate required Azure deployment configuration
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          AZURE_ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
+          AZURE_CONTAINER_APP_NAME: ${{ vars.AZURE_CONTAINER_APP_NAME }}
+        run: |
+          set -euo pipefail
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_ACR_NAME AZURE_CONTAINER_APP_NAME; do
+            if [ -z "${!name:-}" ]; then
+              echo "Missing required GitHub environment secret/variable: $name (see docs/azure-backend-deployment.md)"
+              exit 1
+            fi
+          done
+
+      - name: Azure Login via GitHub OIDC (no static credentials)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build and push immutable SHA-tagged image to ACR
+        env:
+          AZURE_ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ACR_LOGIN_SERVER="${AZURE_ACR_NAME}.azurecr.io"
+          IMAGE_URI="${ACR_LOGIN_SERVER}/nyay-saathi-backend:${GIT_SHA}"
+          az acr login --name "$AZURE_ACR_NAME"
+          docker build \
+            --file backend/Dockerfile \
+            --build-arg "GIT_SHA=${GIT_SHA}" \
+            --tag "$IMAGE_URI" \
+            .
+          docker push "$IMAGE_URI"
+          echo "IMAGE_URI=${IMAGE_URI}" >> "$GITHUB_ENV"
+
+      - name: Deploy new immutable revision to Azure Container Apps
+        env:
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          AZURE_CONTAINER_APP_NAME: ${{ vars.AZURE_CONTAINER_APP_NAME }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GIT_SHA:0:8}"
+          REV_SUFFIX="sha-${SHORT_SHA}-${{ github.run_attempt }}"
+          az containerapp update \
+            --name "$AZURE_CONTAINER_APP_NAME" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --image "$IMAGE_URI" \
+            --revision-suffix "$REV_SUFFIX" \
+            --output none
+
+          FQDN="$(az containerapp show \
+            --name "$AZURE_CONTAINER_APP_NAME" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --query "properties.configuration.ingress.fqdn" \
+            -o tsv)"
+          echo "APP_FQDN=${FQDN}" >> "$GITHUB_ENV"
+          echo "REV_SUFFIX=${REV_SUFFIX}" >> "$GITHUB_ENV"
+
+      - name: Verify live HTTPS liveness and readiness probes
+        env:
+          VERIFY_DB: ${{ inputs.verify_database_health == false && 'false' || 'true' }}
+        run: |
+          set -euo pipefail
+          BASE_URL="https://${APP_FQDN}"
+
+          HEALTH_OK="false"
+          for _ in $(seq 1 24); do
+            if curl -sf "${BASE_URL}/health" >/dev/null; then
+              HEALTH_OK="true"
+              break
+            fi
+            sleep 5
+          done
+          test "$HEALTH_OK" = "true"
+          echo "Live /health: PASS"
+
+          if [ "$VERIFY_DB" = "true" ]; then
+            DB_OK="false"
+            for _ in $(seq 1 12); do
+              if curl -sf "${BASE_URL}/api/v1/health/database" >/dev/null; then
+                DB_OK="true"
+                break
+              fi
+              sleep 5
+            done
+            test "$DB_OK" = "true"
+            echo "Live /api/v1/health/database: PASS"
+          fi
+
+      - name: Write deployment summary
+        if: always()
+        run: |
+          {
+            echo "### Azure Backend Deployment Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Environment | \`${{ inputs.environment || 'staging' }}\` |"
+            echo "| Commit SHA | \`${{ github.sha }}\` |"
+            echo "| Image | \`${IMAGE_URI:-not-built}\` |"
+            echo "| Revision Suffix | \`${REV_SUFFIX:-n/a}\` |"
+            echo "| Live URL | ${APP_FQDN:+https://${APP_FQDN}} |"
+          } >> "$GITHUB_STEP_SUMMARY"

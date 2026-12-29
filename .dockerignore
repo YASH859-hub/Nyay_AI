@@ -1,10 +1,26 @@
+# Strict allowlist build context for backend/Dockerfile (zero secrets, tests, or VCS files)
 **
-!backend/
+
+# Backend runtime package and pinned dependencies
+!backend/__init__.py
 !backend/app/
 !backend/app/**
 !backend/requirements.txt
+
+# Authoritative static CSV master pack loaded at startup
 !data/
 !data/raw/
 !data/raw/*.csv
-**/__pycache__
+
+# Optional background worker CLIs (Azure Container Apps Jobs reuse the exact backend image)
+!scripts/run_notification_dispatcher.py
+!scripts/run_sla_monitor.py
+
+# Defensive exclusions inside allowlisted trees
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
 **/.env*
+**/*.db
+**/*.sqlite*
+**/*.log
