@@ -2,6 +2,7 @@
 **
 
 # Backend runtime package and pinned dependencies
+!backend/
 !backend/__init__.py
 !backend/app/
 !backend/app/**
@@ -13,6 +14,7 @@
 !data/raw/*.csv
 
 # Optional background worker CLIs (Azure Container Apps Jobs reuse the exact backend image)
+!scripts/
 !scripts/run_notification_dispatcher.py
 !scripts/run_sla_monitor.py
 

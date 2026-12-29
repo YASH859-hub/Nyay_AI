@@ -52,10 +52,15 @@ def test_root_dockerignore_enforces_strict_allowlist_and_secret_exclusions() -> 
     ]
     assert lines[0] == "**"
     for required_allow in (
+        "!backend/",
         "!backend/__init__.py",
+        "!backend/app/",
         "!backend/app/**",
         "!backend/requirements.txt",
+        "!data/",
+        "!data/raw/",
         "!data/raw/*.csv",
+        "!scripts/",
         "!scripts/run_notification_dispatcher.py",
         "!scripts/run_sla_monitor.py",
     ):
@@ -118,4 +123,18 @@ def test_azure_deploy_workflow_and_runbook_security_contract() -> None:
     assert "az containerapp update" in wf_text
     # Auto-deploy on push to develop is safely gated behind explicit opt-in variable
     assert "vars.AZURE_DEPLOY_ENABLED == 'true'" in wf_text
+    # Smoke test supplies a production HTTPS CORS origin so APP_ENV=production validates cleanly
+    assert "CORS_ALLOWED_ORIGINS=" in wf_text
+
+    # Confirm Settings() actually accepts the exact production smoke-test env combination
+    from backend.app.core.config import Settings
+
+    prod_smoke = Settings(
+        _env_file=None,
+        app_env="production",
+        llm_provider="disabled",
+        cors_allowed_origins=["https://smoke-test.example.invalid"],
+    )
+    assert prod_smoke.app_env == "production"
+    assert prod_smoke.llm_provider == "disabled"
 

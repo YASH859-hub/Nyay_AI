@@ -92,6 +92,7 @@ az containerapp create `
     PORT=8000 `
     UVICORN_WORKERS=1 `
     LLM_PROVIDER=disabled `
+    'CORS_ALLOWED_ORIGINS=["https://<haroon-frontend-domain>"]' `
     AI_AUDIT_ENABLED=true `
     LANGFUSE_ENABLED=false `
     NOTIFICATIONS_ENABLED=false `
@@ -195,11 +196,12 @@ In **GitHub -> Repository Settings -> Environments -> `staging`**:
   - `AZURE_CLIENT_ID` = `$APP_REG.appId`
   - `AZURE_TENANT_ID` = `$TENANT_ID`
   - `AZURE_SUBSCRIPTION_ID` = `$SUBSCRIPTION_ID`
-- Add **Variables**:
+- Add **Variables** (in the `staging` Environment):
   - `AZURE_RESOURCE_GROUP` = `rg-nyay-saathi`
   - `AZURE_ACR_NAME` = `nyaysaathiacr01`
   - `AZURE_CONTAINER_APP_NAME` = `ca-nyay-backend`
-  - `AZURE_DEPLOY_ENABLED` = `true` *(optional: enables automatic staging deploys on push to `develop`; leave unset/false if you prefer manual `workflow_dispatch` deploys only)*
+- *(Optional auto-deploy on `develop` push)* Add a **Repository-level Variable** (Settings -> Secrets and variables -> Actions -> Variables — must be Repository-level so GitHub Actions job-level `if:` can evaluate it):
+  - `AZURE_DEPLOY_ENABLED` = `true` *(leave unset/false to deploy only via manual `workflow_dispatch`)*
 
 ---
 
