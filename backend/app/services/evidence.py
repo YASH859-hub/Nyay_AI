@@ -25,7 +25,6 @@ from ..intelligence.evidence.assessment import (
     LinkedEvidenceAssessment,
     assess_linked_evidence_pair,
 )
-from ..intelligence.orchestration.redaction import redact_text
 from ..models.grievance import Grievance
 from ..models.grievance_attachment import GrievanceAttachment, GrievanceAttachmentAudit
 from ..repositories.category import CategoryRepository
@@ -1843,7 +1842,12 @@ class EvidenceService:
                     expected_sha256=after_sha256,
                 )
 
-            safe_note = redact_text(officer_note) if officer_note else None
+            if officer_note:
+                from ..intelligence.orchestration.redaction import redact_text
+
+                safe_note: str | None = redact_text(officer_note)
+            else:
+                safe_note = None
             try:
                 assessments.append(
                     assess_linked_evidence_pair(
