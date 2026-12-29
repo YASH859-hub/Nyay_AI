@@ -17,6 +17,11 @@ from sqlalchemy.orm import Session
 
 from ..core.config import Settings, get_settings
 from ..core.exceptions import AuthorizationError
+from ..intelligence.evidence.assessment import (
+    EvidenceImage,
+    LinkedEvidenceAssessment,
+    assess_linked_evidence_pair,
+)
 from ..models.grievance import Grievance
 from ..models.grievance_attachment import GrievanceAttachment, GrievanceAttachmentAudit
 from ..repositories.category import CategoryRepository
@@ -1731,6 +1736,151 @@ class EvidenceService:
                 additional_evidence=additional_evidence,
                 resolution_cycles=cycles,
             )
+
+    def assess_grievance_evidence(
+        self,
+        current_user: AuthenticatedUserContext,
+        grievance_id: UUID,
+    ) -> list[LinkedEvidenceAssessment]:
+        """Assess linked original/resolution photos for an authorized staff member."""
+        storage = self._require_enabled_and_storage()
+
+        with self._open_session() as session:
+            ev_repo = EvidenceRepository(session)
+            grievance = ev_repo.get_grievance_by_id(grievance_id)
+            if grievance is None:
+                raise GrievanceNotFoundError("Grievance not found.")
+
+            _, _, is_staff = self._resolve_read_actor(
+                session,
+                current_user,
+                grievance,
+                ev_repo,
+            )
+            if not is_staff:
+                raise EvidenceForbiddenError(
+                    "Evidence assessment is available to authorized staff only."
+                )
+
+            is_sensitive, identity_hiding = self._effective_sensitivity(
+                session,
+                grievance,
+            )
+            if is_sensitive or identity_hiding:
+                return []
+
+            attachments = ev_repo.list_linked_for_comparison(grievance.id)
+            resolutions = ev_repo.list_resolutions_for_grievance(grievance.id)
+
+            originals = [
+                row for row in attachments
+                if row.evidence_type == EvidenceType.CITIZEN_INITIAL.value
+            ]
+            resolution_photos = [
+                row for row in attachments
+                if row.evidence_type == EvidenceType.OFFICER_RESOLUTION.value
+                and row.resolution_id is not None
+            ]
+            resolution_notes = {
+                resolution.id: resolution.internal_resolution_notes
+                for resolution in resolutions
+            }
+
+            # Copy only the fields needed after closing the database session.
+            pair_rows = [
+                (
+                    before.id,
+                    before.storage_bucket,
+                    before.storage_object_key,
+                    before.file_size_bytes,
+                    before.content_sha256,
+                    after.id,
+                    after.storage_bucket,
+                    after.storage_object_key,
+                    after.file_size_bytes,
+                    after.content_sha256,
+                    resolution_notes.get(after.resolution_id),
+                )
+                for before in originals
+                for after in resolution_photos
+                if before.grievance_id == after.grievance_id
+            ]
+
+        assessments: list[LinkedEvidenceAssessment] = []
+        for (
+            before_id,
+            before_bucket,
+            before_key,
+            before_size,
+            before_sha256,
+            after_id,
+            after_bucket,
+            after_key,
+            after_size,
+            after_sha256,
+            officer_note,
+        ) in pair_rows:
+            before_bytes = self._download_assessment_image(
+                storage,
+                bucket=before_bucket,
+                object_key=before_key,
+                expected_size_bytes=before_size,
+                expected_sha256=before_sha256,
+            )
+            after_bytes = self._download_assessment_image(
+                storage,
+                bucket=after_bucket,
+                object_key=after_key,
+                expected_size_bytes=after_size,
+                expected_sha256=after_sha256,
+            )
+
+            assessments.append(
+                assess_linked_evidence_pair(
+                    before_attachment_id=before_id,
+                    after_attachment_id=after_id,
+                    before=EvidenceImage(image_bytes=before_bytes),
+                    after=EvidenceImage(image_bytes=after_bytes),
+                    officer_note=officer_note,
+                )
+            )
+
+        return assessments
+
+    @staticmethod
+    def _download_assessment_image(
+        storage: EvidenceStoragePort,
+        *,
+        bucket: str,
+        object_key: str,
+        expected_size_bytes: int,
+        expected_sha256: str,
+    ) -> bytes:
+        """Download one bounded image and verify its stored size and SHA-256."""
+        try:
+            data = storage.download_object(
+                bucket=bucket,
+                object_key=object_key,
+                max_bytes=expected_size_bytes,
+            )
+        except EvidenceStorageError:
+            raise EvidenceStorageUnavailableError(
+                "Evidence image is unavailable for assessment."
+            ) from None
+        except Exception:
+            raise EvidenceStorageUnavailableError(
+                "Evidence image is unavailable for assessment."
+            ) from None
+
+        actual_sha256 = hashlib.sha256(data).hexdigest()
+        if (
+            len(data) != expected_size_bytes
+            or not hmac.compare_digest(actual_sha256, expected_sha256)
+        ):
+            raise EvidenceStorageUnavailableError(
+                "Evidence image integrity check failed before assessment."
+            )
+        return data
 
     def get_attachment_access(
         self,

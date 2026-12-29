@@ -33,6 +33,8 @@ from ...schemas.evidence import (
     EvidenceComparisonResponse,
     EvidenceType,
     EvidenceVariant,
+    EvidenceAssessmentPairResponse,
+    EvidenceAssessmentResponse,
 )
 from ...services.evidence import EvidenceService
 from ...services.evidence_image_processing import (
@@ -416,3 +418,50 @@ __all__ = [
     "grievance_evidence_router",
     "staff_evidence_router",
 ]
+
+@staff_evidence_router.get(
+    "/{grievance_id}/evidence-assessment",
+    response_model=EvidenceAssessmentResponse,
+    responses={
+        401: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        404: {"model": ApiErrorResponse},
+        503: {"model": ApiErrorResponse},
+    },
+    summary="Assess linked before-and-after evidence for authorized department staff",
+    operation_id="getStaffGrievanceEvidenceAssessment",
+)
+def get_staff_grievance_evidence_assessment(
+    response: Response,
+    grievance_id: UUID,
+    _: Annotated[None, Depends(reject_detail_query)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_department_staff)],
+    session: Annotated[Session, Depends(get_reference_db)],
+    storage: Annotated[EvidenceStoragePort | None, Depends(get_evidence_storage)],
+) -> EvidenceAssessmentResponse:
+    set_private_cache_headers(response)
+    service = EvidenceService(
+        _read_session_opener(session),
+        storage=storage,
+        settings=get_settings(),
+    )
+    linked_results = service.assess_grievance_evidence(current_user, grievance_id)
+
+    return EvidenceAssessmentResponse(
+        grievance_id=grievance_id,
+        pairs=[
+            EvidenceAssessmentPairResponse(
+                before_attachment_id=item.before_attachment_id,
+                after_attachment_id=item.after_attachment_id,
+                assessment=item.result.assessment.value,
+                possible_reuse=item.result.possible_reuse,
+                location_consistency=item.result.location_consistency.value,
+                timestamp_consistency=item.result.timestamp_consistency.value,
+                quality_observations=list(item.result.quality_observations),
+                observations=list(item.result.observations),
+                repair_proven=item.result.repair_proven,
+                officer_note=item.officer_note,
+            )
+            for item in linked_results
+        ],
+    )

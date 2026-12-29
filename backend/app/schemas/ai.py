@@ -204,6 +204,8 @@ class AISpeechTranscribeResponse(BaseModel):
     source: Literal["voice"] = "voice"
     complaint_text: str | None = Field(default=None, repr=False)
     language: str | None = None
+    language_probability: float | None = None
+    language_detection_method: str = "explicit"
     needs_review: StrictBool = True
     fallback: str | None = None
     language_fallback_used: StrictBool = False

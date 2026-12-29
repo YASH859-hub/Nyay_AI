@@ -519,10 +519,26 @@
             ],
             "title": "Language"
           },
+          "language_detection_method": {
+            "default": "explicit",
+            "title": "Language Detection Method",
+            "type": "string"
+          },
           "language_fallback_used": {
             "default": false,
             "title": "Language Fallback Used",
             "type": "boolean"
+          },
+          "language_probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language Probability"
           },
           "needs_review": {
             "default": true,
@@ -3316,6 +3332,118 @@
           "expires_in_seconds"
         ],
         "title": "EvidenceAccessResponse",
+        "type": "object"
+      },
+      "EvidenceAssessmentPairResponse": {
+        "additionalProperties": false,
+        "description": "Staff-only assessment signals for one before/after photo pair.",
+        "properties": {
+          "after_attachment_id": {
+            "format": "uuid",
+            "title": "After Attachment Id",
+            "type": "string"
+          },
+          "assessment": {
+            "enum": [
+              "HUMAN_REVIEW_REQUIRED",
+              "INCONCLUSIVE"
+            ],
+            "title": "Assessment",
+            "type": "string"
+          },
+          "before_attachment_id": {
+            "format": "uuid",
+            "title": "Before Attachment Id",
+            "type": "string"
+          },
+          "location_consistency": {
+            "enum": [
+              "MATCH",
+              "MISMATCH",
+              "UNKNOWN"
+            ],
+            "title": "Location Consistency",
+            "type": "string"
+          },
+          "observations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Observations",
+            "type": "array"
+          },
+          "officer_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Officer Note"
+          },
+          "possible_reuse": {
+            "title": "Possible Reuse",
+            "type": "boolean"
+          },
+          "quality_observations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Quality Observations",
+            "type": "array"
+          },
+          "repair_proven": {
+            "title": "Repair Proven",
+            "type": "boolean"
+          },
+          "timestamp_consistency": {
+            "enum": [
+              "MATCH",
+              "MISMATCH",
+              "UNKNOWN"
+            ],
+            "title": "Timestamp Consistency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "before_attachment_id",
+          "after_attachment_id",
+          "assessment",
+          "possible_reuse",
+          "location_consistency",
+          "timestamp_consistency",
+          "quality_observations",
+          "observations",
+          "repair_proven"
+        ],
+        "title": "EvidenceAssessmentPairResponse",
+        "type": "object"
+      },
+      "EvidenceAssessmentResponse": {
+        "additionalProperties": false,
+        "description": "Staff-only evidence assessment results grouped for a grievance.",
+        "properties": {
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "pairs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceAssessmentPairResponse"
+            },
+            "title": "Pairs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "pairs"
+        ],
+        "title": "EvidenceAssessmentResponse",
         "type": "object"
       },
       "EvidenceComparisonCycleResponse": {
@@ -9564,6 +9692,94 @@
         "summary": "Assign a submitted or reopened grievance to a department officer",
         "tags": [
           "Staff Grievance Workflow"
+        ]
+      }
+    },
+    "/api/v1/staff/grievances/{grievance_id}/evidence-assessment": {
+      "get": {
+        "operationId": "getStaffGrievanceEvidenceAssessment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceAssessmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Assess linked before-and-after evidence for authorized department staff",
+        "tags": [
+          "Staff Grievance Evidence"
         ]
       }
     },
