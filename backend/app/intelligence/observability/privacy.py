@@ -17,6 +17,8 @@ import math
 import re
 from typing import Any, Literal
 
+from ...core.coordinate_privacy import contains_precise_coordinates
+
 ORCHESTRATION_VERSION = "nyay-langgraph-v9.6.5"
 POLICY_VERSION = "nyay-master-policy-v9"
 
@@ -95,7 +97,9 @@ _FORBIDDEN_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE),  # Bearer token
     re.compile(r"\b(?:https?|postgres(?:ql)?|ftp)://\S+", re.IGNORECASE),  # URLs / DSNs
     re.compile(r"\b(?:sk-lf-|pk-lf-|sb_secret_|sb_publishable_|eyJhbGci)\S*", re.IGNORECASE),  # secrets
-    re.compile(r"-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}"),  # GPS coordinates
+    re.compile(r"-?\d{1,2}\.\d{3,}\s*[,;/]\s*-?\d{1,3}\.\d{3,}"),  # GPS coordinates
+    re.compile(r"\b(?:lat(?:itude)?|lon(?:gitude)?|lng)\s*[:=]\s*-?\d{1,3}(?:\.\d+)", re.IGNORECASE),  # labeled coords
+    re.compile(r"\bgeo:\s*-?\d{1,2}(?:\.\d+)?\s*,\s*-?\d{1,3}(?:\.\d+)?", re.IGNORECASE),  # geo: URI
     re.compile(r"[^\x20-\x7E]"),  # non-ASCII (e.g. Devanagari Marathi/Hindi free text)
 )
 
@@ -138,6 +142,8 @@ ALLOWED_LANGFUSE_METADATA_KEYS = frozenset(
 
 def contains_forbidden_telemetry_pattern(value: str) -> bool:
     """Return True if a string matches any forbidden PII, secret, URL, JWT, coord, or non-ASCII pattern."""
+    if contains_precise_coordinates(value):
+        return True
     return any(pattern.search(value) is not None for pattern in _FORBIDDEN_PATTERNS)
 
 

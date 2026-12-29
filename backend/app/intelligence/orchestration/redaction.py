@@ -6,6 +6,15 @@ from collections.abc import Mapping, Sequence
 import re
 from typing import TYPE_CHECKING, Any
 
+from ...core.coordinate_privacy import (
+    REDACTED_LOCATION_MARKER,
+    contains_precise_coordinates,
+    is_forbidden_coordinate_key,
+    normalize_metadata_key,
+    redact_precise_coordinates,
+    sanitize_nested_coordinate_metadata,
+)
+
 if TYPE_CHECKING:
     from .contracts import PolicyMasterPort
 
@@ -31,37 +40,38 @@ _KV_SECRET_RE = re.compile(
 
 _FORBIDDEN_TRACE_FIELDS = frozenset(
     {
-        "raw_text",
+        "rawtext",
         "description",
         "title",
-        "confirmation_comment",
-        "dispute_reason",
-        "resolution_notes",
-        "location_description",
+        "confirmationcomment",
+        "disputereason",
+        "resolutionnotes",
+        "locationdescription",
         "email",
         "phone",
         "password",
         "jwt",
         "token",
         "authorization",
-        "database_url",
+        "databaseurl",
         "secret",
-        "caller_id",
-        "user_id",
-        "citizen_id",
-        "display_name",
+        "callerid",
+        "userid",
+        "citizenid",
+        "displayname",
     }
 )
 
 
 def redact_text(value: str | None) -> str:
-    """Redact emails, IDs, phone numbers, JWTs, and database URLs from text."""
+    """Redact emails, IDs, phone numbers, JWTs, GPS coordinates, and database URLs from text."""
     if not value:
         return ""
     cleaned = _DB_URL_RE.sub("[REDACTED_SECRET]", value)
     cleaned = _BEARER_OR_JWT_RE.sub("[REDACTED_SECRET]", cleaned)
     cleaned = _API_KEY_RE.sub("[REDACTED_SECRET]", cleaned)
     cleaned = _KV_SECRET_RE.sub("[REDACTED_SECRET]", cleaned)
+    cleaned = redact_precise_coordinates(cleaned, marker=REDACTED_LOCATION_MARKER)
     cleaned = _EMAIL_RE.sub("[REDACTED_EMAIL]", cleaned)
     cleaned = _AADHAAR_RE.sub("[REDACTED_ID]", cleaned)
     cleaned = _PAN_RE.sub("[REDACTED_ID]", cleaned)
@@ -70,24 +80,22 @@ def redact_text(value: str | None) -> str:
 
 
 def sanitize_trace_metadata(raw: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Return a non-PII, shallow dictionary suitable for AI_SYSTEM audit logs."""
+    """Return a non-PII, coordinate-free dictionary suitable for AI_SYSTEM audit logs.
+
+    Recursively strips forbidden coordinate, permission, and PII keys (normalized
+    for case and punctuation) and redacts nested strings and lists.
+    """
     if not raw:
         return {}
-    safe: dict[str, Any] = {}
-    for key, value in raw.items():
-        if key.casefold() in _FORBIDDEN_TRACE_FIELDS:
-            continue
-        if isinstance(value, str):
-            safe[key] = redact_text(value)[:160]
-        elif isinstance(value, (bool, int, float)) or value is None:
-            safe[key] = value
-        elif isinstance(value, (list, tuple)):
-            safe[key] = [
-                redact_text(item)[:80] if isinstance(item, str) else item
-                for item in value[:15]
-                if isinstance(item, (str, int, float, bool))
-            ]
-    return safe
+    sanitized = sanitize_nested_coordinate_metadata(
+        raw,
+        text_sanitizer=redact_text,
+        forbidden_normalized_keys=_FORBIDDEN_TRACE_FIELDS,
+        max_depth=4,
+        max_items=15,
+        max_str_len=160,
+    )
+    return sanitized if isinstance(sanitized, dict) else {}
 
 
 CANONICAL_TALUKA_ALIASES: dict[str, str] = {

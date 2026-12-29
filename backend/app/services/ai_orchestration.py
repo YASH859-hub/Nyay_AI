@@ -64,6 +64,7 @@ from ..schemas.ai import (
     CitizenAIIntakeDraft,
     CitizenAIIntakeResponse,
 )
+from .location import resolve_incident_location_suggestion
 from ..schemas.auth import AuthenticatedUserContext
 from ..schemas.identity import PlatformRole, PreferredLanguage
 from ..services.ai_audit import AIAuditServiceProtocol, NoOpAIAuditService
@@ -484,6 +485,17 @@ class AIOrchestrationService:
             )
             raise AuthorizationError("Only active citizens can start citizen intake drafts.")
         scope = _derive_server_caller_scope(current_user)
+        loc_decision = resolve_incident_location_suggestion(
+            saved_residential_taluka=current_user.taluka_name,
+            explicit_incident_taluka=payload.taluka_hint,
+            device_suggested_taluka=payload.suggested_device_taluka,
+            supported_talukas=self._master_port.list_taluka_names(),
+        )
+        effective_taluka_hint = (
+            payload.taluka_hint
+            if loc_decision.explicit_incident_invalid
+            else loc_decision.suggested_incident_taluka
+        )
         result = self._orchestrator.start_workflow(
             track=WorkflowTrack.INTAKE_DRAFT,
             caller_scope=scope,
@@ -491,7 +503,7 @@ class AIOrchestrationService:
             locale=payload.locale.value if payload.locale is not None else None,
             title=payload.title,
             category_id_hint=payload.category_id_hint,
-            taluka_hint=payload.taluka_hint,
+            taluka_hint=effective_taluka_hint,
             location_description=payload.location_description,
             survival_risk_hint=payload.survival_risk_hint,
             top_k=payload.top_k,
@@ -682,7 +694,19 @@ def execute_citizen_intake_released(
     segment_started = time.monotonic()
 
     try:
-        # Phase 2: Sanitize/canonicalize pre-checkpoint state & run Agent A01 with zero DB connections open.
+        # Phase 2: Resolve incident location precedence (explicit > device suggestion; never overwrite
+        # explicit invalid input with GPS or residential profile) & run Agent A01 with zero DB open.
+        loc_decision = resolve_incident_location_suggestion(
+            saved_residential_taluka=current_user.taluka_name,
+            explicit_incident_taluka=payload.taluka_hint,
+            device_suggested_taluka=payload.suggested_device_taluka,
+            supported_talukas=master_snapshot.list_taluka_names(),
+        )
+        effective_taluka_hint = (
+            payload.taluka_hint
+            if loc_decision.explicit_incident_invalid
+            else loc_decision.suggested_incident_taluka
+        )
         a01_state = prepare_initial_checkpoint_state(
             trace_id=logical_trace_id,
             logical_trace_id=logical_trace_id,
@@ -694,7 +718,7 @@ def execute_citizen_intake_released(
             locale=payload.locale.value if payload.locale is not None else None,
             title=payload.title,
             category_id_hint=payload.category_id_hint,
-            taluka_hint=payload.taluka_hint,
+            taluka_hint=effective_taluka_hint,
             location_description=payload.location_description,
             survival_risk_hint=payload.survival_risk_hint,
             top_k=payload.top_k,

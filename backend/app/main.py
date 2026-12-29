@@ -69,6 +69,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "Idempotency-Key"],
+    expose_headers=["Retry-After"],
 )
 
 app.add_exception_handler(RequestValidationError, request_validation_handler)
