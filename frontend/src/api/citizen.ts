@@ -329,6 +329,101 @@ export const citizenApi = {
       `/attachments/${encodeURIComponent(attachmentId)}/access`,
       { params: { variant } },
     ),
+  // E01 — Live Policy and Dynamic Intake
+  getActivePolicy: () =>
+    api.get<ActivePolicyResponse>("/policies/active"),
+
+  getPolicyIntakeSchema: (categoryId: string, talukaName: string) =>
+    api.get<PolicyIntakeSchemaResponse>("/policies/intake-schema", {
+      params: { category_id: categoryId, taluka_name: talukaName },
+    }),
+
+  evaluatePolicy: (payload: {
+    category_id: string;
+    taluka_name: string;
+    answers: Record<string, unknown>;
+  }) => api.post<PolicyEvaluateResponse>("/policies/evaluate", payload),
+
+  getGrievancePolicy: (grievanceId: string) =>
+    api.get(`/grievances/${encodeURIComponent(grievanceId)}/policy`),
+
+  patchGrievanceAnswers: (
+    grievanceId: string,
+    payload: {
+      policy_revision?: string;
+      expected_version: number;
+      answers: Record<string, unknown>;
+    },
+  ) =>
+    api.patch<GrievanceAnswersPatchResponse>(
+      `/grievances/${encodeURIComponent(grievanceId)}/answers`,
+      payload,
+    ),
 };
 
 
+export type DynamicFieldType = "text" | "integer" | "boolean" | "enum";
+
+export type DynamicFieldDefinition = {
+  field_id: string;
+  prompt: string;
+  type: DynamicFieldType;
+  required: boolean;
+  minimum?: number | null;
+  maximum?: number | null;
+  options?: string[];
+};
+
+export type ActivePolicyResponse = {
+  policy_version: string;
+  policy_revision: string;
+  activated_at: string;
+  category_count: number;
+  department_count: number;
+  field_count: number;
+};
+
+export type PolicyIntakeSchemaResponse = {
+  policy_version: string;
+  policy_revision: string;
+  category_id: string;
+  taluka_name: string;
+  department_id: string;
+  department_name: string;
+  sla_days: number;
+  human_review_required: boolean;
+  requires_citizen_confirmation: boolean;
+  fields: DynamicFieldDefinition[];
+};
+
+export type FieldValidationIssue = {
+  field_id: string;
+  code: string;
+  message: string;
+};
+
+export type PolicyEvaluateResponse = {
+  policy_version: string;
+  policy_revision: string;
+  category_id: string;
+  taluka_name: string;
+  department_id: string;
+  department_name: string;
+  sla_days: number;
+  requires_follow_up: boolean;
+  missing_fields: string[];
+  invalid_fields: FieldValidationIssue[];
+  human_review_required: boolean;
+  requires_citizen_confirmation: boolean;
+};
+
+export type GrievanceAnswersPatchResponse = {
+  grievance_id: string;
+  policy_version: string;
+  policy_revision: string;
+  grievance_version: number;
+  submitted_answers: Record<string, unknown>;
+  missing_fields: string[];
+  invalid_fields: FieldValidationIssue[];
+  requires_follow_up: boolean;
+};

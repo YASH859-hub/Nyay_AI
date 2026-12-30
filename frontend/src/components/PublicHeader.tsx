@@ -48,10 +48,10 @@ export default function PublicHeader({
             <Link to="/#home" onClick={() => setMenuOpen(false)}>{t("home")}</Link>
             <Link to="/#about" onClick={() => setMenuOpen(false)}>{t("about")}</Link>
             <Link to="/#how" onClick={() => setMenuOpen(false)}>{t("howItWorks")}</Link>
-            <Link to="/#contact" onClick={() => setMenuOpen(false)}>{t("contact")}</Link>
             <Link to="/administration" onClick={() => setMenuOpen(false)}>
               {t("administration")}
             </Link>
+            <Link to="/#contact" onClick={() => setMenuOpen(false)}>{t("contact")}</Link>
             <LanguageSwitcher />
           </nav>
         </>

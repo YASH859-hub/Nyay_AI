@@ -264,12 +264,76 @@ export type ResolvePayload = {
   resolution_attachment_ids?: string[];
 };
 
+export type EligibleOfficerSummary = {
+  membership_id: string;
+  display_name: string | null;
+  department_id: string;
+  department_role: "OFFICER";
+  is_active: boolean;
+  active_assigned_count: number;
+  active_in_progress_count: number;
+  active_overdue_count: number;
+  total_active_count: number;
+};
+
+export type EligibleOfficerListResponse = {
+  department_id: string;
+  items: EligibleOfficerSummary[];
+  total: number;
+};
+
+export type DepartmentWorkloadSummary = {
+  department_id: string;
+  department_name: string;
+  submitted_count: number;
+  assigned_count: number;
+  in_progress_count: number;
+  resolved_count: number;
+  overdue_open_count: number;
+  due_within_24_hours_count: number;
+  sensitive_open_count: number;
+  active_officer_count: number;
+  open_total: number;
+  reopened_count: number;
+  closed_count: number;
+};
+
+export type AssignPayload = {
+  officer_membership_id: string;
+  expected_version: number;
+  assignment_reason?: string | null;
+};
+
+export type ReassignPayload = {
+  officer_membership_id: string;
+  expected_version: number;
+  reason: string;
+};
+
 export const staffApi = {
   getStaffQueue: (params?: StaffQueueParams) =>
     api.get<PaginatedResponse<StaffGrievanceQueueItem>>(
       "/staff/grievances",
       { params },
     ),
+
+  getAllStaffQueue: async (
+    params?: Omit<StaffQueueParams, "page" | "page_size">,
+  ) => {
+    const firstResponse = await api.get<PaginatedResponse<StaffGrievanceQueueItem>>(
+      "/staff/grievances",
+      { params: { ...params, page: 1, page_size: 100 } },
+    );
+    const items = [...firstResponse.data.items];
+    for (let page = 2; page <= firstResponse.data.total_pages; page += 1) {
+      const response = await api.get<PaginatedResponse<StaffGrievanceQueueItem>>(
+        "/staff/grievances",
+        { params: { ...params, page, page_size: 100 } },
+      );
+      items.push(...response.data.items);
+    }
+    return { ...firstResponse.data, items };
+  },
 
   getAssignedToMe: (params?: StaffQueueParams) =>
     api.get<PaginatedResponse<StaffGrievanceQueueItem>>(
@@ -353,4 +417,36 @@ export const staffApi = {
       },
     );
   },
+
+  listDepartmentOfficers: (departmentId: string) =>
+    api.get<EligibleOfficerListResponse>(
+      `/departments/${encodeURIComponent(departmentId)}/officers`,
+    ),
+
+  getDepartmentWorkload: (departmentId: string) =>
+    api.get<DepartmentWorkloadSummary>(
+      `/departments/${encodeURIComponent(departmentId)}/workload`,
+    ),
+
+  assign: (
+    grievanceId: string,
+    payload: AssignPayload,
+    idempotencyKey: string,
+  ) =>
+    api.post<StaffWorkflowActionResponse>(
+      `/staff/grievances/${encodeURIComponent(grievanceId)}/assign`,
+      payload,
+      { headers: { "Idempotency-Key": idempotencyKey } },
+    ),
+
+  reassign: (
+    grievanceId: string,
+    payload: ReassignPayload,
+    idempotencyKey: string,
+  ) =>
+    api.post<StaffWorkflowActionResponse>(
+      `/staff/grievances/${encodeURIComponent(grievanceId)}/reassign`,
+      payload,
+      { headers: { "Idempotency-Key": idempotencyKey } },
+    ),
 };

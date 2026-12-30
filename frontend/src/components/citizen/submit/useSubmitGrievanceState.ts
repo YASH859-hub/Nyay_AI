@@ -50,6 +50,10 @@ export function useSubmitGrievanceState() {
   const [submitError, setSubmitError] = useState("");
   const [errors, setErrors] = useState<SubmitValidationErrors>({});
   const [submitting, setSubmitting] = useState(false);
+  const [policyContext, setPolicyContext] = useState<{
+    revision: string;
+    answers: Record<string, unknown>;
+  } | null>(null);
   const urlsRef = useRef<string[]>([]);
 
   useEffect(() => {
@@ -392,6 +396,10 @@ export function useSubmitGrievanceState() {
           taluka_name: state.location.talukaName,
           original_language: language,
           location_description: state.location.locationDescription.trim() || null,
+          ...(policyContext ? {
+            policy_revision: policyContext.revision,
+            answers: policyContext.answers,
+          } : {}),
         },
         state.idempotencyKey,
       );
@@ -443,6 +451,7 @@ export function useSubmitGrievanceState() {
     urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     urlsRef.current = [];
     setState(createInitialState(language));
+    setPolicyContext(null);
     setErrors({});
     setAiError("");
     setSubmitError("");
@@ -453,6 +462,8 @@ export function useSubmitGrievanceState() {
   return {
     step,
     setStep,
+    setPolicyContext: (revision: string, answers: Record<string, unknown>) =>
+      setPolicyContext({ revision, answers }),
     state: { ...state, language },
     talukaOptions,
     categories,
