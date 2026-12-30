@@ -641,11 +641,12 @@ class AIOrchestrationService:
         *,
         grievance_id: uuid.UUID,
     ):
-        """Return citizen-safe advisory resolution guidance from A06 playbooks (never auto-closes)."""
-        from ..intelligence.agents.a06_resolution import (
-            _synthesize_grounded_resolution_proposal,
+        """Run the 6-agent LangGraph pipeline (A01-A06) and return a citizen-safe allowlisted analysis."""
+        from ..schemas.ai import (
+            CitizenAgentStepSummary,
+            CitizenAIPredictionSummary,
+            CitizenAIResolutionGuidanceResponse,
         )
-        from ..schemas.ai import CitizenAIResolutionGuidanceResponse
 
         if not current_user.is_active:
             raise AuthorizationError("Deactivated users cannot access resolution guidance.")
@@ -680,6 +681,17 @@ class AIOrchestrationService:
                 suggested_resolution=None,
                 department_name=row.department_name,
                 expected_sla_days=eff_sla_days,
+                agent_pipeline=(
+                    CitizenAgentStepSummary(
+                        agent_id="A02",
+                        label="Policy & Privacy Gate",
+                        status="PROTECTED",
+                        summary=(
+                            "Privacy-protected case routed directly to an authorized "
+                            "senior officer; automated analysis skipped."
+                        ),
+                    ),
+                ),
                 advisory_note=(
                     "This grievance is protected under privacy policy and is handled directly "
                     "by an authorized officer."
@@ -687,37 +699,229 @@ class AIOrchestrationService:
             )
 
         reopening_count = 0
+        resolution_cycle: int | None = None
+        public_resolution_summary: str | None = None
+        latest_feedback_decision: str | None = None
         if (
             self._feedback_repository is not None
             and self._feedback_repository.feedback_tables_present()
         ):
+            latest_res = self._feedback_repository.get_latest_resolution_projection(row.id)
+            if latest_res is not None:
+                resolution_cycle = int(latest_res.resolution_cycle)
+                public_resolution_summary = latest_res.public_resolution_summary
             reopening_count = self._feedback_repository.count_reopenings_for_grievance(row.id)
+            latest_fb = self._feedback_repository.get_latest_feedback_for_grievance(row.id)
+            if latest_fb is not None:
+                latest_feedback_decision = latest_fb.decision
 
-        suggested = _synthesize_grounded_resolution_proposal(
-            category_id=row.category_id,
-            dept_id=row.department_id,
-            is_sensitive=False,
-            identity_hiding=False,
-            auto_allowed=bool(row.auto_resolution_allowed),
-            survival_risk_detected=(row.priority == "CRITICAL"),
-            evidence_refs=(),
-            is_repeated=reopening_count > 0,
-            reopening_count=reopening_count,
-            cluster_ref_count=0,
+        raw_title = getattr(row, "title", None)
+        raw_desc = getattr(row, "description", None)
+        raw_loc = getattr(row, "location_description", None)
+        raw_taluka = getattr(row, "taluka_name", None)
+        raw_submitted_at = getattr(row, "submitted_at", None)
+        raw_sla_due_at = getattr(row, "resolved_sla_due_at", getattr(row, "sla_due_at", None))
+        raw_lang = getattr(row, "original_language", None) or current_user.preferred_language.value
+
+        title_redacted = redact_text(str(raw_title)) if raw_title else None
+        desc_redacted = redact_text(str(raw_desc)) if raw_desc else None
+        loc_redacted = (redact_text(str(raw_loc)) or None) if raw_loc else None
+
+        verified_case: dict[str, object] = {
+            "grievance_id": str(row.id),
+            "tracking_number": row.tracking_number,
+            "category_id": row.category_id,
+            "department_id": row.department_id,
+            "department_name": row.department_name,
+            "taluka_name": str(raw_taluka) if raw_taluka else None,
+            "status": row.status,
+            "priority": row.priority,
+            "sla_days": eff_sla_days,
+            "is_sensitive": False,
+            "identity_hiding": False,
+            "auto_resolution_allowed": bool(row.auto_resolution_allowed),
+            "title": title_redacted,
+            "description_redacted": desc_redacted,
+            "location_description_redacted": loc_redacted,
+            "resolution_cycle": resolution_cycle,
+            "public_resolution_summary": public_resolution_summary,
+            "reopening_count": reopening_count,
+            "latest_feedback_decision": latest_feedback_decision,
+        }
+        if raw_submitted_at is not None and hasattr(raw_submitted_at, "isoformat"):
+            verified_case["submitted_at"] = raw_submitted_at.isoformat()
+        if raw_sla_due_at is not None and hasattr(raw_sla_due_at, "isoformat"):
+            verified_case["sla_due_at"] = raw_sla_due_at.isoformat()
+
+        cohort = self._load_prediction_cohort(category_id=row.category_id)
+        scope = _derive_server_caller_scope(current_user, case_id=str(row.id))
+
+        result = self._orchestrator.start_workflow_with_verified_case(
+            track=WorkflowTrack.FULL_LIFECYCLE,
+            caller_scope=scope,
+            verified_case=verified_case,
+            raw_text=str(desc_redacted or title_redacted or row.category_id),
+            locale=str(raw_lang),
+            title=title_redacted,
+            category_id_hint=row.category_id,
+            taluka_hint=str(raw_taluka) if raw_taluka else None,
+            location_description=loc_redacted,
+            prediction_cohort=cohort,
+            top_k=3,
+            days_window=14,
+            requires_confirmation=False,
         )
-        safe_suggested = redact_text(suggested)[:400] or None
+
+        a01 = result.a01
+        a02 = result.a02
+        a03 = result.a03
+        a04 = result.a04
+        a05 = result.a05
+        a06 = result.a06
+
+        precedents_count = len(a03.results) if a03 is not None else 0
+        related_active_count = len(a04.member_grievance_refs) if a04 is not None else 0
+        is_recurring = bool(
+            reopening_count > 0
+            or (a04 is not None and (related_active_count > 0 or a04.review_recommendation == "SUPERVISOR_CLUSTER_REVIEW"))
+            or str(row.category_id or "").strip().upper() == "C029"
+        )
+
+        on_time_pct: int | None = None
+        if a05 is not None and a05.late_fraction is not None:
+            on_time_pct = max(0, min(100, round((1.0 - float(a05.late_fraction)) * 100)))
+
+        prediction_summary = (
+            CitizenAIPredictionSummary(
+                official_sla_days=eff_sla_days,
+                predicted_resolution_days=a05.median_resolution_days,
+                deadline_risk=a05.deadline_risk,
+                risk_level=a05.risk_level,
+                on_time_probability_pct=on_time_pct,
+                historical_sample_size=a05.historical_sample_size,
+                recommended_queue_lane=a05.recommended_queue_lane,
+                escalation_recommended=a05.escalation_recommended,
+                prediction_available=a05.prediction_available,
+                prediction_reason=a05.prediction_reason,
+            )
+            if a05 is not None
+            else None
+        )
+
+        # Build privacy-safe 6-agent execution pipeline summary (no internal IDs, rules, or other citizens' refs)
+        pipeline: list[CitizenAgentStepSummary] = []
+        if a01 is not None:
+            lang_code = a01.preferred_language.value.upper()
+            pipeline.append(
+                CitizenAgentStepSummary(
+                    agent_id="A01",
+                    label="Multilingual Intake",
+                    status="FALLBACK" if a01.fallback_used else "COMPLETED",
+                    summary=f"Extracted structured issue details ({lang_code}); location context verified.",
+                )
+            )
+        if a02 is not None:
+            pipeline.append(
+                CitizenAgentStepSummary(
+                    agent_id="A02",
+                    label="Policy & Routing",
+                    status="COMPLETED",
+                    summary=f"Routed to {a02.department_name or row.department_name} under active master policy (SLA {eff_sla_days} day(s)).",
+                )
+            )
+        if a03 is not None:
+            pipeline.append(
+                CitizenAgentStepSummary(
+                    agent_id="A03",
+                    label="Historical Precedents",
+                    status="ABSTAINED" if a03.abstained else "MATCHED",
+                    summary=(
+                        f"Matched {precedents_count} similar past grievance pattern(s) as reference."
+                        if precedents_count > 0
+                        else "No closely matching historical precedent above confidence threshold."
+                    ),
+                )
+            )
+        if a04 is not None:
+            pipeline.append(
+                CitizenAgentStepSummary(
+                    agent_id="A04",
+                    label="Area Recurrence Scan",
+                    status="RECURRING" if is_recurring else ("UNAVAILABLE" if not a04.backend_available else "CLEAR"),
+                    summary=(
+                        f"Detected {related_active_count} related active report(s) in this area; flagged for root-cause inspection."
+                        if related_active_count > 0
+                        else (
+                            f"Case reopened {reopening_count} time(s); root-cause inspection prioritized."
+                            if reopening_count > 0
+                            else "No active duplicate cluster detected in the recent 14-day window."
+                        )
+                    ),
+                )
+            )
+        if a05 is not None:
+            pred_desc = (
+                f"Predicted ~{a05.median_resolution_days:.1f} day(s) ({a05.risk_level or 'ASSESSED'} risk; {a05.historical_sample_size} sample(s))."
+                if a05.prediction_available and a05.median_resolution_days is not None
+                else f"Official SLA target {eff_sla_days} day(s); queue lane {a05.recommended_queue_lane.replace('_', ' ')}."
+            )
+            pipeline.append(
+                CitizenAgentStepSummary(
+                    agent_id="A05",
+                    label="SLA & Prediction",
+                    status="ESCALATED" if a05.escalation_recommended else "ASSESSED",
+                    summary=pred_desc,
+                )
+            )
+        if a06 is not None:
+            mode_label = "Gemini-grounded" if a06.synthesis_mode == "LLM_GROUNDED" else "policy-grounded"
+            pipeline.append(
+                CitizenAgentStepSummary(
+                    agent_id="A06",
+                    label="Resolution Synthesis",
+                    status="READY",
+                    summary=f"Generated {len(a06.resolution_steps)} actionable step(s) ({mode_label}); officer verification required.",
+                )
+            )
+
+        import re as _re
+
+        raw_citizen_summary = (
+            _re.sub(
+                r"\s*Grounded in precedents:[^.]*\.",
+                "",
+                a06.proposed_action_redacted,
+            ).strip()
+            if a06 is not None
+            else ""
+        )
+        safe_suggested = redact_text(raw_citizen_summary)[:400] or None if raw_citizen_summary else None
         return CitizenAIResolutionGuidanceResponse(
             grievance_id=row.id,
             tracking_number=row.tracking_number,
             status=row.status,
-            guidance_available=bool(safe_suggested),
+            guidance_available=bool(a06 is not None and (safe_suggested or a06.resolution_steps)),
             is_sensitive=False,
             suggested_resolution=safe_suggested,
+            problem_assessment=a06.problem_assessment if a06 is not None else None,
+            resolution_steps=a06.resolution_steps if a06 is not None else (),
+            citizen_next_steps=a06.citizen_next_steps if a06 is not None else (),
+            preventive_measures=a06.preventive_measures if a06 is not None else (),
+            estimated_timeline_note=a06.estimated_timeline_note if a06 is not None else None,
+            synthesis_mode=(
+                a06.synthesis_mode if a06 is not None else "DETERMINISTIC_PLAYBOOK"
+            ),
+            prediction=prediction_summary,
+            historical_precedents_used=precedents_count,
+            is_recurring_area_issue=is_recurring,
+            related_active_cases_count=related_active_count,
+            agent_pipeline=tuple(pipeline),
             department_name=row.department_name,
             expected_sla_days=eff_sla_days,
             advisory_note=(
-                "AI-generated expected resolution steps based on department policy. "
-                "Final resolution is verified and completed by the assigned officer."
+                "Synthesized by Nyay Saathi's 6-agent AI pipeline (A01-A06) using active policy, "
+                "historical precedents, recurrence checks, and SLA prediction. Final resolution is "
+                "verified by the assigned officer, and your confirm/dispute rights remain preserved."
             ),
         )
 

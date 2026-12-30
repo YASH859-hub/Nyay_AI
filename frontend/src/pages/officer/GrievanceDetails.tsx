@@ -60,7 +60,7 @@ export default function GrievanceDetails() {
     setAiLoading(true);
     setAiError("");
     try {
-      const response = await staffApi.analyzeCopilot(id, "RESOLUTION_REVIEW");
+      const response = await staffApi.analyzeCopilot(id, "FULL_LIFECYCLE");
       setAiProposal(response.data);
     } catch {
       setAiError("AI resolution proposal is currently unavailable.");
@@ -287,7 +287,7 @@ export default function GrievanceDetails() {
             <section className="gd-card">
               <div className="gd-card-heading">
                 <div className="gd-heading-icon"><Sparkles size={18} /></div>
-                <div><span>AI COPILOT (A06)</span><h2>Suggested resolution proposal</h2></div>
+                <div><span>AI COPILOT (A01–A06)</span><h2>Multi-agent analysis &amp; resolution proposal</h2></div>
                 <button
                   className="gd-refresh-button"
                   onClick={() => void runAiCopilot()}
@@ -295,20 +295,46 @@ export default function GrievanceDetails() {
                   style={{ marginLeft: "auto" }}
                 >
                   <Sparkles size={15} className={aiLoading ? "gd-spin" : ""} />
-                  {aiLoading ? "Generating..." : aiProposal ? "Refresh Proposal" : "Generate AI Proposal"}
+                  {aiLoading ? "Analyzing..." : aiProposal ? "Refresh Analysis" : "Run 6-Agent AI Analysis"}
                 </button>
               </div>
               {aiError && <div className="gd-no-data">{aiError}</div>}
               {!aiProposal && !aiError && (
                 <div className="gd-no-data">
-                  Click &ldquo;Generate AI Proposal&rdquo; to synthesize grounded departmental resolution steps for this grievance.
+                  Click &ldquo;Run 6-Agent AI Analysis&rdquo; to generate A05 SLA prediction and grounded step-by-step A06 resolution actions.
                 </div>
               )}
-              {aiProposal?.a06?.proposed_action_redacted && (
+              {aiProposal?.a06 && (
                 <div className="gd-description" style={{ background: "#f0f7ff", border: "1px solid #bfdbfe" }}>
-                  <p style={{ margin: "0 0 8px" }}>{aiProposal.a06.proposed_action_redacted}</p>
+                  {aiProposal.a05 && (
+                    <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 10, fontSize: "0.84rem", color: "#1e3a8a" }}>
+                      <span><strong>Predicted time:</strong> {aiProposal.a05.median_resolution_days != null ? `~${aiProposal.a05.median_resolution_days.toFixed(1)} day(s)` : "Within SLA"}</span>
+                      <span><strong>SLA risk:</strong> {aiProposal.a05.risk_level || "STANDARD"}</span>
+                      <span><strong>Queue lane:</strong> {(aiProposal.a05.recommended_queue_lane || "STANDARD").replaceAll("_", " ")}</span>
+                      {aiProposal.a04?.member_grievance_refs && aiProposal.a04.member_grievance_refs.length > 0 && (
+                        <span><strong>Related active:</strong> {aiProposal.a04.member_grievance_refs.length}</span>
+                      )}
+                    </div>
+                  )}
+                  <p style={{ margin: "0 0 10px" }}>
+                    {aiProposal.a06.problem_assessment || aiProposal.a06.proposed_action_redacted}
+                  </p>
+                  {aiProposal.a06.resolution_steps && aiProposal.a06.resolution_steps.length > 0 && (
+                    <ol style={{ margin: "0 0 10px", paddingLeft: 20, display: "flex", flexDirection: "column", gap: 6 }}>
+                      {aiProposal.a06.resolution_steps.map((step) => (
+                        <li key={step.step_number} style={{ fontSize: "0.88rem", lineHeight: 1.45 }}>
+                          <strong>{step.title}</strong> ({step.responsible_party}): {step.detail}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                  {aiProposal.a06.preventive_measures && aiProposal.a06.preventive_measures.length > 0 && (
+                    <p style={{ margin: "0 0 8px", fontSize: "0.84rem", color: "#334155" }}>
+                      <strong>Preventive measures:</strong> {aiProposal.a06.preventive_measures.join(" · ")}
+                    </p>
+                  )}
                   <small style={{ color: "#475569" }}>
-                    Status: {aiProposal.a06.proposal_status.replaceAll("_", " ")} · Officer verification &amp; citizen confirmation required.
+                    Mode: {aiProposal.a06.synthesis_mode === "LLM_GROUNDED" ? "Gemini-grounded" : "Policy-grounded"} · Status: {aiProposal.a06.proposal_status.replaceAll("_", " ")} · Officer verification &amp; citizen confirmation required.
                   </small>
                 </div>
               )}

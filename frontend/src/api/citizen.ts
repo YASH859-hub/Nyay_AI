@@ -165,6 +165,33 @@ export type EvidenceAccessResponse = {
   expires_in_seconds: number;
 };
 
+export type ResolutionStepItem = {
+  step_number: number;
+  title: string;
+  detail: string;
+  responsible_party: string;
+};
+
+export type CitizenAgentStepSummary = {
+  agent_id: "A01" | "A02" | "A03" | "A04" | "A05" | "A06";
+  label: string;
+  status: string;
+  summary: string;
+};
+
+export type CitizenAIPredictionSummary = {
+  official_sla_days: number;
+  predicted_resolution_days: number | null;
+  deadline_risk: "none" | "warning" | "overdue" | null;
+  risk_level: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
+  on_time_probability_pct: number | null;
+  historical_sample_size: number;
+  recommended_queue_lane: string;
+  escalation_recommended: boolean;
+  prediction_available: boolean;
+  prediction_reason: string | null;
+};
+
 export type CitizenAIResolutionGuidance = {
   grievance_id: string;
   tracking_number: string;
@@ -174,6 +201,17 @@ export type CitizenAIResolutionGuidance = {
   is_advisory_only: true;
   requires_officer_verification: true;
   suggested_resolution: string | null;
+  problem_assessment: string | null;
+  resolution_steps: ResolutionStepItem[];
+  citizen_next_steps: string[];
+  preventive_measures: string[];
+  estimated_timeline_note: string | null;
+  synthesis_mode: "LLM_GROUNDED" | "DETERMINISTIC_PLAYBOOK";
+  prediction: CitizenAIPredictionSummary | null;
+  historical_precedents_used: number;
+  is_recurring_area_issue: boolean;
+  related_active_cases_count: number;
+  agent_pipeline: CitizenAgentStepSummary[];
   department_name: string;
   expected_sla_days: number;
   advisory_note: string;
@@ -249,6 +287,7 @@ export const citizenApi = {
   getResolutionGuidance: (id: string) =>
     api.get<CitizenAIResolutionGuidance>(
       `/ai/grievances/${encodeURIComponent(id)}/resolution-guidance`,
+      { timeout: 35_000 },
     ),
   getTimeline: (id: string, params?: { page?: number; page_size?: number }) =>
     api.get<PaginatedResponse<CitizenTimelineEvent>>(
