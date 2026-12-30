@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from .admin import router as admin_router
 from .ai import router as ai_router
 from .auth import router as auth_router
 from .callbacks import router as callbacks_router
@@ -32,6 +33,7 @@ from .staff_notifications import router as staff_notifications_router
 from .talukas import router as talukas_router
 
 router = APIRouter()
+router.include_router(admin_router)
 router.include_router(ai_router)
 router.include_router(auth_router)
 router.include_router(callbacks_router)

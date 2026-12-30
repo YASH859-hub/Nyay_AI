@@ -1,3 +1,4 @@
+from .admin_audit import AdminAuditEvent
 from .ai_audit import AIExecutionEvent, AIExecutionRun
 from .category import GrievanceCategory
 from .department import Department
@@ -49,6 +50,7 @@ from .profile import Profile
 from .taluka import Taluka
 
 __all__ = [
+    "AdminAuditEvent",
     "AIExecutionEvent",
     "AIExecutionRun",
     "Department",

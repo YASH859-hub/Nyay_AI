@@ -45,6 +45,25 @@ import EscalationManagement from "./pages/supervisor/EscalationManagement";
 import SupervisorReports from "./pages/supervisor/SupervisorReports";
 import SupervisorNotifications from "./pages/supervisor/SupervisorNotifications";
 import SupervisorProfile from "./pages/supervisor/SupervisorProfile";
+import AdminProtectedRoute from "./auth/AdminProtectedRoute";
+import AdminPageShell from "./components/admin/AdminPageShell";
+import AdminDashboard from "./pages/admin/AdminDashboard";
+import AdminStaffManagement from "./pages/admin/AdminStaffManagement";
+import AdminAssignments from "./pages/admin/AdminAssignments";
+import AdminGrievances from "./pages/admin/AdminGrievances";
+import AdminGrievanceDetail from "./pages/admin/AdminGrievanceDetail";
+import AdminDepartments from "./pages/admin/AdminDepartments";
+import AdminEscalations from "./pages/admin/AdminEscalations";
+import AdminTasks from "./pages/admin/AdminTasks";
+import AdminFollowups from "./pages/admin/AdminFollowups";
+import AdminEvidence from "./pages/admin/AdminEvidence";
+import AdminAIMonitoring from "./pages/admin/AdminAIMonitoring";
+import AdminHotspots from "./pages/admin/AdminHotspots";
+import AdminPolicies from "./pages/admin/AdminPolicies";
+import AdminAnalytics from "./pages/admin/AdminAnalytics";
+import AdminAuditLogs from "./pages/admin/AdminAuditLogs";
+import AdminNotifications from "./pages/admin/AdminNotifications";
+import AdminProfile from "./pages/admin/AdminProfile";
 
 function Landing() {
   const { t } = useLanguage();
@@ -195,6 +214,11 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
       if (role === "supervisor") {
         await refreshUser();
         navigate("/supervisor/dashboard", { replace: true });
+        return;
+      }
+      if (role === "admin") {
+        await refreshUser();
+        navigate("/admin/dashboard", { replace: true });
         return;
       }
       setAuthSuccess(t("authSuccess"));
@@ -356,6 +380,27 @@ function App() {
           </Route>
         </Route>
         <Route path="/login/admin" element={<Login role="admin" />} />
+        <Route element={<AdminProtectedRoute />}>
+          <Route element={<AdminPageShell />}>
+            <Route path="/admin/dashboard" element={<AdminDashboard />} />
+            <Route path="/admin/grievances" element={<AdminGrievances />} />
+            <Route path="/admin/grievances/:grievanceId" element={<AdminGrievanceDetail />} />
+            <Route path="/admin/staff" element={<AdminStaffManagement />} />
+            <Route path="/admin/departments" element={<AdminDepartments />} />
+            <Route path="/admin/assignments" element={<AdminAssignments />} />
+            <Route path="/admin/escalations" element={<AdminEscalations />} />
+            <Route path="/admin/tasks" element={<AdminTasks />} />
+            <Route path="/admin/followups" element={<AdminFollowups />} />
+            <Route path="/admin/evidence" element={<AdminEvidence />} />
+            <Route path="/admin/ai-monitoring" element={<AdminAIMonitoring />} />
+            <Route path="/admin/hotspots" element={<AdminHotspots />} />
+            <Route path="/admin/policies" element={<AdminPolicies />} />
+            <Route path="/admin/analytics" element={<AdminAnalytics />} />
+            <Route path="/admin/audit-logs" element={<AdminAuditLogs />} />
+            <Route path="/admin/notifications" element={<AdminNotifications />} />
+            <Route path="/admin/profile" element={<AdminProfile />} />
+          </Route>
+        </Route>
         <Route path="*" element={<Landing />} />
       </Routes>
     </BrowserRouter>

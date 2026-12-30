@@ -95,7 +95,7 @@ class AssignmentProjectionRow:
     department_id: str
     officer_membership_id: UUID
     officer_display_name: str | None
-    assigned_by_membership_id: UUID
+    assigned_by_membership_id: UUID | None
     assigned_by_display_name: str | None
     officer_role_snapshot: str
     assigned_by_role_snapshot: str
@@ -130,7 +130,7 @@ class WorkflowAuditProjectionRow:
     action_type: str
     previous_status: str
     new_status: str
-    actor_membership_id: UUID
+    actor_membership_id: UUID | None
     actor_display_name: str | None
     actor_role_snapshot: str
     department_id: str
@@ -618,6 +618,7 @@ class GrievanceWorkflowRepository:
         sup_mem = aliased(DepartmentMembership)
         officer_prof = aliased(Profile)
         sup_prof = aliased(Profile)
+        admin_prof = aliased(Profile)
         stmt = (
             select(
                 GrievanceAssignment.id,
@@ -626,7 +627,7 @@ class GrievanceWorkflowRepository:
                 GrievanceAssignment.officer_membership_id,
                 officer_prof.display_name,
                 GrievanceAssignment.assigned_by_membership_id,
-                sup_prof.display_name,
+                func.coalesce(sup_prof.display_name, admin_prof.display_name),
                 GrievanceAssignment.officer_role_snapshot,
                 GrievanceAssignment.assigned_by_role_snapshot,
                 GrievanceAssignment.assigned_at,
@@ -638,8 +639,9 @@ class GrievanceWorkflowRepository:
             )
             .join(officer_mem, officer_mem.id == GrievanceAssignment.officer_membership_id)
             .join(officer_prof, officer_prof.id == officer_mem.user_id)
-            .join(sup_mem, sup_mem.id == GrievanceAssignment.assigned_by_membership_id)
-            .join(sup_prof, sup_prof.id == sup_mem.user_id)
+            .outerjoin(sup_mem, sup_mem.id == GrievanceAssignment.assigned_by_membership_id)
+            .outerjoin(sup_prof, sup_prof.id == sup_mem.user_id)
+            .outerjoin(admin_prof, admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id)
             .where(
                 GrievanceAssignment.grievance_id.in_(list(grievance_ids)),
                 GrievanceAssignment.is_active.is_(True),
@@ -736,6 +738,8 @@ class GrievanceWorkflowRepository:
         officer_prof = aliased(Profile)
         sup_prof = aliased(Profile)
         end_prof = aliased(Profile)
+        assigned_admin_prof = aliased(Profile)
+        ended_admin_prof = aliased(Profile)
         stmt = (
             select(
                 GrievanceAssignment.id,
@@ -744,7 +748,7 @@ class GrievanceWorkflowRepository:
                 GrievanceAssignment.officer_membership_id,
                 officer_prof.display_name,
                 GrievanceAssignment.assigned_by_membership_id,
-                sup_prof.display_name,
+                func.coalesce(sup_prof.display_name, assigned_admin_prof.display_name),
                 GrievanceAssignment.officer_role_snapshot,
                 GrievanceAssignment.assigned_by_role_snapshot,
                 GrievanceAssignment.assigned_at,
@@ -752,15 +756,17 @@ class GrievanceWorkflowRepository:
                 GrievanceAssignment.is_active,
                 GrievanceAssignment.ended_at,
                 GrievanceAssignment.ended_by_membership_id,
-                end_prof.display_name,
+                func.coalesce(end_prof.display_name, ended_admin_prof.display_name),
                 GrievanceAssignment.end_reason,
             )
             .join(officer_mem, officer_mem.id == GrievanceAssignment.officer_membership_id)
             .join(officer_prof, officer_prof.id == officer_mem.user_id)
-            .join(sup_mem, sup_mem.id == GrievanceAssignment.assigned_by_membership_id)
-            .join(sup_prof, sup_prof.id == sup_mem.user_id)
+            .outerjoin(sup_mem, sup_mem.id == GrievanceAssignment.assigned_by_membership_id)
+            .outerjoin(sup_prof, sup_prof.id == sup_mem.user_id)
+            .outerjoin(assigned_admin_prof, assigned_admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id)
             .outerjoin(end_mem, end_mem.id == GrievanceAssignment.ended_by_membership_id)
             .outerjoin(end_prof, end_prof.id == end_mem.user_id)
+            .outerjoin(ended_admin_prof, ended_admin_prof.id == GrievanceAssignment.ended_by_admin_user_id)
             .where(GrievanceAssignment.grievance_id == grievance_id)
             .order_by(
                 GrievanceAssignment.assigned_at.asc(),
@@ -803,6 +809,7 @@ class GrievanceWorkflowRepository:
         actor_mem = aliased(DepartmentMembership)
         target_mem = aliased(DepartmentMembership)
         actor_prof = aliased(Profile)
+        actor_admin_prof = aliased(Profile)
         target_prof = aliased(Profile)
         stmt = (
             select(
@@ -813,7 +820,7 @@ class GrievanceWorkflowRepository:
                 GrievanceWorkflowAudit.previous_status,
                 GrievanceWorkflowAudit.new_status,
                 GrievanceWorkflowAudit.actor_membership_id,
-                actor_prof.display_name,
+                func.coalesce(actor_prof.display_name, actor_admin_prof.display_name),
                 GrievanceWorkflowAudit.actor_role_snapshot,
                 GrievanceWorkflowAudit.department_id,
                 GrievanceWorkflowAudit.target_officer_membership_id,
@@ -822,8 +829,9 @@ class GrievanceWorkflowRepository:
                 GrievanceWorkflowAudit.grievance_version,
                 GrievanceWorkflowAudit.occurred_at,
             )
-            .join(actor_mem, actor_mem.id == GrievanceWorkflowAudit.actor_membership_id)
-            .join(actor_prof, actor_prof.id == actor_mem.user_id)
+            .outerjoin(actor_mem, actor_mem.id == GrievanceWorkflowAudit.actor_membership_id)
+            .outerjoin(actor_prof, actor_prof.id == actor_mem.user_id)
+            .outerjoin(actor_admin_prof, actor_admin_prof.id == GrievanceWorkflowAudit.actor_admin_user_id)
             .outerjoin(
                 target_mem,
                 target_mem.id == GrievanceWorkflowAudit.target_officer_membership_id,
@@ -980,6 +988,8 @@ class GrievanceWorkflowRepository:
         officer_prof = aliased(Profile)
         sup_prof = aliased(Profile)
         end_prof = aliased(Profile)
+        assigned_admin_prof = aliased(Profile)
+        ended_admin_prof = aliased(Profile)
         stmt = (
             select(
                 GrievanceAssignment.id,
@@ -988,7 +998,7 @@ class GrievanceWorkflowRepository:
                 GrievanceAssignment.officer_membership_id,
                 officer_prof.display_name,
                 GrievanceAssignment.assigned_by_membership_id,
-                sup_prof.display_name,
+                func.coalesce(sup_prof.display_name, assigned_admin_prof.display_name),
                 GrievanceAssignment.officer_role_snapshot,
                 GrievanceAssignment.assigned_by_role_snapshot,
                 GrievanceAssignment.assigned_at,
@@ -996,15 +1006,17 @@ class GrievanceWorkflowRepository:
                 GrievanceAssignment.is_active,
                 GrievanceAssignment.ended_at,
                 GrievanceAssignment.ended_by_membership_id,
-                end_prof.display_name,
+                func.coalesce(end_prof.display_name, ended_admin_prof.display_name),
                 GrievanceAssignment.end_reason,
             )
             .join(officer_mem, officer_mem.id == GrievanceAssignment.officer_membership_id)
             .join(officer_prof, officer_prof.id == officer_mem.user_id)
-            .join(sup_mem, sup_mem.id == GrievanceAssignment.assigned_by_membership_id)
-            .join(sup_prof, sup_prof.id == sup_mem.user_id)
+            .outerjoin(sup_mem, sup_mem.id == GrievanceAssignment.assigned_by_membership_id)
+            .outerjoin(sup_prof, sup_prof.id == sup_mem.user_id)
+            .outerjoin(assigned_admin_prof, assigned_admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id)
             .outerjoin(end_mem, end_mem.id == GrievanceAssignment.ended_by_membership_id)
             .outerjoin(end_prof, end_prof.id == end_mem.user_id)
+            .outerjoin(ended_admin_prof, ended_admin_prof.id == GrievanceAssignment.ended_by_admin_user_id)
             .where(GrievanceAssignment.id == assignment_id)
             .limit(1)
         )
