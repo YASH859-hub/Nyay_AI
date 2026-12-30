@@ -50,9 +50,6 @@ def _route_after_authorize(state: NyaySaathiGraphState) -> str:
 
 
 def _route_after_a03(state: NyaySaathiGraphState) -> str:
-    track = WorkflowTrack(state.get("track") or WorkflowTrack.INTAKE_DRAFT)
-    if track == WorkflowTrack.RESOLUTION_REVIEW:
-        return "a06_resolution"
     return "a04_incidents"
 
 
@@ -60,6 +57,8 @@ def _route_after_a04(state: NyaySaathiGraphState) -> str:
     track = WorkflowTrack(state.get("track") or WorkflowTrack.INTAKE_DRAFT)
     if track == WorkflowTrack.INTAKE_DRAFT:
         return "confirmation_gate"
+    if track == WorkflowTrack.RESOLUTION_REVIEW:
+        return "a06_resolution"
     return "a05_triage_sla"
 
 
@@ -600,6 +599,7 @@ def build_nyay_saathi_graph(
         {
             "confirmation_gate": "confirmation_gate",
             "a05_triage_sla": "a05_triage_sla",
+            "a06_resolution": "a06_resolution",
         },
     )
     builder.add_conditional_edges(
