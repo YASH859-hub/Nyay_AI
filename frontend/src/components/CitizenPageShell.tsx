@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  Bell,
   CircleHelp,
   FilePlus2,
   FolderOpen,
@@ -14,6 +13,7 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import { citizenApi, type CitizenProfile } from "../api/citizen";
 import { isSupabaseConfigured, signOut } from "../api/supabase";
+import CitizenUpdatesBell from "./citizen/CitizenUpdatesBell";
 import { useLanguage } from "../i18n/LanguageContext";
 import LanguageSwitcher from "../i18n/LanguageSwitcher";
 import "../citizen-pages.css";
@@ -86,14 +86,14 @@ export default function CitizenPageShell({
           <div className="citizen-page__tools">
             <span className="citizen-page__location"><MapPin size={15} />{location}</span>
             <LanguageSwitcher />
-            <span className="citizen-page__notice" aria-label={t("help")}><Bell size={17} /></span>
-            <span className="citizen-page__profile">
+            <CitizenUpdatesBell buttonClassName="citizen-page__notice" />
+            <Link to="/citizen/profile" className="citizen-page__profile" style={{ textDecoration: "none", color: "inherit" }}>
               <span className="citizen-page__avatar">{displayName.charAt(0).toLocaleUpperCase()}</span>
               <span>
                 <strong>{displayName}</strong>
                 <small>{t("citizenPageVerified")}</small>
               </span>
-            </span>
+            </Link>
           </div>
         </div>
 

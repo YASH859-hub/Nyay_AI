@@ -8,6 +8,7 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { getCurrentUser, type CurrentUser } from "../api/auth";
 import { getSupabase, signOut as supabaseSignOut } from "../api/supabase";
+import { clearCitizenPermissionsCache } from "../utils/citizenPermissions";
 
 interface AuthContextValue {
     user: CurrentUser | null;
@@ -40,6 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     async function signOut() {
         await supabaseSignOut();
+        clearCitizenPermissionsCache();
         setUser(null);
         setSession(null);
     }

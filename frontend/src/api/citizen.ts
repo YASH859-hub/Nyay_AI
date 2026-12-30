@@ -166,8 +166,15 @@ export type EvidenceAccessResponse = {
 };
 
 export const citizenApi = {
-  transcribeSpeech: (formData: FormData, locale: Language, consent: boolean) => {
-    formData.set("locale", locale === "en" ? "en-IN" : `${locale}-IN`);
+  transcribeSpeech: (
+    formData: FormData,
+    locale: Language | "auto",
+    consent: boolean,
+  ) => {
+    formData.set(
+      "locale",
+      locale === "auto" ? "auto" : locale === "en" ? "en-IN" : `${locale}-IN`,
+    );
     formData.set("consent", String(consent));
     return api.post("/ai/speech/transcribe", formData, {
       headers: { "Content-Type": undefined },
@@ -181,6 +188,7 @@ export const citizenApi = {
     title?: string;
     category_id_hint?: string;
     taluka_hint?: string;
+    suggested_device_taluka?: string;
     location_description?: string;
   }) => api.post("/ai/intake/analyze", payload),
 
