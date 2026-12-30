@@ -635,6 +635,92 @@ class AIOrchestrationService:
         )
         return _to_response(result)
 
+    def get_citizen_resolution_guidance(
+        self,
+        current_user: AuthenticatedUserContext,
+        *,
+        grievance_id: uuid.UUID,
+    ):
+        """Return citizen-safe advisory resolution guidance from A06 playbooks (never auto-closes)."""
+        from ..intelligence.agents.a06_resolution import (
+            _synthesize_grounded_resolution_proposal,
+        )
+        from ..schemas.ai import CitizenAIResolutionGuidanceResponse
+
+        if not current_user.is_active:
+            raise AuthorizationError("Deactivated users cannot access resolution guidance.")
+        if current_user.platform_role != PlatformRole.CITIZEN:
+            raise AuthorizationError("Only active citizens can view citizen resolution guidance.")
+        if self._grievance_repository is None:
+            raise ServiceUnavailableError("Grievance repository is unavailable.")
+
+        row = self._grievance_repository.get_for_citizen_by_id(
+            current_user.user_id, grievance_id
+        )
+        if row is None:
+            raise ResourceNotFoundError("Grievance was not found.")
+
+        eff_identity_protected = getattr(row, "effective_identity_protected", None) is True
+        sensitive = bool(
+            row.is_sensitive
+            or row.identity_hiding
+            or row.current_category_sensitive
+            or row.current_category_identity_hiding
+            or eff_identity_protected
+        )
+        eff_sla_days = int(getattr(row, "resolved_sla_days", row.sla_days))
+
+        if sensitive:
+            return CitizenAIResolutionGuidanceResponse(
+                grievance_id=row.id,
+                tracking_number=row.tracking_number,
+                status=row.status,
+                guidance_available=False,
+                is_sensitive=True,
+                suggested_resolution=None,
+                department_name=row.department_name,
+                expected_sla_days=eff_sla_days,
+                advisory_note=(
+                    "This grievance is protected under privacy policy and is handled directly "
+                    "by an authorized officer."
+                ),
+            )
+
+        reopening_count = 0
+        if (
+            self._feedback_repository is not None
+            and self._feedback_repository.feedback_tables_present()
+        ):
+            reopening_count = self._feedback_repository.count_reopenings_for_grievance(row.id)
+
+        suggested = _synthesize_grounded_resolution_proposal(
+            category_id=row.category_id,
+            dept_id=row.department_id,
+            is_sensitive=False,
+            identity_hiding=False,
+            auto_allowed=bool(row.auto_resolution_allowed),
+            survival_risk_detected=(row.priority == "CRITICAL"),
+            evidence_refs=(),
+            is_repeated=reopening_count > 0,
+            reopening_count=reopening_count,
+            cluster_ref_count=0,
+        )
+        safe_suggested = redact_text(suggested)[:400] or None
+        return CitizenAIResolutionGuidanceResponse(
+            grievance_id=row.id,
+            tracking_number=row.tracking_number,
+            status=row.status,
+            guidance_available=bool(safe_suggested),
+            is_sensitive=False,
+            suggested_resolution=safe_suggested,
+            department_name=row.department_name,
+            expected_sla_days=eff_sla_days,
+            advisory_note=(
+                "AI-generated expected resolution steps based on department policy. "
+                "Final resolution is verified and completed by the assigned officer."
+            ),
+        )
+
 
 @contextmanager
 def _readonly_session(session_factory: Callable[[], Session]):

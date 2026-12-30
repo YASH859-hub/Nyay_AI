@@ -1453,3 +1453,103 @@ def test_resolution_review_track_feeds_a04_cluster_into_a06_end_to_end():
     assert "root-cause" in res.a06.proposed_action_redacted
     assert "HIST-2025-0011" in res.a06.proposed_action_redacted
     assert res.a06.can_close is False
+
+
+def test_citizen_resolution_guidance_non_sensitive_sensitive_and_auth():
+    from types import SimpleNamespace
+    import uuid
+    import pytest
+    from backend.app.core.exceptions import AuthorizationError
+    from backend.app.services.exceptions import ResourceNotFoundError
+
+    cit_id = uuid.uuid4()
+    other_cit_id = uuid.uuid4()
+    g_water = uuid.uuid4()
+    g_sens = uuid.uuid4()
+
+    rows = {
+        (cit_id, g_water): SimpleNamespace(
+            id=g_water,
+            tracking_number="NYAY-2026-WATER001",
+            status="SUBMITTED",
+            category_id="C003",
+            department_id="D002",
+            department_name="Water Supply Department",
+            priority="MEDIUM",
+            sla_days=3,
+            auto_resolution_allowed=True,
+            is_sensitive=False,
+            identity_hiding=False,
+            current_category_sensitive=False,
+            current_category_identity_hiding=False,
+        ),
+        (cit_id, g_sens): SimpleNamespace(
+            id=g_sens,
+            tracking_number="NYAY-2026-SENS0001",
+            status="SUBMITTED",
+            category_id="C017",
+            department_id="D012",
+            department_name="Women and Child Development Department",
+            priority="HIGH",
+            sla_days=1,
+            auto_resolution_allowed=False,
+            is_sensitive=True,
+            identity_hiding=True,
+            current_category_sensitive=True,
+            current_category_identity_hiding=True,
+        ),
+    }
+
+    class _FakeGrievanceRepo:
+        def get_for_citizen_by_id(self, citizen_id, grievance_id):
+            return rows.get((citizen_id, grievance_id))
+
+    svc = AIOrchestrationService(
+        master_port=_master_adapter(),
+        grievance_repository=_FakeGrievanceRepo(),
+        checkpointer=MemorySaver(),
+    )
+    cit_user = AuthenticatedUserContext(
+        user_id=cit_id,
+        platform_role=PlatformRole.CITIZEN,
+        is_active=True,
+        preferred_language=PreferredLanguage.ENGLISH,
+        taluka_name="Nanded",
+    )
+    other_user = AuthenticatedUserContext(
+        user_id=other_cit_id,
+        platform_role=PlatformRole.CITIZEN,
+        is_active=True,
+        preferred_language=PreferredLanguage.ENGLISH,
+        taluka_name="Nanded",
+    )
+    staff_user = AuthenticatedUserContext(
+        user_id=uuid.uuid4(),
+        platform_role=PlatformRole.STAFF,
+        is_active=True,
+        preferred_language=PreferredLanguage.ENGLISH,
+    )
+
+    # 1. Non-sensitive water supply grievance returns advisory A06 guidance
+    water_res = svc.get_citizen_resolution_guidance(cit_user, grievance_id=g_water)
+    assert water_res.guidance_available is True
+    assert water_res.is_sensitive is False
+    assert water_res.is_advisory_only is True
+    assert water_res.requires_officer_verification is True
+    assert water_res.expected_sla_days == 3
+    assert water_res.suggested_resolution is not None
+    assert "Water" in water_res.suggested_resolution or "supply" in water_res.suggested_resolution.lower()
+
+    # 2. Sensitive grievance suppresses AI proposal
+    sens_res = svc.get_citizen_resolution_guidance(cit_user, grievance_id=g_sens)
+    assert sens_res.guidance_available is False
+    assert sens_res.is_sensitive is True
+    assert sens_res.suggested_resolution is None
+
+    # 3. Another citizen cannot view unowned grievance
+    with pytest.raises(ResourceNotFoundError):
+        svc.get_citizen_resolution_guidance(other_user, grievance_id=g_water)
+
+    # 4. Non-citizen role is rejected
+    with pytest.raises(AuthorizationError):
+        svc.get_citizen_resolution_guidance(staff_user, grievance_id=g_water)

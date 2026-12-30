@@ -165,6 +165,20 @@ export type EvidenceAccessResponse = {
   expires_in_seconds: number;
 };
 
+export type CitizenAIResolutionGuidance = {
+  grievance_id: string;
+  tracking_number: string;
+  status: string;
+  guidance_available: boolean;
+  is_sensitive: boolean;
+  is_advisory_only: true;
+  requires_officer_verification: true;
+  suggested_resolution: string | null;
+  department_name: string;
+  expected_sla_days: number;
+  advisory_note: string;
+};
+
 export const citizenApi = {
   transcribeSpeech: (
     formData: FormData,
@@ -232,6 +246,10 @@ export const citizenApi = {
   ),
   getGrievance: (id: string) =>
     api.get<CitizenGrievanceDetail>(`/grievances/${id}`),
+  getResolutionGuidance: (id: string) =>
+    api.get<CitizenAIResolutionGuidance>(
+      `/ai/grievances/${encodeURIComponent(id)}/resolution-guidance`,
+    ),
   getTimeline: (id: string, params?: { page?: number; page_size?: number }) =>
     api.get<PaginatedResponse<CitizenTimelineEvent>>(
       `/grievances/${id}/timeline`,
