@@ -4096,6 +4096,51 @@
         "title": "CitizenTimelineEvent",
         "type": "object"
       },
+      "CrossCategoryLinkSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "category_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Category Ids",
+            "type": "array"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "issue_family": {
+            "title": "Issue Family",
+            "type": "string"
+          },
+          "locality": {
+            "title": "Locality",
+            "type": "string"
+          },
+          "supporting_grievance_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supporting Grievance Ids",
+            "type": "array"
+          },
+          "taluka": {
+            "title": "Taluka",
+            "type": "string"
+          }
+        },
+        "required": [
+          "taluka",
+          "locality",
+          "category_ids",
+          "issue_family",
+          "explanation",
+          "supporting_grievance_ids"
+        ],
+        "title": "CrossCategoryLinkSchema",
+        "type": "object"
+      },
       "CurrentUserResponse": {
         "additionalProperties": false,
         "description": "Sanitized response payload returned by GET /api/v1/auth/me.",
@@ -4185,6 +4230,228 @@
         ],
         "title": "DepartmentRole",
         "type": "string"
+      },
+      "DepartmentTaskCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "deadline_at": {
+            "format": "date-time",
+            "title": "Deadline At",
+            "type": "string"
+          },
+          "department_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Department Id",
+            "type": "string"
+          },
+          "is_required": {
+            "default": true,
+            "title": "Is Required",
+            "type": "boolean"
+          },
+          "owner_user_id": {
+            "format": "uuid",
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "prerequisite_task_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Prerequisite Task Ids",
+            "type": "array"
+          },
+          "task_key": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Task Key",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_key",
+          "title",
+          "department_id",
+          "owner_user_id",
+          "deadline_at"
+        ],
+        "title": "DepartmentTaskCreateRequest",
+        "type": "object"
+      },
+      "DepartmentTaskResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "deadline_at": {
+            "format": "date-time",
+            "title": "Deadline At",
+            "type": "string"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "human_intervention_required": {
+            "title": "Human Intervention Required",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_required": {
+            "title": "Is Required",
+            "type": "boolean"
+          },
+          "owner_role": {
+            "title": "Owner Role",
+            "type": "string"
+          },
+          "owner_user_id": {
+            "format": "uuid",
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "prerequisite_task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Prerequisite Task Ids",
+            "type": "array"
+          },
+          "progress_count": {
+            "title": "Progress Count",
+            "type": "integer"
+          },
+          "responsible_department_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responsible Department Id"
+          },
+          "responsible_owner_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responsible Owner Role"
+          },
+          "responsible_owner_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responsible Owner User Id"
+          },
+          "status": {
+            "enum": [
+              "READY",
+              "BLOCKED",
+              "IN_PROGRESS",
+              "COMPLETED",
+              "ESCALATED_LOOP_BLOCKED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "task_key": {
+            "title": "Task Key",
+            "type": "string"
+          },
+          "title_redacted": {
+            "title": "Title Redacted",
+            "type": "string"
+          },
+          "transfer_leg_sequence": {
+            "title": "Transfer Leg Sequence",
+            "type": "integer"
+          },
+          "transfers_locked": {
+            "title": "Transfers Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "task_key",
+          "grievance_id",
+          "title_redacted",
+          "department_id",
+          "owner_user_id",
+          "owner_role",
+          "deadline_at",
+          "is_required",
+          "status",
+          "transfers_locked",
+          "responsible_owner_user_id",
+          "responsible_owner_role",
+          "responsible_department_id",
+          "human_intervention_required",
+          "progress_count",
+          "transfer_leg_sequence",
+          "version",
+          "prerequisite_task_ids",
+          "created_at",
+          "updated_at",
+          "completed_at"
+        ],
+        "title": "DepartmentTaskResponse",
+        "type": "object"
       },
       "DepartmentWorkloadSummary": {
         "additionalProperties": false,
@@ -4886,6 +5153,50 @@
         "title": "GrievanceAssignRequest",
         "type": "object"
       },
+      "GrievanceClosureGateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "blocking_task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Blocking Task Ids",
+            "type": "array"
+          },
+          "can_close": {
+            "title": "Can Close",
+            "type": "boolean"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "incomplete_required_count": {
+            "title": "Incomplete Required Count",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "total_required_count": {
+            "title": "Total Required Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "can_close",
+          "blocking_task_ids",
+          "incomplete_required_count",
+          "total_required_count",
+          "reason"
+        ],
+        "title": "GrievanceClosureGateResponse",
+        "type": "object"
+      },
       "GrievanceConfirmResolutionRequest": {
         "additionalProperties": false,
         "description": "Strict payload for POST /api/v1/grievances/{id}/confirm-resolution.",
@@ -5480,6 +5791,69 @@
         "title": "GrievanceReceiptResponse",
         "type": "object"
       },
+      "GrievanceReferenceSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "category_id": {
+            "title": "Category Id",
+            "type": "string"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "string"
+          },
+          "grievance_id": {
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "locality": {
+            "title": "Locality",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "taluka": {
+            "title": "Taluka",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "category_id",
+          "department_id",
+          "taluka",
+          "locality",
+          "submitted_at",
+          "status",
+          "resolved_at"
+        ],
+        "title": "GrievanceReferenceSchema",
+        "type": "object"
+      },
       "GrievanceReopenRequest": {
         "additionalProperties": false,
         "description": "Strict payload for POST /api/v1/grievances/{id}/reopen.",
@@ -5718,6 +6092,188 @@
           "why_relevant_redacted"
         ],
         "title": "HistoricalEvidenceItem",
+        "type": "object"
+      },
+      "HotspotAnalysisResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "enum": [
+              "SINGLE_INCIDENT_MULTIPLE_REPORTS",
+              "RECURRING_HOTSPOT",
+              "SEPARATE_INCIDENTS",
+              "INSUFFICIENT_DATA"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "cross_category_links": {
+            "items": {
+              "$ref": "#/components/schemas/CrossCategoryLinkSchema"
+            },
+            "title": "Cross Category Links",
+            "type": "array"
+          },
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentEpisodeSchema"
+            },
+            "title": "Episodes",
+            "type": "array"
+          },
+          "excluded_retry_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Retry Ids",
+            "type": "array"
+          },
+          "hotspot_localities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hotspot Localities",
+            "type": "array"
+          },
+          "possible_root_causes": {
+            "items": {
+              "$ref": "#/components/schemas/RootCauseHypothesisSchema"
+            },
+            "title": "Possible Root Causes",
+            "type": "array"
+          },
+          "preventive_inspections": {
+            "items": {
+              "$ref": "#/components/schemas/PreventiveInspectionSchema"
+            },
+            "title": "Preventive Inspections",
+            "type": "array"
+          },
+          "privacy_excluded_count": {
+            "title": "Privacy Excluded Count",
+            "type": "integer"
+          },
+          "requires_human_review": {
+            "default": true,
+            "title": "Requires Human Review",
+            "type": "boolean"
+          },
+          "supporting_references": {
+            "items": {
+              "$ref": "#/components/schemas/GrievanceReferenceSchema"
+            },
+            "title": "Supporting References",
+            "type": "array"
+          },
+          "uncertainty_explanation": {
+            "title": "Uncertainty Explanation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "classification",
+          "episodes",
+          "hotspot_localities",
+          "cross_category_links",
+          "possible_root_causes",
+          "uncertainty_explanation",
+          "preventive_inspections",
+          "supporting_references",
+          "excluded_retry_ids",
+          "privacy_excluded_count"
+        ],
+        "title": "HotspotAnalysisResponse",
+        "type": "object"
+      },
+      "IncidentEpisodeSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "category_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Category Ids",
+            "type": "array"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "episode_id": {
+            "title": "Episode Id",
+            "type": "string"
+          },
+          "grievance_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Grievance Ids",
+            "type": "array"
+          },
+          "issue_family": {
+            "title": "Issue Family",
+            "type": "string"
+          },
+          "locality": {
+            "title": "Locality",
+            "type": "string"
+          },
+          "repaired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repaired At"
+          },
+          "report_count": {
+            "title": "Report Count",
+            "type": "integer"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "taluka": {
+            "title": "Taluka",
+            "type": "string"
+          },
+          "was_repaired": {
+            "title": "Was Repaired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "episode_id",
+          "taluka",
+          "locality",
+          "issue_family",
+          "start_date",
+          "end_date",
+          "report_count",
+          "grievance_ids",
+          "category_ids",
+          "was_repaired",
+          "repaired_at"
+        ],
+        "title": "IncidentEpisodeSchema",
         "type": "object"
       },
       "LocationResolveRequest": {
@@ -6434,6 +6990,53 @@
         "title": "PreferredLanguage",
         "type": "string"
       },
+      "PreventiveInspectionSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_dispatched": {
+            "default": false,
+            "title": "Auto Dispatched",
+            "type": "boolean"
+          },
+          "inspection_scope": {
+            "title": "Inspection Scope",
+            "type": "string"
+          },
+          "locality": {
+            "title": "Locality",
+            "type": "string"
+          },
+          "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          },
+          "recommended_departments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recommended Departments",
+            "type": "array"
+          },
+          "requires_officer_review": {
+            "default": true,
+            "title": "Requires Officer Review",
+            "type": "boolean"
+          },
+          "taluka": {
+            "title": "Taluka",
+            "type": "string"
+          }
+        },
+        "required": [
+          "taluka",
+          "locality",
+          "recommended_departments",
+          "inspection_scope",
+          "rationale"
+        ],
+        "title": "PreventiveInspectionSchema",
+        "type": "object"
+      },
       "Preview": {
         "additionalProperties": false,
         "description": "Synthetic policy inputs only. Never trust caller-supplied scores for a write.",
@@ -6840,6 +7443,47 @@
           }
         },
         "title": "ResolvedAdministrativeLocation",
+        "type": "object"
+      },
+      "RootCauseHypothesisSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence_level": {
+            "enum": [
+              "LOW",
+              "MODERATE"
+            ],
+            "title": "Confidence Level",
+            "type": "string"
+          },
+          "cross_category_supported": {
+            "title": "Cross Category Supported",
+            "type": "boolean"
+          },
+          "hypothesis": {
+            "title": "Hypothesis",
+            "type": "string"
+          },
+          "supporting_grievance_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supporting Grievance Ids",
+            "type": "array"
+          },
+          "uncertainty_note": {
+            "title": "Uncertainty Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hypothesis",
+          "supporting_grievance_ids",
+          "cross_category_supported",
+          "confidence_level",
+          "uncertainty_note"
+        ],
+        "title": "RootCauseHypothesisSchema",
         "type": "object"
       },
       "StaffAssignmentSummary": {
@@ -8847,6 +9491,468 @@
           "valid"
         ],
         "title": "TalukaValidationResponse",
+        "type": "object"
+      },
+      "TaskAuditEventItem": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_type": {
+            "title": "Actor Type",
+            "type": "string"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "summary_redacted": {
+            "title": "Summary Redacted",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "grievance_id",
+          "task_id",
+          "event_type",
+          "actor_type",
+          "summary_redacted",
+          "metadata",
+          "occurred_at"
+        ],
+        "title": "TaskAuditEventItem",
+        "type": "object"
+      },
+      "TaskAuditEventListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TaskAuditEventItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TaskAuditEventListResponse",
+        "type": "object"
+      },
+      "TaskBoardResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked_tasks": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentTaskResponse"
+            },
+            "title": "Blocked Tasks",
+            "type": "array"
+          },
+          "closure_gate": {
+            "$ref": "#/components/schemas/GrievanceClosureGateResponse"
+          },
+          "completed_tasks": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentTaskResponse"
+            },
+            "title": "Completed Tasks",
+            "type": "array"
+          },
+          "escalated_tasks": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentTaskResponse"
+            },
+            "title": "Escalated Tasks",
+            "type": "array"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "in_progress_tasks": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentTaskResponse"
+            },
+            "title": "In Progress Tasks",
+            "type": "array"
+          },
+          "ready_tasks": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentTaskResponse"
+            },
+            "title": "Ready Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "ready_tasks",
+          "blocked_tasks",
+          "in_progress_tasks",
+          "completed_tasks",
+          "escalated_tasks",
+          "closure_gate"
+        ],
+        "title": "TaskBoardResponse",
+        "type": "object"
+      },
+      "TaskCompleteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "completion_summary": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Completion Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "completion_summary"
+        ],
+        "title": "TaskCompleteRequest",
+        "type": "object"
+      },
+      "TaskCompleteResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/DepartmentTaskResponse"
+          },
+          "unblocked_task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Unblocked Task Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "task",
+          "unblocked_task_ids"
+        ],
+        "title": "TaskCompleteResponse",
+        "type": "object"
+      },
+      "TaskDependencyAddRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "prerequisite_task_id": {
+            "format": "uuid",
+            "title": "Prerequisite Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prerequisite_task_id"
+        ],
+        "title": "TaskDependencyAddRequest",
+        "type": "object"
+      },
+      "TaskProgressCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_attachment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Attachment Id"
+          },
+          "progress_kind": {
+            "default": "NOTE",
+            "enum": [
+              "NOTE",
+              "MILESTONE",
+              "INSPECTION_OUTCOME"
+            ],
+            "title": "Progress Kind",
+            "type": "string"
+          },
+          "summary": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary"
+        ],
+        "title": "TaskProgressCreateRequest",
+        "type": "object"
+      },
+      "TaskSeniorReassignRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "decision_reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Decision Reason",
+            "type": "string"
+          },
+          "new_owner_user_id": {
+            "format": "uuid",
+            "title": "New Owner User Id",
+            "type": "string"
+          },
+          "target_department_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Target Department Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_department_id",
+          "new_owner_user_id",
+          "decision_reason"
+        ],
+        "title": "TaskSeniorReassignRequest",
+        "type": "object"
+      },
+      "TaskTransferHistoryItem": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_role": {
+            "title": "Actor Role",
+            "type": "string"
+          },
+          "blocked": {
+            "title": "Blocked",
+            "type": "boolean"
+          },
+          "entry_type": {
+            "enum": [
+              "TRANSFER",
+              "SENIOR_REASSIGNMENT",
+              "POLICY_RECONCILIATION"
+            ],
+            "title": "Entry Type",
+            "type": "string"
+          },
+          "from_department_id": {
+            "title": "From Department Id",
+            "type": "string"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "loop_detected": {
+            "title": "Loop Detected",
+            "type": "boolean"
+          },
+          "loop_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loop Path"
+          },
+          "meaningful_progress_verified": {
+            "title": "Meaningful Progress Verified",
+            "type": "boolean"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "progress_evidence_attachment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Evidence Attachment Id"
+          },
+          "reason_redacted": {
+            "title": "Reason Redacted",
+            "type": "string"
+          },
+          "sequence_no": {
+            "title": "Sequence No",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "to_department_id": {
+            "title": "To Department Id",
+            "type": "string"
+          },
+          "transfer_leg": {
+            "title": "Transfer Leg",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "grievance_id",
+          "sequence_no",
+          "transfer_leg",
+          "entry_type",
+          "from_department_id",
+          "to_department_id",
+          "actor_role",
+          "reason_redacted",
+          "meaningful_progress_verified",
+          "progress_evidence_attachment_id",
+          "blocked",
+          "loop_detected",
+          "loop_path",
+          "occurred_at"
+        ],
+        "title": "TaskTransferHistoryItem",
+        "type": "object"
+      },
+      "TaskTransferHistoryListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTransferHistoryItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "items"
+        ],
+        "title": "TaskTransferHistoryListResponse",
+        "type": "object"
+      },
+      "TaskTransferRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "new_owner_user_id": {
+            "format": "uuid",
+            "title": "New Owner User Id",
+            "type": "string"
+          },
+          "progress_evidence_attachment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Evidence Attachment Id"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "to_department_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "To Department Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to_department_id",
+          "reason",
+          "new_owner_user_id"
+        ],
+        "title": "TaskTransferRequest",
+        "type": "object"
+      },
+      "TaskTransferResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "loop_detected": {
+            "title": "Loop Detected",
+            "type": "boolean"
+          },
+          "record": {
+            "$ref": "#/components/schemas/TaskTransferHistoryItem"
+          },
+          "task": {
+            "$ref": "#/components/schemas/DepartmentTaskResponse"
+          },
+          "transfer_blocked": {
+            "title": "Transfer Blocked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accepted",
+          "loop_detected",
+          "transfer_blocked",
+          "record",
+          "task"
+        ],
+        "title": "TaskTransferResponse",
         "type": "object"
       },
       "ValidationError": {
@@ -13000,6 +14106,166 @@
         ]
       }
     },
+    "/api/v1/staff/analytics/hotspots": {
+      "get": {
+        "operationId": "getStaffRecurringHotspots",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "taluka_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Taluka Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "episode_window_days",
+            "required": false,
+            "schema": {
+              "default": 14,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Episode Window Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "recurrence_gap_days",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "maximum": 180,
+              "minimum": 1,
+              "title": "Recurrence Gap Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_hotspot_episodes",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 20,
+              "minimum": 2,
+              "title": "Min Hotspot Episodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_history",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include History",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HotspotAnalysisResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Analyze recurring grievance hotspots and officer-review inspection proposals",
+        "tags": [
+          "Recurring Hotspots (E06)"
+        ]
+      }
+    },
     "/api/v1/staff/followups": {
       "get": {
         "operationId": "listStaffFollowups",
@@ -14803,6 +16069,288 @@
         ]
       }
     },
+    "/api/v1/staff/grievances/{grievance_id}/tasks": {
+      "get": {
+        "operationId": "getGrievanceTaskBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskBoardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get linked departmental task board for a grievance",
+        "tags": [
+          "Department Coordination (E03)"
+        ]
+      },
+      "post": {
+        "operationId": "createGrievanceDepartmentTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DepartmentTaskCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentTaskResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create a linked departmental task under a grievance",
+        "tags": [
+          "Department Coordination (E03)"
+        ]
+      }
+    },
+    "/api/v1/staff/grievances/{grievance_id}/tasks/audit": {
+      "get": {
+        "operationId": "listGrievanceTaskAuditEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskAuditEventListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List redacted E03 audit events for a grievance",
+        "tags": [
+          "Department Coordination (E03)"
+        ]
+      }
+    },
     "/api/v1/staff/grievances/{grievance_id}/workflow": {
       "get": {
         "description": "Returns department-scoped assignment history, resolution summary, internal workflow audit trail, and allowed actions.",
@@ -15272,6 +16820,820 @@
         "summary": "Mark a single officer notification as read",
         "tags": [
           "Staff Notifications"
+        ]
+      }
+    },
+    "/api/v1/staff/tasks/{task_id}/audit": {
+      "get": {
+        "operationId": "listDepartmentTaskAuditEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskAuditEventListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List redacted E03 audit events for a task",
+        "tags": [
+          "Department Coordination (E03)"
+        ]
+      }
+    },
+    "/api/v1/staff/tasks/{task_id}/complete": {
+      "post": {
+        "operationId": "completeDepartmentTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskCompleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskCompleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Complete a departmental task and unblock ready dependents",
+        "tags": [
+          "Department Coordination (E03)"
+        ]
+      }
+    },
+    "/api/v1/staff/tasks/{task_id}/dependencies": {
+      "post": {
+        "operationId": "addDepartmentTaskDependency",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskDependencyAddRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentTaskResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add a prerequisite dependency edge to a departmental task",
+        "tags": [
+          "Department Coordination (E03)"
+        ]
+      }
+    },
+    "/api/v1/staff/tasks/{task_id}/progress": {
+      "post": {
+        "operationId": "recordDepartmentTaskProgress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskProgressCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentTaskResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record verified progress on an active departmental task",
+        "tags": [
+          "Department Coordination (E03)"
+        ]
+      }
+    },
+    "/api/v1/staff/tasks/{task_id}/senior-reassign": {
+      "post": {
+        "operationId": "seniorReassignDepartmentTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskSeniorReassignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentTaskResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unlock and reassign a loop-locked task (SUPERVISOR/ADMIN only)",
+        "tags": [
+          "Department Coordination (E03)"
+        ]
+      }
+    },
+    "/api/v1/staff/tasks/{task_id}/start": {
+      "post": {
+        "operationId": "startDepartmentTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentTaskResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start work on a READY departmental task",
+        "tags": [
+          "Department Coordination (E03)"
+        ]
+      }
+    },
+    "/api/v1/staff/tasks/{task_id}/transfer": {
+      "post": {
+        "operationId": "transferDepartmentTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskTransferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskTransferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Attempt a department hand-off with automatic loop detection",
+        "tags": [
+          "Department Coordination (E03)"
+        ]
+      }
+    },
+    "/api/v1/staff/tasks/{task_id}/transfers": {
+      "get": {
+        "operationId": "listDepartmentTaskTransfers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskTransferHistoryListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List append-only transfer and reassignment history for a task",
+        "tags": [
+          "Department Coordination (E03)"
         ]
       }
     },

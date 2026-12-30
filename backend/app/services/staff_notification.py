@@ -76,15 +76,29 @@ _EVENT_TITLES: dict[str, str] = {
 
 def _build_safe_copy(row: StaffNotificationRow) -> tuple[str, str]:
     """Generate privacy-safe title and message without leaking citizen identity or sensitive details."""
-    title = _EVENT_TITLES.get(row.event_type, "Department grievance update")
     ref = row.grievance_reference or "a department grievance"
+    loc_part = f" ({row.taluka_name})" if row.taluka_name else ""
+
+    # Accurate wording for E03 hand-off loop escalations (never mislabeled as generic SLA warning)
+    if row.action_key and row.action_key.startswith("e03:loop:"):
+        esc_title = "Hand-off loop escalation — supervisor intervention required"
+        if row.is_sensitive_masked:
+            return (
+                esc_title,
+                f"Protected grievance {ref} has a transfer-locked task awaiting supervisor intervention.",
+            )
+        return (
+            esc_title,
+            f"Grievance {ref}{loc_part} has a transfer-locked departmental task awaiting supervisor intervention.",
+        )
+
+    title = _EVENT_TITLES.get(row.event_type, "Department grievance update")
     if row.is_sensitive_masked:
         return (
             title,
             f"Protected grievance {ref} requires authorized department review.",
         )
 
-    loc_part = f" ({row.taluka_name})" if row.taluka_name else ""
     if row.event_type == "GRIEVANCE_REGISTERED":
         return title, f"Grievance {ref}{loc_part} has been registered in your department queue."
     if row.event_type == "GRIEVANCE_ASSIGNED":
@@ -130,11 +144,37 @@ def _allowed_departments_for_staff(
     return allowed
 
 
+def _supervisor_departments_for_staff(
+    current_user: AuthenticatedUserContext,
+    dept_ids: Sequence[str],
+) -> tuple[str, ...]:
+    allowed_set = set(dept_ids)
+    return tuple(
+        sorted(
+            {
+                m.department_id
+                for m in current_user.department_memberships
+                if m.department_role == DepartmentRole.SUPERVISOR
+                and m.department_id in allowed_set
+            }
+        )
+    )
+
+
 class StaffNotificationService:
     """Business logic and department-scope enforcement for Officer Portal notifications."""
 
     def __init__(self, repository: StaffNotificationRepositoryProtocol) -> None:
         self._repository = repository
+
+    @staticmethod
+    def _call_repo(fn, **kwargs):
+        import inspect
+
+        sig = inspect.signature(fn)
+        if "supervisor_department_ids" not in sig.parameters:
+            kwargs.pop("supervisor_department_ids", None)
+        return fn(**kwargs)
 
     def list_notifications(
         self,
@@ -148,12 +188,15 @@ class StaffNotificationService:
             current_user,
             requested_department_id=department_id,
         )
-        rows, total_items, unread_count = self._repository.list_notifications(
+        sup_depts = _supervisor_departments_for_staff(current_user, dept_ids)
+        rows, total_items, unread_count = self._call_repo(
+            self._repository.list_notifications,
             user_id=current_user.user_id,
             department_ids=dept_ids,
             page=pagination.page,
             page_size=pagination.page_size,
             unread_only=unread_only,
+            supervisor_department_ids=sup_depts,
         )
         total_pages = math.ceil(total_items / pagination.page_size) if total_items > 0 else 0
         items = tuple(
@@ -192,9 +235,12 @@ class StaffNotificationService:
             current_user,
             requested_department_id=department_id,
         )
-        count = self._repository.count_unread(
+        sup_depts = _supervisor_departments_for_staff(current_user, dept_ids)
+        count = self._call_repo(
+            self._repository.count_unread,
             user_id=current_user.user_id,
             department_ids=dept_ids,
+            supervisor_department_ids=sup_depts,
         )
         return StaffNotificationUnreadCountResponse(unread_count=count)
 
@@ -205,10 +251,13 @@ class StaffNotificationService:
         notification_id: UUID,
     ) -> StaffNotificationMarkReadResponse:
         dept_ids = _allowed_departments_for_staff(current_user)
-        read_at = self._repository.mark_read(
+        sup_depts = _supervisor_departments_for_staff(current_user, dept_ids)
+        read_at = self._call_repo(
+            self._repository.mark_read,
             notification_id=notification_id,
             user_id=current_user.user_id,
             department_ids=dept_ids,
+            supervisor_department_ids=sup_depts,
         )
         if read_at is None:
             raise ResourceNotFoundError("Notification was not found in your authorized queue.")
@@ -228,8 +277,11 @@ class StaffNotificationService:
             current_user,
             requested_department_id=department_id,
         )
-        marked_count = self._repository.mark_all_read(
+        sup_depts = _supervisor_departments_for_staff(current_user, dept_ids)
+        marked_count = self._call_repo(
+            self._repository.mark_all_read,
             user_id=current_user.user_id,
             department_ids=dept_ids,
+            supervisor_department_ids=sup_depts,
         )
         return StaffNotificationMarkAllReadResponse(marked_count=marked_count)

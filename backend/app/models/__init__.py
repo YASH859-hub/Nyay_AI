@@ -1,6 +1,14 @@
 from .ai_audit import AIExecutionEvent, AIExecutionRun
 from .category import GrievanceCategory
 from .department import Department
+from .department_coordination import (
+    GrievanceDepartmentTask,
+    TaskAuditEventRecord,
+    TaskDependency,
+    TaskPolicyReconciliation,
+    TaskProgressEntry,
+    TaskTransferHistory,
+)
 from .department_membership import DepartmentMembership
 from .grievance import Grievance
 from .grievance_attachment import GrievanceAttachment, GrievanceAttachmentAudit
@@ -45,6 +53,7 @@ __all__ = [
     "AIExecutionRun",
     "Department",
     "DepartmentMembership",
+    "GrievanceDepartmentTask",
     "Grievance",
     "GrievanceAssignment",
     "GrievanceAttachment",
@@ -76,4 +85,9 @@ __all__ = [
     "Profile",
     "SlaAlertClaim",
     "Taluka",
+    "TaskAuditEventRecord",
+    "TaskDependency",
+    "TaskPolicyReconciliation",
+    "TaskProgressEntry",
+    "TaskTransferHistory",
 ]
