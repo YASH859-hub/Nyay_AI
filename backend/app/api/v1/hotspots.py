@@ -12,6 +12,7 @@ from ...schemas.auth import AuthenticatedUserContext
 from ...schemas.hotspots import HotspotAnalysisResponse
 from ...services.authorization import AuthorizationService
 from ...services.hotspots import HotspotAnalyticsService
+from ...services.live_policy import DatabaseLivePolicyResolver
 from ..auth_dependencies import require_active_user
 from ..dependencies import (
     get_reference_db,
@@ -49,7 +50,10 @@ def require_hotspot_staff(
 def get_hotspots_service(
     session: Annotated[Session, Depends(get_reference_db)],
 ) -> HotspotAnalyticsService:
-    return HotspotAnalyticsService(session)
+    return HotspotAnalyticsService(
+        session,
+        policy_resolver=DatabaseLivePolicyResolver(session),
+    )
 
 
 @hotspots_router.get(

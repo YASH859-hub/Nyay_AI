@@ -1073,3 +1073,116 @@ def test_fix09_e03_policy_reconciler_raises_when_schema_unavailable_instead_of_s
             hook.on_grievance_policy_changed(event)
     finally:
         rec_mod.DepartmentTaskRepository = orig_repo
+
+
+def test_progress_defaults_to_note_and_requires_trustworthy_verification() -> None:
+    """Ordinary progress defaults to NOTE; officer text milestones alone never reset loop progress_count."""
+    from backend.app.models.department_coordination import GrievanceDepartmentTask
+    from backend.app.schemas.department_coordination import TaskProgressCreateRequest
+    from backend.app.services.department_coordination import DepartmentCoordinationService
+
+    req = TaskProgressCreateRequest(summary="Site visited and photographed valve area")
+    assert req.progress_kind == "NOTE"
+
+    gid = uuid4()
+    tid = uuid4()
+    off_uid = uuid4()
+    sup_uid = uuid4()
+    officer = AuthenticatedUserContext(
+        user_id=off_uid,
+        display_name="Water Officer",
+        platform_role=PlatformRole.STAFF,
+        preferred_language=PreferredLanguage.ENGLISH,
+        is_active=True,
+        department_memberships=(
+            DepartmentMembershipSummary(department_id="D002", department_role=DepartmentRole.OFFICER),
+        ),
+    )
+    supervisor = AuthenticatedUserContext(
+        user_id=sup_uid,
+        display_name="Water Supervisor",
+        platform_role=PlatformRole.STAFF,
+        preferred_language=PreferredLanguage.ENGLISH,
+        is_active=True,
+        department_memberships=(
+            DepartmentMembershipSummary(department_id="D002", department_role=DepartmentRole.SUPERVISOR),
+        ),
+    )
+
+    now = datetime(2026, 6, 1, tzinfo=UTC)
+    task_obj = GrievanceDepartmentTask(
+        id=tid,
+        task_key="TSK-01",
+        grievance_id=gid,
+        title_redacted="Repair water main",
+        department_id="D002",
+        owner_user_id=off_uid,
+        owner_role="OFFICER",
+        deadline_at=datetime(2026, 6, 15, tzinfo=UTC),
+        is_required=True,
+        status="IN_PROGRESS",
+        transfers_locked=False,
+        human_intervention_required=False,
+        progress_count=0,
+        transfer_leg_sequence=0,
+        version=1,
+        created_at=now,
+        updated_at=now,
+    )
+
+    audit_metas: list[dict] = []
+
+    repo = MagicMock()
+    repo.tables_present.return_value = True
+    repo.get_task.return_value = task_obj
+    repo.lock_grievance_for_update.return_value = SimpleNamespace(
+        id=gid, tracking_number="NS-2026-0001", department_id="D002", is_sensitive=False, identity_hiding=False
+    )
+    repo.lock_tasks_for_grievance.return_value = [task_obj]
+    repo.get_dependencies_map.return_value = {}
+    repo.list_progress_summaries.return_value = []
+    repo.get_active_staff_actor.side_effect = lambda uid, dept: SimpleNamespace(
+        user_id=uid,
+        profile_active=True,
+        platform_role="STAFF",
+        membership_active=True,
+        department_role="SUPERVISOR" if uid == sup_uid else "OFFICER",
+    )
+
+    def _capture_audit(rec):
+        if getattr(rec, "event_type", None) == "TASK_PROGRESS_RECORDED":
+            audit_metas.append(dict(rec.metadata_json or {}))
+        return rec
+
+    repo.add_and_flush.side_effect = _capture_audit
+    svc = DepartmentCoordinationService(MagicMock())
+    svc._repo = repo
+
+    # 1. Officer default NOTE -> not verified, progress_count stays 0
+    svc.record_progress(officer, tid, TaskProgressCreateRequest(summary="Visited site and spoke to residents"))
+    assert task_obj.progress_count == 0
+    assert audit_metas[-1]["meaningful_progress_verified"] is False
+
+    # 2. Officer self-asserted MILESTONE without evidence -> not verified, progress_count stays 0
+    svc.record_progress(
+        officer,
+        tid,
+        TaskProgressCreateRequest(
+            summary="Replaced 150mm main valve flange and tested pressure",
+            progress_kind="MILESTONE",
+        ),
+    )
+    assert task_obj.progress_count == 0
+    assert audit_metas[-1]["meaningful_progress_verified"] is False
+
+    # 3. Supervisor-verified non-trivial MILESTONE -> verified, progress_count increments to 1
+    svc.record_progress(
+        supervisor,
+        tid,
+        TaskProgressCreateRequest(
+            summary="Field supervisor verified 150mm flange replacement at 4 bar pressure",
+            progress_kind="MILESTONE",
+        ),
+    )
+    assert task_obj.progress_count == 1
+    assert audit_metas[-1]["meaningful_progress_verified"] is True

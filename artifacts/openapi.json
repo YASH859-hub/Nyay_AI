@@ -8325,7 +8325,7 @@
             "title": "Evidence Attachment Id"
           },
           "progress_kind": {
-            "default": "MILESTONE",
+            "default": "NOTE",
             "enum": [
               "NOTE",
               "MILESTONE",

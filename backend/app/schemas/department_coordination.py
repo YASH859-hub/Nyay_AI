@@ -57,7 +57,7 @@ class TaskProgressCreateRequest(BaseModel):
 
     summary: str = Field(min_length=1, max_length=500)
     evidence_attachment_id: UUID | None = None
-    progress_kind: Literal["NOTE", "MILESTONE", "INSPECTION_OUTCOME"] = "MILESTONE"
+    progress_kind: Literal["NOTE", "MILESTONE", "INSPECTION_OUTCOME"] = "NOTE"
 
 
 class TaskCompleteRequest(BaseModel):

@@ -436,9 +436,26 @@ def test_e03_migration_014_persistence_auth_loops_workflow_and_reconciliation() 
             from backend.app.repositories.staff_notification import StaffNotificationRepository
 
             d020_inbox, _, _ = StaffNotificationRepository(session2).list_notifications(
-                user_id=sup_d002_id, department_ids=("D020",), page=1, page_size=20
+                user_id=sup_d002_id,
+                department_ids=("D020",),
+                supervisor_department_ids=("D020",),
+                page=1,
+                page_size=20,
             )
-            assert any(item.grievance_id == gid_multi for item in d020_inbox)
+            assert any(
+                item.grievance_id == gid_multi
+                and (item.action_key or "").startswith("e03:loop:")
+                for item in d020_inbox
+            )
+            # Non-supervisor officer must NOT see loop escalation alerts
+            off_inbox, _, _ = StaffNotificationRepository(session2).list_notifications(
+                user_id=off_d002_id,
+                department_ids=("D002",),
+                supervisor_department_ids=(),
+                page=1,
+                page_size=20,
+            )
+            assert not any((item.action_key or "").startswith("e03:loop:") for item in off_inbox)
 
             unlocked = svc2.senior_reassign_task(
                 sup_d002_ctx,
@@ -626,12 +643,24 @@ def test_e03_three_department_burst_pipeline_demonstration() -> None:
                 session, role="STAFF", department_roles=(("D002", "OFFICER"),)
             )
             off_elec_id, _ = _seed_user(
-                session, role="STAFF", department_roles=(("D003", "OFFICER"),)
+                session, role="STAFF", department_roles=(("D005", "OFFICER"),)
             )
             off_road_id, _ = _seed_user(
                 session, role="STAFF", department_roles=(("D001", "OFFICER"),)
             )
             session.commit()
+
+            # Verify actual department names in disposable fixture (D002=Water, D005=Electricity, D001=Public Works)
+            dept_names = dict(
+                session.execute(
+                    text(
+                        "SELECT department_id, department_name FROM app.department_directory "
+                        "WHERE department_id IN ('D001', 'D002', 'D005')"
+                    )
+                ).all()
+            )
+            assert "Water" in dept_names["D002"]
+            assert "Electricity" in dept_names["D005"]
 
             cit_ctx = _ctx(cit_id, platform_role=PlatformRole.CITIZEN)
             sup_water_ctx = _ctx(
@@ -647,7 +676,7 @@ def test_e03_three_department_burst_pipeline_demonstration() -> None:
             off_elec_ctx = _ctx(
                 off_elec_id,
                 platform_role=PlatformRole.STAFF,
-                memberships=(("D003", DepartmentRole.OFFICER),),
+                memberships=(("D005", DepartmentRole.OFFICER),),
             )
             off_road_ctx = _ctx(
                 off_road_id,
@@ -678,7 +707,7 @@ def test_e03_three_department_burst_pipeline_demonstration() -> None:
                 DepartmentTaskCreateRequest(
                     task_key="DEMO-ELEC-B",
                     title="Inspect the damaged streetlight",
-                    department_id="D003",
+                    department_id="D005",
                     owner_user_id=off_elec_id,
                     deadline_at=datetime(2026, 6, 10, 12, 0, tzinfo=UTC),
                 ),
@@ -733,7 +762,10 @@ def test_e03_three_department_burst_pipeline_demonstration() -> None:
                 wf.resolve_grievance(
                     off_water_ctx,
                     gid,
-                    GrievanceResolveRequest(expected_version=3, public_resolution_summary="Blocked"),
+                    GrievanceResolveRequest(
+                        expected_version=3,
+                        public_resolution_summary="Attempted premature resolution while required tasks remain incomplete.",
+                    ),
                     idempotency_key=uuid4(),
                 )
 

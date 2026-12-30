@@ -398,3 +398,13 @@ def test_e06_fastapi_endpoint_auth_and_openapi(monkeypatch) -> None:
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(prev)
+
+
+def test_e06_hotspots_dependency_injects_live_policy_resolver() -> None:
+    """Verify E06 hotspots API wires the active E01 DatabaseLivePolicyResolver."""
+    from unittest.mock import MagicMock
+    from backend.app.api.v1.hotspots import get_hotspots_service
+    from backend.app.services.live_policy import DatabaseLivePolicyResolver
+
+    service = get_hotspots_service(session=MagicMock())
+    assert isinstance(service._policy, DatabaseLivePolicyResolver)

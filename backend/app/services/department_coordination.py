@@ -688,12 +688,20 @@ class DepartmentCoordinationService:
             prior_norm_summaries = {
                 _normalize_progress_text(s) for s in self._repo.list_progress_summaries(task.id)
             }
-            is_distinct_milestone = (
-                payload.progress_kind in {"MILESTONE", "INSPECTION_OUTCOME"}
+            # Trustworthy verification of meaningful progress:
+            # 1) Newly attached, unused, non-duplicate-SHA256 evidence on this grievance, OR
+            # 2) Supervisor/Admin-verified MILESTONE / INSPECTION_OUTCOME with distinct non-trivial summary.
+            # Ordinary NOTE entries and officer self-asserted text milestones are preserved in history
+            # but never increment progress_count to bypass loop detection.
+            is_verified_authority_milestone = (
+                role_label in {DepartmentRole.SUPERVISOR.value, PlatformRole.ADMIN.value}
+                and payload.progress_kind in {"MILESTONE", "INSPECTION_OUTCOME"}
                 and not _is_trivial_progress_note(norm_summary)
                 and norm_summary not in prior_norm_summaries
             )
-            meaningful_progress_verified = bool(has_new_evidence or is_distinct_milestone)
+            meaningful_progress_verified = bool(
+                has_new_evidence or is_verified_authority_milestone
+            )
 
             self._repo.add_progress_entry(
                 TaskProgressEntry(
