@@ -57,7 +57,7 @@ export default function SupervisorNotifications() {
   }, [filter]);
 
   useEffect(() => {
-    void load(1);
+    void Promise.resolve().then(() => load(1));
   }, [load]);
 
   async function markRead(item: StaffNotification) {

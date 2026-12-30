@@ -6,15 +6,18 @@ import FormField from "../../components/citizen/FormField";
 import StateNotice from "../../components/citizen/StateNotice";
 import {
   citizenApi,
+  getAllTalukas,
   type CitizenProfile as CitizenProfileData,
   type TalukaSummary,
 } from "../../api/citizen";
 import { isSupabaseConfigured } from "../../api/supabase";
 import { useLanguage } from "../../i18n/LanguageContext";
 import type { Language } from "../../i18n/translations";
+import { useAuth } from "../../auth/AuthContext";
 
 export default function CitizenProfile() {
   const { language, setLanguage, t } = useLanguage();
+  const { refreshUser } = useAuth();
   const configured = isSupabaseConfigured();
 
   const [profile, setProfile] = useState<CitizenProfileData | null>(null);
@@ -34,7 +37,7 @@ export default function CitizenProfile() {
     if (!configured) return;
     let active = true;
 
-    Promise.all([citizenApi.getProfile(), citizenApi.getTalukas()])
+    Promise.all([citizenApi.getProfile(), getAllTalukas()])
       .then(([profileRes, talukasRes]) => {
         if (!active) return;
         const data = profileRes.data;
@@ -42,7 +45,7 @@ export default function CitizenProfile() {
         setDisplayName(data.display_name ?? "");
         setPreferredLanguage(data.preferred_language);
         setTalukaName(data.taluka_name ?? "");
-        setTalukas(talukasRes.data.items);
+        setTalukas(talukasRes.items);
       })
       .catch(() => {
         if (active) setLoadError(loadErrorText);
@@ -77,6 +80,9 @@ export default function CitizenProfile() {
       setProfile(response.data);
       setLanguage(response.data.preferred_language);
       setSaveMessage(t("profileSaveSuccess"));
+      void refreshUser().catch(() => {
+        setSaveError(t("profileIdentityRefreshError"));
+      });
     } catch {
       setSaveError(t("profileSaveError"));
     } finally {
@@ -96,7 +102,9 @@ export default function CitizenProfile() {
         <p>{t("profileSubtitle")}</p>
       </section>
 
-      {loading ? (
+      {!configured ? (
+        <StateNotice variant="dev-preview" message={t("devPreviewBanner")} />
+      ) : loading ? (
         <StateNotice variant="loading" message={t("profileLoading")} />
       ) : loadError ? (
         <StateNotice

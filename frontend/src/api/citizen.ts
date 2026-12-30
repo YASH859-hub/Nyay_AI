@@ -268,10 +268,8 @@ export const citizenApi = {
   ),
   getCategory: (categoryId: string) =>
     api.get<CategoryDetail>(`/categories/${encodeURIComponent(categoryId)}`),
-  getTalukas: () => api.get<PaginatedResponse<TalukaSummary>>(
-    "/talukas",
-    { params: { page_size: 100 } },
-  ),
+  getTalukas: (params?: { page?: number; page_size?: number }) =>
+    api.get<PaginatedResponse<TalukaSummary>>("/talukas", { params }),
 
   getMyGrievances: (params?: {
     page?: number;
@@ -283,7 +281,9 @@ export const citizenApi = {
     { params },
   ),
   getGrievance: (id: string) =>
-    api.get<CitizenGrievanceDetail>(`/grievances/${id}`),
+    api.get<CitizenGrievanceDetail>(
+      `/grievances/${encodeURIComponent(id)}`,
+    ),
   getResolutionGuidance: (id: string) =>
     api.get<CitizenAIResolutionGuidance>(
       `/ai/grievances/${encodeURIComponent(id)}/resolution-guidance`,
@@ -291,7 +291,7 @@ export const citizenApi = {
     ),
   getTimeline: (id: string, params?: { page?: number; page_size?: number }) =>
     api.get<PaginatedResponse<CitizenTimelineEvent>>(
-      `/grievances/${id}/timeline`,
+      `/grievances/${encodeURIComponent(id)}/timeline`,
       { params },
     ),
   trackGrievance: (trackingNumber: string) =>
@@ -326,7 +326,7 @@ export const citizenApi = {
     },
     idempotencyKey: string,
   ) =>
-    api.post(`/grievances/${id}/confirm-resolution`, payload, {
+    api.post(`/grievances/${encodeURIComponent(id)}/confirm-resolution`, payload, {
       headers: { "Idempotency-Key": idempotencyKey },
     }),
   dispute: (
@@ -338,7 +338,7 @@ export const citizenApi = {
     },
     idempotencyKey: string,
   ) =>
-    api.post(`/grievances/${id}/dispute`, payload, {
+    api.post(`/grievances/${encodeURIComponent(id)}/dispute`, payload, {
       headers: { "Idempotency-Key": idempotencyKey },
     }),
   reopen: (
@@ -350,7 +350,7 @@ export const citizenApi = {
     },
     idempotencyKey: string,
   ) =>
-    api.post(`/grievances/${id}/reopen`, payload, {
+    api.post(`/grievances/${encodeURIComponent(id)}/reopen`, payload, {
       headers: { "Idempotency-Key": idempotencyKey },
     }),
 
@@ -427,6 +427,64 @@ export const citizenApi = {
       payload,
     ),
 };
+
+type PageLoader<T> = (
+  params: { page: number; page_size: number },
+) => Promise<{ data: PaginatedResponse<T> }>;
+
+async function fetchAllPages<T>(
+  loadPage: PageLoader<T>,
+): Promise<{ items: T[]; total_items: number }> {
+  const pageSize = 100;
+  const firstPage = await loadPage({ page: 1, page_size: pageSize });
+  const { total_items: totalItems, total_pages: totalPages } = firstPage.data;
+
+  if (
+    firstPage.data.page !== 1 ||
+    firstPage.data.page_size !== pageSize ||
+    !Number.isSafeInteger(totalItems) ||
+    totalItems < 0 ||
+    !Number.isSafeInteger(totalPages) ||
+    totalPages < 0 ||
+    !Array.isArray(firstPage.data.items)
+  ) {
+    throw new Error("The backend returned invalid pagination metadata.");
+  }
+
+  const items = [...firstPage.data.items];
+
+  for (let page = 2; page <= totalPages; page += 1) {
+    const response = await loadPage({ page, page_size: pageSize });
+    if (
+      response.data.page !== page ||
+      response.data.page_size !== pageSize ||
+      response.data.total_items !== totalItems ||
+      response.data.total_pages !== totalPages ||
+      !Array.isArray(response.data.items)
+    ) {
+      throw new Error("Pagination metadata changed while loading records.");
+    }
+    items.push(...response.data.items);
+  }
+
+  if (items.length !== totalItems) {
+    throw new Error("The backend returned an incomplete paginated result.");
+  }
+
+  return { items, total_items: totalItems };
+}
+
+export function getAllMyGrievances() {
+  return fetchAllPages(({ page, page_size }) =>
+    citizenApi.getMyGrievances({ page, page_size }),
+  );
+}
+
+export function getAllTalukas() {
+  return fetchAllPages(({ page, page_size }) =>
+    citizenApi.getTalukas({ page, page_size }),
+  );
+}
 
 
 export type DynamicFieldType = "text" | "integer" | "boolean" | "enum";
