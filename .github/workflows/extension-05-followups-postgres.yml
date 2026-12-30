@@ -95,6 +95,7 @@ jobs:
         run: |
           PSQL="psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54331 -U nyay_grievance_test -d nyay_grievance_test"
           $PSQL -f scripts/sql/test/init_grievance_test.sql
+          $PSQL -f scripts/sql/test/init_phase_6_test.sql
           for mig in \
             scripts/sql/migrations/004_identity_schema.sql \
             scripts/sql/migrations/005_history_embeddings.sql \

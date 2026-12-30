@@ -82,18 +82,21 @@ def _seed_citizen_and_grievance(
 ) -> tuple[UUID, Grievance]:
     uid = uuid4()
     now = submitted_at or datetime(2026, 12, 30, 8, 0, tzinfo=timezone.utc)
-    # Seed auth.users + app.profiles
+    # Seed auth.users (Migration 004 trigger auto-provisions app.profiles as CITIZEN)
     session.execute(
         text("INSERT INTO auth.users (id, email) VALUES (:uid, :email) ON CONFLICT (id) DO NOTHING"),
         {"uid": uid, "email": f"e05-{uid.hex[:10]}@example.test"},
     )
-    session.execute(
+    res = session.execute(
         text(
-            "INSERT INTO app.profiles (id, display_name, preferred_language, taluka_name, platform_role, is_active) "
-            "VALUES (:uid, :name, 'mr', 'Nanded', 'CITIZEN', TRUE) ON CONFLICT (id) DO NOTHING"
+            "UPDATE app.profiles "
+            "SET display_name = :name, preferred_language = 'mr', taluka_name = 'Nanded', "
+            "platform_role = 'CITIZEN', is_active = TRUE "
+            "WHERE id = :uid"
         ),
         {"uid": uid, "name": f"Citizen {uid.hex[:6]}"},
     )
+    assert res.rowcount == 1
     gid = uuid4()
     tracking = f"NYAY-2026-{gid.hex[:12].upper()}"
     g = Grievance(
@@ -114,10 +117,9 @@ def _seed_citizen_and_grievance(
         is_sensitive=is_sensitive,
         identity_hiding=identity_hiding,
         auto_resolution_allowed=not (is_sensitive or identity_hiding),
-        human_review_required=True,
         submission_channel="WEB",
         idempotency_key=uuid4(),
-        request_fingerprint=uuid4().hex,
+        request_fingerprint=f"{gid.hex}{uid.hex}",
         version=1,
     )
     session.add(g)
@@ -127,9 +129,10 @@ def _seed_citizen_and_grievance(
 
 def test_pg_e05_01_migration_016_immutability_trigger_rls_and_rollback_guard(pg_session_factory):
     """Verify append-only trigger on app.citizen_followup_events and unauthorized rollback refusal."""
+    t_isolated = datetime(2030, 1, 1, 0, 0, tzinfo=timezone.utc)
     with pg_session_factory() as s:
-        _, g = _seed_citizen_and_grievance(s)
-        svc = CitizenFollowupService(s)
+        _, g = _seed_citizen_and_grievance(s, submitted_at=t_isolated)
+        svc = CitizenFollowupService(s, clock=lambda: t_isolated)
         fu = svc.ensure_followup(
             grievance=g,
             followup_type="MISSING_INFORMATION",
@@ -235,10 +238,20 @@ def test_pg_e05_03_critical_urgent_intervention_staff_inbox_ack_and_isolation(pg
     t0 = datetime(2026, 12, 30, 9, 0, tzinfo=timezone.utc)
     with pg_session_factory() as s:
         cit_a_id, g_crit = _seed_citizen_and_grievance(
-            s, department_id="D002", priority="CRITICAL", is_sensitive=True, submitted_at=t0
+            s,
+            department_id="D002",
+            category_id="C003",
+            priority="CRITICAL",
+            is_sensitive=True,
+            submitted_at=t0,
         )
         cit_b_id, g_closed = _seed_citizen_and_grievance(
-            s, department_id="D001", priority="LOW", status="CLOSED", submitted_at=t0
+            s,
+            department_id="D001",
+            category_id="C001",
+            priority="LOW",
+            status="CLOSED",
+            submitted_at=t0,
         )
         svc = CitizenFollowupService(s, clock=lambda: t0)
 
@@ -294,10 +307,20 @@ def test_pg_e05_03_critical_urgent_intervention_staff_inbox_ack_and_isolation(pg
             text("INSERT INTO auth.users (id, email) VALUES (:uid, :email) ON CONFLICT (id) DO NOTHING"),
             {"uid": sup_id, "email": f"sup-{sup_id.hex[:8]}@example.test"},
         )
+        upd_sup = s.execute(
+            text(
+                "UPDATE app.profiles "
+                "SET display_name = 'Supervisor D002', preferred_language = 'en', taluka_name = 'Nanded', "
+                "platform_role = 'STAFF', is_active = TRUE "
+                "WHERE id = :uid"
+            ),
+            {"uid": sup_id},
+        )
+        assert upd_sup.rowcount == 1
         s.execute(
             text(
-                "INSERT INTO app.profiles (id, display_name, preferred_language, taluka_name, platform_role, is_active) "
-                "VALUES (:uid, 'Supervisor D002', 'en', 'Nanded', 'STAFF', TRUE) ON CONFLICT (id) DO NOTHING"
+                "INSERT INTO app.department_memberships (user_id, department_id, department_role, is_active) "
+                "VALUES (:uid, 'D002', 'SUPERVISOR', TRUE)"
             ),
             {"uid": sup_id},
         )
