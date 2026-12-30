@@ -182,6 +182,7 @@ REVOKE EXECUTE ON FUNCTION app.enforce_grievance_assignment_integrity() FROM PUB
 REVOKE EXECUTE ON FUNCTION app.enforce_grievance_assignment_integrity() FROM anon;
 REVOKE EXECUTE ON FUNCTION app.enforce_grievance_assignment_integrity() FROM authenticated;
 
+DROP TRIGGER IF EXISTS trg_prevent_admin_audit_events_truncate ON app.admin_audit_events;
 DROP TRIGGER IF EXISTS trg_prevent_admin_audit_events_mutation ON app.admin_audit_events;
 DROP TABLE IF EXISTS app.admin_audit_events;
 DROP FUNCTION IF EXISTS app.prevent_admin_audit_events_mutation();

@@ -14,11 +14,13 @@ from sqlalchemy.pool import StaticPool
 
 from backend.app.api.auth_dependencies import get_current_user
 from backend.app.api.dependencies import get_reference_db, get_writable_db
+from backend.app.api.v1.admin import get_admin_write_service
 from backend.app.database.base import Base
 from backend.app.main import app
 from backend.app.models.admin_audit import AdminAuditEvent
 from backend.app.models.category import GrievanceCategory
 from backend.app.models.department import Department
+from backend.app.models.department_coordination import GrievanceDepartmentTask
 from backend.app.models.department_membership import DepartmentMembership
 from backend.app.models.grievance import Grievance
 from backend.app.models.grievance_event import GrievanceEvent
@@ -28,11 +30,14 @@ from backend.app.models.grievance_workflow import (
     GrievanceWorkflowAudit,
     GrievanceWorkflowRequest,
 )
-from backend.app.models.notification import NotificationOutbox
+from backend.app.models.notification import NotificationDelivery, NotificationOutbox
 from backend.app.models.profile import Profile
 from backend.app.models.taluka import Taluka
+from backend.app.repositories.admin import AdminRepository
 from backend.app.schemas.auth import AuthenticatedUserContext, DepartmentMembershipSummary
 from backend.app.schemas.identity import DepartmentRole, PlatformRole, PreferredLanguage
+from backend.app.services.admin import AdminService
+from backend.app.services.notification_outbox import NotificationOutboxService
 
 
 @pytest.fixture()
@@ -65,7 +70,9 @@ def admin_env():
         GrievanceResolution.__table__,
         GrievanceWorkflowAudit.__table__,
         GrievanceWorkflowRequest.__table__,
+        GrievanceDepartmentTask.__table__,
         NotificationOutbox.__table__,
+        NotificationDelivery.__table__,
         AdminAuditEvent.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
@@ -215,8 +222,19 @@ def admin_env():
         )
     }
 
+    def _override_write_svc() -> Iterator[AdminService]:
+        s = SessionLocal()
+        try:
+            yield AdminService(
+                AdminRepository(s),
+                notifications=NotificationOutboxService(s, enabled=True),
+            )
+        finally:
+            s.close()
+
     app.dependency_overrides[get_reference_db] = _override_db
     app.dependency_overrides[get_writable_db] = _override_db
+    app.dependency_overrides[get_admin_write_service] = _override_write_svc
     app.dependency_overrides[get_current_user] = lambda: current_actor["user"]
 
     try:
@@ -242,6 +260,7 @@ def admin_env():
     finally:
         app.dependency_overrides.pop(get_reference_db, None)
         app.dependency_overrides.pop(get_writable_db, None)
+        app.dependency_overrides.pop(get_admin_write_service, None)
         app.dependency_overrides.pop(get_current_user, None)
         engine.dispose()
 
@@ -679,3 +698,120 @@ def test_grievances_date_range_filter(admin_env):
 
     inverted = client.get("/api/v1/admin/grievances", params={"date_from": future, "date_to": past_5d})
     assert inverted.status_code == 422
+
+
+def test_assignments_overview_and_null_display_names(admin_env):
+    """Regression for FIX-03 & FIX-04: Overview works without ORM 019 columns and NULL display names."""
+    client = admin_env["client"]
+    ids = admin_env["ids"]
+    SL = admin_env["SessionLocal"]
+
+    # Set admin, officer, and supervisor display_names to NULL
+    with SL() as s:
+        for uid in (ids["admin"], ids["officer"], ids["supervisor"]):
+            p = s.get(Profile, uid)
+            p.display_name = None
+        s.commit()
+
+    asg = client.post(
+        f"/api/v1/admin/grievances/{ids['g_normal']}/assign",
+        json={
+            "officer_membership_id": str(ids["officer_mem"]),
+            "assignment_reason": "Testing NULL display names and overview",
+            "expected_version": 1,
+        },
+    )
+    assert asg.status_code == 200
+    assert asg.json()["officer_display_name"] == "Department Officer"
+
+    # FIX-01: Verify ASSIGNED event metadata conforms to Migration 006 (department_id only)
+    with SL() as s:
+        ev = s.execute(
+            select(GrievanceEvent).where(
+                GrievanceEvent.grievance_id == ids["g_normal"],
+                GrievanceEvent.event_type == "ASSIGNED",
+            )
+        ).scalar_one()
+        assert ev.metadata_json == {"department_id": "D001"}
+
+    # FIX-03: Overview returns HTTP 200 with safe fallback labels
+    ov = client.get("/api/v1/admin/assignments/overview")
+    assert ov.status_code == 200
+    recent = ov.json()["recent_reassignments"]
+    assert len(recent) == 1
+    assert recent[0]["officer_name"] == "Department Officer"
+    assert recent[0]["assigned_by_label"] == "District Administrator"
+
+    # FIX-04: Detail returns HTTP 200 with safe fallback labels
+    det = client.get(f"/api/v1/admin/grievances/{ids['g_normal']}")
+    assert det.status_code == 200
+    assert det.json()["assignments"][0]["assigned_by_label"] == "District Administrator"
+
+
+def test_e03_incomplete_task_blocks_membership_and_profile_deactivation(admin_env):
+    """Regression for FIX-05 & FIX-06: Incomplete E03 tasks block membership & profile deactivation."""
+    client = admin_env["client"]
+    ids = admin_env["ids"]
+    SL = admin_env["SessionLocal"]
+
+    now = datetime.now(timezone.utc)
+    task_id = uuid4()
+    with SL() as s:
+        s.add(
+            GrievanceDepartmentTask(
+                id=task_id,
+                task_key=f"TASK-{task_id.hex[:8]}",
+                grievance_id=ids["g_normal"],
+                title_redacted="Inspect broken valve",
+                department_id="D001",
+                owner_user_id=ids["officer"],
+                owner_role="OFFICER",
+                deadline_at=now + timedelta(days=2),
+                is_required=True,
+                status="READY",
+                transfers_locked=False,
+                human_intervention_required=False,
+                progress_count=0,
+                progress_count_at_last_hop=0,
+                transfer_leg_sequence=1,
+                version=1,
+            )
+        )
+        s.commit()
+
+    # Membership deactivation blocked (409)
+    r1 = client.patch(
+        f"/api/v1/admin/staff/{ids['officer']}/memberships/{ids['officer_mem']}",
+        json={"is_active": False, "reason": "Try removing READY task owner"},
+    )
+    assert r1.status_code == 409
+
+    # Profile deactivation blocked (409)
+    r2 = client.patch(
+        f"/api/v1/admin/staff/{ids['officer']}/status",
+        json={"is_active": False, "reason": "Try deactivating READY task owner"},
+    )
+    assert r2.status_code == 409
+
+    # Once task is COMPLETED, deactivation succeeds and atomically deactivates memberships (FIX-05)
+    with SL() as s:
+        t = s.get(GrievanceDepartmentTask, task_id)
+        t.status = "COMPLETED"
+        s.commit()
+
+    r3 = client.patch(
+        f"/api/v1/admin/staff/{ids['officer']}/status",
+        json={"is_active": False, "reason": "Task completed, deactivating cleanly"},
+    )
+    assert r3.status_code == 200
+    assert r3.json()["is_active"] is False
+    assert all(m["is_active"] is False for m in r3.json()["memberships"])
+
+    # Reactivation does NOT silently restore previously deactivated memberships
+    r4 = client.patch(
+        f"/api/v1/admin/staff/{ids['officer']}/status",
+        json={"is_active": True, "reason": "Reactivating profile only"},
+    )
+    assert r4.status_code == 200
+    assert r4.json()["is_active"] is True
+    assert all(m["is_active"] is False for m in r4.json()["memberships"])

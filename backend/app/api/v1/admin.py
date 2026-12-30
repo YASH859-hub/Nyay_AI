@@ -42,6 +42,7 @@ from ...schemas.hotspots import HotspotAnalysisResponse
 from ...services.admin import AdminService
 from ...services.hotspots import HotspotAnalyticsService
 from ...services.live_policy import DatabaseLivePolicyResolver
+from ...services.notification_outbox import NotificationOutboxService
 from ..auth_dependencies import require_admin
 from ..dependencies import (
     get_reference_db,
@@ -84,6 +85,7 @@ def get_admin_write_service(
     return AdminService(
         AdminRepository(session),
         policy_resolver=DatabaseLivePolicyResolver(session),
+        notifications=NotificationOutboxService(session),
     )
 
 

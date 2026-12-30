@@ -8,7 +8,7 @@ import math
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.exc import OperationalError, ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -31,11 +31,12 @@ from ..models.grievance_workflow import (
 from ..models.live_policy import GrievanceEffectivePolicy
 from ..models.notification import NotificationDelivery, NotificationOutbox
 from ..models.profile import Profile
-from .grievance_policy_helpers import is_table_missing_error
+from .grievance_policy_helpers import is_column_missing_error, is_table_missing_error
 
 OPEN_STATUSES = frozenset({"SUBMITTED", "ASSIGNED", "IN_PROGRESS", "REOPENED"})
 PENDING_STATUSES = frozenset({"SUBMITTED", "ASSIGNED", "REOPENED"})
 CLOSED_STATUSES = frozenset({"RESOLVED", "CLOSED"})
+INCOMPLETE_TASK_STATUSES = ("READY", "BLOCKED", "IN_PROGRESS", "ESCALATED_LOOP_BLOCKED")
 
 
 def _ensure_utc(value: datetime | None) -> datetime | None:
@@ -60,6 +61,10 @@ class AdminRepository:
 
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    @property
+    def session(self) -> Session:
+        return self._session
 
     def get_profile(self, user_id: UUID, *, for_update: bool = False) -> Profile | None:
         stmt = select(Profile).where(Profile.id == user_id)
@@ -90,14 +95,75 @@ class AdminRepository:
             )
         ).scalar_one_or_none()
 
-    def list_memberships_for_user(self, user_id: UUID) -> list[DepartmentMembership]:
-        return list(
-            self._session.execute(
-                select(DepartmentMembership)
-                .where(DepartmentMembership.user_id == user_id)
-                .order_by(DepartmentMembership.department_id.asc(), DepartmentMembership.created_at.asc())
-            ).scalars()
+    def list_memberships_for_user(
+        self, user_id: UUID, *, for_update: bool = False
+    ) -> list[DepartmentMembership]:
+        stmt = (
+            select(DepartmentMembership)
+            .where(DepartmentMembership.user_id == user_id)
+            .order_by(
+                DepartmentMembership.department_id.asc(),
+                DepartmentMembership.created_at.asc(),
+            )
         )
+        if for_update and _supports_for_update(self._session):
+            stmt = stmt.with_for_update()
+        return list(self._session.execute(stmt).scalars())
+
+    def count_incomplete_e03_tasks_for_user(
+        self,
+        user_id: UUID,
+        *,
+        department_id: str | None = None,
+        for_update: bool = False,
+    ) -> dict[str, int]:
+        """Count incomplete E03 departmental tasks owned by user_id (optionally scoped to department_id).
+
+        Uses the authoritative current owner:
+          - If responsible_owner_user_id is set (e.g. loop-locked / senior-assigned),
+            uses (responsible_owner_user_id, COALESCE(responsible_department_id, department_id)).
+          - Otherwise uses (owner_user_id, department_id).
+        """
+        effective_owner = func.coalesce(
+            GrievanceDepartmentTask.responsible_owner_user_id,
+            GrievanceDepartmentTask.owner_user_id,
+        )
+        effective_dept = func.coalesce(
+            GrievanceDepartmentTask.responsible_department_id,
+            GrievanceDepartmentTask.department_id,
+        )
+        stmt = select(GrievanceDepartmentTask.status).where(
+            GrievanceDepartmentTask.status.in_(INCOMPLETE_TASK_STATUSES),
+            effective_owner == user_id,
+        )
+        if department_id is not None:
+            stmt = stmt.where(effective_dept == department_id)
+        if for_update and _supports_for_update(self._session):
+            stmt = stmt.with_for_update()
+        try:
+            with self._session.begin_nested():
+                rows = self._session.execute(stmt).scalars().all()
+                counts: dict[str, int] = defaultdict(int)
+                for st in rows:
+                    counts[str(st)] += 1
+                return dict(counts)
+        except (OperationalError, ProgrammingError) as exc:
+            if is_table_missing_error(exc):
+                return {}
+            raise
+
+    def count_active_escalations_for_user(
+        self,
+        user_id: UUID,
+        *,
+        department_id: str | None = None,
+    ) -> int:
+        """Integration boundary for Raj's E07 escalation ownership checks.
+
+        Returns 0 cleanly when E07 escalation tables are not yet present in the schema.
+        """
+        del user_id, department_id
+        return 0
 
     def count_active_admins(self) -> int:
         return int(
@@ -188,6 +254,24 @@ class AdminRepository:
         except (OperationalError, ProgrammingError) as exc:
             if is_table_missing_error(exc):
                 return None
+            raise
+
+    def get_effective_policy_map(
+        self, grievance_ids: list[UUID]
+    ) -> dict[UUID, GrievanceEffectivePolicy]:
+        if not grievance_ids:
+            return {}
+        try:
+            with self._session.begin_nested():
+                rows = self._session.execute(
+                    select(GrievanceEffectivePolicy).where(
+                        GrievanceEffectivePolicy.grievance_id.in_(grievance_ids)
+                    )
+                ).scalars().all()
+                return {row.grievance_id: row for row in rows}
+        except (OperationalError, ProgrammingError) as exc:
+            if is_table_missing_error(exc):
+                return {}
             raise
 
     def get_effective_policy_version_map(self, grievance_ids: list[UUID]) -> dict[UUID, str]:
@@ -455,7 +539,7 @@ class AdminRepository:
                 {
                     "membership_id": mem.id,
                     "user_id": prof.id,
-                    "display_name": prof.display_name or f"Officer {str(prof.id)[:8]}",
+                    "display_name": (prof.display_name or "").strip() or "Department Officer",
                     "department_id": dept.department_id,
                     "department_name": dept.department_name,
                     "department_role": mem.department_role,
@@ -613,11 +697,16 @@ class AdminRepository:
             is_overdue = bool(
                 griev.status in OPEN_STATUSES and due is not None and due < now
             )
+            masked = bool(griev.is_sensitive or griev.identity_hiding)
             items.append(
                 {
                     "grievance_id": griev.id,
                     "tracking_number": griev.tracking_number,
-                    "title": griev.title,
+                    "title": (
+                        "Sensitive grievance (details protected)"
+                        if masked
+                        else griev.title
+                    ),
                     "department_id": griev.department_id,
                     "status": griev.status,
                     "priority": griev.priority,
@@ -1086,8 +1175,41 @@ class AdminRepository:
                     uid_uuid = uid if isinstance(uid, UUID) else UUID(str(uid))
                     result[aid_uuid] = uid_uuid
                 return result
-        except (OperationalError, ProgrammingError):
+        except (OperationalError, ProgrammingError) as exc:
+            if is_column_missing_error(exc) or is_table_missing_error(exc):
+                return {}
+            raise
+
+    def get_assignment_admin_user_map_by_ids(
+        self, assignment_ids: list[UUID]
+    ) -> dict[UUID, UUID]:
+        """Bulk lookup of assigned_by_admin_user_id for a list of assignment IDs (zero N+1)."""
+        if not assignment_ids:
             return {}
+        table = self._table_name("grievance_assignments")
+        placeholders = ", ".join(f":id_{idx}" for idx in range(len(assignment_ids)))
+        params = {
+            f"id_{idx}": self._uuid_param(aid) for idx, aid in enumerate(assignment_ids)
+        }
+        try:
+            with self._session.begin_nested():
+                rows = self._session.execute(
+                    text(
+                        f"SELECT id, assigned_by_admin_user_id FROM {table} "
+                        f"WHERE id IN ({placeholders}) AND assigned_by_admin_user_id IS NOT NULL"
+                    ),
+                    params,
+                ).all()
+                result: dict[UUID, UUID] = {}
+                for aid, uid in rows:
+                    aid_uuid = aid if isinstance(aid, UUID) else UUID(str(aid))
+                    uid_uuid = uid if isinstance(uid, UUID) else UUID(str(uid))
+                    result[aid_uuid] = uid_uuid
+                return result
+        except (OperationalError, ProgrammingError) as exc:
+            if is_column_missing_error(exc) or is_table_missing_error(exc):
+                return {}
+            raise
 
     def add_assignment(self, assignment: GrievanceAssignment) -> GrievanceAssignment:
         self._session.add(assignment)

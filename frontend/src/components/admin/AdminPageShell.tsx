@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
@@ -83,10 +84,21 @@ const NAV_GROUPS: NavGroup[] = [
 export default function AdminPageShell() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const prevUserIdRef = useRef<string | null>(user?.user_id ?? null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // INTEGRATION-07: Clear cached administrative queries whenever the authenticated user changes.
+  useEffect(() => {
+    const currentId = user?.user_id ?? null;
+    if (prevUserIdRef.current !== currentId) {
+      queryClient.removeQueries({ queryKey: ["admin"] });
+      prevUserIdRef.current = currentId;
+    }
+  }, [user?.user_id, queryClient]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -108,6 +120,7 @@ export default function AdminPageShell() {
 
   async function handleSignOut() {
     try {
+      queryClient.removeQueries({ queryKey: ["admin"] });
       await signOut();
       navigate("/login/admin", { replace: true });
     } catch {

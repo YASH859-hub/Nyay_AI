@@ -87,7 +87,7 @@ SECURITY INVOKER
 SET search_path = ''
 AS $$
 BEGIN
-    RAISE EXCEPTION 'app.admin_audit_events is append-only; UPDATE and DELETE are forbidden';
+    RAISE EXCEPTION 'app.admin_audit_events is append-only; UPDATE, DELETE, and TRUNCATE are forbidden';
 END;
 $$;
 
@@ -107,6 +107,12 @@ DROP TRIGGER IF EXISTS trg_prevent_admin_audit_events_mutation ON app.admin_audi
 CREATE TRIGGER trg_prevent_admin_audit_events_mutation
     BEFORE UPDATE OR DELETE ON app.admin_audit_events
     FOR EACH ROW
+    EXECUTE FUNCTION app.prevent_admin_audit_events_mutation();
+
+DROP TRIGGER IF EXISTS trg_prevent_admin_audit_events_truncate ON app.admin_audit_events;
+CREATE TRIGGER trg_prevent_admin_audit_events_truncate
+    BEFORE TRUNCATE ON app.admin_audit_events
+    FOR EACH STATEMENT
     EXECUTE FUNCTION app.prevent_admin_audit_events_mutation();
 
 ALTER TABLE app.admin_audit_events ENABLE ROW LEVEL SECURITY;

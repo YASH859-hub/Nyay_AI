@@ -24,9 +24,12 @@ export default function AdminStaffManagement() {
   const [notice, setNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [selectedStaff, setSelectedStaff] = useState<AdminStaffSummaryItem | null>(null);
 
-  // Assign Role Modal state
+  // Assign Role Modal state (server-side search + pagination + selection retention)
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [assignUserId, setAssignUserId] = useState("");
+  const [selectedTargetAccount, setSelectedTargetAccount] = useState<AdminStaffSummaryItem | null>(null);
+  const [modalSearch, setModalSearch] = useState("");
+  const [modalPage, setModalPage] = useState(1);
   const [assignDeptId, setAssignDeptId] = useState("");
   const [assignRole, setAssignRole] = useState<DepartmentRole>("OFFICER");
   const [assignActive, setAssignActive] = useState(true);
@@ -67,15 +70,21 @@ export default function AdminStaffManagement() {
   });
 
   const eligibleAccountsQuery = useQuery({
-    queryKey: ["admin", "staff-all-for-modal"],
-    queryFn: () => adminApi.listStaff({ page: 1, page_size: 100, is_active: true }),
+    queryKey: ["admin", "staff-eligible-modal", modalPage, modalSearch],
+    queryFn: () =>
+      adminApi.listStaff({
+        page: modalPage,
+        page_size: 20,
+        search: modalSearch.trim() || undefined,
+        is_active: true,
+      }),
     enabled: assignModalOpen,
   });
 
   const invalidateStaff = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["admin", "staff"] }),
-      queryClient.invalidateQueries({ queryKey: ["admin", "staff-all-for-modal"] }),
+      queryClient.invalidateQueries({ queryKey: ["admin", "staff-eligible-modal"] }),
       queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] }),
       queryClient.invalidateQueries({ queryKey: ["admin", "departments"] }),
       queryClient.invalidateQueries({ queryKey: ["admin", "audit-logs"] }),
@@ -161,6 +170,11 @@ export default function AdminStaffManagement() {
 
   const openAssignModal = (presetUserId = "") => {
     setAssignUserId(presetUserId);
+    const presetObj =
+      (staffQuery.data?.items ?? []).find((u) => u.user_id === presetUserId) ?? null;
+    setSelectedTargetAccount(presetObj);
+    setModalSearch("");
+    setModalPage(1);
     setAssignDeptId(departmentsQuery.data?.[0]?.department_id || "");
     setAssignRole("OFFICER");
     setAssignActive(true);
@@ -182,7 +196,6 @@ export default function AdminStaffManagement() {
   const eligibleAccounts = (eligibleAccountsQuery.data?.items ?? []).filter(
     (u) => u.platform_role !== "ADMIN" && u.is_active,
   );
-  const selectedTargetAccount = eligibleAccounts.find((u) => u.user_id === assignUserId);
   const staffItems = staffQuery.data?.items ?? [];
 
   return (
@@ -494,20 +507,99 @@ export default function AdminStaffManagement() {
               </div>
 
               <div className="admin-field">
-                <label htmlFor="assign-account">Eligible Account</label>
-                <select
-                  id="assign-account"
-                  className="admin-select"
-                  value={assignUserId}
-                  onChange={(e) => { setAssignUserId(e.target.value); setAssignConfirmStep(false); }}
-                >
-                  <option value="">Select existing active account...</option>
-                  {eligibleAccounts.map((u) => (
-                    <option key={u.user_id} value={u.user_id}>
-                      {u.display_name || u.user_id.slice(0, 8)} — {u.platform_role} ({u.user_id.slice(0, 8)})
-                    </option>
-                  ))}
-                </select>
+                <label htmlFor="assign-account-search">Search Eligible Accounts (Server-Side)</label>
+                <input
+                  id="assign-account-search"
+                  type="search"
+                  className="admin-input"
+                  value={modalSearch}
+                  onChange={(e) => {
+                    setModalSearch(e.target.value);
+                    setModalPage(1);
+                  }}
+                  placeholder="Search by display name, account ID, or department..."
+                />
+                {selectedTargetAccount && (
+                  <div style={{ fontSize: 12, marginTop: 6, color: "#0f766e", fontWeight: 600 }}>
+                    Selected: {selectedTargetAccount.display_name || "Unnamed Account"} ({selectedTargetAccount.platform_role})
+                  </div>
+                )}
+                {eligibleAccountsQuery.isLoading ? (
+                  <div className="admin-loading" style={{ padding: "8px 0" }}>Searching accounts...</div>
+                ) : eligibleAccountsQuery.isError ? (
+                  <div className="admin-empty" style={{ padding: "8px 0" }}>
+                    {extractAdminApiError(eligibleAccountsQuery.error).message}
+                  </div>
+                ) : eligibleAccounts.length === 0 ? (
+                  <div className="admin-empty" style={{ padding: "8px 0" }}>
+                    No eligible active accounts matched this search on page {modalPage}.
+                  </div>
+                ) : (
+                  <div style={{ maxHeight: 160, overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: 8, marginTop: 6 }}>
+                    {eligibleAccounts.map((u) => {
+                      const isSelected = u.user_id === assignUserId;
+                      return (
+                        <button
+                          key={u.user_id}
+                          type="button"
+                          onClick={() => {
+                            setAssignUserId(u.user_id);
+                            setSelectedTargetAccount(u);
+                            setAssignConfirmStep(false);
+                          }}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            width: "100%",
+                            padding: "8px 10px",
+                            border: "none",
+                            borderBottom: "1px solid #f1f5f9",
+                            background: isSelected ? "#f0fdfa" : "#ffffff",
+                            cursor: "pointer",
+                            textAlign: "left",
+                            fontSize: 13,
+                          }}
+                        >
+                          <span>
+                            <strong>{u.display_name || "Unnamed Account"}</strong>
+                            <span style={{ color: "#64748b", marginLeft: 8, fontSize: 12 }}>
+                              {u.platform_role}
+                            </span>
+                          </span>
+                          <span className="admin-mono" style={{ fontSize: 11, color: "#64748b" }}>
+                            {isSelected ? "Selected" : u.user_id.slice(0, 8)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {eligibleAccountsQuery.data && eligibleAccountsQuery.data.total_pages > 1 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, fontSize: 12 }}>
+                    <span>
+                      Page {eligibleAccountsQuery.data.page} of {eligibleAccountsQuery.data.total_pages} ({eligibleAccountsQuery.data.total_items} active)
+                    </span>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="admin-btn compact"
+                        disabled={modalPage <= 1}
+                        onClick={() => setModalPage((p) => p - 1)}
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        className="admin-btn compact"
+                        disabled={modalPage >= eligibleAccountsQuery.data.total_pages}
+                        onClick={() => setModalPage((p) => p + 1)}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="admin-field">
@@ -672,8 +764,8 @@ export default function AdminStaffManagement() {
               <div className={`admin-alert ${statusTarget.is_active ? "warning" : "info"}`}>
                 <span>
                   {statusTarget.is_active
-                    ? "Deactivation is blocked if this account has open assigned grievances or is the last active administrator."
-                    : "Reactivating restores access according to the user's active department memberships."}
+                    ? "Deactivation atomically disables any active department memberships for this user, and is blocked if this account has open assigned grievances, incomplete E03 departmental tasks, or is the last active administrator."
+                    : "Reactivating restores account sign-in only; previously deactivated department memberships are NOT silently restored and must be re-assigned explicitly."}
                 </span>
               </div>
               <div className="admin-field">

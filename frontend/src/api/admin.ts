@@ -464,44 +464,75 @@ export type HotspotAnalysisResponse = {
   [key: string]: unknown;
 };
 
+export type PolicyValidationErrorItem = {
+  file: string;
+  line: number | null;
+  identifier: string | null;
+  code: string;
+  message: string;
+};
+
 export type AdminPolicyHistoryItem = {
-  policy_version?: string;
-  policy_revision?: string;
-  activated_at?: string;
-  activated_by?: string;
-  category_count?: number;
-  department_count?: number;
-  field_count?: number;
-  [key: string]: unknown;
+  event_id: string;
+  policy_version: string;
+  policy_revision: string;
+  previous_version: string | null;
+  snapshot_fingerprint: string;
+  status: string;
+  affected_open_cases: number;
+  routing_changes: number;
+  deadline_changes: number;
+  follow_ups_required: number;
+  review_changes: number;
+  occurred_at: string;
 };
 
 export type AdminPolicyHistoryResponse = {
-  items?: AdminPolicyHistoryItem[];
-  history?: AdminPolicyHistoryItem[];
-  active_policy_version?: string;
-  active_policy_revision?: string;
-  [key: string]: unknown;
+  active_version: string;
+  active_revision: string;
+  items: AdminPolicyHistoryItem[];
 };
 
 export type AdminPolicyValidationResponse = {
-  valid?: boolean;
-  policy_version?: string;
-  snapshot_fingerprint?: string;
-  errors?: Array<{ file?: string; row?: number; field?: string; message?: string; code?: string }>;
-  [key: string]: unknown;
+  valid: boolean;
+  requested_version: string;
+  active_version: string;
+  active_revision: string;
+  snapshot_fingerprint: string | null;
+  department_count: number;
+  category_count: number;
+  local_rule_count: number;
+  field_count: number;
+  errors: PolicyValidationErrorItem[];
 };
 
 export type AdminPolicyPreviewResponse = {
-  valid?: boolean;
-  policy_version?: string;
-  current_policy_revision?: string;
-  snapshot_fingerprint?: string;
-  changed_departments?: unknown[];
-  changed_deadlines?: unknown[];
-  new_required_fields?: unknown[];
-  impacted_open_cases?: number;
-  human_review_cases?: number;
-  [key: string]: unknown;
+  current_version: string;
+  current_revision: string;
+  requested_version: string;
+  valid: boolean;
+  snapshot_fingerprint: string | null;
+  affected_open_cases: number;
+  routing_changes: number;
+  deadline_changes: number;
+  follow_ups_required: number;
+  review_changes: number;
+  errors: PolicyValidationErrorItem[];
+};
+
+export type AdminPolicyActivateResponse = {
+  activated: boolean;
+  idempotent_replay: boolean;
+  previous_version: string;
+  active_version: string;
+  policy_revision: string;
+  snapshot_fingerprint: string;
+  activated_at: string;
+  affected_open_cases: number;
+  routing_changes: number;
+  deadline_changes: number;
+  follow_ups_required: number;
+  review_changes: number;
 };
 
 export function extractAdminApiError(error: unknown): {
@@ -782,7 +813,7 @@ export const adminApi = {
 
   activatePolicy: (formData: FormData) =>
     api
-      .post<Record<string, unknown>>("/admin/policies/activate", formData, {
+      .post<AdminPolicyActivateResponse>("/admin/policies/activate", formData, {
         headers: { "Content-Type": undefined },
       })
       .then((r) => r.data),

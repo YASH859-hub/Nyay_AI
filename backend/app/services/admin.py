@@ -79,6 +79,7 @@ from .exceptions import (
     ServiceValidationError,
 )
 from .grievance_policy import Clock, ensure_utc, utc_now
+from .notification_outbox import NotificationOutboxService
 
 _AGENT_NAMES = {
     "A01": "Multilingual Intake & Extraction",
@@ -92,6 +93,29 @@ _SECURITY_EVENT_TYPES = frozenset(
     {"AUTHORIZATION_DENIED", "AGENT_FAILED", "MODEL_FALLBACK"}
 )
 _SECURITY_OUTCOMES = frozenset({"DENIED", "VETOED", "ABSTAINED", "FAILED"})
+_ROLE_FALLBACK_LABELS = {
+    "ADMIN": "District Administrator",
+    "SUPERVISOR": "Department Supervisor",
+    "OFFICER": "Department Officer",
+    "STAFF": "Department Officer",
+    "CITIZEN": "Citizen",
+    "PROTECTED_CITIZEN": "Protected Citizen",
+}
+
+
+def _safe_actor_display_name(
+    display_name: str | None,
+    *,
+    role: str = "STAFF",
+    masked: bool = False,
+) -> str:
+    """Centralized safe actor display-name formatter (never exposes UUIDs/emails/phones)."""
+    if masked:
+        return "Protected Citizen"
+    cleaned = (display_name or "").strip()
+    if cleaned:
+        return _safe_redact(cleaned, fallback=_ROLE_FALLBACK_LABELS.get(role.upper(), "Department Officer"))
+    return _ROLE_FALLBACK_LABELS.get(role.upper(), "Department Officer")
 
 
 def _total_pages(total_items: int, page_size: int) -> int:
@@ -126,10 +150,17 @@ class AdminService:
         *,
         clock: Clock = utc_now,
         policy_resolver: Any | None = None,
+        notifications: NotificationOutboxService | None = None,
     ) -> None:
         self._repo = repository
         self._clock = clock
         self._policy_resolver = policy_resolver
+        self._notifications = notifications
+
+    def _get_notifications(self) -> NotificationOutboxService:
+        if self._notifications is not None:
+            return self._notifications
+        return NotificationOutboxService(self._repo.session, clock=self._clock)
 
     def _require_admin(self, current_user: AuthenticatedUserContext) -> AuthenticatedUserContext:
         return AuthorizationService.require_admin(current_user)
@@ -143,14 +174,24 @@ class AdminService:
         dept_map: dict[str, Any],
         assign_map: dict[UUID, Any],
         citizen_map: dict[UUID, Any],
-        policy_ver_map: dict[UUID, str],
+        effective_policy_map: dict[UUID, Any],
     ) -> AdminGrievanceListItem:
-        due = ensure_utc(g.sla_due_at)
+        ep = effective_policy_map.get(g.id)
+        due = ensure_utc(ep.effective_deadline) if ep is not None else ensure_utc(g.sla_due_at)
         submitted = ensure_utc(g.submitted_at)
         cat = cat_map.get(g.category_id)
-        dept = dept_map.get(g.department_id)
-        effective_sensitive = bool(g.is_sensitive or (cat and cat.sensitive))
-        effective_identity_hiding = bool(g.identity_hiding or (cat and cat.identity_hiding))
+        effective_dept_id = ep.effective_department_id if ep is not None else g.department_id
+        dept = dept_map.get(effective_dept_id)
+        effective_sensitive = bool(
+            g.is_sensitive
+            or (cat is not None and cat.sensitive)
+            or (ep is not None and ep.sensitive)
+        )
+        effective_identity_hiding = bool(
+            g.identity_hiding
+            or (cat is not None and cat.identity_hiding)
+            or (ep is not None and (ep.identity_hiding or ep.identity_protected))
+        )
         masked = effective_sensitive or effective_identity_hiding
 
         is_open = g.status in OPEN_STATUSES
@@ -158,34 +199,41 @@ class AdminService:
         is_due_soon = bool(
             is_open and not is_overdue and due <= (now + timedelta(hours=24))
         )
-        human_review = bool(masked or not g.auto_resolution_allowed)
+        human_review = bool(
+            masked
+            or not g.auto_resolution_allowed
+            or (ep is not None and ep.human_review_required)
+        )
+        # INTEGRATION-03: Separate operational risk signals from persisted E07 escalation levels.
+        # Do not fabricate SENIOR_REVIEW or escalation owners without a persisted E07 record.
         escalation_level: str | None = None
         if is_open:
-            if g.status == "REOPENED":
-                escalation_level = "SENIOR_REVIEW"
-            elif is_overdue and g.priority in {"CRITICAL", "HIGH"}:
-                escalation_level = "SUPERVISOR"
-            elif is_overdue:
-                escalation_level = "OFFICER_OVERDUE"
+            if is_overdue:
+                escalation_level = "OVERDUE_RISK"
+            elif g.status == "REOPENED":
+                escalation_level = "REOPENED_REVIEW"
             elif g.priority == "CRITICAL":
                 escalation_level = "CRITICAL_PRIORITY"
 
         active_assign = assign_map.get(g.id)
         officer_mem_id = active_assign[1].id if active_assign else None
         officer_name = (
-            (active_assign[2].display_name or f"Officer {str(active_assign[2].id)[:8]}")
-            if active_assign and active_assign[2] is not None
+            _safe_actor_display_name(
+                active_assign[2].display_name if active_assign[2] is not None else None,
+                role="OFFICER",
+            )
+            if active_assign
             else None
         )
         citizen_prof = citizen_map.get(g.citizen_id)
-        citizen_label = (
-            "Protected Citizen"
-            if masked
-            else (citizen_prof.display_name if citizen_prof and citizen_prof.display_name else "Citizen")
+        citizen_label = _safe_actor_display_name(
+            citizen_prof.display_name if citizen_prof is not None else None,
+            role="CITIZEN",
+            masked=masked,
         )
         display_title = (
             "Sensitive grievance (details protected)"
-            if effective_sensitive
+            if masked
             else _safe_redact(g.title, fallback=g.tracking_number)
         )
 
@@ -195,12 +243,16 @@ class AdminService:
             title=display_title,
             category_id=g.category_id,
             category_name=cat.category if cat else None,
-            department_id=g.department_id,
-            department_name=dept.department_name if dept else None,
+            department_id=effective_dept_id,
+            department_name=(
+                ep.effective_department_name
+                if ep is not None
+                else (dept.department_name if dept else None)
+            ),
             taluka_name=g.taluka_name,
             priority=g.priority,
             status=g.status,
-            sla_days=g.sla_days,
+            sla_days=ep.effective_sla_days if ep is not None else g.sla_days,
             sla_due_at=due,
             submitted_at=submitted,
             version=g.version,
@@ -212,7 +264,7 @@ class AdminService:
             assigned_officer_membership_id=officer_mem_id,
             assigned_officer_name=officer_name,
             citizen_display_name=citizen_label,
-            policy_version=policy_ver_map.get(g.id),
+            policy_version=ep.policy_version if ep is not None else None,
             escalation_level=escalation_level,
         )
 
@@ -226,7 +278,7 @@ class AdminService:
         gids = [g.id for g in grievances]
         assign_map = self._repo.get_active_assignments_map(gids)
         citizen_map = self._repo.get_profile_map({g.citizen_id for g in grievances})
-        policy_ver_map = self._repo.get_effective_policy_version_map(gids)
+        effective_policy_map = self._repo.get_effective_policy_map(gids)
         return [
             self._project_grievance_item(
                 g,
@@ -235,7 +287,7 @@ class AdminService:
                 dept_map=dept_map,
                 assign_map=assign_map,
                 citizen_map=citizen_map,
-                policy_ver_map=policy_ver_map,
+                effective_policy_map=effective_policy_map,
             )
             for g in grievances
         ]
@@ -534,12 +586,46 @@ class AdminService:
                 or new_dept_id != membership.department_id
             )
         )
+        changing_department_or_deactivating = (
+            membership.is_active
+            and (
+                not new_active
+                or new_dept_id != membership.department_id
+                or new_role != membership.department_role
+            )
+        )
+        blocking_reasons: list[str] = []
         if removing_officer_capacity:
             open_count = self._repo.count_active_open_assignments_for_membership(membership.id)
             if open_count > 0:
-                raise AssignmentConflictError(
-                    f"Cannot change or deactivate this officer membership while {open_count} open grievance(s) remain assigned. Reassign them first."
+                blocking_reasons.append(f"{open_count} active assigned grievance(s)")
+
+        if changing_department_or_deactivating:
+            e03_counts = self._repo.count_incomplete_e03_tasks_for_user(
+                user_id,
+                department_id=membership.department_id,
+                for_update=True,
+            )
+            e03_total = sum(e03_counts.values())
+            if e03_total > 0:
+                detail = ", ".join(f"{cnt} {st}" for st, cnt in sorted(e03_counts.items()))
+                blocking_reasons.append(
+                    f"{e03_total} incomplete departmental task(s) ({detail}) in {membership.department_id}"
                 )
+            esc_count = self._repo.count_active_escalations_for_user(
+                user_id, department_id=membership.department_id
+            )
+            if esc_count > 0:
+                blocking_reasons.append(
+                    f"{esc_count} active escalation responsibility(ies) in {membership.department_id}"
+                )
+
+        if blocking_reasons:
+            raise AssignmentConflictError(
+                "Cannot modify or deactivate this department membership while "
+                + " and ".join(blocking_reasons)
+                + " remain owned by this user. Reassign or transfer them first."
+            )
 
         prev_state = {
             "department_id": membership.department_id,
@@ -585,34 +671,79 @@ class AdminService:
         if profile is None:
             raise ResourceNotFoundError("Target account profile was not found.")
 
+        memberships = self._repo.list_memberships_for_user(user_id, for_update=True)
+        deactivated_membership_ids: list[str] = []
+
         if not payload.is_active and profile.is_active:
             if profile.platform_role == "ADMIN" and self._repo.count_active_admins() <= 1:
                 raise AssignmentConflictError(
                     "Cannot deactivate the last active district administrator."
                 )
+            blocking_reasons: list[str] = []
             open_count = self._repo.count_active_open_assignments_for_user(user_id)
             if open_count > 0:
+                blocking_reasons.append(f"{open_count} active assigned grievance(s)")
+
+            e03_counts = self._repo.count_incomplete_e03_tasks_for_user(
+                user_id, for_update=True
+            )
+            e03_total = sum(e03_counts.values())
+            if e03_total > 0:
+                detail = ", ".join(f"{cnt} {st}" for st, cnt in sorted(e03_counts.items()))
+                blocking_reasons.append(f"{e03_total} incomplete departmental task(s) ({detail})")
+
+            esc_count = self._repo.count_active_escalations_for_user(user_id)
+            if esc_count > 0:
+                blocking_reasons.append(f"{esc_count} active escalation responsibility(ies)")
+
+            if blocking_reasons:
                 raise AssignmentConflictError(
-                    f"Cannot deactivate this account while {open_count} open grievance(s) remain assigned. Reassign them first."
+                    "Cannot deactivate this account while "
+                    + " and ".join(blocking_reasons)
+                    + " remain assigned. Reassign or transfer them first."
                 )
 
-        prev_state = {"platform_role": profile.platform_role, "is_active": profile.is_active}
+        prev_state = {
+            "platform_role": profile.platform_role,
+            "is_active": profile.is_active,
+            "active_membership_ids": [str(m.id) for m in memberships if m.is_active],
+        }
         now = ensure_utc(self._clock())
-        profile.is_active = payload.is_active
-        profile.updated_at = now
-        self._repo.flush()
+        try:
+            # Migration 004 trigger forbids setting profile.is_active = false while active
+            # department memberships exist. Deactivate and flush memberships first atomically.
+            # Reactivation intentionally does NOT silently restore previously removed memberships.
+            if not payload.is_active:
+                for mem in memberships:
+                    if mem.is_active:
+                        mem.is_active = False
+                        mem.updated_at = now
+                        deactivated_membership_ids.append(str(mem.id))
+                if deactivated_membership_ids:
+                    self._repo.flush()
 
-        self._repo.write_audit_event(
-            actor_user_id=current_user.user_id,
-            action="STAFF_STATUS_CHANGED",
-            target_entity_type="PROFILE",
-            target_entity_id=str(user_id),
-            reason=payload.reason,
-            previous_state=prev_state,
-            new_state={"platform_role": profile.platform_role, "is_active": profile.is_active},
-            outcome="SUCCEEDED",
-        )
-        self._repo.commit()
+            profile.is_active = payload.is_active
+            profile.updated_at = now
+            self._repo.flush()
+
+            self._repo.write_audit_event(
+                actor_user_id=current_user.user_id,
+                action="STAFF_STATUS_CHANGED",
+                target_entity_type="PROFILE",
+                target_entity_id=str(user_id),
+                reason=payload.reason,
+                previous_state=prev_state,
+                new_state={
+                    "platform_role": profile.platform_role,
+                    "is_active": profile.is_active,
+                    "deactivated_membership_ids": deactivated_membership_ids,
+                },
+                outcome="SUCCEEDED",
+            )
+            self._repo.commit()
+        except Exception:
+            self._repo.rollback()
+            raise
         return self.get_staff_detail(current_user, user_id).profile
 
     def list_departments(
@@ -765,26 +896,29 @@ class AdminService:
                 assignment_id=a.id,
                 department_id=a.department_id,
                 officer_membership_id=a.officer_membership_id,
-                officer_name=(
+                officer_name=_safe_actor_display_name(
                     mem_map[a.officer_membership_id][1].display_name
                     if a.officer_membership_id in mem_map
                     and mem_map[a.officer_membership_id][1] is not None
-                    else None
+                    else None,
+                    role="OFFICER",
                 ),
                 assigned_by_role=a.assigned_by_role_snapshot,
                 assigned_by_label=(
-                    (
+                    _safe_actor_display_name(
                         admin_map[assign_admin_user_map[a.id]].display_name
-                        or "District Administrator"
+                        if a.id in assign_admin_user_map
+                        and assign_admin_user_map[a.id] in admin_map
+                        else None,
+                        role="ADMIN",
                     )
                     if a.assigned_by_role_snapshot == "ADMIN"
-                    and a.id in assign_admin_user_map
-                    and assign_admin_user_map[a.id] in admin_map
-                    else (
+                    else _safe_actor_display_name(
                         mem_map[a.assigned_by_membership_id][1].display_name
                         if a.assigned_by_membership_id in mem_map
                         and mem_map[a.assigned_by_membership_id][1] is not None
-                        else a.assigned_by_role_snapshot
+                        else None,
+                        role=a.assigned_by_role_snapshot,
                     )
                 ),
                 assigned_at=ensure_utc(a.assigned_at),
@@ -885,7 +1019,7 @@ class AdminService:
             grievance=item,
             description_redacted=(
                 "Protected sensitive grievance content. Authorized review required."
-                if item.is_sensitive
+                if masked
                 else _safe_redact(g.description)
             ),
             location_description_redacted=(
@@ -1002,92 +1136,100 @@ class AdminService:
         prev_status = grievance.status
         next_status = "ASSIGNED" if grievance.status in {"SUBMITTED", "REOPENED"} else grievance.status
         new_version = grievance.version + 1
-        grievance.status = next_status
-        grievance.version = new_version
-        grievance.updated_at = now
-
         assignment_id = uuid4()
-        self._repo.insert_admin_assignment(
-            assignment_id=assignment_id,
-            grievance_id=grievance.id,
-            department_id=grievance.department_id,
-            officer_membership_id=membership.id,
-            admin_user_id=current_user.user_id,
-            assigned_at=now,
-            assignment_reason=payload.assignment_reason.strip(),
-        )
-        self._repo.insert_admin_workflow_audit(
-            audit_id=uuid4(),
-            grievance_id=grievance.id,
-            assignment_id=assignment_id,
-            action_type="ASSIGN",
-            previous_status=prev_status,
-            new_status=next_status,
-            admin_user_id=current_user.user_id,
-            department_id=grievance.department_id,
-            target_officer_membership_id=membership.id,
-            internal_reason=payload.assignment_reason.strip(),
-            grievance_version=new_version,
-            occurred_at=now,
-        )
-        seq = self._repo.get_next_event_sequence(grievance.id)
-        self._repo.add_grievance_event(
-            GrievanceEvent(
-                id=uuid4(),
+
+        try:
+            grievance.status = next_status
+            grievance.version = new_version
+            grievance.updated_at = now
+            self._repo.flush()
+
+            self._repo.insert_admin_assignment(
+                assignment_id=assignment_id,
                 grievance_id=grievance.id,
-                event_type="ASSIGNED",
+                department_id=grievance.department_id,
+                officer_membership_id=membership.id,
+                admin_user_id=current_user.user_id,
+                assigned_at=now,
+                assignment_reason=payload.assignment_reason.strip(),
+            )
+            self._repo.insert_admin_workflow_audit(
+                audit_id=uuid4(),
+                grievance_id=grievance.id,
+                assignment_id=assignment_id,
+                action_type="ASSIGN",
                 previous_status=prev_status,
                 new_status=next_status,
-                actor_type="ADMIN",
-                actor_user_id=current_user.user_id,
+                admin_user_id=current_user.user_id,
+                department_id=grievance.department_id,
+                target_officer_membership_id=membership.id,
+                internal_reason=payload.assignment_reason.strip(),
+                grievance_version=new_version,
                 occurred_at=now,
-                event_sequence=seq,
-                citizen_visible=True,
-                metadata_json={
-                    "department_id": grievance.department_id,
-                    "assigned_by_role": "ADMIN",
-                    "version": new_version,
-                },
             )
-        )
-        self._repo.add_notification_outbox(
-            NotificationOutbox(
-                id=uuid4(),
-                event_id=f"admin-assign-{assignment_id.hex[:16]}",
-                action_key=f"admin:assign:{grievance.id}:{new_version}",
+            assign_source_event: GrievanceEvent | None = None
+            if prev_status in {"SUBMITTED", "REOPENED"} and next_status == "ASSIGNED":
+                seq = self._repo.get_next_event_sequence(grievance.id)
+                assign_source_event = GrievanceEvent(
+                    id=uuid4(),
+                    grievance_id=grievance.id,
+                    event_type="ASSIGNED",
+                    previous_status=prev_status,
+                    new_status=next_status,
+                    actor_type="ADMIN",
+                    actor_user_id=current_user.user_id,
+                    occurred_at=now,
+                    event_sequence=seq,
+                    citizen_visible=True,
+                    # Migration 006 metadata contract: ASSIGNED permits department_id only
+                    metadata_json={"department_id": effective_dept_id},
+                )
+                self._repo.add_grievance_event(assign_source_event)
+                self._repo.flush()
+
+            self._get_notifications().enqueue_grievance_assigned(
                 grievance_id=grievance.id,
-                event_type="GRIEVANCE_ASSIGNED",
-                recipient_alias="department-demo",
-                preferred_language=grievance.original_language or "en",
-                template="grievance_assigned",
-                trace_id=f"adm-{uuid4().hex[:16]}",
-                is_sensitive_masked=bool(grievance.is_sensitive or grievance.identity_hiding),
+                source_event_id=(
+                    assign_source_event.id if assign_source_event is not None else None
+                ),
+                grievance_version=new_version,
+                preferred_language=grievance.original_language,
+                is_sensitive_masked=bool(is_sensitive or identity_hiding),
+                occurred_at=now,
             )
-        )
-        self._repo.write_audit_event(
-            actor_user_id=current_user.user_id,
-            action="GRIEVANCE_ASSIGNED",
-            target_entity_type="GRIEVANCE",
-            target_entity_id=str(grievance.id),
-            reason=payload.assignment_reason,
-            previous_state={"status": prev_status, "version": payload.expected_version, "officer_membership_id": None},
-            new_state={
-                "status": next_status,
-                "version": new_version,
-                "officer_membership_id": str(membership.id),
-                "department_id": grievance.department_id,
-            },
-            outcome="SUCCEEDED",
-        )
-        self._repo.commit()
+            self._repo.write_audit_event(
+                actor_user_id=current_user.user_id,
+                action="GRIEVANCE_ASSIGNED",
+                target_entity_type="GRIEVANCE",
+                target_entity_id=str(grievance.id),
+                reason=payload.assignment_reason,
+                previous_state={
+                    "status": prev_status,
+                    "version": payload.expected_version,
+                    "officer_membership_id": None,
+                },
+                new_state={
+                    "status": next_status,
+                    "version": new_version,
+                    "officer_membership_id": str(membership.id),
+                    "department_id": effective_dept_id,
+                },
+                outcome="SUCCEEDED",
+            )
+            self._repo.commit()
+        except Exception:
+            self._repo.rollback()
+            raise
 
         return AdminAssignmentActionResponse(
             grievance_id=grievance.id,
             tracking_number=grievance.tracking_number,
             assignment_id=assignment_id,
-            department_id=grievance.department_id,
+            department_id=effective_dept_id,
             officer_membership_id=membership.id,
-            officer_display_name=officer_profile.display_name,
+            officer_display_name=_safe_actor_display_name(
+                officer_profile.display_name, role="OFFICER"
+            ),
             status=next_status,
             version=new_version,
             assigned_by_role="ADMIN",
@@ -1139,104 +1281,79 @@ class AdminService:
         )
         prev_officer_mem_id = current_active.officer_membership_id
         prev_status = grievance.status
-        self._repo.end_assignment_by_admin(
-            assignment_id=current_active.id,
-            admin_user_id=current_user.user_id,
-            ended_at=now,
-            end_reason=payload.reason.strip(),
-        )
-
         new_version = grievance.version + 1
-        grievance.version = new_version
-        grievance.updated_at = now
-
         assignment_id = uuid4()
-        self._repo.insert_admin_assignment(
-            assignment_id=assignment_id,
-            grievance_id=grievance.id,
-            department_id=grievance.department_id,
-            officer_membership_id=membership.id,
-            admin_user_id=current_user.user_id,
-            assigned_at=now,
-            assignment_reason=payload.reason.strip(),
-        )
-        self._repo.insert_admin_workflow_audit(
-            audit_id=uuid4(),
-            grievance_id=grievance.id,
-            assignment_id=assignment_id,
-            action_type="REASSIGN",
-            previous_status=prev_status,
-            new_status=prev_status,
-            admin_user_id=current_user.user_id,
-            department_id=grievance.department_id,
-            target_officer_membership_id=membership.id,
-            internal_reason=payload.reason.strip(),
-            grievance_version=new_version,
-            occurred_at=now,
-        )
-        seq = self._repo.get_next_event_sequence(grievance.id)
-        self._repo.add_grievance_event(
-            GrievanceEvent(
-                id=uuid4(),
+
+        try:
+            self._repo.end_assignment_by_admin(
+                assignment_id=current_active.id,
+                admin_user_id=current_user.user_id,
+                ended_at=now,
+                end_reason=payload.reason.strip(),
+            )
+
+            grievance.version = new_version
+            grievance.updated_at = now
+            self._repo.flush()
+
+            self._repo.insert_admin_assignment(
+                assignment_id=assignment_id,
                 grievance_id=grievance.id,
-                event_type="ASSIGNED",
+                department_id=grievance.department_id,
+                officer_membership_id=membership.id,
+                admin_user_id=current_user.user_id,
+                assigned_at=now,
+                assignment_reason=payload.reason.strip(),
+            )
+            self._repo.insert_admin_workflow_audit(
+                audit_id=uuid4(),
+                grievance_id=grievance.id,
+                assignment_id=assignment_id,
+                action_type="REASSIGN",
                 previous_status=prev_status,
                 new_status=prev_status,
-                actor_type="ADMIN",
-                actor_user_id=current_user.user_id,
+                admin_user_id=current_user.user_id,
+                department_id=grievance.department_id,
+                target_officer_membership_id=membership.id,
+                internal_reason=payload.reason.strip(),
+                grievance_version=new_version,
                 occurred_at=now,
-                event_sequence=seq,
-                citizen_visible=True,
-                metadata_json={
-                    "department_id": grievance.department_id,
-                    "assigned_by_role": "ADMIN",
-                    "reassigned": True,
-                    "version": new_version,
+            )
+            # Canonical GrievanceWorkflowService.reassign_grievance does NOT emit a
+            # citizen-visible timeline event or citizen-facing notification on REASSIGN.
+            self._repo.write_audit_event(
+                actor_user_id=current_user.user_id,
+                action="GRIEVANCE_REASSIGNED",
+                target_entity_type="GRIEVANCE",
+                target_entity_id=str(grievance.id),
+                reason=payload.reason,
+                previous_state={
+                    "status": prev_status,
+                    "version": payload.expected_version,
+                    "officer_membership_id": str(prev_officer_mem_id),
                 },
+                new_state={
+                    "status": prev_status,
+                    "version": new_version,
+                    "officer_membership_id": str(membership.id),
+                    "department_id": effective_dept_id,
+                },
+                outcome="SUCCEEDED",
             )
-        )
-        self._repo.add_notification_outbox(
-            NotificationOutbox(
-                id=uuid4(),
-                event_id=f"admin-reassign-{assignment_id.hex[:16]}",
-                action_key=f"admin:reassign:{grievance.id}:{new_version}",
-                grievance_id=grievance.id,
-                event_type="GRIEVANCE_ASSIGNED",
-                recipient_alias="department-demo",
-                preferred_language=grievance.original_language or "en",
-                template="grievance_assigned",
-                trace_id=f"adm-{uuid4().hex[:16]}",
-                is_sensitive_masked=bool(grievance.is_sensitive or grievance.identity_hiding),
-            )
-        )
-        self._repo.write_audit_event(
-            actor_user_id=current_user.user_id,
-            action="GRIEVANCE_REASSIGNED",
-            target_entity_type="GRIEVANCE",
-            target_entity_id=str(grievance.id),
-            reason=payload.reason,
-            previous_state={
-                "status": prev_status,
-                "version": payload.expected_version,
-                "officer_membership_id": str(prev_officer_mem_id),
-            },
-            new_state={
-                "status": prev_status,
-                "version": new_version,
-                "officer_membership_id": str(membership.id),
-                "department_id": grievance.department_id,
-            },
-            outcome="SUCCEEDED",
-        )
-        self._repo.commit()
+            self._repo.commit()
+        except Exception:
+            self._repo.rollback()
+            raise
 
         return AdminAssignmentActionResponse(
             grievance_id=grievance.id,
             tracking_number=grievance.tracking_number,
             assignment_id=assignment_id,
-            department_id=grievance.department_id,
+            department_id=effective_dept_id,
             officer_membership_id=membership.id,
-            officer_display_name=officer_profile.display_name,
+            officer_display_name=_safe_actor_display_name(
+                officer_profile.display_name, role="OFFICER"
+            ),
             status=prev_status,
             version=new_version,
             assigned_by_role="ADMIN",
@@ -1266,37 +1383,38 @@ class AdminService:
             if a.assigned_by_membership_id is not None
         )
         mem_map = self._repo.membership_id_map(mem_ids)
-        adm_map = self._repo.get_profile_map(
-            {
-                a.assigned_by_admin_user_id
-                for a in recent_raw
-                if a.assigned_by_admin_user_id is not None
-            }
+        assign_admin_user_map = self._repo.get_assignment_admin_user_map_by_ids(
+            [a.id for a in recent_raw]
         )
+        adm_map = self._repo.get_profile_map(set(assign_admin_user_map.values()))
         recent_hist = tuple(
             AdminAssignmentHistoryItem(
                 assignment_id=a.id,
                 department_id=a.department_id,
                 officer_membership_id=a.officer_membership_id,
-                officer_name=(
+                officer_name=_safe_actor_display_name(
                     mem_map[a.officer_membership_id][1].display_name
                     if a.officer_membership_id in mem_map
                     and mem_map[a.officer_membership_id][1] is not None
-                    else None
+                    else None,
+                    role="OFFICER",
                 ),
                 assigned_by_role=a.assigned_by_role_snapshot,
                 assigned_by_label=(
-                    (
-                        adm_map[a.assigned_by_admin_user_id].display_name
-                        or "District Administrator"
+                    _safe_actor_display_name(
+                        adm_map[assign_admin_user_map[a.id]].display_name
+                        if a.id in assign_admin_user_map
+                        and assign_admin_user_map[a.id] in adm_map
+                        else None,
+                        role="ADMIN",
                     )
                     if a.assigned_by_role_snapshot == "ADMIN"
-                    and a.assigned_by_admin_user_id in adm_map
-                    else (
+                    else _safe_actor_display_name(
                         mem_map[a.assigned_by_membership_id][1].display_name
                         if a.assigned_by_membership_id in mem_map
                         and mem_map[a.assigned_by_membership_id][1] is not None
-                        else a.assigned_by_role_snapshot
+                        else None,
+                        role=a.assigned_by_role_snapshot,
                     )
                 ),
                 assigned_at=ensure_utc(a.assigned_at),
@@ -1626,10 +1744,11 @@ class AdminService:
             AdminAuditLogItem(
                 id=r.id,
                 actor_user_id=r.actor_user_id,
-                actor_display_name=(
+                actor_display_name=_safe_actor_display_name(
                     actor_map[r.actor_user_id].display_name
                     if r.actor_user_id in actor_map
-                    else None
+                    else None,
+                    role="ADMIN",
                 ),
                 action=r.action,
                 target_entity_type=r.target_entity_type,

@@ -65,7 +65,7 @@ export default function AdminEscalations() {
                     <th>Title</th>
                     <th>Department</th>
                     <th>Officer</th>
-                    <th>Escalation</th>
+                    <th>Operational Signal</th>
                     <th>Priority</th>
                     <th>Status</th>
                     <th>Original SLA</th>
