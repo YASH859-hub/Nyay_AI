@@ -194,6 +194,7 @@ class Settings(BaseSettings):
     notification_callback_max_bytes: int = Field(default=16384, ge=1024, le=65536)
     sla_monitor_batch_size: int = Field(default=50, ge=1, le=500)
     sla_monitor_warning_hours: int = Field(default=24, ge=1, le=168)
+    e03_escalation_department_id: str = Field(default="D020", min_length=1, max_length=64)
 
     evidence_enabled: bool = False
     evidence_storage_provider: Literal["supabase"] = "supabase"

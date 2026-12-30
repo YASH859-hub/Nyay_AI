@@ -275,6 +275,7 @@ def _project_citizen_response(
         human_review_required=result.human_review_required,
         draft=draft,
         clarification=clarification,
+        security_notices=result.security_notices,
     )
 
 
@@ -294,6 +295,7 @@ def _to_response(result: OrchestrationRunResult) -> AIOrchestrationResponse:
         a04=result.a04,
         a05=result.a05,
         a06=result.a06,
+        security_notices=result.security_notices,
         trace=result.trace,
     )
 
@@ -823,19 +825,21 @@ def execute_citizen_intake_released(
                 master_port=live_master,
                 raw_text=str(extracted.get("description_redacted") or a01_state["raw_text"]),
                 locale=payload.locale.value if payload.locale is not None else None,
-                title=extracted.get("title") or a01_state.get("title"),
+                title=extracted.get("title"),
                 category_id_hint=extracted.get("category_id") or a01_state.get("category_id_hint"),
                 taluka_hint=extracted.get("taluka_name") or a01_state.get("taluka_hint"),
-                location_description=extracted.get("location_description_redacted") or a01_state.get("location_description"),
+                location_description=extracted.get("location_description_redacted"),
                 survival_risk_hint=payload.survival_risk_hint,
                 top_k=payload.top_k,
                 days_window=14,
                 requires_confirmation=True,
             )
-            # FIX-01: Preserve initial A01 LLM extraction trace & metrics while marking graph-side A01 as revalidation.
+            # FIX-01: Preserve initial A01 LLM extraction trace, metrics, & E02 security assessment
+            # while marking graph-side A01 as revalidation.
             initial_state["a01"] = extracted
             initial_state["a01_already_extracted"] = True
             initial_state["a01_preextracted_llm_metrics"] = initial_llm_metrics
+            initial_state["security_assessment"] = a01_result.get("security_assessment")
             initial_state["trace"] = initial_a01_trace
             initial_state["category_hint_invalid"] = bool(a01_state.get("category_hint_invalid", False))
             initial_state["taluka_hint_invalid"] = bool(a01_state.get("taluka_hint_invalid", False))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -11,6 +12,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from ..core.config import Settings, get_settings
 from ..intelligence.orchestration.redaction import redact_text, sanitize_trace_metadata
 from ..models.department_coordination import (
     GrievanceDepartmentTask,
@@ -52,6 +54,42 @@ from .exceptions import (
     ServiceValidationError,
 )
 from .grievance_policy import Clock, ensure_utc, utc_now
+from .notification_outbox import NotificationOutboxService
+
+
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9\u0900-\u097f]+")
+_TRIVIAL_PROGRESS_PHRASES: frozenset[str] = frozenset(
+    {
+        "please check again",
+        "check again",
+        "recheck",
+        "rechecking",
+        "checking",
+        "forwarded",
+        "forwarding",
+        "same as before",
+        "no change",
+        "no update",
+        "pending",
+        "under review",
+        "see previous note",
+        "not ours",
+        "not our department",
+        "wrong department",
+    }
+)
+
+
+def _normalize_progress_text(value: str) -> str:
+    return _NON_ALNUM_RE.sub(" ", (value or "").casefold()).strip()
+
+
+def _is_trivial_progress_note(normalized: str) -> bool:
+    if len(normalized) < 12:
+        return True
+    if normalized in _TRIVIAL_PROGRESS_PHRASES:
+        return True
+    return any(normalized.startswith(p) and len(normalized) <= len(p) + 8 for p in _TRIVIAL_PROGRESS_PHRASES)
 
 
 def _redact(text: str, max_len: int = 240) -> str:
@@ -94,10 +132,12 @@ class DepartmentCoordinationService:
         session: Session,
         *,
         policy_resolver: LivePolicyResolverPort | None = None,
+        settings: Settings | None = None,
         clock: Clock = utc_now,
     ) -> None:
         self._repo = DepartmentTaskRepository(session)
         self._policy = policy_resolver
+        self._settings = settings or get_settings()
         self._clock = clock
 
     def _require_tables(self) -> None:
@@ -150,7 +190,11 @@ class DepartmentCoordinationService:
         if grievance is None:
             raise GrievanceNotFoundError("Grievance was not found.")
         tasks = self._repo.list_tasks_for_grievance(grievance_id)
-        candidate_depts = {grievance.department_id} | {t.department_id for t in tasks}
+        candidate_depts = (
+            {grievance.department_id}
+            | {t.department_id for t in tasks}
+            | {t.responsible_department_id for t in tasks if t.responsible_department_id}
+        )
         for dept in candidate_depts:
             db_actor = self._repo.get_active_staff_actor(active.user_id, dept)
             if (
@@ -300,14 +344,40 @@ class DepartmentCoordinationService:
         now = ensure_utc(self._clock())
         clean_dept = payload.department_id.strip()
         try:
-            actor_type, role_label = self._authorize_db_actor(
-                current_user,
-                clean_dept,
-                allowed_dept_roles=frozenset({DepartmentRole.SUPERVISOR.value}),
-            )
+            # FIX-04: Lock and validate parent grievance FIRST before authorizing task creation.
+            active = AuthorizationService.require_active(current_user)
+            AuthorizationService.require_staff(active, allow_admin=True)
             grievance = self._repo.lock_grievance_for_update(grievance_id)
             if grievance is None:
                 raise GrievanceNotFoundError("Grievance was not found.")
+            if grievance.status in {"CLOSED", "RESOLVED"}:
+                raise InvalidStatusTransitionError(
+                    f"Cannot attach new departmental tasks to a {grievance.status} grievance."
+                )
+
+            sibling_tasks = self._repo.lock_tasks_for_grievance(grievance_id)
+            authorized_parent_depts = {grievance.department_id} | {
+                t.department_id for t in sibling_tasks
+            }
+            # Caller must be ADMIN or an active SUPERVISOR in the primary grievance department
+            # (or an already participating coordination department), never an unrelated department.
+            actor_type: str | None = None
+            role_label: str | None = None
+            for candidate_dept in sorted(authorized_parent_depts):
+                try:
+                    actor_type, role_label = self._authorize_db_actor(
+                        current_user,
+                        candidate_dept,
+                        allowed_dept_roles=frozenset({DepartmentRole.SUPERVISOR.value}),
+                    )
+                    break
+                except AuthorizationError:
+                    continue
+            if actor_type is None or role_label is None:
+                raise AuthorizationError(
+                    "Only an authorized primary/participating department supervisor or admin may create linked tasks."
+                )
+
             if not self._repo.department_exists(clean_dept):
                 raise ServiceValidationError(f"Unknown department_id: {clean_dept!r}.")
             owner_role = self._validate_target_owner(payload.owner_user_id, clean_dept)
@@ -315,7 +385,6 @@ class DepartmentCoordinationService:
             if not title_redacted:
                 raise ServiceValidationError("Task title must be non-empty.")
 
-            sibling_tasks = self._repo.lock_tasks_for_grievance(grievance_id)
             tasks_by_id = {t.id: t for t in sibling_tasks}
             unique_prereqs = list(dict.fromkeys(payload.prerequisite_task_ids))
             for pid in unique_prereqs:
@@ -371,7 +440,12 @@ class DepartmentCoordinationService:
             )
             self._repo.commit()
             return self._to_task_response(task, unique_prereqs)
-        except (AuthorizationError, GrievanceNotFoundError, ServiceValidationError):
+        except (
+            AuthorizationError,
+            GrievanceNotFoundError,
+            ServiceValidationError,
+            InvalidStatusTransitionError,
+        ):
             self._repo.rollback()
             raise
         except IntegrityError:
@@ -394,7 +468,14 @@ class DepartmentCoordinationService:
         self._require_tables()
         now = ensure_utc(self._clock())
         try:
-            task = self._repo.lock_task_for_update(task_id)
+            raw_task = self._repo.get_task(task_id)
+            if raw_task is None:
+                raise ResourceNotFoundError("Task was not found.")
+            # FIX-08: Parent-first deterministic lock ordering prevents deadlocks across sibling tasks.
+            self._repo.lock_grievance_for_update(raw_task.grievance_id)
+            sibling_tasks = self._repo.lock_tasks_for_grievance(raw_task.grievance_id)
+            tasks_by_id = {t.id: t for t in sibling_tasks}
+            task = tasks_by_id.get(task_id)
             if task is None:
                 raise ResourceNotFoundError("Task was not found.")
             actor_type, role_label = self._authorize_db_actor(
@@ -407,8 +488,6 @@ class DepartmentCoordinationService:
             if payload.prerequisite_task_id == task.id:
                 raise ServiceValidationError("A task cannot depend on itself.")
 
-            sibling_tasks = self._repo.lock_tasks_for_grievance(task.grievance_id)
-            tasks_by_id = {t.id: t for t in sibling_tasks}
             prereq = tasks_by_id.get(payload.prerequisite_task_id)
             if prereq is None:
                 raise ServiceValidationError(
@@ -487,7 +566,13 @@ class DepartmentCoordinationService:
         self._require_tables()
         now = ensure_utc(self._clock())
         try:
-            task = self._repo.lock_task_for_update(task_id)
+            raw_task = self._repo.get_task(task_id)
+            if raw_task is None:
+                raise ResourceNotFoundError("Task was not found.")
+            self._repo.lock_grievance_for_update(raw_task.grievance_id)
+            sibling_tasks = self._repo.lock_tasks_for_grievance(raw_task.grievance_id)
+            tasks_by_id = {t.id: t for t in sibling_tasks}
+            task = tasks_by_id.get(task_id)
             if task is None:
                 raise ResourceNotFoundError("Task was not found.")
             actor_type, role_label = self._authorize_db_actor(
@@ -503,8 +588,6 @@ class DepartmentCoordinationService:
                 )
             if task.status == "COMPLETED":
                 raise InvalidStatusTransitionError("Task is already COMPLETED.")
-            sibling_tasks = self._repo.lock_tasks_for_grievance(task.grievance_id)
-            tasks_by_id = {t.id: t for t in sibling_tasks}
             deps_map = self._repo.get_dependencies_map(list(tasks_by_id.keys()))
             blocking = self._incomplete_prereq_ids(task.id, tasks_by_id, deps_map)
             if task.status == "BLOCKED" or blocking:
@@ -549,7 +632,13 @@ class DepartmentCoordinationService:
         self._require_tables()
         now = ensure_utc(self._clock())
         try:
-            task = self._repo.lock_task_for_update(task_id)
+            raw_task = self._repo.get_task(task_id)
+            if raw_task is None:
+                raise ResourceNotFoundError("Task was not found.")
+            self._repo.lock_grievance_for_update(raw_task.grievance_id)
+            sibling_tasks = self._repo.lock_tasks_for_grievance(raw_task.grievance_id)
+            tasks_by_id = {t.id: t for t in sibling_tasks}
+            task = tasks_by_id.get(task_id)
             if task is None:
                 raise ResourceNotFoundError("Task was not found.")
             actor_type, role_label = self._authorize_db_actor(
@@ -565,8 +654,6 @@ class DepartmentCoordinationService:
                 )
             if task.status == "COMPLETED":
                 raise InvalidStatusTransitionError("Cannot record progress on a completed task.")
-            sibling_tasks = self._repo.lock_tasks_for_grievance(task.grievance_id)
-            tasks_by_id = {t.id: t for t in sibling_tasks}
             deps_map = self._repo.get_dependencies_map(list(tasks_by_id.keys()))
             if task.status == "BLOCKED" or self._incomplete_prereq_ids(
                 task.id, tasks_by_id, deps_map
@@ -577,13 +664,36 @@ class DepartmentCoordinationService:
             summary_redacted = _redact(payload.summary, 500)
             if not summary_redacted:
                 raise ServiceValidationError("Progress summary must be non-empty.")
-            if payload.evidence_attachment_id is not None and not self._repo.verify_evidence_attachment(
-                task.grievance_id,
-                payload.evidence_attachment_id,
-            ):
-                raise ServiceValidationError(
-                    "evidence_attachment_id is not a valid READY/LINKED attachment on this grievance."
+
+            # FIX-07: Deterministic meaningful progress verification (rejects repeated/trivial notes & reused evidence)
+            ev_sha: str | None = None
+            has_new_evidence = False
+            if payload.evidence_attachment_id is not None:
+                ev_sha = self._repo.get_evidence_attachment_sha256(
+                    task.grievance_id,
+                    payload.evidence_attachment_id,
                 )
+                if ev_sha is None:
+                    raise ServiceValidationError(
+                        "evidence_attachment_id is not a valid READY/LINKED attachment on this grievance."
+                    )
+                used_ids = self._repo.list_progress_evidence_ids(task.id)
+                used_shas = self._repo.list_used_evidence_sha256s(task.id)
+                has_new_evidence = (
+                    payload.evidence_attachment_id not in used_ids
+                    and ev_sha not in used_shas
+                )
+
+            norm_summary = _normalize_progress_text(summary_redacted)
+            prior_norm_summaries = {
+                _normalize_progress_text(s) for s in self._repo.list_progress_summaries(task.id)
+            }
+            is_distinct_milestone = (
+                payload.progress_kind in {"MILESTONE", "INSPECTION_OUTCOME"}
+                and not _is_trivial_progress_note(norm_summary)
+                and norm_summary not in prior_norm_summaries
+            )
+            meaningful_progress_verified = bool(has_new_evidence or is_distinct_milestone)
 
             self._repo.add_progress_entry(
                 TaskProgressEntry(
@@ -597,7 +707,8 @@ class DepartmentCoordinationService:
                     created_at=now,
                 )
             )
-            task.progress_count += 1
+            if meaningful_progress_verified:
+                task.progress_count += 1
             task.version += 1
             task.updated_at = now
             self._repo.flush()
@@ -614,6 +725,8 @@ class DepartmentCoordinationService:
                 metadata={
                     "department_id": task.department_id,
                     "actor_role": role_label,
+                    "progress_kind": payload.progress_kind,
+                    "meaningful_progress_verified": meaningful_progress_verified,
                     "has_evidence_attachment": payload.evidence_attachment_id is not None,
                 },
                 occurred_at=now,
@@ -643,7 +756,13 @@ class DepartmentCoordinationService:
         self._require_tables()
         now = ensure_utc(self._clock())
         try:
-            task = self._repo.lock_task_for_update(task_id)
+            raw_task = self._repo.get_task(task_id)
+            if raw_task is None:
+                raise ResourceNotFoundError("Task was not found.")
+            self._repo.lock_grievance_for_update(raw_task.grievance_id)
+            sibling_tasks = self._repo.lock_tasks_for_grievance(raw_task.grievance_id)
+            tasks_by_id = {t.id: t for t in sibling_tasks}
+            task = tasks_by_id.get(task_id)
             if task is None:
                 raise ResourceNotFoundError("Task was not found.")
             actor_type, role_label = self._authorize_db_actor(
@@ -657,8 +776,6 @@ class DepartmentCoordinationService:
                 raise InvalidStatusTransitionError(
                     "Task is escalated and locked pending supervisor intervention."
                 )
-            sibling_tasks = self._repo.lock_tasks_for_grievance(task.grievance_id)
-            tasks_by_id = {t.id: t for t in sibling_tasks}
             deps_map = self._repo.get_dependencies_map(list(tasks_by_id.keys()))
             blocking = self._incomplete_prereq_ids(task.id, tasks_by_id, deps_map)
             if task.status == "BLOCKED" or blocking:
@@ -739,10 +856,17 @@ class DepartmentCoordinationService:
         self._require_tables()
         now = ensure_utc(self._clock())
         target_dept = payload.to_department_id.strip()
-        esc_dept = payload.senior_department_id.strip()
         clean_reason = _redact(payload.reason, 500)
         try:
-            task = self._repo.lock_task_for_update(task_id)
+            raw_task = self._repo.get_task(task_id)
+            if raw_task is None:
+                raise ResourceNotFoundError("Task was not found.")
+            grievance = self._repo.lock_grievance_for_update(raw_task.grievance_id)
+            if grievance is None:
+                raise GrievanceNotFoundError("Grievance was not found.")
+            sibling_tasks = self._repo.lock_tasks_for_grievance(raw_task.grievance_id)
+            tasks_by_id = {t.id: t for t in sibling_tasks}
+            task = tasks_by_id.get(task_id)
             if task is None:
                 raise ResourceNotFoundError("Task was not found.")
             actor_type, role_label = self._authorize_db_actor(
@@ -766,8 +890,13 @@ class DepartmentCoordinationService:
                 )
             if not self._repo.department_exists(target_dept):
                 raise ServiceValidationError(f"Unknown to_department_id: {target_dept!r}.")
-            if not self._repo.department_exists(esc_dept):
-                raise ServiceValidationError(f"Unknown senior_department_id: {esc_dept!r}.")
+            # FIX-06: Derive escalation department strictly server-side from trusted config/policy
+            configured_esc = self._settings.e03_escalation_department_id.strip()
+            esc_dept = (
+                configured_esc
+                if self._repo.department_exists(configured_esc)
+                else grievance.department_id
+            )
             new_owner_role = self._validate_target_owner(
                 payload.new_owner_user_id, target_dept
             )
@@ -788,11 +917,18 @@ class DepartmentCoordinationService:
                 prior_path = [task.department_id]
 
             used_evidence = self._repo.list_progress_evidence_ids(task.id)
+            used_shas = self._repo.list_used_evidence_sha256s(task.id)
             ev_id = payload.progress_evidence_attachment_id
+            ev_sha = (
+                self._repo.get_evidence_attachment_sha256(task.grievance_id, ev_id)
+                if ev_id is not None
+                else None
+            )
             has_verified_evidence = (
                 ev_id is not None
+                and ev_sha is not None
                 and ev_id not in used_evidence
-                and self._repo.verify_evidence_attachment(task.grievance_id, ev_id)
+                and ev_sha not in used_shas
             )
             has_new_progress = task.progress_count > task.progress_count_at_last_hop
             verified_progress = bool(has_new_progress or has_verified_evidence)
@@ -828,14 +964,53 @@ class DepartmentCoordinationService:
                     occurred_at=now,
                 )
                 self._repo.add_and_flush(rec)
+                # FIX-05: Resolve active supervisor deterministically and never leave stale owner ID
+                senior_actor = self._repo.find_active_supervisor_for_department(esc_dept)
+                if senior_actor is None and esc_dept != grievance.department_id:
+                    senior_actor = self._repo.find_active_supervisor_for_department(
+                        grievance.department_id
+                    )
                 task.transfers_locked = True
                 task.status = "ESCALATED_LOOP_BLOCKED"
-                task.responsible_owner_role = "SUPERVISOR"
-                task.responsible_department_id = esc_dept
                 task.human_intervention_required = True
+                if senior_actor is not None:
+                    task.responsible_owner_user_id = senior_actor.user_id
+                    task.responsible_owner_role = "SUPERVISOR"
+                    task.responsible_department_id = senior_actor.department_id
+                    manual_assignment_required = False
+                else:
+                    task.responsible_owner_user_id = None
+                    task.responsible_owner_role = None
+                    task.responsible_department_id = esc_dept
+                    manual_assignment_required = True
                 task.version += 1
                 task.updated_at = now
                 self._repo.flush()
+
+                # Atomic idempotent senior notification inside notification_outbox (zero external HTTP)
+                alert_enqueued = False
+                if senior_actor is not None:
+                    outbox_svc = NotificationOutboxService(
+                        self._repo.session,
+                        enabled=True,
+                        settings=self._settings,
+                        clock=self._clock,
+                    )
+                    outbox = outbox_svc.enqueue_intent(
+                        action_key=f"e03:loop:{task.id.hex}:leg{task.transfer_leg_sequence}",
+                        grievance_id=task.grievance_id,
+                        source_event_id=None,
+                        event_type="SLA_WARNING",
+                        recipient_alias="supervisor-demo",
+                        preferred_language="en",
+                        template="sla_warning",
+                        is_sensitive_masked=bool(
+                            grievance.is_sensitive or grievance.identity_hiding
+                        ),
+                        occurred_at=now,
+                    )
+                    alert_enqueued = outbox is not None
+
                 self._record_audit(
                     grievance_id=task.grievance_id,
                     task_id=task.id,
@@ -844,13 +1019,16 @@ class DepartmentCoordinationService:
                     actor_user_id=None,
                     summary_redacted=(
                         f"Loop detected on path {' -> '.join(loop_path)}; "
-                        f"transfers locked pending SUPERVISOR intervention in {esc_dept}."
+                        f"transfers locked pending SUPERVISOR intervention in {task.responsible_department_id}."
                     ),
                     metadata={
                         "loop_path": loop_path,
                         "from_department_id": source_dept,
                         "to_department_id": target_dept,
-                        "responsible_department_id": esc_dept,
+                        "responsible_department_id": task.responsible_department_id,
+                        "responsible_owner_assigned": not manual_assignment_required,
+                        "manual_assignment_required": manual_assignment_required,
+                        "senior_alert_enqueued": alert_enqueued,
                     },
                     occurred_at=now,
                 )
@@ -946,7 +1124,13 @@ class DepartmentCoordinationService:
         target_dept = payload.target_department_id.strip()
         clean_reason = _redact(payload.decision_reason, 500)
         try:
-            task = self._repo.lock_task_for_update(task_id)
+            raw_task = self._repo.get_task(task_id)
+            if raw_task is None:
+                raise ResourceNotFoundError("Task was not found.")
+            self._repo.lock_grievance_for_update(raw_task.grievance_id)
+            sibling_tasks = self._repo.lock_tasks_for_grievance(raw_task.grievance_id)
+            tasks_by_id = {t.id: t for t in sibling_tasks}
+            task = tasks_by_id.get(task_id)
             if task is None:
                 raise ResourceNotFoundError("Task was not found.")
             if task.status == "COMPLETED":
@@ -971,8 +1155,6 @@ class DepartmentCoordinationService:
                 payload.new_owner_user_id, target_dept
             )
 
-            sibling_tasks = self._repo.lock_tasks_for_grievance(task.grievance_id)
-            tasks_by_id = {t.id: t for t in sibling_tasks}
             deps_map = self._repo.get_dependencies_map(list(tasks_by_id.keys()))
             new_status = (
                 "BLOCKED"

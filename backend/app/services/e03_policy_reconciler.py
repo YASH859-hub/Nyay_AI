@@ -60,9 +60,18 @@ class E03PolicyReconciler(PolicyChangeReconciliationHook):
             return
 
         assert self._open_session is not None
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
         with self._open_session() as session:
             repo = DepartmentTaskRepository(session)
             if not repo.tables_present():
+                # FIX-09: Never silently mark reconciliation as completed when E03 schema is absent.
+                raise RuntimeError(
+                    "E03 coordination schema is unavailable; keeping reconciliation delivery pending."
+                )
+            # Lock parent grievance first to serialize concurrent deliveries for the same event_id
+            grievance = repo.lock_grievance_for_update(event.grievance_id)
+            if grievance is None:
                 return
             if repo.get_reconciliation(event.event_id) is not None:
                 return
@@ -99,8 +108,9 @@ class E03PolicyReconciler(PolicyChangeReconciliationHook):
                         occurred_at=occurred,
                     )
                 )
-            repo.add_and_flush(
-                TaskPolicyReconciliation(
+            stmt = (
+                pg_insert(TaskPolicyReconciliation)
+                .values(
                     event_id=event.event_id,
                     grievance_id=event.grievance_id,
                     previous_department_id=event.previous_department_id,
@@ -110,5 +120,11 @@ class E03PolicyReconciler(PolicyChangeReconciliationHook):
                     affected_task_count=affected,
                     reconciled_at=occurred,
                 )
+                .on_conflict_do_nothing(index_elements=["event_id"])
+                .returning(TaskPolicyReconciliation.event_id)
             )
+            inserted_id = session.execute(stmt).scalar_one_or_none()
+            if inserted_id is None:
+                session.rollback()
+                return
             repo.commit()

@@ -50,6 +50,10 @@ def prepare_input(
         "source": "voice",
         "complaint_text": result["transcript"],
         "language": result["language"],
+        "language_probability": result.get("language_probability"),
+        "language_detection_method": result.get(
+        "language_detection_method", "explicit"
+        ),
         "needs_review": True,
         "fallback": result["fallback"],
         "language_fallback_used": result.get(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -135,6 +136,31 @@ class EvidenceComparisonResponse(BaseModel):
     original_evidence: list[AttachmentResponse]
     additional_evidence: list[AttachmentResponse]
     resolution_cycles: list[EvidenceComparisonCycleResponse]
+
+class EvidenceAssessmentPairResponse(BaseModel):
+    """Staff-only assessment signals for one before/after photo pair."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    before_attachment_id: UUID
+    after_attachment_id: UUID
+    assessment: Literal["HUMAN_REVIEW_REQUIRED", "INCONCLUSIVE"]
+    possible_reuse: bool
+    location_consistency: Literal["MATCH", "MISMATCH", "UNKNOWN"]
+    timestamp_consistency: Literal["MATCH", "MISMATCH", "UNKNOWN"]
+    quality_observations: list[str]
+    observations: list[str]
+    repair_proven: bool
+    officer_note: str | None = Field(default=None, repr=False)
+
+
+class EvidenceAssessmentResponse(BaseModel):
+    """Staff-only evidence assessment results grouped for a grievance."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    grievance_id: UUID
+    pairs: list[EvidenceAssessmentPairResponse]
 
 
 class AiEvidenceItem(BaseModel):

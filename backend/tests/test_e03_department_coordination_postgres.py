@@ -87,18 +87,38 @@ def _replace_db_in_validated_url(raw_url: str, target_db: str) -> str:
 
 
 def _run_sql_file(engine, rel_path: str, *, session_gucs: dict[str, str] | None = None) -> None:
+    """FIX-01: Execute static SQL files verbatim with no_parameters=True so PostgreSQL %I/% formatting works."""
     root = Path(__file__).resolve().parents[2]
     sql = (root / rel_path).read_text(encoding="utf-8")
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         if session_gucs:
             for key, val in session_gucs.items():
-                conn.execute(text(f"SELECT pg_catalog.set_config(:k, :v, false)"), {"k": key, "v": val})
+                conn.execute(
+                    text("SELECT pg_catalog.set_config(:k, :v, false)"),
+                    {"k": key, "v": val},
+                )
+        failed = False
         try:
-            conn.exec_driver_sql(sql)
+            conn.exec_driver_sql(sql, execution_options={"no_parameters": True})
+        except BaseException:
+            failed = True
+            raise
         finally:
-            if session_gucs:
+            if failed:
+                # Discard/invalidate potentially aborted connection without masking original exception
+                try:
+                    conn.invalidate()
+                except Exception:
+                    pass
+            elif session_gucs:
                 for key in session_gucs:
-                    conn.execute(text("SELECT pg_catalog.set_config(:k, '', false)"), {"k": key})
+                    try:
+                        conn.execute(
+                            text("SELECT pg_catalog.set_config(:k, '', false)"),
+                            {"k": key},
+                        )
+                    except Exception:
+                        pass
 
 
 @contextmanager
@@ -168,6 +188,7 @@ def _seed_user(
     role: str,
     department_roles: tuple[tuple[str, str], ...] = (),
 ) -> tuple[UUID, dict[str, UUID]]:
+    """FIX-02: Respect Migration 004 trigger-provisioned app.profiles (update instead of duplicate insert)."""
     uid = uuid4()
     session.execute(
         text(
@@ -176,11 +197,17 @@ def _seed_user(
         ),
         {"id": uid, "email": f"{role.lower()}-{uid.hex[:8]}@example.invalid"},
     )
+    prof_count = session.execute(
+        text("SELECT COUNT(*) FROM app.profiles WHERE id = :id"),
+        {"id": uid},
+    ).scalar_one()
+    assert int(prof_count) == 1, "Migration 004 trigger must provision exactly one profile row."
     session.execute(
         text(
-            "INSERT INTO app.profiles "
-            "(id, platform_role, display_name, preferred_language, taluka_name, is_active) "
-            "VALUES (:id, :role, :name, 'en', 'Nanded', true)"
+            "UPDATE app.profiles "
+            "SET platform_role = :role, display_name = :name, "
+            "    preferred_language = 'en', taluka_name = 'Nanded', is_active = true "
+            "WHERE id = :id"
         ),
         {"id": uid, "role": role, "name": f"Synthetic {role}"},
     )
@@ -221,6 +248,7 @@ def _ctx(
 
 
 def _create_grievance(session, citizen_ctx: AuthenticatedUserContext, title: str) -> UUID:
+    """FIX-03: Use actual GrievanceService.submit_grievance() contract returning (receipt, replayed)."""
     svc = GrievanceService(
         GrievanceRepository(session),
         GrievanceEventRepository(session),
@@ -229,7 +257,7 @@ def _create_grievance(session, citizen_ctx: AuthenticatedUserContext, title: str
         DepartmentRepository(session),
         TalukaRepository(session),
     )
-    res = svc.create_grievance(
+    receipt, replayed = svc.submit_grievance(
         citizen_ctx,
         GrievanceCreateRequest(
             title=title,
@@ -240,7 +268,8 @@ def _create_grievance(session, citizen_ctx: AuthenticatedUserContext, title: str
         ),
         idempotency_key=uuid4(),
     )
-    return res.grievance_id
+    assert replayed is False
+    return receipt.grievance_id
 
 
 def test_e03_migration_014_persistence_auth_loops_workflow_and_reconciliation() -> None:
@@ -329,8 +358,23 @@ def test_e03_migration_014_persistence_auth_loops_workflow_and_reconciliation() 
             )
             assert "9876543210" not in t_water.title_redacted
 
+            # FIX-04: Unrelated D001 supervisor cannot attach tasks to D002's grievance
+            with pytest.raises(AuthorizationError):
+                svc.create_task(
+                    sup_d001_ctx,
+                    gid_multi,
+                    DepartmentTaskCreateRequest(
+                        task_key="PG-ROAD-UNAUTH",
+                        title="Unauthorized attachment",
+                        department_id="D001",
+                        owner_user_id=off_d001_id,
+                        deadline_at=datetime(2026, 6, 12, 12, 0, tzinfo=UTC),
+                    ),
+                )
+
+            # Primary grievance department supervisor (D002) authorizes linked D001 road task
             t_road = svc.create_task(
-                sup_d001_ctx,
+                sup_d002_ctx,
                 gid_multi,
                 DepartmentTaskCreateRequest(
                     task_key="PG-ROAD-1",
@@ -368,6 +412,12 @@ def test_e03_migration_014_persistence_auth_loops_workflow_and_reconciliation() 
                 ),
             )
             assert r1.accepted is True
+            # FIX-07: Trivial note ("Please check again") must NOT bypass loop detection!
+            svc2.record_progress(
+                off_d003_ctx,
+                t_water.id,
+                TaskProgressCreateRequest(summary="Please check again", progress_kind="NOTE"),
+            )
             r2 = svc2.transfer_task(
                 off_d003_ctx,
                 t_water.id,
@@ -379,6 +429,16 @@ def test_e03_migration_014_persistence_auth_loops_workflow_and_reconciliation() 
             )
             assert r2.loop_detected is True
             assert r2.transfer_blocked is True
+            # FIX-05: Senior owner ID, role, and department are consistent and alert is in outbox
+            assert r2.task.responsible_owner_user_id == sup_d002_id
+            assert r2.task.responsible_owner_role == "SUPERVISOR"
+            assert r2.task.responsible_department_id == "D020"
+            from backend.app.repositories.staff_notification import StaffNotificationRepository
+
+            d020_inbox, _, _ = StaffNotificationRepository(session2).list_notifications(
+                user_id=sup_d002_id, department_ids=("D020",), page=1, page_size=20
+            )
+            assert any(item.grievance_id == gid_multi for item in d020_inbox)
 
             unlocked = svc2.senior_reassign_task(
                 sup_d002_ctx,
@@ -548,3 +608,159 @@ def test_e03_migration_014_guarded_rollback_on_empty_db() -> None:
                 text("SELECT pg_catalog.to_regclass('app.grievance_department_tasks')")
             ).scalar()
             assert rem is None
+
+
+def test_e03_three_department_burst_pipeline_demonstration() -> None:
+    """FIX-10: End-to-end 3-department burst pipeline (Water + Electricity parallel; Road blocked on Water)."""
+    with _isolated_disposable_db() as (engine, SessionLocal):
+        _run_sql_file(engine, "scripts/sql/migrations/014_department_coordination_schema.sql")
+        _run_sql_file(engine, "scripts/sql/migrations/014_department_coordination_schema.sql")
+        _run_sql_file(engine, "scripts/sql/verification/extension_03_department_coordination.sql")
+
+        with SessionLocal() as session:
+            cit_id, _ = _seed_user(session, role="CITIZEN")
+            sup_water_id, _ = _seed_user(
+                session, role="STAFF", department_roles=(("D002", "SUPERVISOR"), ("D020", "SUPERVISOR"))
+            )
+            off_water_id, off_water_mems = _seed_user(
+                session, role="STAFF", department_roles=(("D002", "OFFICER"),)
+            )
+            off_elec_id, _ = _seed_user(
+                session, role="STAFF", department_roles=(("D003", "OFFICER"),)
+            )
+            off_road_id, _ = _seed_user(
+                session, role="STAFF", department_roles=(("D001", "OFFICER"),)
+            )
+            session.commit()
+
+            cit_ctx = _ctx(cit_id, platform_role=PlatformRole.CITIZEN)
+            sup_water_ctx = _ctx(
+                sup_water_id,
+                platform_role=PlatformRole.STAFF,
+                memberships=(("D002", DepartmentRole.SUPERVISOR), ("D020", DepartmentRole.SUPERVISOR)),
+            )
+            off_water_ctx = _ctx(
+                off_water_id,
+                platform_role=PlatformRole.STAFF,
+                memberships=(("D002", DepartmentRole.OFFICER),),
+            )
+            off_elec_ctx = _ctx(
+                off_elec_id,
+                platform_role=PlatformRole.STAFF,
+                memberships=(("D003", DepartmentRole.OFFICER),),
+            )
+            off_road_ctx = _ctx(
+                off_road_id,
+                platform_role=PlatformRole.STAFF,
+                memberships=(("D001", DepartmentRole.OFFICER),),
+            )
+
+            gid = _create_grievance(
+                session,
+                cit_ctx,
+                "A major water pipeline burst has damaged the road and a nearby streetlight.",
+            )
+            svc = DepartmentCoordinationService(session)
+            t_a = svc.create_task(
+                sup_water_ctx,
+                gid,
+                DepartmentTaskCreateRequest(
+                    task_key="DEMO-WATER-A",
+                    title="Repair the damaged pipeline",
+                    department_id="D002",
+                    owner_user_id=off_water_id,
+                    deadline_at=datetime(2026, 6, 10, 12, 0, tzinfo=UTC),
+                ),
+            )
+            t_b = svc.create_task(
+                sup_water_ctx,
+                gid,
+                DepartmentTaskCreateRequest(
+                    task_key="DEMO-ELEC-B",
+                    title="Inspect the damaged streetlight",
+                    department_id="D003",
+                    owner_user_id=off_elec_id,
+                    deadline_at=datetime(2026, 6, 10, 12, 0, tzinfo=UTC),
+                ),
+            )
+            t_c = svc.create_task(
+                sup_water_ctx,
+                gid,
+                DepartmentTaskCreateRequest(
+                    task_key="DEMO-ROAD-C",
+                    title="Repair the damaged road",
+                    department_id="D001",
+                    owner_user_id=off_road_id,
+                    deadline_at=datetime(2026, 6, 12, 12, 0, tzinfo=UTC),
+                    prerequisite_task_ids=(t_a.id,),
+                ),
+            )
+            assert t_a.status == "READY"
+            assert t_b.status == "READY"
+            assert t_c.status == "BLOCKED"
+
+            # 1. A and B start independently in parallel
+            assert svc.start_task(off_water_ctx, t_a.id).status == "IN_PROGRESS"
+            assert svc.start_task(off_elec_ctx, t_b.id).status == "IN_PROGRESS"
+
+            # 2-3. C cannot start or complete while A is incomplete
+            with pytest.raises(InvalidStatusTransitionError):
+                svc.start_task(off_road_ctx, t_c.id)
+            with pytest.raises(InvalidStatusTransitionError):
+                svc.complete_task(off_road_ctx, t_c.id, TaskCompleteRequest(completion_summary="Too early"))
+
+            # 4. Parent grievance cannot resolve
+            wf = GrievanceWorkflowService(
+                GrievanceWorkflowRepository(session),
+                GrievanceRepository(session),
+                CategoryRepository(session),
+                DepartmentRepository(session),
+                feedback_repository=GrievanceFeedbackRepository(session),
+                department_task_repository=DepartmentTaskRepository(session),
+            )
+            wf.assign_grievance(
+                sup_water_ctx,
+                gid,
+                GrievanceAssignRequest(
+                    officer_membership_id=off_water_mems["D002"],
+                    expected_version=1,
+                    assignment_reason="Coordinate 3-dept pipeline burst",
+                ),
+                idempotency_key=uuid4(),
+            )
+            wf.start_work(off_water_ctx, gid, GrievanceStartWorkRequest(expected_version=2), idempotency_key=uuid4())
+            with pytest.raises(InvalidStatusTransitionError):
+                wf.resolve_grievance(
+                    off_water_ctx,
+                    gid,
+                    GrievanceResolveRequest(expected_version=3, public_resolution_summary="Blocked"),
+                    idempotency_key=uuid4(),
+                )
+
+            # 5. B completes without unblocking C
+            comp_b = svc.complete_task(off_elec_ctx, t_b.id, TaskCompleteRequest(completion_summary="Streetlight isolated and inspected"))
+            assert comp_b.unblocked_task_ids == ()
+            with pytest.raises(InvalidStatusTransitionError):
+                svc.start_task(off_road_ctx, t_c.id)
+
+            # 6-7. A completes -> C becomes READY
+            comp_a = svc.complete_task(off_water_ctx, t_a.id, TaskCompleteRequest(completion_summary="Main pipeline repaired and pressure tested"))
+            assert t_c.id in comp_a.unblocked_task_ids
+
+            # 8-9. C starts & completes -> parent grievance resolves cleanly
+            assert svc.start_task(off_road_ctx, t_c.id).status == "IN_PROGRESS"
+            svc.complete_task(off_road_ctx, t_c.id, TaskCompleteRequest(completion_summary="Road resurfaced"))
+            res = wf.resolve_grievance(
+                off_water_ctx,
+                gid,
+                GrievanceResolveRequest(expected_version=3, public_resolution_summary="All three departments completed work."),
+                idempotency_key=uuid4(),
+            )
+            assert res.status.value == "RESOLVED"
+
+        # 10. All audit events persist across a new independent session
+        with SessionLocal() as fresh:
+            audits = DepartmentCoordinationService(fresh).list_audit_events(
+                sup_water_ctx, grievance_id=gid
+            )
+            assert len(audits.items) >= 8

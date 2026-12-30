@@ -204,24 +204,87 @@ class DepartmentTaskRepository:
         grievance_id: UUID,
         attachment_id: UUID,
     ) -> bool:
-        found = self._session.execute(
-            select(GrievanceAttachment.id).where(
+        return self.get_evidence_attachment_sha256(grievance_id, attachment_id) is not None
+
+    def get_evidence_attachment_sha256(
+        self,
+        grievance_id: UUID,
+        attachment_id: UUID,
+    ) -> str | None:
+        return self._session.execute(
+            select(GrievanceAttachment.content_sha256).where(
                 GrievanceAttachment.id == attachment_id,
                 GrievanceAttachment.grievance_id == grievance_id,
                 GrievanceAttachment.upload_status.in_(("READY", "LINKED")),
             )
-        ).scalar()
-        return found is not None
+        ).scalar_one_or_none()
 
     def list_progress_evidence_ids(self, task_id: UUID) -> set[UUID]:
-        rows = self._session.execute(
+        transfer_rows = self._session.execute(
             select(TaskTransferHistory.progress_evidence_attachment_id).where(
                 TaskTransferHistory.task_id == task_id,
                 TaskTransferHistory.progress_evidence_attachment_id.is_not(None),
                 TaskTransferHistory.blocked.is_(False),
             )
         ).scalars().all()
-        return set(rows)
+        progress_rows = self._session.execute(
+            select(TaskProgressEntry.evidence_attachment_id).where(
+                TaskProgressEntry.task_id == task_id,
+                TaskProgressEntry.evidence_attachment_id.is_not(None),
+            )
+        ).scalars().all()
+        return set(transfer_rows) | set(progress_rows)
+
+    def list_used_evidence_sha256s(self, task_id: UUID) -> set[str]:
+        used_ids = self.list_progress_evidence_ids(task_id)
+        if not used_ids:
+            return set()
+        rows = self._session.execute(
+            select(GrievanceAttachment.content_sha256).where(
+                GrievanceAttachment.id.in_(tuple(used_ids))
+            )
+        ).scalars().all()
+        return {str(r) for r in rows if r}
+
+    def list_progress_summaries(self, task_id: UUID) -> list[str]:
+        return list(
+            self._session.execute(
+                select(TaskProgressEntry.summary_redacted).where(
+                    TaskProgressEntry.task_id == task_id
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    def find_active_supervisor_for_department(
+        self,
+        department_id: str,
+    ) -> StaffActorRecord | None:
+        row = self._session.execute(
+            select(Profile, DepartmentMembership)
+            .join(DepartmentMembership, DepartmentMembership.user_id == Profile.id)
+            .where(
+                Profile.is_active.is_(True),
+                Profile.platform_role == "STAFF",
+                DepartmentMembership.department_id == department_id,
+                DepartmentMembership.department_role == "SUPERVISOR",
+                DepartmentMembership.is_active.is_(True),
+            )
+            .order_by(Profile.id.asc())
+            .limit(1)
+        ).first()
+        if row is None:
+            return None
+        profile, membership = row
+        return StaffActorRecord(
+            user_id=profile.id,
+            platform_role=profile.platform_role,
+            profile_active=True,
+            department_id=membership.department_id,
+            department_role=membership.department_role,
+            membership_active=True,
+        )
 
     def get_next_transfer_sequence(self, task_id: UUID) -> int:
         current = self._session.execute(

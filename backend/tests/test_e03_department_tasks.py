@@ -991,3 +991,85 @@ def test_migration_014_sql_security_invariants() -> None:
     )
     assert "CASCADE" not in rb_code.upper()
     assert "BEGIN TRANSACTION READ ONLY" in ver
+
+
+# ---------------------------------------------------------------------------
+# FIX-06, FIX-07, FIX-09 Offline Hardening Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_fix06_task_transfer_request_rejects_client_supplied_senior_department() -> None:
+    """FIX-06: Client cannot control escalation authority by supplying senior_department_id."""
+    from pydantic import ValidationError
+    from backend.app.schemas.department_coordination import TaskTransferRequest
+
+    with pytest.raises(ValidationError):
+        TaskTransferRequest(
+            to_department_id="D002",
+            reason="Legitimate transfer",
+            new_owner_user_id=uuid4(),
+            senior_department_id="D001",  # type: ignore[call-arg]
+        )
+
+
+def test_fix07_meaningful_progress_rejects_trivial_and_repeated_phrases() -> None:
+    """FIX-07: Trivial boilerplate phrases cannot bypass hand-off loop detection."""
+    from backend.app.services.department_coordination import (
+        _is_trivial_progress_note,
+        _normalize_progress_text,
+    )
+
+    for trivial in (
+        "Please check again",
+        "please check again!!!",
+        "forwarded",
+        "recheck",
+        "same as before",
+        "not our department",
+    ):
+        assert _is_trivial_progress_note(_normalize_progress_text(trivial)) is True
+
+    real_milestone = "Replaced 150mm main valve flange and verified zero leakage at 4 bar"
+    assert _is_trivial_progress_note(_normalize_progress_text(real_milestone)) is False
+
+
+def test_fix09_e03_policy_reconciler_raises_when_schema_unavailable_instead_of_silent_complete() -> None:
+    """FIX-09: E03PolicyReconciler must never silently complete when E03 tables are absent."""
+    from contextlib import contextmanager
+    from backend.app.services import e03_policy_reconciler as rec_mod
+
+    class _MissingSchemaRepo:
+        def __init__(self, _session) -> None:
+            pass
+
+        def tables_present(self) -> bool:
+            return False
+
+    orig_repo = rec_mod.DepartmentTaskRepository
+    rec_mod.DepartmentTaskRepository = _MissingSchemaRepo  # type: ignore[assignment]
+    try:
+        @contextmanager
+        def _opener():
+            yield object()
+
+        hook = E03PolicyReconciler(open_writable_session=_opener)
+        event = GrievancePolicyChangedEvent(
+            event_id=uuid4(),
+            grievance_id=uuid4(),
+            previous_policy_version="V1",
+            policy_version="V2",
+            previous_policy_revision="rev-1",
+            policy_revision="rev-2",
+            previous_department_id="D002",
+            effective_department_id="D008",
+            effective_deadline=datetime(2026, 6, 20, tzinfo=UTC),
+            routing_changed=True,
+            deadline_changed=False,
+            review_changed=False,
+            follow_up_required=False,
+            occurred_at=datetime(2026, 6, 1, tzinfo=UTC),
+        )
+        with pytest.raises(RuntimeError, match="unavailable"):
+            hook.on_grievance_policy_changed(event)
+    finally:
+        rec_mod.DepartmentTaskRepository = orig_repo

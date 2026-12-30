@@ -134,6 +134,7 @@ _SPEECH_LOCALE_ALIASES = {
     "hi-in": "hi-IN",
     "en": "en-IN",
     "en-in": "en-IN",
+    "auto": "auto",
 }
 _ALLOWED_WAV_MIMES = frozenset({"audio/wav", "audio/x-wav"})
 
@@ -220,6 +221,8 @@ async def transcribe_citizen_speech(
         source="voice",
         complaint_text=safe_transcript,
         language=result.get("language"),
+        language_probability=result.get("language_probability"),
+        language_detection_method=result.get("language_detection_method", "explicit"),
         needs_review=bool(result.get("needs_review", True)),
         fallback=result.get("fallback"),
         language_fallback_used=bool(result.get("language_fallback_used", False)),

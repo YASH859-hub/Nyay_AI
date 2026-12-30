@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - dev/deven
+      - fix/yash-e03-coordination
       - develop
   pull_request:
     branches:
@@ -90,7 +91,8 @@ jobs:
             scripts/sql/migrations/010_notification_outbox.sql \
             scripts/sql/migrations/011_grievance_evidence.sql \
             scripts/sql/migrations/012_ai_system_audit.sql \
-            scripts/sql/migrations/013_live_policy_schema.sql; do
+            scripts/sql/migrations/013_live_policy_schema.sql \
+            scripts/sql/migrations/018_staff_notification_inbox.sql; do
             echo "Applying $mig ..."
             $PSQL -f "$mig"
           done

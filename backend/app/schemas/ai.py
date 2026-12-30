@@ -120,6 +120,7 @@ class AIOrchestrationResponse(BaseModel):
     a04: Agent04IncidentCandidates | None = None
     a05: Agent05QueueAssessment | None = None
     a06: Agent06ResolutionVerification | None = None
+    security_notices: tuple[str, ...] = ()
     trace: tuple[RedactedTraceEntry, ...] = ()
 
 
@@ -194,6 +195,7 @@ class CitizenAIIntakeResponse(BaseModel):
     human_review_required: StrictBool = True
     draft: CitizenAIIntakeDraft | None = None
     clarification: CitizenAIClarification | None = None
+    security_notices: tuple[str, ...] = ()
 
 
 class AISpeechTranscribeResponse(BaseModel):
@@ -204,6 +206,8 @@ class AISpeechTranscribeResponse(BaseModel):
     source: Literal["voice"] = "voice"
     complaint_text: str | None = Field(default=None, repr=False)
     language: str | None = None
+    language_probability: float | None = Field(default=None, ge=0.0, le=1.0)
+    language_detection_method: Literal["explicit", "automatic", "unavailable"] = "explicit"
     needs_review: StrictBool = True
     fallback: str | None = None
     language_fallback_used: StrictBool = False

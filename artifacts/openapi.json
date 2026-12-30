@@ -429,6 +429,14 @@
             ],
             "title": "Interrupt Payload"
           },
+          "security_notices": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Security Notices",
+            "type": "array"
+          },
           "status": {
             "enum": [
               "AWAITING_CONFIRMATION",
@@ -519,10 +527,33 @@
             ],
             "title": "Language"
           },
+          "language_detection_method": {
+            "default": "explicit",
+            "enum": [
+              "explicit",
+              "automatic",
+              "unavailable"
+            ],
+            "title": "Language Detection Method",
+            "type": "string"
+          },
           "language_fallback_used": {
             "default": false,
             "title": "Language Fallback Used",
             "type": "boolean"
+          },
+          "language_probability": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language Probability"
           },
           "needs_review": {
             "default": true,
@@ -2018,6 +2049,7 @@
         "properties": {
           "archive": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "Archive",
             "type": "string"
           },
@@ -2053,6 +2085,7 @@
         "properties": {
           "archive": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "Archive",
             "type": "string"
           },
@@ -2074,6 +2107,7 @@
         "properties": {
           "archive": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "Archive",
             "type": "string"
           },
@@ -2100,6 +2134,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -2140,6 +2175,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -2170,6 +2206,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -2525,6 +2562,14 @@
             "default": true,
             "title": "Requires Confirmation",
             "type": "boolean"
+          },
+          "security_notices": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Security Notices",
+            "type": "array"
           },
           "status": {
             "enum": [
@@ -4116,6 +4161,118 @@
           "expires_in_seconds"
         ],
         "title": "EvidenceAccessResponse",
+        "type": "object"
+      },
+      "EvidenceAssessmentPairResponse": {
+        "additionalProperties": false,
+        "description": "Staff-only assessment signals for one before/after photo pair.",
+        "properties": {
+          "after_attachment_id": {
+            "format": "uuid",
+            "title": "After Attachment Id",
+            "type": "string"
+          },
+          "assessment": {
+            "enum": [
+              "HUMAN_REVIEW_REQUIRED",
+              "INCONCLUSIVE"
+            ],
+            "title": "Assessment",
+            "type": "string"
+          },
+          "before_attachment_id": {
+            "format": "uuid",
+            "title": "Before Attachment Id",
+            "type": "string"
+          },
+          "location_consistency": {
+            "enum": [
+              "MATCH",
+              "MISMATCH",
+              "UNKNOWN"
+            ],
+            "title": "Location Consistency",
+            "type": "string"
+          },
+          "observations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Observations",
+            "type": "array"
+          },
+          "officer_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Officer Note"
+          },
+          "possible_reuse": {
+            "title": "Possible Reuse",
+            "type": "boolean"
+          },
+          "quality_observations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Quality Observations",
+            "type": "array"
+          },
+          "repair_proven": {
+            "title": "Repair Proven",
+            "type": "boolean"
+          },
+          "timestamp_consistency": {
+            "enum": [
+              "MATCH",
+              "MISMATCH",
+              "UNKNOWN"
+            ],
+            "title": "Timestamp Consistency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "before_attachment_id",
+          "after_attachment_id",
+          "assessment",
+          "possible_reuse",
+          "location_consistency",
+          "timestamp_consistency",
+          "quality_observations",
+          "observations",
+          "repair_proven"
+        ],
+        "title": "EvidenceAssessmentPairResponse",
+        "type": "object"
+      },
+      "EvidenceAssessmentResponse": {
+        "additionalProperties": false,
+        "description": "Staff-only evidence assessment results grouped for a grievance.",
+        "properties": {
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "pairs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceAssessmentPairResponse"
+            },
+            "title": "Pairs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "pairs"
+        ],
+        "title": "EvidenceAssessmentResponse",
         "type": "object"
       },
       "EvidenceComparisonCycleResponse": {
@@ -7261,6 +7418,227 @@
         "title": "StaffGrievanceWorkflowHistoryResponse",
         "type": "object"
       },
+      "StaffNotificationItem": {
+        "additionalProperties": false,
+        "description": "Single privacy-safe officer inbox notification linked to an authorized grievance.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "event_type": {
+            "enum": [
+              "GRIEVANCE_REGISTERED",
+              "GRIEVANCE_ASSIGNED",
+              "SLA_WARNING",
+              "RESOLUTION_PROPOSED",
+              "GRIEVANCE_REOPENED",
+              "REMINDER",
+              "ESCALATION"
+            ],
+            "title": "Event Type",
+            "type": "string"
+          },
+          "grievance_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grievance Id"
+          },
+          "grievance_reference": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grievance Reference"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_read": {
+            "default": false,
+            "title": "Is Read",
+            "type": "boolean"
+          },
+          "message": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read At"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "event_type",
+          "title",
+          "message",
+          "created_at"
+        ],
+        "title": "StaffNotificationItem",
+        "type": "object"
+      },
+      "StaffNotificationListResponse": {
+        "additionalProperties": false,
+        "description": "Paginated officer notification inbox response including live unread count.",
+        "properties": {
+          "has_next": {
+            "title": "Has Next",
+            "type": "boolean"
+          },
+          "has_previous": {
+            "title": "Has Previous",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StaffNotificationItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total_items": {
+            "minimum": 0.0,
+            "title": "Total Items",
+            "type": "integer"
+          },
+          "total_pages": {
+            "minimum": 0.0,
+            "title": "Total Pages",
+            "type": "integer"
+          },
+          "unread_count": {
+            "minimum": 0.0,
+            "title": "Unread Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total_items",
+          "total_pages",
+          "has_next",
+          "has_previous",
+          "unread_count"
+        ],
+        "title": "StaffNotificationListResponse",
+        "type": "object"
+      },
+      "StaffNotificationMarkAllReadResponse": {
+        "additionalProperties": false,
+        "description": "Confirmation payload after marking all authorized unread notifications as read.",
+        "properties": {
+          "marked_count": {
+            "minimum": 0.0,
+            "title": "Marked Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "marked_count"
+        ],
+        "title": "StaffNotificationMarkAllReadResponse",
+        "type": "object"
+      },
+      "StaffNotificationMarkReadResponse": {
+        "additionalProperties": false,
+        "description": "Confirmation payload after marking a single notification as read.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_read": {
+            "default": true,
+            "title": "Is Read",
+            "type": "boolean"
+          },
+          "read_at": {
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "read_at"
+        ],
+        "title": "StaffNotificationMarkReadResponse",
+        "type": "object"
+      },
+      "StaffNotificationUnreadCountResponse": {
+        "additionalProperties": false,
+        "description": "Lightweight unread counter for Officer Portal navigation badges.",
+        "properties": {
+          "unread_count": {
+            "minimum": 0.0,
+            "title": "Unread Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unread_count"
+        ],
+        "title": "StaffNotificationUnreadCountResponse",
+        "type": "object"
+      },
       "StaffReopeningSummary": {
         "additionalProperties": false,
         "description": "Staff-visible reopening summary (reason strictly redacted on sensitive/peer views).",
@@ -7946,6 +8324,16 @@
             ],
             "title": "Evidence Attachment Id"
           },
+          "progress_kind": {
+            "default": "MILESTONE",
+            "enum": [
+              "NOTE",
+              "MILESTONE",
+              "INSPECTION_OUTCOME"
+            ],
+            "title": "Progress Kind",
+            "type": "string"
+          },
           "summary": {
             "maxLength": 500,
             "minLength": 1,
@@ -8153,13 +8541,6 @@
             "title": "Reason",
             "type": "string"
           },
-          "senior_department_id": {
-            "default": "D020",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Senior Department Id",
-            "type": "string"
-          },
           "to_department_id": {
             "maxLength": 64,
             "minLength": 1,
@@ -8355,7 +8736,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -8693,7 +9074,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -8769,7 +9150,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -8869,7 +9250,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -8945,7 +9326,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -9120,7 +9501,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -9254,7 +9635,7 @@
                 }
               }
             },
-            "description": "Content Too Large"
+            "description": "Request Entity Too Large"
           },
           "422": {
             "content": {
@@ -9264,7 +9645,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -9348,7 +9729,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -9412,7 +9793,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -9506,7 +9887,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -9570,7 +9951,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -9657,7 +10038,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -9742,7 +10123,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -9832,7 +10213,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -9959,7 +10340,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -10119,7 +10500,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -10207,7 +10588,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -10295,7 +10676,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -10403,7 +10784,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -10548,7 +10929,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -10693,7 +11074,7 @@
                 }
               }
             },
-            "description": "Content Too Large"
+            "description": "Request Entity Too Large"
           },
           "415": {
             "content": {
@@ -10713,7 +11094,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -10850,7 +11231,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -10987,7 +11368,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -11187,7 +11568,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -11420,7 +11801,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -11531,7 +11912,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -11624,7 +12005,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "429": {
             "content": {
@@ -11766,7 +12147,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -11856,7 +12237,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -11959,7 +12340,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -12034,7 +12415,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -12194,7 +12575,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -12370,7 +12751,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -12546,7 +12927,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -12635,7 +13016,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -12772,7 +13153,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -12793,6 +13174,94 @@
         "summary": "Assign a submitted or reopened grievance to a department officer",
         "tags": [
           "Staff Grievance Workflow"
+        ]
+      }
+    },
+    "/api/v1/staff/grievances/{grievance_id}/evidence-assessment": {
+      "get": {
+        "operationId": "getStaffGrievanceEvidenceAssessment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceAssessmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Assess linked before-and-after evidence for authorized department staff",
+        "tags": [
+          "Staff Grievance Evidence"
         ]
       }
     },
@@ -12909,7 +13378,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -13056,7 +13525,7 @@
                 }
               }
             },
-            "description": "Content Too Large"
+            "description": "Request Entity Too Large"
           },
           "415": {
             "content": {
@@ -13076,7 +13545,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -13213,7 +13682,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -13350,7 +13819,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -13544,7 +14013,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -13721,7 +14190,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -13742,6 +14211,389 @@
         "summary": "Get internal workflow history for a department grievance",
         "tags": [
           "Staff Grievance Workflow"
+        ]
+      }
+    },
+    "/api/v1/staff/notifications": {
+      "get": {
+        "description": "Returns a paginated, department-scoped notification inbox for active STAFF officers and supervisors, along with the caller's unread count.",
+        "operationId": "listStaffNotifications",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "unread_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Unread Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "department_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffNotificationListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List officer notifications",
+        "tags": [
+          "Staff Notifications"
+        ]
+      }
+    },
+    "/api/v1/staff/notifications/read-all": {
+      "post": {
+        "description": "Marks all currently unread notifications in the caller's authorized departments as read.",
+        "operationId": "markAllStaffNotificationsRead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "department_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffNotificationMarkAllReadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark all authorized officer notifications as read",
+        "tags": [
+          "Staff Notifications"
+        ]
+      }
+    },
+    "/api/v1/staff/notifications/unread-count": {
+      "get": {
+        "description": "Returns the count of unread notifications in the caller's authorized departments.",
+        "operationId": "getStaffNotificationUnreadCount",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "department_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffNotificationUnreadCountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get unread officer notification count",
+        "tags": [
+          "Staff Notifications"
+        ]
+      }
+    },
+    "/api/v1/staff/notifications/{notification_id}/read": {
+      "patch": {
+        "description": "Idempotently marks a department-authorized notification as read for the current staff user.",
+        "operationId": "markStaffNotificationRead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Notification Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffNotificationMarkReadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark a single officer notification as read",
+        "tags": [
+          "Staff Notifications"
         ]
       }
     },
@@ -13917,7 +14769,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -14025,7 +14877,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -14133,7 +14985,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -14241,7 +15093,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -14447,7 +15299,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -14606,7 +15458,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {
@@ -14660,7 +15512,7 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "content": {

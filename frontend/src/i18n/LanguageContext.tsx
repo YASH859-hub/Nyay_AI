@@ -1,4 +1,4 @@
-﻿import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { translations, type Language, type TranslationKey } from "./translations";
 
 type LanguageContextType = {
@@ -15,6 +15,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     return saved === "hi" || saved === "mr" ? saved : "en";
   });
 
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
+
   const setLanguage = (next: Language) => {
     localStorage.setItem("nyay-saathi-language", next);
     setLanguageState(next);
@@ -30,6 +34,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useLanguage() {
   const context = useContext(LanguageContext);
   if (!context) throw new Error("useLanguage must be used inside LanguageProvider");

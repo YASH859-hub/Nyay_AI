@@ -57,6 +57,7 @@ class TaskProgressCreateRequest(BaseModel):
 
     summary: str = Field(min_length=1, max_length=500)
     evidence_attachment_id: UUID | None = None
+    progress_kind: Literal["NOTE", "MILESTONE", "INSPECTION_OUTCOME"] = "MILESTONE"
 
 
 class TaskCompleteRequest(BaseModel):
@@ -72,7 +73,6 @@ class TaskTransferRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
     new_owner_user_id: UUID
     progress_evidence_attachment_id: UUID | None = None
-    senior_department_id: str = Field(default="D020", min_length=1, max_length=64)
 
 
 class TaskSeniorReassignRequest(BaseModel):
