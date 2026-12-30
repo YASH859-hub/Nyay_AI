@@ -906,6 +906,7 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
     """FIX-02 PG17: Citizen & stale pre-transfer evidence rejected; valid post-transfer officer evidence accepted."""
     from datetime import timedelta
     from backend.app.models.grievance_attachment import GrievanceAttachment
+    from backend.app.models.grievance_workflow import GrievanceAssignment
     from backend.app.services.exceptions import ServiceValidationError
 
     with _isolated_disposable_db() as (engine, SessionLocal):
@@ -913,13 +914,25 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
 
         with SessionLocal() as session:
             cit_id, _ = _seed_user(session, role="CITIZEN")
-            sup_id, _ = _seed_user(session, role="STAFF", department_roles=(("D002", "SUPERVISOR"), ("D020", "SUPERVISOR")))
+            sup_id, sup_mems = _seed_user(
+                session,
+                role="STAFF",
+                department_roles=(("D002", "SUPERVISOR"), ("D005", "SUPERVISOR"), ("D020", "SUPERVISOR")),
+            )
             off_w_id, _ = _seed_user(session, role="STAFF", department_roles=(("D002", "OFFICER"),))
-            off_e_id, _ = _seed_user(session, role="STAFF", department_roles=(("D005", "OFFICER"),))
+            off_e_id, off_e_mems = _seed_user(session, role="STAFF", department_roles=(("D005", "OFFICER"),))
             session.commit()
 
             cit_ctx = _ctx(cit_id, platform_role=PlatformRole.CITIZEN)
-            sup_ctx = _ctx(sup_id, platform_role=PlatformRole.STAFF, memberships=(("D002", DepartmentRole.SUPERVISOR), ("D020", DepartmentRole.SUPERVISOR)))
+            sup_ctx = _ctx(
+                sup_id,
+                platform_role=PlatformRole.STAFF,
+                memberships=(
+                    ("D002", DepartmentRole.SUPERVISOR),
+                    ("D005", DepartmentRole.SUPERVISOR),
+                    ("D020", DepartmentRole.SUPERVISOR),
+                ),
+            )
             off_w_ctx = _ctx(off_w_id, platform_role=PlatformRole.STAFF, memberships=(("D002", DepartmentRole.OFFICER),))
             off_e_ctx = _ctx(off_e_id, platform_role=PlatformRole.STAFF, memberships=(("D005", DepartmentRole.OFFICER),))
 
@@ -927,6 +940,20 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
             t0 = datetime(2026, 6, 1, 8, 0, tzinfo=UTC)
             t1 = t0 + timedelta(hours=2)
             t2 = t0 + timedelta(hours=4)
+
+            d005_asg_id = uuid4()
+            session.add(
+                GrievanceAssignment(
+                    id=d005_asg_id,
+                    grievance_id=gid,
+                    department_id="D005",
+                    officer_membership_id=off_e_mems["D005"],
+                    assigned_by_membership_id=sup_mems["D005"],
+                    assigned_at=t0,
+                    is_active=True,
+                )
+            )
+            session.flush()
 
             def _insert_att(uploader: UUID, ev_type: str, sha: str, ts: datetime, status: str = "READY") -> UUID:
                 aid = uuid4()
@@ -937,6 +964,7 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
                         grievance_id=gid,
                         uploaded_by=uploader,
                         evidence_type=ev_type,
+                        assignment_id=d005_asg_id if ev_type == "OFFICER_RESOLUTION" else None,
                         storage_bucket="grievance-evidence",
                         storage_object_key=f"v1/{shard}/{aid}/image.webp",
                         thumbnail_object_key=f"v1/{shard}/{aid}/thumbnail.webp",
