@@ -1,0 +1,412 @@
+.saathi-workspace {
+  display: flex;
+  width: 100%;
+  min-height: 100vh;
+  background: #f5f9fd;
+  color: #12243c;
+  font-family: Inter, "Segoe UI", sans-serif;
+}
+
+.saathi-sidebar {
+  width: 270px;
+  min-width: 270px;
+  background: #102a4c;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 16px;
+  box-sizing: border-box;
+}
+
+.saathi-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 30px;
+}
+
+.saathi-brand h2 {
+  margin: 0 0 4px;
+  font-size: 21px;
+}
+
+.saathi-brand span,
+.saathi-sidebar-footer {
+  font-size: 13px;
+  color: #c5d5e8;
+}
+
+.saathi-brand-icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  background: #fff;
+  color: #1244c4;
+  border-radius: 12px;
+}
+
+.saathi-new-chat,
+.saathi-sidebar-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 9px;
+  padding: 12px;
+  margin: 5px 0;
+  color: #e8f1fc;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.saathi-new-chat {
+  background: #fff;
+  color: #102a4c;
+  font-weight: 600;
+  justify-content: center;
+  margin-bottom: 28px;
+}
+
+.saathi-sidebar-item:hover,
+.saathi-sidebar-item.active {
+  background: #24466c;
+}
+
+.saathi-section-label {
+  display: block;
+  padding: 8px 10px;
+  color: #9fb5ce;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.saathi-grievance-list {
+  max-height: 42vh;
+  overflow-y: auto;
+}
+
+.saathi-grievance-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 11px;
+  margin: 5px 0;
+  border: 1px solid #365475;
+  border-radius: 9px;
+  background: #17395f;
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.saathi-grievance-item:hover,
+.saathi-grievance-item.selected {
+  border-color: #65c8bd;
+  background: #214c70;
+}
+
+.saathi-grievance-item strong {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.saathi-grievance-item span,
+.saathi-grievance-item small {
+  color: #c5d5e8;
+  font-size: 11px;
+}
+
+.saathi-muted {
+  padding: 8px;
+  color: #c5d5e8;
+  font-size: 12px;
+}
+
+.saathi-sidebar-footer {
+  margin-top: auto;
+  padding-top: 20px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.saathi-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #35c58a;
+}
+
+.saathi-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.saathi-header {
+  min-height: 82px;
+  padding: 16px 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #fff;
+  border-bottom: 1px solid #e1e9f1;
+}
+
+.saathi-header h1 {
+  margin: 0;
+  font-size: 23px;
+  color: #102a4c;
+}
+
+.saathi-header p {
+  margin: 5px 0 0;
+  color: #52657a;
+  font-size: 14px;
+}
+
+.saathi-language {
+  padding: 9px 13px;
+  border: 1px solid #d4deea;
+  border-radius: 8px;
+  background: #fff;
+  color: #102a4c;
+}
+
+.saathi-conversation {
+  flex: 1;
+  overflow-y: auto;
+  padding: 28px;
+}
+
+.saathi-messages {
+  max-width: 850px;
+  margin: 0 auto 20px;
+}
+
+.saathi-message {
+  display: flex;
+  gap: 12px;
+  margin: 18px 0;
+  align-items: flex-start;
+}
+
+.saathi-message.citizen {
+  justify-content: flex-end;
+}
+
+.saathi-avatar {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #007f73;
+  color: #fff;
+  font-weight: 700;
+}
+
+.saathi-bubble {
+  max-width: 75%;
+  padding: 15px 18px;
+  border-radius: 4px 15px 15px;
+  background: #eaf4ff;
+  color: #12243c;
+  line-height: 1.65;
+  font-size: 15px;
+}
+
+.saathi-message.citizen .saathi-bubble {
+  background: #103b73;
+  color: #fff;
+  border-radius: 15px 4px 15px 15px;
+}
+
+.saathi-workflow-card {
+  max-width: 800px;
+  margin: 20px auto;
+  padding: 24px;
+  border: 1px solid #e0e8f0;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 3px 14px rgba(16, 42, 76, .05);
+}
+
+.saathi-workflow-card h3 {
+  margin-top: 0;
+  color: #102a4c;
+}
+
+.saathi-workflow-card label {
+  display: block;
+  margin: 16px 0 7px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.saathi-workflow-card input:not([type="checkbox"]):not([type="file"]),
+.saathi-workflow-card select,
+.saathi-workflow-card textarea {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #ccd8e5;
+  border-radius: 8px;
+  background: #fff;
+  color: #12243c;
+  font: inherit;
+}
+
+.saathi-primary-action {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 16px;
+  padding: 10px 17px;
+  border: 0;
+  border-radius: 8px;
+  background: #1244c4;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.saathi-primary-action:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.saathi-evidence-item,
+.saathi-timeline-event {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px;
+  margin-top: 9px;
+  border: 1px solid #e1e9f1;
+  border-radius: 8px;
+  background: #f8fbff;
+}
+
+.saathi-timeline-event small {
+  color: #52657a;
+}
+
+.saathi-error {
+  color: #b42318;
+  padding: 10px;
+  background: #fff1f0;
+  border-radius: 8px;
+}
+
+.saathi-composer-area {
+  padding: 15px 28px 18px;
+  background: #fff;
+  border-top: 1px solid #e1e9f1;
+}
+
+.saathi-composer {
+  max-width: 850px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: auto;
+  padding: 7px 10px;
+  border: 1px solid #d5e0eb;
+  border-radius: 13px;
+  background: #fff;
+}
+
+.saathi-composer input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  border: 0;
+  outline: none;
+  font: inherit;
+}
+
+.saathi-icon-button,
+.saathi-send-button {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #52657a;
+  cursor: pointer;
+}
+
+.saathi-icon-button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.saathi-send-button {
+  background: #1244c4;
+  color: #fff;
+}
+
+.saathi-disclaimer {
+  max-width: 850px;
+  margin: 10px auto 0;
+  color: #52657a;
+  font-size: 12px;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .saathi-workspace {
+    min-height: 100dvh;
+    flex-direction: column;
+  }
+
+  .saathi-sidebar {
+    width: 100%;
+    min-width: 0;
+    padding: 12px;
+  }
+
+  .saathi-brand {
+    margin-bottom: 12px;
+  }
+
+  .saathi-sidebar-footer {
+    display: none;
+  }
+
+  .saathi-main {
+    height: auto;
+    min-height: 70vh;
+  }
+
+  .saathi-header {
+    padding: 14px;
+  }
+
+  .saathi-conversation {
+    padding: 14px;
+  }
+
+  .saathi-composer-area {
+    padding: 12px;
+  }
+
+  .saathi-bubble {
+    max-width: 88%;
+  }
+}
