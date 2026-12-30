@@ -40,11 +40,11 @@ class GrievanceAssignment(Base):
             name="grievance_assignments_officer_role_snapshot_check",
         ),
         CheckConstraint(
-            "assigned_by_role_snapshot IN ('SUPERVISOR')",
+            "assigned_by_role_snapshot IN ('SUPERVISOR', 'ADMIN')",
             name="grievance_assignments_assigned_by_role_snapshot_check",
         ),
         CheckConstraint(
-            "officer_membership_id <> assigned_by_membership_id",
+            "assigned_by_membership_id IS NULL OR officer_membership_id <> assigned_by_membership_id",
             name="grievance_assignments_distinct_memberships_check",
         ),
         CheckConstraint(
@@ -59,8 +59,7 @@ class GrievanceAssignment(Base):
             "("
             "is_active = 1 AND ended_at IS NULL AND ended_by_membership_id IS NULL AND end_reason IS NULL"
             ") OR ("
-            "is_active = 0 AND ended_at IS NOT NULL AND ended_at >= assigned_at "
-            "AND ended_by_membership_id IS NOT NULL AND end_reason IS NOT NULL"
+            "is_active = 0 AND ended_at IS NOT NULL AND ended_at >= assigned_at AND end_reason IS NOT NULL"
             ")",
             name="grievance_assignments_lifecycle_consistency_check",
         ),
@@ -132,7 +131,7 @@ class GrievanceAssignment(Base):
         ),
         nullable=False,
     )
-    assigned_by_membership_id: Mapped[uuid.UUID] = mapped_column(
+    assigned_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey(
             "app.department_memberships.id",
@@ -140,7 +139,7 @@ class GrievanceAssignment(Base):
             onupdate="NO ACTION",
             name="grievance_assignments_assigned_by_membership_id_fkey",
         ),
-        nullable=False,
+        nullable=True,
     )
     officer_role_snapshot: Mapped[str] = mapped_column(
         Text,
@@ -204,7 +203,7 @@ class GrievanceAssignment(Base):
         foreign_keys=[officer_membership_id],
         lazy="raise",
     )
-    assigned_by_membership: Mapped["DepartmentMembership"] = relationship(
+    assigned_by_membership: Mapped["DepartmentMembership | None"] = relationship(
         foreign_keys=[assigned_by_membership_id],
         lazy="raise",
     )
@@ -369,7 +368,7 @@ class GrievanceWorkflowAudit(Base):
             name="grievance_workflow_audit_new_status_check",
         ),
         CheckConstraint(
-            "actor_role_snapshot IN ('OFFICER', 'SUPERVISOR')",
+            "actor_role_snapshot IN ('OFFICER', 'SUPERVISOR', 'ADMIN')",
             name="grievance_workflow_audit_actor_role_check",
         ),
         CheckConstraint(
@@ -418,7 +417,7 @@ class GrievanceWorkflowAudit(Base):
     action_type: Mapped[str] = mapped_column(Text, nullable=False)
     previous_status: Mapped[str] = mapped_column(Text, nullable=False)
     new_status: Mapped[str] = mapped_column(Text, nullable=False)
-    actor_membership_id: Mapped[uuid.UUID] = mapped_column(
+    actor_membership_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey(
             "app.department_memberships.id",
@@ -426,7 +425,7 @@ class GrievanceWorkflowAudit(Base):
             onupdate="NO ACTION",
             name="grievance_workflow_audit_actor_membership_id_fkey",
         ),
-        nullable=False,
+        nullable=True,
     )
     actor_role_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
     department_id: Mapped[str] = mapped_column(

@@ -223,6 +223,18 @@ async def request_validation_handler(
             "locale",
             "purpose",
             "suggested_device_taluka",
+            "department_role",
+            "is_active",
+            "search",
+            "role",
+            "sla_state",
+            "escalated",
+            "human_review_required",
+            "assigned_officer_id",
+            "action",
+            "target_entity_type",
+            "date_from",
+            "date_to",
         }
         if field not in allowed_fields:
             field = "request"

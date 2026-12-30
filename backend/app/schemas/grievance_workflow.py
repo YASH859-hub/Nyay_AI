@@ -279,7 +279,7 @@ class StaffWorkflowAssignmentHistoryItem(BaseModel):
     assignment_id: UUID
     officer_membership_id: UUID
     officer_display_name: str | None = None
-    assigned_by_membership_id: UUID
+    assigned_by_membership_id: UUID | None = None
     assigned_by_display_name: str | None = None
     department_id: str
     assigned_at: datetime
@@ -300,9 +300,9 @@ class StaffWorkflowAuditItem(BaseModel):
     action_type: WorkflowAction
     previous_status: GrievanceStatus
     new_status: GrievanceStatus
-    actor_membership_id: UUID
+    actor_membership_id: UUID | None = None
     actor_display_name: str | None = None
-    actor_role_snapshot: Literal["OFFICER", "SUPERVISOR"]
+    actor_role_snapshot: Literal["OFFICER", "SUPERVISOR", "ADMIN"]
     department_id: str
     target_officer_membership_id: UUID | None = None
     target_officer_display_name: str | None = None
