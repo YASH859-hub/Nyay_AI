@@ -310,6 +310,31 @@ export type ReassignPayload = {
   reason: string;
 };
 
+export type StaffAICopilotA06 = {
+  grievance_id?: string | null;
+  proposal_status: string;
+  proposed_action_redacted: string;
+  evidence_refs: string[];
+  requires_human_review: boolean;
+  requires_citizen_confirmation: boolean;
+  can_close: boolean;
+  reopening_count: number;
+  veto_reasons: string[];
+};
+
+export type StaffAICopilotResponse = {
+  thread_id: string;
+  trace_id: string;
+  status: string;
+  human_review_required: boolean;
+  a04?: {
+    is_cluster_candidate?: boolean;
+    duplicate_candidates?: unknown[];
+  } | null;
+  a06?: StaffAICopilotA06 | null;
+  security_notices?: string[];
+};
+
 export const staffApi = {
   getStaffQueue: (params?: StaffQueueParams) =>
     api.get<PaginatedResponse<StaffGrievanceQueueItem>>(
@@ -448,5 +473,18 @@ export const staffApi = {
       `/staff/grievances/${encodeURIComponent(grievanceId)}/reassign`,
       payload,
       { headers: { "Idempotency-Key": idempotencyKey } },
+    ),
+
+  analyzeCopilot: (
+    grievanceId: string,
+    track: "RESOLUTION_REVIEW" | "OFFICER_COPILOT" = "RESOLUTION_REVIEW",
+  ) =>
+    api.post<StaffAICopilotResponse>(
+      "/ai/copilot/analyze",
+      {
+        track,
+        existing_grievance_id: grievanceId,
+      },
+      { timeout: 30_000 },
     ),
 };

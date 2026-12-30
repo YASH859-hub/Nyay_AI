@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from typing import Annotated
+from uuid import UUID
 
 import anyio
 from fastapi import APIRouter, Depends, File, Form, Path, Response, UploadFile
@@ -40,6 +41,7 @@ from ...schemas.ai import (
     AIOrchestrationResponse,
     AISpeechTranscribeResponse,
     CitizenAIIntakeResponse,
+    CitizenAIResolutionGuidanceResponse,
 )
 from ...schemas.api import ApiErrorResponse
 from ...schemas.auth import AuthenticatedUserContext
@@ -308,3 +310,28 @@ def analyze_staff_copilot(
 ) -> AIOrchestrationResponse:
     set_private_cache_headers(response)
     return service.analyze_staff_copilot(current_user, payload)
+
+
+@router.get(
+    "/grievances/{grievance_id}/resolution-guidance",
+    response_model=CitizenAIResolutionGuidanceResponse,
+    responses={
+        401: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        404: {"model": ApiErrorResponse},
+    },
+    summary="Get citizen-safe advisory AI expected resolution steps for an owned grievance",
+    operation_id="getCitizenResolutionGuidance",
+)
+def get_citizen_resolution_guidance(
+    grievance_id: UUID,
+    response: Response,
+    _: Annotated[None, Depends(reject_detail_query)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen_released)],
+    service: Annotated[AIOrchestrationService, Depends(get_ai_orchestration_service)],
+) -> CitizenAIResolutionGuidanceResponse:
+    set_private_cache_headers(response)
+    return service.get_citizen_resolution_guidance(
+        current_user,
+        grievance_id=grievance_id,
+    )

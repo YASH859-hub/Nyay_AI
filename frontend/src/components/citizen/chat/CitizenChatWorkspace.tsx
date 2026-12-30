@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { citizenApi } from "../../../api/citizen";
 import type {
+  CitizenAIResolutionGuidance,
   CitizenGrievanceDetail,
   CitizenGrievanceSummary,
   CitizenTimelineEvent,
@@ -203,6 +204,35 @@ export default function CitizenChatWorkspace() {
   const [selectedGrievance, setSelectedGrievance] =
     useState<CitizenGrievanceDetail | null>(null);
   const [timeline, setTimeline] = useState<CitizenTimelineEvent[]>([]);
+  const [aiGuidance, setAiGuidance] =
+    useState<CitizenAIResolutionGuidance | null>(null);
+  const [aiGuidanceLoading, setAiGuidanceLoading] = useState(false);
+
+  useEffect(() => {
+    const gid = selectedGrievance?.grievance_id;
+    if (!gid) {
+      setAiGuidance(null);
+      setAiGuidanceLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setAiGuidance(null);
+    setAiGuidanceLoading(true);
+    citizenApi
+      .getResolutionGuidance(gid)
+      .then((res) => {
+        if (!cancelled) setAiGuidance(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setAiGuidance(null);
+      })
+      .finally(() => {
+        if (!cancelled) setAiGuidanceLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedGrievance?.grievance_id]);
   const [detailLoading, setDetailLoading] = useState(false);
 
   const recorderRef = useRef<ChatAutoVoiceRecorder | null>(null);
@@ -747,6 +777,66 @@ export default function CitizenChatWorkspace() {
                     {new Date(selectedGrievance.submitted_at).toLocaleString()}
                   </p>
                   <p>{selectedGrievance.description}</p>
+
+                  {selectedGrievance.resolution?.public_resolution_summary ? (
+                    <div
+                      style={{
+                        margin: "14px 0",
+                        padding: "12px 14px",
+                        borderRadius: 10,
+                        background: "#ecfdf5",
+                        border: "1px solid #a7f3d0",
+                      }}
+                    >
+                      <strong style={{ display: "block", color: "#065f46", marginBottom: 6 }}>
+                        Official Officer Resolution
+                      </strong>
+                      <p style={{ margin: 0, color: "#064e3b" }}>
+                        {selectedGrievance.resolution.public_resolution_summary}
+                      </p>
+                    </div>
+                  ) : aiGuidanceLoading ? (
+                    <div
+                      style={{
+                        margin: "14px 0",
+                        padding: "12px 14px",
+                        borderRadius: 10,
+                        background: "#f0f7ff",
+                        border: "1px solid #bfdbfe",
+                        color: "#1e3a8a",
+                      }}
+                    >
+                      Loading Saathi AI expected resolution steps...
+                    </div>
+                  ) : aiGuidance ? (
+                    <div
+                      style={{
+                        margin: "14px 0",
+                        padding: "12px 14px",
+                        borderRadius: 10,
+                        background: aiGuidance.is_sensitive ? "#fefce8" : "#f0f7ff",
+                        border: aiGuidance.is_sensitive ? "1px solid #fde68a" : "1px solid #bfdbfe",
+                      }}
+                    >
+                      <strong
+                        style={{
+                          display: "block",
+                          color: aiGuidance.is_sensitive ? "#92400e" : "#1e3a8a",
+                          marginBottom: 6,
+                        }}
+                      >
+                        Saathi AI — Expected Resolution &amp; Next Steps
+                      </strong>
+                      {aiGuidance.guidance_available && aiGuidance.suggested_resolution && (
+                        <p style={{ margin: "0 0 8px", color: "#1e293b", lineHeight: 1.5 }}>
+                          {aiGuidance.suggested_resolution}
+                        </p>
+                      )}
+                      <small style={{ color: "#475569", display: "block" }}>
+                        Expected SLA: {aiGuidance.expected_sla_days} day(s) · {aiGuidance.advisory_note}
+                      </small>
+                    </div>
+                  ) : null}
 
                   <h4>Grievance timeline</h4>
                   {timeline.length === 0 && <p>No timeline events available.</p>}

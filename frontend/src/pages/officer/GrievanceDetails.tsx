@@ -1,13 +1,14 @@
-﻿import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, ShieldCheck, Clock3, CalendarDays, MapPin,
   Building2, UserRound, FileText, Paperclip, RefreshCw,
   AlertCircle, LockKeyhole, History, ExternalLink,
-  BriefcaseBusiness, CircleCheck, AlertTriangle
+  BriefcaseBusiness, CircleCheck, AlertTriangle, Sparkles
 } from "lucide-react";
 import {
   staffApi,
+  type StaffAICopilotResponse,
   type StaffGrievanceDetail,
   type StaffGrievanceWorkflowHistoryResponse,
   type AttachmentResponse
@@ -50,6 +51,23 @@ export default function GrievanceDetails() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [evidenceLoading, setEvidenceLoading] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiProposal, setAiProposal] = useState<StaffAICopilotResponse | null>(null);
+  const [aiError, setAiError] = useState("");
+
+  const runAiCopilot = async () => {
+    if (!id || !grievance || grievance.is_sensitive || grievance.identity_hiding) return;
+    setAiLoading(true);
+    setAiError("");
+    try {
+      const response = await staffApi.analyzeCopilot(id, "RESOLUTION_REVIEW");
+      setAiProposal(response.data);
+    } catch {
+      setAiError("AI resolution proposal is currently unavailable.");
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   const loadDetails = useCallback(async (background = false) => {
     if (!id) {
@@ -264,6 +282,38 @@ export default function GrievanceDetails() {
               <div><span>SUBMISSION CHANNEL</span><strong>{grievance.submission_channel}</strong></div>
             </div>
           </section>
+
+          {!sensitive && (
+            <section className="gd-card">
+              <div className="gd-card-heading">
+                <div className="gd-heading-icon"><Sparkles size={18} /></div>
+                <div><span>AI COPILOT (A06)</span><h2>Suggested resolution proposal</h2></div>
+                <button
+                  className="gd-refresh-button"
+                  onClick={() => void runAiCopilot()}
+                  disabled={aiLoading}
+                  style={{ marginLeft: "auto" }}
+                >
+                  <Sparkles size={15} className={aiLoading ? "gd-spin" : ""} />
+                  {aiLoading ? "Generating..." : aiProposal ? "Refresh Proposal" : "Generate AI Proposal"}
+                </button>
+              </div>
+              {aiError && <div className="gd-no-data">{aiError}</div>}
+              {!aiProposal && !aiError && (
+                <div className="gd-no-data">
+                  Click &ldquo;Generate AI Proposal&rdquo; to synthesize grounded departmental resolution steps for this grievance.
+                </div>
+              )}
+              {aiProposal?.a06?.proposed_action_redacted && (
+                <div className="gd-description" style={{ background: "#f0f7ff", border: "1px solid #bfdbfe" }}>
+                  <p style={{ margin: "0 0 8px" }}>{aiProposal.a06.proposed_action_redacted}</p>
+                  <small style={{ color: "#475569" }}>
+                    Status: {aiProposal.a06.proposal_status.replaceAll("_", " ")} · Officer verification &amp; citizen confirmation required.
+                  </small>
+                </div>
+              )}
+            </section>
+          )}
 
           <section className="gd-card">
             <div className="gd-card-heading">

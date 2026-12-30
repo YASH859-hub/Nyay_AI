@@ -213,3 +213,21 @@ class AISpeechTranscribeResponse(BaseModel):
     language_fallback_used: StrictBool = False
     uncertainty: str | None = None
     editable: StrictBool = True
+
+
+class CitizenAIResolutionGuidanceResponse(BaseModel):
+    """Citizen-safe, advisory-only AI expected resolution guidance for an owned grievance."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    grievance_id: UUID
+    tracking_number: str = Field(min_length=1)
+    status: str = Field(min_length=1)
+    guidance_available: StrictBool
+    is_sensitive: StrictBool
+    is_advisory_only: Literal[True] = True
+    requires_officer_verification: Literal[True] = True
+    suggested_resolution: str | None = None
+    department_name: str = Field(min_length=1)
+    expected_sla_days: StrictInt
+    advisory_note: str = Field(min_length=1)
