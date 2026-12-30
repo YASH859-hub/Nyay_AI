@@ -796,3 +796,306 @@ def test_e03_three_department_burst_pipeline_demonstration() -> None:
                 sup_water_ctx, grievance_id=gid
             )
             assert len(audits.items) >= 8
+
+
+def test_e03_fix01_exact_loop_notification_scoping_postgres() -> None:
+    """FIX-01 PG17: Exact task + transfer-leg loop escalation scoping across two supervisors on one grievance."""
+    from backend.app.repositories.staff_notification import StaffNotificationRepository
+    from backend.app.schemas.common import PaginationParams
+    from backend.app.services.exceptions import ResourceNotFoundError
+    from backend.app.services.staff_notification import StaffNotificationService
+
+    with _isolated_disposable_db() as (engine, SessionLocal):
+        _run_sql_file(engine, "scripts/sql/migrations/014_department_coordination_schema.sql")
+
+        with SessionLocal() as session:
+            cit_id, _ = _seed_user(session, role="CITIZEN")
+            sup_a_id, _ = _seed_user(session, role="STAFF", department_roles=(("D020", "SUPERVISOR"), ("D002", "SUPERVISOR")))
+            sup_b_id, _ = _seed_user(session, role="STAFF", department_roles=(("D020", "SUPERVISOR"),))
+            off_w_id, _ = _seed_user(session, role="STAFF", department_roles=(("D002", "OFFICER"),))
+            off_e_id, _ = _seed_user(session, role="STAFF", department_roles=(("D005", "OFFICER"),))
+            session.commit()
+
+            cit_ctx = _ctx(cit_id, platform_role=PlatformRole.CITIZEN)
+            sup_a_ctx = _ctx(sup_a_id, platform_role=PlatformRole.STAFF, memberships=(("D020", DepartmentRole.SUPERVISOR), ("D002", DepartmentRole.SUPERVISOR)))
+            sup_b_ctx = _ctx(sup_b_id, platform_role=PlatformRole.STAFF, memberships=(("D020", DepartmentRole.SUPERVISOR),))
+            off_w_ctx = _ctx(off_w_id, platform_role=PlatformRole.STAFF, memberships=(("D002", DepartmentRole.OFFICER),))
+            off_e_ctx = _ctx(off_e_id, platform_role=PlatformRole.STAFF, memberships=(("D005", DepartmentRole.OFFICER),))
+
+            gid = _create_grievance(session, cit_ctx, "Burst pipe affecting water and streetlight in Nanded.")
+            svc = DepartmentCoordinationService(session)
+            t_a = svc.create_task(
+                sup_a_ctx, gid,
+                DepartmentTaskCreateRequest(
+                    task_key="LOOP-A", title="Task A pipeline", department_id="D002",
+                    owner_user_id=off_w_id, deadline_at=datetime(2026, 6, 15, tzinfo=UTC),
+                ),
+            )
+            t_b = svc.create_task(
+                sup_a_ctx, gid,
+                DepartmentTaskCreateRequest(
+                    task_key="LOOP-B", title="Task B streetlight", department_id="D002",
+                    owner_user_id=off_w_id, deadline_at=datetime(2026, 6, 15, tzinfo=UTC),
+                ),
+            )
+
+            # Loop Task A (leg 0) and Task B (leg 0)
+            for t in (t_a, t_b):
+                svc.transfer_task(off_w_ctx, t.id, TaskTransferRequest(to_department_id="D005", reason="Hand off", new_owner_user_id=off_e_id))
+                res = svc.transfer_task(off_e_ctx, t.id, TaskTransferRequest(to_department_id="D002", reason="Bounce back", new_owner_user_id=off_w_id))
+                assert res.loop_detected is True
+
+            # Assign distinct responsible supervisors: Task A -> Sup A, Task B -> Sup B
+            session.execute(
+                text("UPDATE app.grievance_department_tasks SET responsible_owner_user_id = :u WHERE id = :tid"),
+                {"u": sup_a_id, "tid": t_a.id},
+            )
+            session.execute(
+                text("UPDATE app.grievance_department_tasks SET responsible_owner_user_id = :u WHERE id = :tid"),
+                {"u": sup_b_id, "tid": t_b.id},
+            )
+            session.commit()
+
+            inbox = StaffNotificationService(StaffNotificationRepository(session))
+            a_list = inbox.list_notifications(sup_a_ctx, pagination=PaginationParams(page=1, page_size=20), department_id="D020")
+            b_list = inbox.list_notifications(sup_b_ctx, pagination=PaginationParams(page=1, page_size=20), department_id="D020")
+            off_list = inbox.list_notifications(off_w_ctx, pagination=PaginationParams(page=1, page_size=20))
+
+            assert a_list.total_items == 1 and a_list.unread_count == 1
+            assert b_list.total_items == 1 and b_list.unread_count == 1
+            assert a_list.items[0].id != b_list.items[0].id
+            assert "Hand-off loop escalation" in a_list.items[0].title
+            assert all("Hand-off loop escalation" not in item.title for item in off_list.items)
+
+            # Sup A cannot mark Sup B's alert read
+            with pytest.raises(ResourceNotFoundError):
+                inbox.mark_read(sup_a_ctx, notification_id=b_list.items[0].id)
+
+            # Sup A mark_all_read affects only Sup A's alert; Sup B still has unread_count == 1
+            marked = inbox.mark_all_read(sup_a_ctx, department_id="D020")
+            assert marked.marked_count == 1
+            assert inbox.get_unread_count(sup_a_ctx, department_id="D020").unread_count == 0
+            assert inbox.get_unread_count(sup_b_ctx, department_id="D020").unread_count == 1
+
+            # Senior reassignment unlocks Task A (advances to leg 1): leg 0 alert is no longer visible/actionable
+            svc.senior_reassign_task(
+                sup_a_ctx, t_a.id,
+                TaskSeniorReassignRequest(
+                    target_department_id="D002",
+                    new_owner_user_id=off_w_id,
+                    decision_reason="Supervisor A taking corrective ownership for leg 1.",
+                ),
+            )
+            a_after_unlock = inbox.list_notifications(sup_a_ctx, pagination=PaginationParams(page=1, page_size=20), department_id="D020")
+            assert a_after_unlock.total_items == 0
+
+            # Second loop on Task A (leg 1): Sup A sees ONLY leg 1 alert (never old leg 0)
+            svc.transfer_task(off_w_ctx, t_a.id, TaskTransferRequest(to_department_id="D005", reason="Leg1 hop", new_owner_user_id=off_e_id))
+            svc.transfer_task(off_e_ctx, t_a.id, TaskTransferRequest(to_department_id="D002", reason="Leg1 bounce", new_owner_user_id=off_w_id))
+            session.execute(
+                text("UPDATE app.grievance_department_tasks SET responsible_owner_user_id = :u WHERE id = :tid"),
+                {"u": sup_a_id, "tid": t_a.id},
+            )
+            session.commit()
+            a_leg1 = inbox.list_notifications(sup_a_ctx, pagination=PaginationParams(page=1, page_size=20), department_id="D020")
+            assert a_leg1.total_items == 1 and a_leg1.unread_count == 1
+            assert a_leg1.items[0].id != a_list.items[0].id
+
+
+def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
+    """FIX-02 PG17: Citizen & stale pre-transfer evidence rejected; valid post-transfer officer evidence accepted."""
+    from datetime import timedelta
+    from backend.app.models.grievance_attachment import GrievanceAttachment
+    from backend.app.services.exceptions import ServiceValidationError
+
+    with _isolated_disposable_db() as (engine, SessionLocal):
+        _run_sql_file(engine, "scripts/sql/migrations/014_department_coordination_schema.sql")
+
+        with SessionLocal() as session:
+            cit_id, _ = _seed_user(session, role="CITIZEN")
+            sup_id, _ = _seed_user(session, role="STAFF", department_roles=(("D002", "SUPERVISOR"), ("D020", "SUPERVISOR")))
+            off_w_id, _ = _seed_user(session, role="STAFF", department_roles=(("D002", "OFFICER"),))
+            off_e_id, _ = _seed_user(session, role="STAFF", department_roles=(("D005", "OFFICER"),))
+            session.commit()
+
+            cit_ctx = _ctx(cit_id, platform_role=PlatformRole.CITIZEN)
+            sup_ctx = _ctx(sup_id, platform_role=PlatformRole.STAFF, memberships=(("D002", DepartmentRole.SUPERVISOR), ("D020", DepartmentRole.SUPERVISOR)))
+            off_w_ctx = _ctx(off_w_id, platform_role=PlatformRole.STAFF, memberships=(("D002", DepartmentRole.OFFICER),))
+            off_e_ctx = _ctx(off_e_id, platform_role=PlatformRole.STAFF, memberships=(("D005", DepartmentRole.OFFICER),))
+
+            gid = _create_grievance(session, cit_ctx, "Water leak near electrical pole in Nanded.")
+            t0 = datetime(2026, 6, 1, 8, 0, tzinfo=UTC)
+            t1 = t0 + timedelta(hours=2)
+            t2 = t0 + timedelta(hours=4)
+
+            def _insert_att(uploader: UUID, ev_type: str, sha: str, ts: datetime, status: str = "READY") -> UUID:
+                aid = uuid4()
+                session.add(
+                    GrievanceAttachment(
+                        id=aid,
+                        grievance_id=gid,
+                        uploaded_by=uploader,
+                        evidence_type=ev_type,
+                        storage_bucket="grievance-evidence",
+                        storage_object_key=f"ev/{aid}/full.webp",
+                        thumbnail_object_key=f"ev/{aid}/thumb.webp",
+                        source_mime_type="image/jpeg",
+                        source_size_bytes=1024,
+                        source_sha256=sha,
+                        mime_type="image/webp",
+                        file_size_bytes=512,
+                        thumbnail_size_bytes=128,
+                        width=800,
+                        height=600,
+                        thumbnail_width=200,
+                        thumbnail_height=150,
+                        content_sha256=sha,
+                        thumbnail_sha256=sha,
+                        upload_status=status,
+                        request_fingerprint=f"fp-{aid.hex}",
+                        storage_object_written=True,
+                        thumbnail_object_written=True,
+                        pending_expires_at=ts + timedelta(hours=1),
+                        created_at=ts,
+                        updated_at=ts,
+                        finalized_at=ts if status in {"READY", "LINKED"} else None,
+                    )
+                )
+                session.flush()
+                return aid
+
+            cit_att = _insert_att(cit_id, "CITIZEN_INITIAL", "1" * 64, t0)
+            old_off_att = _insert_att(off_e_id, "OFFICER_RESOLUTION", "2" * 64, t0 + timedelta(minutes=30))
+            new_off_att = _insert_att(off_e_id, "OFFICER_RESOLUTION", "3" * 64, t2)
+            dup_sha_att = _insert_att(off_e_id, "OFFICER_RESOLUTION", "3" * 64, t2 + timedelta(minutes=5))
+            session.commit()
+
+            svc_t0 = DepartmentCoordinationService(session, clock=lambda: t0)
+            task = svc_t0.create_task(
+                sup_ctx, gid,
+                DepartmentTaskCreateRequest(
+                    task_key="EV-PG-1", title="Joint pole check", department_id="D002",
+                    owner_user_id=off_w_id, deadline_at=t0 + timedelta(days=5),
+                ),
+            )
+            svc_t1 = DepartmentCoordinationService(session, clock=lambda: t1)
+            svc_t1.transfer_task(off_w_ctx, task.id, TaskTransferRequest(to_department_id="D005", reason="Check pole", new_owner_user_id=off_e_id))
+
+            svc_t2 = DepartmentCoordinationService(session, clock=lambda: t2)
+            # Citizen initial photo rejected on both record_progress and transfer_task
+            with pytest.raises(ServiceValidationError):
+                svc_t2.record_progress(off_e_ctx, task.id, TaskProgressCreateRequest(summary="Using citizen photo", evidence_attachment_id=cit_att))
+            with pytest.raises(ServiceValidationError):
+                svc_t2.transfer_task(off_e_ctx, task.id, TaskTransferRequest(to_department_id="D002", reason="Return with citizen photo", new_owner_user_id=off_w_id, progress_evidence_attachment_id=cit_att))
+
+            # Old officer evidence predating t1 transfer rejected
+            with pytest.raises(ServiceValidationError):
+                svc_t2.record_progress(off_e_ctx, task.id, TaskProgressCreateRequest(summary="Old photo", evidence_attachment_id=old_off_att))
+
+            # Valid post-transfer officer evidence accepted & increments progress_count
+            updated = svc_t2.record_progress(off_e_ctx, task.id, TaskProgressCreateRequest(summary="Isolated electrical feeder with field photo", evidence_attachment_id=new_off_att))
+            assert updated.progress_count == 1
+
+            # Reusing same attachment ID or identical SHA-256 rejected
+            with pytest.raises(ServiceValidationError):
+                svc_t2.record_progress(off_e_ctx, task.id, TaskProgressCreateRequest(summary="Reuse ID", evidence_attachment_id=new_off_att))
+            with pytest.raises(ServiceValidationError):
+                svc_t2.record_progress(off_e_ctx, task.id, TaskProgressCreateRequest(summary="Reuse SHA", evidence_attachment_id=dup_sha_att))
+
+
+def test_e06_fix03_fix04_postgres_chronology_and_single_snapshot_load() -> None:
+    """FIX-03 & FIX-04 PG17: Real PostgreSQL HotspotAnalyticsService uses GrievanceResolution.resolved_at, preserves NULL idempotency_key, and loads 1 policy snapshot per request."""
+    from backend.app.models.grievance import Grievance
+    from backend.app.models.grievance_workflow import GrievanceAssignment, GrievanceResolution
+    from backend.app.services.hotspots import HotspotAnalyticsService
+    from backend.app.services.live_policy import DatabaseLivePolicyResolver
+
+    with _isolated_disposable_db() as (engine, SessionLocal):
+        with SessionLocal() as session:
+            cit_id, _ = _seed_user(session, role="CITIZEN")
+            sup_id, sup_mems = _seed_user(session, role="STAFF", department_roles=(("D002", "SUPERVISOR"),))
+            off_id, off_mems = _seed_user(session, role="STAFF", department_roles=(("D002", "OFFICER"),))
+            session.commit()
+
+            sup_ctx = _ctx(sup_id, platform_role=PlatformRole.STAFF, memberships=(("D002", DepartmentRole.SUPERVISOR),))
+
+            # Seed 2 operational grievances with NULL idempotency_key (Case B: Jan 1 repaired Feb 1, second complaint Jan 20)
+            g1_id, g2_id = uuid4(), uuid4()
+            jan1 = datetime(2026, 1, 1, 10, 0, tzinfo=UTC)
+            jan20 = datetime(2026, 1, 20, 10, 0, tzinfo=UTC)
+            feb1 = datetime(2026, 2, 1, 10, 0, tzinfo=UTC)
+
+            for gid_val, trk, sub_at, st in (
+                (g1_id, "NS-E06-0001", jan1, "RESOLVED"),
+                (g2_id, "NS-E06-0002", jan20, "SUBMITTED"),
+            ):
+                session.add(
+                    Grievance(
+                        id=gid_val,
+                        tracking_number=trk,
+                        citizen_id=cit_id,
+                        category_id="C003",
+                        department_id="D002",
+                        taluka_name="Nanded",
+                        location_description="Shivaji Nagar Main Road",
+                        original_text="Water pipeline leakage near main road.",
+                        original_language="en",
+                        status=st,
+                        priority="MEDIUM",
+                        sla_days=3,
+                        sla_due_at=sub_at,
+                        is_sensitive=False,
+                        identity_hiding=False,
+                        submitted_at=sub_at,
+                        updated_at=datetime(2026, 5, 1, tzinfo=UTC),  # Later unrelated updated_at must NOT override GrievanceResolution.resolved_at
+                        idempotency_key=None,
+                    )
+                )
+            session.flush()
+            asg_id = uuid4()
+            session.add(
+                GrievanceAssignment(
+                    id=asg_id,
+                    grievance_id=g1_id,
+                    department_id="D002",
+                    officer_membership_id=off_mems["D002"],
+                    assigned_by_membership_id=sup_mems["D002"],
+                    assigned_at=jan1,
+                    is_active=True,
+                )
+            )
+            session.flush()
+            session.add(
+                GrievanceResolution(
+                    grievance_id=g1_id,
+                    assignment_id=asg_id,
+                    resolved_by_membership_id=off_mems["D002"],
+                    department_id="D002",
+                    resolution_cycle=1,
+                    public_resolution_summary="Repaired damaged pipeline joint and restored normal supply.",
+                    resolved_at=feb1,
+                    created_at=feb1,
+                )
+            )
+            session.commit()
+
+            resolver = DatabaseLivePolicyResolver(session)
+            orig_load = resolver.get_active_snapshot_and_summary
+            load_calls = {"count": 0}
+
+            def _counting_load():
+                load_calls["count"] += 1
+                return orig_load()
+
+            resolver.get_active_snapshot_and_summary = _counting_load  # type: ignore[method-assign]
+            hs_svc = HotspotAnalyticsService(session, policy_resolver=resolver)
+            resp = hs_svc.analyze(
+                sup_ctx,
+                taluka_name="Nanded",
+                category_id="C003",
+                include_history=False,
+            )
+            assert load_calls["count"] == 1
+            assert resp.excluded_retry_ids == ()
+            assert len(resp.supporting_references) == 2
+            assert resp.classification == "SINGLE_INCIDENT_MULTIPLE_REPORTS"

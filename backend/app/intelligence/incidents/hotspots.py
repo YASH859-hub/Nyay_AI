@@ -317,6 +317,7 @@ def analyze_recurring_hotspots(
     seen_ids: set[str] = set()
     seen_retries: set[tuple[str, str]] = set()
     excluded_retries: list[str] = []
+    restricted_cache: dict[tuple[str, str], bool] = {}
     eligible: list[
         tuple[dict[str, Any], str, str, str | None, str, datetime.date | None, datetime.date | None]
     ] = []
@@ -331,12 +332,15 @@ def analyze_recurring_hotspots(
         taluka_key = normalize_identifier(raw_taluka) or ""
         taluka_display = taluka_key.title() if taluka_key else ""
 
-        if _is_master_category_restricted(
-            cat_id,
-            taluka_display,
-            restricted_categories=master_restricted,
-            policy_resolver=policy_resolver,
-        ):
+        cache_key = (cat_id, taluka_key)
+        if cache_key not in restricted_cache:
+            restricted_cache[cache_key] = _is_master_category_restricted(
+                cat_id,
+                taluka_display,
+                restricted_categories=master_restricted,
+                policy_resolver=policy_resolver,
+            )
+        if restricted_cache[cache_key]:
             privacy_excluded += 1
             continue
 
@@ -452,24 +456,26 @@ def analyze_recurring_hotspots(
                 (sd or rd for _, _, sd, rd in reversed(current_ep) if (sd or rd) is not None),
                 None,
             )
-            prev_repaired_dates = [
-                r_date or s_date
-                for i, _, s_date, r_date in current_ep
-                if i["status"] in RESOLVED_STATUSES and (r_date or s_date) is not None
+            # Only explicit repair timestamps establish that a prior repair occurred
+            # before a subsequent complaint; never treat an unknown repair date or
+            # submission-date gap alone as proof of post-repair recurrence.
+            known_repair_dates = [
+                r_date
+                for i, _, _s_date, r_date in current_ep
+                if i["status"] in RESOLVED_STATUSES and r_date is not None
             ]
-            latest_repair = max(prev_repaired_dates) if prev_repaired_dates else None
+            latest_known_repair = max(known_repair_dates) if known_repair_dates else None
 
             start_new = False
-            if effective_date is not None and last_eff is not None:
+            if latest_known_repair is not None:
+                # Strictly after the known repair date; complaints before or on the
+                # same date as the repair belong to the same ongoing incident episode.
+                if effective_date is not None and effective_date > latest_known_repair:
+                    start_new = True
+            elif effective_date is not None and last_eff is not None:
                 days_gap = (effective_date - last_eff).days
-                if latest_repair is not None and effective_date > latest_repair:
+                if days_gap > effective_open_window:
                     start_new = True
-                elif latest_repair is not None and days_gap >= recurrence_gap_days:
-                    start_new = True
-                elif latest_repair is None and days_gap > effective_open_window:
-                    start_new = True
-            elif latest_repair is not None:
-                start_new = True
 
             if start_new:
                 raw_episodes.append([item])
@@ -482,9 +488,9 @@ def analyze_recurring_hotspots(
             cats = tuple(sorted({i["category_id"] for i, _, _, _ in ep_items if i["category_id"]}))
             dates = [sd or rd for _, _, sd, rd in ep_items if (sd or rd) is not None]
             rep_dates = [
-                r_date or s_date
-                for i, _, s_date, r_date in ep_items
-                if i["status"] in RESOLVED_STATUSES and (r_date or s_date) is not None
+                r_date
+                for i, _, _s_date, r_date in ep_items
+                if i["status"] in RESOLVED_STATUSES and r_date is not None
             ]
             was_repaired = any(i["status"] in RESOLVED_STATUSES for i, _, _, _ in ep_items)
             ep = IncidentEpisode(
@@ -530,11 +536,17 @@ def analyze_recurring_hotspots(
                 )
             )
 
-        repaired_prior = (
-            any(ep.was_repaired for ep in bucket_episodes[:-1])
-            if len(bucket_episodes) >= 2
-            else False
-        )
+        repaired_prior = False
+        if len(bucket_episodes) >= 2:
+            for ep_idx, ep_prev in enumerate(bucket_episodes[:-1]):
+                if not (ep_prev.was_repaired and ep_prev.repaired_at is not None):
+                    continue
+                if any(
+                    ep_next.start_date is not None and ep_next.start_date > ep_prev.repaired_at
+                    for ep_next in bucket_episodes[ep_idx + 1 :]
+                ):
+                    repaired_prior = True
+                    break
         is_hotspot = len(bucket_episodes) >= min_hotspot_episodes and (
             repaired_prior if require_prior_repair else True
         )

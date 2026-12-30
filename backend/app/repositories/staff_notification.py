@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import uuid
 
-from sqlalchemy import and_, desc, exists, func, inspect, or_, select, text
+from sqlalchemy import String, and_, cast, desc, exists, func, inspect, literal, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -82,11 +82,22 @@ class StaffNotificationRepository:
                 if user_id is not None
                 else GrievanceDepartmentTask.responsible_owner_user_id.is_(None)
             )
+            normalized_task_hex = func.lower(
+                func.replace(cast(GrievanceDepartmentTask.id, String), "-", "")
+            )
+            expected_action_key = (
+                literal("e03:loop:")
+                .concat(normalized_task_hex)
+                .concat(literal(":leg"))
+                .concat(cast(GrievanceDepartmentTask.transfer_leg_sequence, String))
+            )
             escalation_subquery = exists(
                 select(GrievanceDepartmentTask.id).where(
                     and_(
                         GrievanceDepartmentTask.grievance_id == NotificationOutbox.grievance_id,
+                        NotificationOutbox.action_key == expected_action_key,
                         GrievanceDepartmentTask.status == "ESCALATED_LOOP_BLOCKED",
+                        GrievanceDepartmentTask.transfers_locked.is_(True),
                         GrievanceDepartmentTask.responsible_department_id.in_(sup_depts),
                         owner_match,
                     )

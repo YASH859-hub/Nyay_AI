@@ -408,3 +408,227 @@ def test_e06_hotspots_dependency_injects_live_policy_resolver() -> None:
 
     service = get_hotspots_service(session=MagicMock())
     assert isinstance(service._policy, DatabaseLivePolicyResolver)
+
+
+def test_fix03_recurrence_chronology_cases_a_through_h_and_same_day() -> None:
+    """FIX-03: Pre-repair reports stay in the same incident; only strictly post-repair reports trigger recurrence."""
+    # Case A: Jan 1 (rep Feb 1) + Jan 6 -> SINGLE_INCIDENT_MULTIPLE_REPORTS
+    res_a = analyze_recurring_hotspots(
+        [
+            _rec("G-A1", submitted_at="2026-01-01", status="RESOLVED", resolved_at="2026-02-01"),
+            _rec("G-A2", submitted_at="2026-01-06", status="SUBMITTED"),
+        ]
+    )
+    assert res_a.classification == "SINGLE_INCIDENT_MULTIPLE_REPORTS"
+    assert len(res_a.episodes) == 1
+
+    # Case B: Jan 1 (rep Feb 1) + Jan 20 (19 days gap, STILL before Feb 1 repair!) -> SINGLE_INCIDENT_MULTIPLE_REPORTS
+    res_b = analyze_recurring_hotspots(
+        [
+            _rec("G-B1", submitted_at="2026-01-01", status="RESOLVED", resolved_at="2026-02-01"),
+            _rec("G-B2", submitted_at="2026-01-20", status="SUBMITTED"),
+        ]
+    )
+    assert res_b.classification == "SINGLE_INCIDENT_MULTIPLE_REPORTS"
+    assert len(res_b.episodes) == 1
+    assert res_b.hotspot_localities == ()
+
+    # Same-day as repair: Jan 1 (rep Feb 1) + Feb 1 -> chronological order indeterminate -> stays single episode
+    res_same = analyze_recurring_hotspots(
+        [
+            _rec("G-S1", submitted_at="2026-01-01", status="RESOLVED", resolved_at="2026-02-01"),
+            _rec("G-S2", submitted_at="2026-02-01", status="SUBMITTED"),
+        ]
+    )
+    assert res_same.classification == "SINGLE_INCIDENT_MULTIPLE_REPORTS"
+    assert len(res_same.episodes) == 1
+
+    # Case C: Jan 1 (rep Feb 1) + Feb 10 -> RECURRING_HOTSPOT
+    res_c = analyze_recurring_hotspots(
+        [
+            _rec("G-C1", submitted_at="2026-01-01", status="RESOLVED", resolved_at="2026-02-01"),
+            _rec("G-C2", submitted_at="2026-02-10", status="SUBMITTED"),
+        ]
+    )
+    assert res_c.classification == "RECURRING_HOTSPOT"
+    assert len(res_c.episodes) == 2
+
+    # Case D: Jan 1 (rep Feb 1) + Apr 1 -> RECURRING_HOTSPOT
+    res_d = analyze_recurring_hotspots(
+        [
+            _rec("G-D1", submitted_at="2026-01-01", status="RESOLVED", resolved_at="2026-02-01"),
+            _rec("G-D2", submitted_at="2026-04-01", status="SUBMITTED"),
+        ]
+    )
+    assert res_d.classification == "RECURRING_HOTSPOT"
+    assert len(res_d.episodes) == 2
+
+    # Case E: Multiple open complaints without verified repair -> NOT RECURRING_HOTSPOT
+    res_e = analyze_recurring_hotspots(
+        [
+            _rec("G-E1", submitted_at="2026-01-01", status="IN_PROGRESS"),
+            _rec("G-E2", submitted_at="2026-03-15", status="SUBMITTED"),
+        ]
+    )
+    assert res_e.classification != "RECURRING_HOTSPOT"
+    assert res_e.hotspot_localities == ()
+
+    # Case F: Two unrelated locations -> SEPARATE_INCIDENTS
+    res_f = analyze_recurring_hotspots(
+        [
+            _rec("G-F1", locality="Shivaji Nagar", submitted_at="2026-01-01", status="RESOLVED", resolved_at="2026-01-05"),
+            _rec("G-F2", locality="Vazirabad", submitted_at="2026-03-01", status="SUBMITTED"),
+        ]
+    )
+    assert res_f.classification == "SEPARATE_INCIDENTS"
+
+    # Case G: Missing repair timestamp on RESOLVED record -> conservative (NOT RECURRING_HOTSPOT)
+    res_g = analyze_recurring_hotspots(
+        [
+            _rec("G-G1", submitted_at="2026-01-01", status="RESOLVED", resolved_at=None),
+            _rec("G-G2", submitted_at="2026-03-01", status="SUBMITTED"),
+        ]
+    )
+    assert res_g.classification != "RECURRING_HOTSPOT"
+    assert res_g.requires_human_review is True
+
+    # Case H: Two distinct grievances from same citizen with NULL idempotency_key -> both preserved
+    res_h = analyze_recurring_hotspots(
+        [
+            _rec("G-H1", citizen_id="CIT-NULL", idempotency_key=None, submitted_at="2026-01-01", status="RESOLVED", resolved_at="2026-01-05"),
+            _rec("G-H2", citizen_id="CIT-NULL", idempotency_key=None, submitted_at="2026-02-01", status="SUBMITTED"),
+        ]
+    )
+    assert res_h.excluded_retry_ids == ()
+    assert {r.grievance_id for r in res_h.supporting_references} == {"G-H1", "G-H2"}
+
+
+def test_fix04_request_scoped_policy_resolver_single_snapshot_load_and_freshness() -> None:
+    """FIX-04: 500 records trigger 1 DB snapshot load per request; next request observes newly activated policy."""
+    from datetime import UTC, datetime
+    from backend.app.policies.live.contracts import ActivePolicySummary, EvidenceMode
+    from backend.app.policies.live.loader import (
+        PolicyCategoryRecord,
+        PolicyDepartmentRecord,
+        PolicySnapshot,
+    )
+    from backend.app.services.live_policy import RequestScopedLivePolicyResolver
+
+    def _snap(version: str, *, protect_c003: bool) -> tuple[PolicySnapshot, ActivePolicySummary, None]:
+        cats = {
+            "C003": PolicyCategoryRecord(
+                category_id="C003",
+                category="Water",
+                subcategory="Leak",
+                responsible_department_id="D002",
+                responsible_department="Water Supply Department",
+                default_assignee="Water Engineer",
+                sla_days=3,
+                sensitive=protect_c003,
+                identity_hiding=False,
+                default_priority="MEDIUM",
+                auto_resolution_allowed=False,
+                policy_note="",
+                required_field_ids=(),
+                evidence_mode=EvidenceMode.BEFORE_AFTER,
+                supervisor_hours=24,
+                senior_officer_hours=12,
+            ),
+            "C001": PolicyCategoryRecord(
+                category_id="C001",
+                category="Road",
+                subcategory="Pothole",
+                responsible_department_id="D001",
+                responsible_department="Public Works Department",
+                default_assignee="Road Engineer",
+                sla_days=5,
+                sensitive=False,
+                identity_hiding=False,
+                default_priority="MEDIUM",
+                auto_resolution_allowed=False,
+                policy_note="",
+                required_field_ids=(),
+                evidence_mode=EvidenceMode.BEFORE_AFTER,
+                supervisor_hours=24,
+                senior_officer_hours=12,
+            ),
+        }
+        depts = {
+            "D001": PolicyDepartmentRecord(
+                department_id="D001",
+                department_name="Public Works Department",
+                service_scope="Roads",
+                jurisdiction_type="DISTRICT",
+                jurisdiction_mapping="Nanded",
+                contact_email_demo=None,
+                contact_channel=None,
+                mock_webhook_id="mock-d001",
+                is_real_contact=False,
+                notes=None,
+            ),
+            "D002": PolicyDepartmentRecord(
+                department_id="D002",
+                department_name="Water Supply Department",
+                service_scope="Water",
+                jurisdiction_type="DISTRICT",
+                jurisdiction_mapping="Nanded",
+                contact_email_demo=None,
+                contact_channel=None,
+                mock_webhook_id="mock-d002",
+                is_real_contact=False,
+                notes=None,
+            ),
+        }
+        snap = PolicySnapshot(
+            policy_version=version,
+            snapshot_fingerprint=f"fp-{version}",
+            departments=depts,
+            categories=cats,
+            local_rules={},
+            fields={},
+            department_assignees={"D001": "Road Engineer", "D002": "Water Engineer"},
+        )
+        summary = ActivePolicySummary(
+            policy_version=version,
+            policy_revision=f"{version}-rev1",
+            snapshot_fingerprint=f"fp-{version}",
+            activated_at=datetime(2026, 6, 1, tzinfo=UTC),
+            department_count=2,
+            category_count=2,
+            field_count=0,
+            local_rule_count=0,
+        )
+        return snap, summary, None
+
+    state = {"protect_c003": False, "snapshot_loads": 0}
+
+    class _CountingDbResolver:
+        def get_active_snapshot_and_summary(self):
+            state["snapshot_loads"] += 1
+            ver = "V3" if state["protect_c003"] else "V2"
+            return _snap(ver, protect_c003=state["protect_c003"])
+
+    db_resolver = _CountingDbResolver()
+
+    # Request 1: 500 records (same category/taluka) + mixed categories/talukas + unknown category
+    req1_records = [
+        _rec(f"G-500-{i}", category_id="C003", department_id="D002", taluka="Nanded", submitted_at="2026-06-01")
+        for i in range(500)
+    ] + [
+        _rec("G-MIX-1", category_id="C001", department_id="D001", taluka="Hadgaon", submitted_at="2026-06-01"),
+        _rec("G-UNKNOWN", category_id="C999", department_id="D001", taluka="Nanded", submitted_at="2026-06-01"),
+    ]
+    scoped1 = RequestScopedLivePolicyResolver(db_resolver)  # type: ignore[arg-type]
+    res1 = analyze_recurring_hotspots(req1_records, policy_resolver=scoped1)
+    assert state["snapshot_loads"] == 1
+    assert len(res1.supporting_references) == 501  # C999 unknown category failed closed
+    assert res1.privacy_excluded_count == 1
+
+    # Policy V3 activates between requests protecting C003 -> Request 2 observes V3 immediately!
+    state["protect_c003"] = True
+    scoped2 = RequestScopedLivePolicyResolver(db_resolver)  # type: ignore[arg-type]
+    res2 = analyze_recurring_hotspots(req1_records[:10], policy_resolver=scoped2)
+    assert state["snapshot_loads"] == 2
+    assert res2.classification == "INSUFFICIENT_DATA"
+    assert res2.privacy_excluded_count == 10
+    assert res2.supporting_references == ()

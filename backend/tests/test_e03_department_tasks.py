@@ -1186,3 +1186,194 @@ def test_progress_defaults_to_note_and_requires_trustworthy_verification() -> No
     )
     assert task_obj.progress_count == 1
     assert audit_metas[-1]["meaningful_progress_verified"] is True
+
+
+def test_fix02_authoritative_departmental_evidence_validation_matrix() -> None:
+    """FIX-02: Citizen evidence, stale pre-transfer evidence, unauthorized uploaders, bad states, and reused hashes are rejected."""
+    from datetime import timedelta
+    from backend.app.models.department_coordination import (
+        GrievanceDepartmentTask,
+        TaskTransferHistory,
+    )
+    from backend.app.repositories.department_coordination import ProgressEvidenceRecord
+    from backend.app.schemas.department_coordination import (
+        TaskProgressCreateRequest,
+        TaskTransferRequest,
+    )
+    from backend.app.services.department_coordination import DepartmentCoordinationService
+    from backend.app.services.exceptions import ServiceValidationError
+
+    gid = uuid4()
+    other_gid = uuid4()
+    tid = uuid4()
+    off_d005_uid = uuid4()
+    off_d002_uid = uuid4()
+    cit_uid = uuid4()
+    t0 = datetime(2026, 6, 1, 8, 0, tzinfo=UTC)
+    t_transfer = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    t_after = datetime(2026, 6, 1, 14, 0, tzinfo=UTC)
+
+    task_obj = GrievanceDepartmentTask(
+        id=tid,
+        task_key="TSK-EV",
+        grievance_id=gid,
+        title_redacted="Inspect electrical pole",
+        department_id="D005",
+        owner_user_id=off_d005_uid,
+        owner_role="OFFICER",
+        deadline_at=datetime(2026, 6, 15, tzinfo=UTC),
+        is_required=True,
+        status="IN_PROGRESS",
+        transfers_locked=False,
+        human_intervention_required=False,
+        progress_count=0,
+        progress_count_at_last_hop=0,
+        transfer_leg_sequence=0,
+        version=2,
+        created_at=t0,
+        updated_at=t_after + timedelta(hours=5),  # Deliberately newer updated_at must NOT be used as boundary
+    )
+    transfer_rec = TaskTransferHistory(
+        id=uuid4(),
+        task_id=tid,
+        grievance_id=gid,
+        sequence_no=1,
+        transfer_leg=0,
+        entry_type="TRANSFER",
+        from_department_id="D002",
+        to_department_id="D005",
+        actor_user_id=off_d002_uid,
+        actor_role="OFFICER",
+        reason_redacted="Hand off to electricity",
+        meaningful_progress_verified=False,
+        progress_evidence_attachment_id=None,
+        progress_fingerprint="fp-1",
+        blocked=False,
+        loop_detected=False,
+        loop_path_json=None,
+        occurred_at=t_transfer,
+    )
+
+    off_d005 = AuthenticatedUserContext(
+        user_id=off_d005_uid,
+        display_name="Electricity Officer",
+        platform_role=PlatformRole.STAFF,
+        preferred_language=PreferredLanguage.ENGLISH,
+        is_active=True,
+        department_memberships=(
+            DepartmentMembershipSummary(department_id="D005", department_role=DepartmentRole.OFFICER),
+        ),
+    )
+
+    def _ev(**overrides) -> ProgressEvidenceRecord:
+        base = dict(
+            id=uuid4(),
+            grievance_id=gid,
+            uploaded_by=off_d005_uid,
+            evidence_type="OFFICER_RESOLUTION",
+            upload_status="READY",
+            storage_object_written=True,
+            thumbnail_object_written=True,
+            content_sha256="a" * 64,
+            created_at=t_after,
+            finalized_at=t_after,
+            deleted_at=None,
+            assignment_id=None,
+            assignment_department_id=None,
+        )
+        base.update(overrides)
+        return ProgressEvidenceRecord(**base)
+
+    def _make_svc(ev_rec: ProgressEvidenceRecord | None, *, used_ids=None, used_shas=None):
+        repo = MagicMock()
+        repo.tables_present.return_value = True
+        repo.get_task.return_value = task_obj
+        repo.lock_grievance_for_update.return_value = SimpleNamespace(
+            id=gid, tracking_number="NS-2026-0002", department_id="D002", is_sensitive=False, identity_hiding=False
+        )
+        repo.lock_tasks_for_grievance.return_value = [task_obj]
+        repo.get_dependencies_map.return_value = {}
+        repo.department_exists.return_value = True
+        repo.list_transfer_history.return_value = [transfer_rec]
+        repo.list_progress_summaries.return_value = []
+        repo.get_evidence_attachment_record.return_value = ev_rec
+        repo.list_grievance_progress_evidence_ids.return_value = set(used_ids or ())
+        repo.list_grievance_used_evidence_sha256s.return_value = set(used_shas or ())
+        repo.get_next_transfer_sequence.return_value = 2
+
+        def _staff_actor(uid, dept):
+            if uid == off_d005_uid and dept == "D005":
+                return SimpleNamespace(
+                    user_id=uid, profile_active=True, platform_role="STAFF",
+                    membership_active=True, department_role="OFFICER",
+                )
+            if uid == off_d002_uid and dept == "D002":
+                return SimpleNamespace(
+                    user_id=uid, profile_active=True, platform_role="STAFF",
+                    membership_active=True, department_role="OFFICER",
+                )
+            return SimpleNamespace(
+                user_id=uid, profile_active=True, platform_role="CITIZEN" if uid == cit_uid else "STAFF",
+                membership_active=False, department_role=None,
+            )
+
+        repo.get_active_staff_actor.side_effect = _staff_actor
+        repo.add_and_flush.side_effect = lambda rec: rec
+        svc = DepartmentCoordinationService(MagicMock())
+        svc._repo = repo
+        return svc
+
+    reused_id = uuid4()
+    reused_sha = "b" * 64
+    invalid_cases = [
+        ("missing", None, (), ()),
+        ("CITIZEN_INITIAL", _ev(evidence_type="CITIZEN_INITIAL", uploaded_by=cit_uid), (), ()),
+        ("CITIZEN_ADDITIONAL", _ev(evidence_type="CITIZEN_ADDITIONAL", uploaded_by=cit_uid), (), ()),
+        ("CITIZEN_DISPUTE", _ev(evidence_type="CITIZEN_DISPUTE", uploaded_by=cit_uid), (), ()),
+        ("CITIZEN_REOPEN", _ev(evidence_type="CITIZEN_REOPEN", uploaded_by=cit_uid), (), ()),
+        ("other_grievance", _ev(grievance_id=other_gid), (), ()),
+        ("wrong_dept_uploader", _ev(uploaded_by=off_d002_uid), (), ()),
+        ("wrong_dept_assignment", _ev(assignment_id=uuid4(), assignment_department_id="D002"), (), ()),
+        ("deleted", _ev(deleted_at=t_after), (), ()),
+        ("pending", _ev(upload_status="PENDING"), (), ()),
+        ("failed", _ev(upload_status="FAILED"), (), ()),
+        ("unwritten_storage", _ev(storage_object_written=False), (), ()),
+        ("predates_transfer", _ev(created_at=t_transfer - timedelta(minutes=5), finalized_at=t_transfer - timedelta(minutes=1)), (), ()),
+        ("reused_id", _ev(id=reused_id), (reused_id,), ()),
+        ("reused_sha", _ev(content_sha256=reused_sha), (), (reused_sha,)),
+    ]
+
+    for label, ev_rec, u_ids, u_shas in invalid_cases:
+        svc = _make_svc(ev_rec, used_ids=u_ids, used_shas=u_shas)
+        target_id = ev_rec.id if ev_rec is not None else uuid4()
+        with pytest.raises(ServiceValidationError, match="."):
+            svc.record_progress(
+                off_d005,
+                tid,
+                TaskProgressCreateRequest(summary=f"Attempting {label}", evidence_attachment_id=target_id),
+            )
+        with pytest.raises(ServiceValidationError, match="."):
+            svc.transfer_task(
+                off_d005,
+                tid,
+                TaskTransferRequest(
+                    to_department_id="D002",
+                    reason=f"Attempting transfer with {label}",
+                    new_owner_user_id=off_d002_uid,
+                    progress_evidence_attachment_id=target_id,
+                ),
+            )
+        assert task_obj.progress_count == 0
+
+    # Valid new departmental evidence created & finalized after transfer boundary succeeds
+    valid_ev = _ev(content_sha256="c" * 64)
+    svc_ok = _make_svc(valid_ev)
+    svc_ok.record_progress(
+        off_d005,
+        tid,
+        TaskProgressCreateRequest(
+            summary="Replaced damaged streetlight feeder fuse and logged photo",
+            evidence_attachment_id=valid_ev.id,
+        ),
+    )
+    assert task_obj.progress_count == 1

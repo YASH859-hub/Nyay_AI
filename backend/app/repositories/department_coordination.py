@@ -22,6 +22,7 @@ from ..models.department_coordination import (
 from ..models.department_membership import DepartmentMembership
 from ..models.grievance import Grievance
 from ..models.grievance_attachment import GrievanceAttachment
+from ..models.grievance_workflow import GrievanceAssignment
 from ..models.profile import Profile
 
 
@@ -43,6 +44,23 @@ class StaffActorRecord:
     department_id: str | None
     department_role: str | None
     membership_active: bool
+
+
+@dataclass(frozen=True)
+class ProgressEvidenceRecord:
+    id: UUID
+    grievance_id: UUID
+    uploaded_by: UUID
+    evidence_type: str
+    upload_status: str
+    storage_object_written: bool
+    thumbnail_object_written: bool
+    content_sha256: str
+    created_at: datetime
+    finalized_at: datetime | None
+    deleted_at: datetime | None
+    assignment_id: UUID | None
+    assignment_department_id: str | None
 
 
 class DepartmentTaskRepository:
@@ -219,6 +237,37 @@ class DepartmentTaskRepository:
             )
         ).scalar_one_or_none()
 
+    def get_evidence_attachment_record(
+        self,
+        attachment_id: UUID,
+    ) -> ProgressEvidenceRecord | None:
+        row = self._session.execute(
+            select(GrievanceAttachment, GrievanceAssignment.department_id)
+            .outerjoin(
+                GrievanceAssignment,
+                GrievanceAttachment.assignment_id == GrievanceAssignment.id,
+            )
+            .where(GrievanceAttachment.id == attachment_id)
+        ).first()
+        if row is None:
+            return None
+        att, assignment_dept_id = row
+        return ProgressEvidenceRecord(
+            id=att.id,
+            grievance_id=att.grievance_id,
+            uploaded_by=att.uploaded_by,
+            evidence_type=str(att.evidence_type),
+            upload_status=str(att.upload_status),
+            storage_object_written=bool(att.storage_object_written),
+            thumbnail_object_written=bool(att.thumbnail_object_written),
+            content_sha256=str(att.content_sha256),
+            created_at=att.created_at,
+            finalized_at=att.finalized_at,
+            deleted_at=att.deleted_at,
+            assignment_id=att.assignment_id,
+            assignment_department_id=str(assignment_dept_id) if assignment_dept_id else None,
+        )
+
     def list_progress_evidence_ids(self, task_id: UUID) -> set[UUID]:
         transfer_rows = self._session.execute(
             select(TaskTransferHistory.progress_evidence_attachment_id).where(
@@ -237,6 +286,33 @@ class DepartmentTaskRepository:
 
     def list_used_evidence_sha256s(self, task_id: UUID) -> set[str]:
         used_ids = self.list_progress_evidence_ids(task_id)
+        if not used_ids:
+            return set()
+        rows = self._session.execute(
+            select(GrievanceAttachment.content_sha256).where(
+                GrievanceAttachment.id.in_(tuple(used_ids))
+            )
+        ).scalars().all()
+        return {str(r) for r in rows if r}
+
+    def list_grievance_progress_evidence_ids(self, grievance_id: UUID) -> set[UUID]:
+        transfer_rows = self._session.execute(
+            select(TaskTransferHistory.progress_evidence_attachment_id).where(
+                TaskTransferHistory.grievance_id == grievance_id,
+                TaskTransferHistory.progress_evidence_attachment_id.is_not(None),
+                TaskTransferHistory.blocked.is_(False),
+            )
+        ).scalars().all()
+        progress_rows = self._session.execute(
+            select(TaskProgressEntry.evidence_attachment_id).where(
+                TaskProgressEntry.grievance_id == grievance_id,
+                TaskProgressEntry.evidence_attachment_id.is_not(None),
+            )
+        ).scalars().all()
+        return set(transfer_rows) | set(progress_rows)
+
+    def list_grievance_used_evidence_sha256s(self, grievance_id: UUID) -> set[str]:
+        used_ids = self.list_grievance_progress_evidence_ids(grievance_id)
         if not used_ids:
             return set()
         rows = self._session.execute(

@@ -492,4 +492,11 @@ def test_e03_loop_escalation_copy_and_pre_014_and_supervisor_sql_scoping():
         page=1,
         page_size=20,
     )
-    assert any("grievance_department_tasks" in q and "responsible_owner_user_id" in q for q in sess_sup.sqls)
+    assert any(
+        "grievance_department_tasks" in q
+        and "responsible_owner_user_id" in q
+        and "transfers_locked" in q
+        and "transfer_leg_sequence" in q
+        and "replace(" in q.lower()
+        for q in sess_sup.sqls
+    )

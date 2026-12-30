@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -10,9 +10,11 @@ from ..intelligence.incidents.hotspots import (
     HotspotAnalysisResult,
     analyze_recurring_hotspots,
 )
+from ..intelligence.incidents.similarity import normalize_identifier
 from ..models.category import GrievanceCategory
 from ..models.department_membership import DepartmentMembership
 from ..models.grievance import Grievance
+from ..models.grievance_workflow import GrievanceResolution
 from ..models.history import HistoricalGrievance
 from ..models.profile import Profile
 from ..policies.live import LivePolicyResolverPort
@@ -100,6 +102,7 @@ class HotspotAnalyticsService:
             )
         bounded_limit = max(1, min(limit, 1000))
         clean_taluka = taluka_name.strip() if isinstance(taluka_name, str) and taluka_name.strip() else None
+        clean_taluka_norm = normalize_identifier(clean_taluka) if clean_taluka else None
         clean_cat = category_id.strip().upper() if isinstance(category_id, str) and category_id.strip() else None
 
         try:
@@ -120,25 +123,44 @@ class HotspotAnalyticsService:
 
             records: list[dict[str, object]] = []
 
+            # Authoritative latest resolution timestamp per grievance (single aggregated subquery; zero N+1)
+            latest_resolution_sq = (
+                select(
+                    GrievanceResolution.grievance_id.label("grievance_id"),
+                    func.max(GrievanceResolution.resolved_at).label("latest_resolved_at"),
+                )
+                .group_by(GrievanceResolution.grievance_id)
+                .subquery()
+            )
+
             # Operational grievances (strictly non-sensitive + current category master safe)
             op_stmt = (
-                select(Grievance, GrievanceCategory)
+                select(Grievance, GrievanceCategory, latest_resolution_sq.c.latest_resolved_at)
                 .join(GrievanceCategory, Grievance.category_id == GrievanceCategory.category_id)
+                .outerjoin(
+                    latest_resolution_sq,
+                    Grievance.id == latest_resolution_sq.c.grievance_id,
+                )
                 .where(
                     Grievance.is_sensitive.is_(False),
                     Grievance.identity_hiding.is_(False),
                     GrievanceCategory.sensitive.is_(False),
                     GrievanceCategory.identity_hiding.is_(False),
                 )
-                .order_by(Grievance.submitted_at.desc(), Grievance.id.asc())
-                .limit(bounded_limit)
             )
             if allowed_depts is not None:
                 op_stmt = op_stmt.where(Grievance.department_id.in_(allowed_depts))
             if clean_cat is not None:
                 op_stmt = op_stmt.where(Grievance.category_id == clean_cat)
+            if clean_taluka_norm is not None:
+                op_stmt = op_stmt.where(
+                    func.lower(func.trim(Grievance.taluka_name)) == clean_taluka_norm
+                )
+            op_stmt = op_stmt.order_by(
+                Grievance.submitted_at.desc(), Grievance.id.asc()
+            ).limit(bounded_limit)
 
-            for grv, cat in self._session.execute(op_stmt).all():
+            for grv, cat, latest_resolved_at in self._session.execute(op_stmt).all():
                 records.append(
                     {
                         "id": str(grv.id),
@@ -149,13 +171,21 @@ class HotspotAnalyticsService:
                         "location_description": grv.location_description,
                         "submitted_at": grv.submitted_at,
                         "status": grv.status,
-                        "resolved_at": grv.updated_at if grv.status in {"RESOLVED", "CLOSED"} else None,
+                        "resolved_at": (
+                            latest_resolved_at
+                            if grv.status in {"RESOLVED", "CLOSED"}
+                            else None
+                        ),
                         "is_sensitive": bool(grv.is_sensitive),
                         "identity_hiding": bool(grv.identity_hiding),
                         "current_category_sensitive": bool(cat.sensitive),
                         "current_category_identity_hiding": bool(cat.identity_hiding),
                         "citizen_id": str(grv.citizen_id),
-                        "idempotency_key": str(grv.idempotency_key),
+                        "idempotency_key": (
+                            str(grv.idempotency_key)
+                            if grv.idempotency_key is not None
+                            else None
+                        ),
                     }
                 )
 
@@ -172,11 +202,6 @@ class HotspotAnalyticsService:
                         GrievanceCategory.sensitive.is_(False),
                         GrievanceCategory.identity_hiding.is_(False),
                     )
-                    .order_by(
-                        HistoricalGrievance.submission_date.desc(),
-                        HistoricalGrievance.grievance_id.asc(),
-                    )
-                    .limit(bounded_limit)
                 )
                 if allowed_depts is not None:
                     hist_stmt = hist_stmt.where(
@@ -184,6 +209,15 @@ class HotspotAnalyticsService:
                     )
                 if clean_cat is not None:
                     hist_stmt = hist_stmt.where(HistoricalGrievance.category_id == clean_cat)
+                if clean_taluka_norm is not None:
+                    hist_stmt = hist_stmt.where(
+                        func.lower(func.trim(HistoricalGrievance.broad_location_taluka))
+                        == clean_taluka_norm
+                    )
+                hist_stmt = hist_stmt.order_by(
+                    HistoricalGrievance.submission_date.desc(),
+                    HistoricalGrievance.grievance_id.asc(),
+                ).limit(bounded_limit)
 
                 for hist, cat in self._session.execute(hist_stmt).all():
                     records.append(
@@ -203,6 +237,11 @@ class HotspotAnalyticsService:
                         }
                     )
 
+            create_scoped = getattr(self._policy, "create_request_scoped_resolver", None)
+            request_policy = (
+                create_scoped() if callable(create_scoped) else self._policy
+            )
+
             result: HotspotAnalysisResult = analyze_recurring_hotspots(
                 records,
                 episode_window_days=episode_window_days,
@@ -212,7 +251,7 @@ class HotspotAnalyticsService:
                 allowed_talukas=frozenset({clean_taluka}) if clean_taluka else None,
                 include_sensitive=False,
                 caller=current_user,
-                policy_resolver=self._policy,
+                policy_resolver=request_policy,
                 restricted_categories=restricted_cats,
             )
             return _to_response(result)

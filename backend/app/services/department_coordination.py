@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -58,6 +58,19 @@ from .notification_outbox import NotificationOutboxService
 
 
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9\u0900-\u097f]+")
+_CITIZEN_EVIDENCE_TYPES: frozenset[str] = frozenset(
+    {
+        "CITIZEN_INITIAL",
+        "CITIZEN_ADDITIONAL",
+        "CITIZEN_DISPUTE",
+        "CITIZEN_REOPEN",
+    }
+)
+_DEPARTMENTAL_PROGRESS_EVIDENCE_TYPES: frozenset[str] = frozenset(
+    {
+        "OFFICER_RESOLUTION",
+    }
+)
 _TRIVIAL_PROGRESS_PHRASES: frozenset[str] = frozenset(
     {
         "please check again",
@@ -124,6 +137,24 @@ def _progress_fingerprint(
     return hashlib.sha256(raw).hexdigest()
 
 
+def _current_transfer_boundary(
+    task: GrievanceDepartmentTask,
+    history: Sequence[TaskTransferHistory],
+) -> datetime:
+    """Derive the immutable assignment/transfer boundary for the task's current leg.
+
+    Uses immutable ``task.created_at`` and accepted ``TRANSFER`` / ``SENIOR_REASSIGNMENT``
+    history entries only — never mutable ``task.updated_at``.
+    """
+    boundary = ensure_utc(task.created_at)
+    for entry in history:
+        if entry.entry_type in {"TRANSFER", "SENIOR_REASSIGNMENT"} and not entry.blocked:
+            occ = ensure_utc(entry.occurred_at)
+            if occ > boundary:
+                boundary = occ
+    return boundary
+
+
 class DepartmentCoordinationService:
     """Transactional, DB-authorized, append-only service for Extension 03."""
 
@@ -145,6 +176,87 @@ class DepartmentCoordinationService:
             raise GrievanceUnavailableError(
                 "Department coordination schema (Migration 014) is not installed."
             )
+
+    def _validate_departmental_progress_evidence(
+        self,
+        task: GrievanceDepartmentTask,
+        attachment_id: UUID,
+        transfer_history: Sequence[TaskTransferHistory],
+    ) -> str:
+        """Authoritatively validate departmental evidence for meaningful task progress.
+
+        Used identically by ``record_progress()`` and ``transfer_task()``. Rejects
+        citizen-originated evidence, cross-grievance/cross-department attachments,
+        deleted/unfinalized uploads, attachments predating the immutable transfer
+        boundary, and reused attachment IDs or content SHA-256 digests.
+        """
+        ev = self._repo.get_evidence_attachment_record(attachment_id)
+        if ev is None:
+            raise ServiceValidationError(
+                "Referenced evidence attachment was not found."
+            )
+        if ev.grievance_id != task.grievance_id:
+            raise ServiceValidationError(
+                "Evidence attachment does not belong to this grievance."
+            )
+        if ev.evidence_type in _CITIZEN_EVIDENCE_TYPES:
+            raise ServiceValidationError(
+                f"Citizen evidence ({ev.evidence_type}) cannot be used as independent proof of departmental task progress."
+            )
+        if ev.evidence_type not in _DEPARTMENTAL_PROGRESS_EVIDENCE_TYPES:
+            raise ServiceValidationError(
+                f"Evidence type {ev.evidence_type!r} cannot qualify as departmental task progress."
+            )
+        if (
+            ev.deleted_at is not None
+            or ev.upload_status not in {"READY", "LINKED"}
+            or not ev.storage_object_written
+            or not ev.thumbnail_object_written
+            or ev.finalized_at is None
+        ):
+            raise ServiceValidationError(
+                "Evidence attachment must be stored, finalized, not deleted, and in READY/LINKED state."
+            )
+
+        uploader = self._repo.get_active_staff_actor(ev.uploaded_by, task.department_id)
+        uploader_authorized = bool(
+            uploader is not None
+            and uploader.profile_active
+            and (
+                uploader.platform_role == PlatformRole.ADMIN.value
+                or (
+                    uploader.platform_role == PlatformRole.STAFF.value
+                    and uploader.membership_active
+                    and uploader.department_role
+                    in {DepartmentRole.OFFICER.value, DepartmentRole.SUPERVISOR.value}
+                )
+            )
+        )
+        if not uploader_authorized:
+            raise ServiceValidationError(
+                "Evidence uploader does not have active authorized provenance for the task's current department."
+            )
+        if (
+            ev.assignment_id is not None
+            and ev.assignment_department_id != task.department_id
+        ):
+            raise ServiceValidationError(
+                "Evidence attachment is tied to a different department assignment."
+            )
+
+        boundary = _current_transfer_boundary(task, transfer_history)
+        if ensure_utc(ev.created_at) < boundary or ensure_utc(ev.finalized_at) < boundary:
+            raise ServiceValidationError(
+                "Evidence attachment predates the task's current assignment or transfer boundary."
+            )
+
+        used_ids = self._repo.list_grievance_progress_evidence_ids(task.grievance_id)
+        used_shas = self._repo.list_grievance_used_evidence_sha256s(task.grievance_id)
+        if ev.id in used_ids or ev.content_sha256 in used_shas:
+            raise ServiceValidationError(
+                "Evidence attachment or identical content hash has already been used as task progress."
+            )
+        return ev.content_sha256
 
     def _authorize_db_actor(
         self,
@@ -665,24 +777,16 @@ class DepartmentCoordinationService:
             if not summary_redacted:
                 raise ServiceValidationError("Progress summary must be non-empty.")
 
-            # FIX-07: Deterministic meaningful progress verification (rejects repeated/trivial notes & reused evidence)
-            ev_sha: str | None = None
+            # FIX-02: Authoritative departmental evidence validation shared with transfer_task()
             has_new_evidence = False
             if payload.evidence_attachment_id is not None:
-                ev_sha = self._repo.get_evidence_attachment_sha256(
-                    task.grievance_id,
+                transfer_history = self._repo.list_transfer_history(task.id)
+                self._validate_departmental_progress_evidence(
+                    task,
                     payload.evidence_attachment_id,
+                    transfer_history,
                 )
-                if ev_sha is None:
-                    raise ServiceValidationError(
-                        "evidence_attachment_id is not a valid READY/LINKED attachment on this grievance."
-                    )
-                used_ids = self._repo.list_progress_evidence_ids(task.id)
-                used_shas = self._repo.list_used_evidence_sha256s(task.id)
-                has_new_evidence = (
-                    payload.evidence_attachment_id not in used_ids
-                    and ev_sha not in used_shas
-                )
+                has_new_evidence = True
 
             norm_summary = _normalize_progress_text(summary_redacted)
             prior_norm_summaries = {
@@ -924,20 +1028,15 @@ class DepartmentCoordinationService:
             else:
                 prior_path = [task.department_id]
 
-            used_evidence = self._repo.list_progress_evidence_ids(task.id)
-            used_shas = self._repo.list_used_evidence_sha256s(task.id)
             ev_id = payload.progress_evidence_attachment_id
-            ev_sha = (
-                self._repo.get_evidence_attachment_sha256(task.grievance_id, ev_id)
-                if ev_id is not None
-                else None
-            )
-            has_verified_evidence = (
-                ev_id is not None
-                and ev_sha is not None
-                and ev_id not in used_evidence
-                and ev_sha not in used_shas
-            )
+            has_verified_evidence = False
+            if ev_id is not None:
+                self._validate_departmental_progress_evidence(
+                    task,
+                    ev_id,
+                    history,
+                )
+                has_verified_evidence = True
             has_new_progress = task.progress_count > task.progress_count_at_last_hop
             verified_progress = bool(has_new_progress or has_verified_evidence)
 
