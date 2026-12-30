@@ -250,6 +250,17 @@ class Agent05QueueAssessment(BaseModel):
     median_resolution_days: float | None = None
 
 
+class ResolutionStepItem(BaseModel):
+    """Single actionable resolution step synthesized by Agent A06."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    step_number: StrictInt = Field(ge=1, le=10)
+    title: str = Field(min_length=1, max_length=160)
+    detail: str = Field(min_length=1, max_length=500)
+    responsible_party: str = Field(min_length=1, max_length=100)
+
+
 class Agent06ResolutionVerification(BaseModel):
     """Resolution verification & citizen accountability guard produced by Agent A06."""
 
@@ -273,6 +284,14 @@ class Agent06ResolutionVerification(BaseModel):
     reopening_count: int = 0
     latest_feedback_decision: str | None = None
     veto_reasons: tuple[str, ...] = ()
+    problem_assessment: str | None = Field(default=None, max_length=1000)
+    resolution_steps: tuple[ResolutionStepItem, ...] = ()
+    citizen_next_steps: tuple[str, ...] = ()
+    preventive_measures: tuple[str, ...] = ()
+    estimated_timeline_note: str | None = Field(default=None, max_length=500)
+    synthesis_mode: Literal["LLM_GROUNDED", "DETERMINISTIC_PLAYBOOK"] = (
+        "DETERMINISTIC_PLAYBOOK"
+    )
 
 
 @runtime_checkable

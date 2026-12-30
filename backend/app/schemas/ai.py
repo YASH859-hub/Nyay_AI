@@ -15,6 +15,7 @@ from ..intelligence.orchestration.contracts import (
     Agent05QueueAssessment,
     Agent06ResolutionVerification,
     RedactedTraceEntry,
+    ResolutionStepItem,
     WorkflowTrack,
 )
 from ..schemas.identity import PreferredLanguage
@@ -213,3 +214,62 @@ class AISpeechTranscribeResponse(BaseModel):
     language_fallback_used: StrictBool = False
     uncertainty: str | None = None
     editable: StrictBool = True
+
+
+class CitizenAgentStepSummary(BaseModel):
+    """Privacy-safe citizen-visible execution summary for one V9 agent (A01-A06)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    agent_id: Literal["A01", "A02", "A03", "A04", "A05", "A06"]
+    label: str = Field(min_length=1, max_length=80)
+    status: str = Field(min_length=1, max_length=40)
+    summary: str = Field(min_length=1, max_length=240)
+
+
+class CitizenAIPredictionSummary(BaseModel):
+    """Allowlisted citizen-safe SLA and deadline prediction derived from Agent A05."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    official_sla_days: StrictInt
+    predicted_resolution_days: float | None = None
+    deadline_risk: Literal["none", "warning", "overdue"] | None = None
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] | None = None
+    on_time_probability_pct: int | None = Field(default=None, ge=0, le=100)
+    historical_sample_size: StrictInt = Field(default=0, ge=0)
+    recommended_queue_lane: str = "STANDARD"
+    escalation_recommended: StrictBool = False
+    prediction_available: StrictBool = False
+    prediction_reason: str | None = None
+
+
+class CitizenAIResolutionGuidanceResponse(BaseModel):
+    """Citizen-safe, advisory-only 6-agent AI resolution analysis for an owned grievance."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    grievance_id: UUID
+    tracking_number: str = Field(min_length=1)
+    status: str = Field(min_length=1)
+    guidance_available: StrictBool
+    is_sensitive: StrictBool
+    is_advisory_only: Literal[True] = True
+    requires_officer_verification: Literal[True] = True
+    suggested_resolution: str | None = None
+    problem_assessment: str | None = None
+    resolution_steps: tuple[ResolutionStepItem, ...] = ()
+    citizen_next_steps: tuple[str, ...] = ()
+    preventive_measures: tuple[str, ...] = ()
+    estimated_timeline_note: str | None = None
+    synthesis_mode: Literal["LLM_GROUNDED", "DETERMINISTIC_PLAYBOOK"] = (
+        "DETERMINISTIC_PLAYBOOK"
+    )
+    prediction: CitizenAIPredictionSummary | None = None
+    historical_precedents_used: StrictInt = Field(default=0, ge=0)
+    is_recurring_area_issue: StrictBool = False
+    related_active_cases_count: StrictInt = Field(default=0, ge=0)
+    agent_pipeline: tuple[CitizenAgentStepSummary, ...] = ()
+    department_name: str = Field(min_length=1)
+    expected_sla_days: StrictInt
+    advisory_note: str = Field(min_length=1)

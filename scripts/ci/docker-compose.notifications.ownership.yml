@@ -22,6 +22,22 @@ services:
       com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
 
   backend:
+    image: "nyay-p64-backend:${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        GIT_SHA: phase64-disposable
+    working_dir: /workspace
+    command:
+      - python
+      - -m
+      - uvicorn
+      - backend.app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
     labels:
       com.nyay-saathi.disposable.phase: "6.4"
       com.nyay-saathi.disposable.run: "${NYAY_DISPOSABLE_RUN_ID:?set NYAY_DISPOSABLE_RUN_ID}"

@@ -1,21 +1,49 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  MessageCircle, Plus, Send, Paperclip, Mic,
-  FileText, Clock3, ShieldCheck, LoaderCircle
+  Camera,
+  CheckCircle2,
+  Clock3,
+  Edit3,
+  FileText,
+  ImagePlus,
+  LoaderCircle,
+  MapPin,
+  MessageCircle,
+  Mic,
+  Plus,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  X,
 } from "lucide-react";
 import { citizenApi } from "../../../api/citizen";
 import type {
-  PolicyIntakeSchemaResponse,
-  PolicyEvaluateResponse,
-  CitizenGrievanceSummary,
+  CitizenAIResolutionGuidance,
   CitizenGrievanceDetail,
-  CitizenTimelineEvent
+  CitizenGrievanceSummary,
+  CitizenTimelineEvent,
+  PolicyEvaluateResponse,
+  PolicyIntakeSchemaResponse,
 } from "../../../api/citizen";
-import { useSubmitGrievanceState } from "../submit/useSubmitGrievanceState";
 import { useLanguage } from "../../../i18n/LanguageContext";
-import DynamicPolicyQuestions from "./DynamicPolicyQuestions";
+import { getLocalizedCategoryLabel } from "../../../i18n/masterLabels";
+import {
+  CHAT_VOICE_MAX_SECONDS,
+  ChatAutoVoiceRecorder,
+} from "../../../utils/chatVoiceRecorder";
+import {
+  getCitizenPermissionsSnapshot,
+  requestCitizenDevicePermissions,
+  subscribeCitizenPermissions,
+  type CitizenPermissionsSnapshot,
+} from "../../../utils/citizenPermissions";
 import ReviewConfirmScreen from "../submit/ReviewConfirmScreen";
 import SubmissionReceiptScreen from "../submit/SubmissionReceiptScreen";
+import { useSubmitGrievanceState } from "../submit/useSubmitGrievanceState";
+import DynamicPolicyQuestions from "./DynamicPolicyQuestions";
+import AIResolutionGuidanceCard from "../AIResolutionGuidanceCard";
+import "../../../citizen-submit.css";
 import "./citizen-chat.css";
 
 type Message = {
@@ -24,104 +52,227 @@ type Message = {
   text: string;
 };
 
+const IDLE_WAVEFORM = new Array<number>(18).fill(0.14);
+
 export default function CitizenChatWorkspace() {
   const form = useSubmitGrievanceState();
   const { language, setLanguage } = useLanguage();
   const copy = {
     en: {
-      welcome: "Hello! I am Saathi. Tell me about your problem and I will help you register a grievance.",
+      welcome:
+        "Hello! I am Saathi. Describe or speak your problem — I will automatically fill your grievance title, category, and location so you can simply review and confirm.",
       title: "Saathi Assistant",
       subtitle: "Your grievance assistance companion",
       space: "YOUR SPACE",
       current: "Current conversation",
       complaints: "My complaints",
       drafts: "Saved drafts",
-      location: "Location confirmation",
-      detect: "Detect my location",
+      summaryTitle: "Auto-filled grievance summary",
+      summaryHint:
+        "We filled these details from your message and location. Review them or click Edit to change anything.",
+      editDetails: "Edit details",
+      doneEditing: "Done editing",
+      grievanceTitle: "Grievance title",
+      category: "Category & department",
+      taluka: "Taluka",
+      districtLabel: "Nanded District",
+      location: "Location",
+      detect: "Re-detect GPS",
       selectTaluka: "Select your taluka",
-      address: "Locality / address details",
-      evidence: "Supporting evidence",
-      policy: "Load policy questions",
-      evaluate: "Evaluate answers",
-      review: "Continue to review",
-      placeholder: "Describe your problem...",
-      disclaimer: "Your grievance is submitted only after your review and confirmation."
+      address: "Locality / landmark",
+      confirmLocation: "I confirm these grievance and location details are accurate.",
+      evidence: "Supporting photo (optional)",
+      takePhoto: "Take photo",
+      uploadPhoto: "Upload image",
+      evaluate: "Verify policy answers",
+      review: "Review & Confirm",
+      placeholder: "Describe or speak your problem...",
+      disclaimer:
+        "Your grievance is submitted only after your review and explicit confirmation.",
+      listeningSpeak: "Listening — speak now...",
+      listeningAuto: "Recording — stops automatically when you pause",
+      transcribing: "Transcribing your voice...",
+      voiceConsentPrompt:
+        "Allow voice recording & transcription? Your speech becomes editable text and never submits automatically.",
+      voiceConsentAllow: "Allow & start speaking",
+      enablePermissions: "Enable Location & Camera",
     },
     hi: {
-      welcome: "नमस्ते! मैं साथी हूँ। अपनी समस्या बताइए, मैं शिकायत दर्ज करने में आपकी मदद करूँगा।",
+      welcome:
+        "नमस्ते! मैं साथी हूँ। अपनी समस्या लिखें या बोलकर बताएं — मैं शीर्षक, श्रेणी और स्थान अपने आप भर दूँगा, ताकि आप बस जाँच कर पुष्टि कर सकें।",
       title: "साथी सहायक",
       subtitle: "आपका शिकायत सहायता साथी",
       space: "आपकी जगह",
       current: "वर्तमान बातचीत",
       complaints: "मेरी शिकायतें",
       drafts: "सहेजे गए ड्राफ्ट",
-      location: "स्थान की पुष्टि",
-      detect: "मेरा स्थान पता करें",
+      summaryTitle: "स्वतः भरा गया शिकायत सारांश",
+      summaryHint:
+        "ये विवरण आपके संदेश और स्थान से भरे गए हैं। कृपया जाँच लें या बदलने के लिए संपादित करें।",
+      editDetails: "विवरण बदलें",
+      doneEditing: "संपादन पूर्ण",
+      grievanceTitle: "शिकायत का शीर्षक",
+      category: "श्रेणी और विभाग",
+      taluka: "तालुका",
+      districtLabel: "नांदेड जिला",
+      location: "स्थान",
+      detect: "GPS से स्थान खोजें",
       selectTaluka: "अपनी तालुका चुनें",
-      address: "इलाका / पते की जानकारी",
-      evidence: "सहायक सबूत",
-      policy: "नीति संबंधी प्रश्न लोड करें",
+      address: "इलाका / पहचान चिह्न",
+      confirmLocation: "मैं पुष्टि करता/करती हूँ कि शिकायत और स्थान का विवरण सही है।",
+      evidence: "सहायक फोटो (वैकल्पिक)",
+      takePhoto: "कैमरे से फोटो लें",
+      uploadPhoto: "फोटो अपलोड करें",
       evaluate: "उत्तर जाँचें",
-      review: "समीक्षा जारी रखें",
-      placeholder: "अपनी समस्या बताइए...",
-      disclaimer: "आपकी पुष्टि के बाद ही शिकायत जमा होगी।"
+      review: "समीक्षा और पुष्टि करें",
+      placeholder: "अपनी समस्या लिखें या बोलें...",
+      disclaimer: "आपकी स्पष्ट पुष्टि के बाद ही शिकायत जमा होगी।",
+      listeningSpeak: "सुन रहा हूँ — कृपया बोलें...",
+      listeningAuto: "रिकॉर्डिंग चालू — रुकने पर अपने आप बंद हो जाएगी",
+      transcribing: "आपकी आवाज़ को टेक्स्ट में बदला जा रहा है...",
+      voiceConsentPrompt:
+        "क्या आप आवाज़ रिकॉर्ड और ट्रांसक्राइब करने की अनुमति देते हैं? टेक्स्ट संपादन योग्य रहेगा और अपने आप जमा नहीं होगा।",
+      voiceConsentAllow: "अनुमति दें और बोलना शुरू करें",
+      enablePermissions: "स्थान और कैमरा चालू करें",
     },
     mr: {
-      welcome: "नमस्कार! मी साथी आहे. तुमची समस्या सांगा. तक्रार नोंदवण्यात मी मदत करेन.",
+      welcome:
+        "नमस्कार! मी साथी आहे. तुमची समस्या लिहा किंवा बोलून सांगा — मी शीर्षक, श्रेणी आणि स्थान आपोआप भरेन, म्हणजे तुम्हाला फक्त तपासून पुष्टी करायची आहे.",
       title: "साथी सहाय्यक",
       subtitle: "तुमचा तक्रार सहाय्यक",
       space: "तुमची जागा",
       current: "सध्याचे संभाषण",
       complaints: "माझ्या तक्रारी",
       drafts: "जतन केलेले मसुदे",
-      location: "स्थानाची पुष्टी",
-      detect: "माझे स्थान शोधा",
-      selectTaluka: "तुमची तालुका निवडा",
-      address: "परिसर / पत्त्याची माहिती",
-      evidence: "पूरक पुरावे",
-      policy: "धोरण प्रश्न लोड करा",
+      summaryTitle: "आपोआप भरलेला तक्रार सारांश",
+      summaryHint:
+        "हे तपशील तुमच्या संदेश आणि स्थानावरून भरले आहेत. कृपया तपासा किंवा बदलण्यासाठी संपादित करा.",
+      editDetails: "तपशील बदला",
+      doneEditing: "संपादन पूर्ण",
+      grievanceTitle: "तक्रारीचे शीर्षक",
+      category: "श्रेणी आणि विभाग",
+      taluka: "तालुका",
+      districtLabel: "नांदेड जिल्हा",
+      location: "स्थान",
+      detect: "GPS स्थान शोधा",
+      selectTaluka: "तुमचा तालुका निवडा",
+      address: "परिसर / खूण",
+      confirmLocation: "तक्रार आणि स्थानाचे तपशील बरोबर असल्याची मी पुष्टी करतो/करते.",
+      evidence: "पूरक फोटो (ऐच्छिक)",
+      takePhoto: "कॅमेराने फोटो घ्या",
+      uploadPhoto: "फोटो अपलोड करा",
       evaluate: "उत्तरे तपासा",
-      review: "पुनरावलोकन सुरू ठेवा",
-      placeholder: "तुमची समस्या सांगा...",
-      disclaimer: "तुमच्या पुष्टीनंतरच तक्रार जमा केली जाईल."
-    }
+      review: "पुनरावलोकन आणि पुष्टी करा",
+      placeholder: "तुमची समस्या लिहा किंवा बोला...",
+      disclaimer: "तुमच्या स्पष्ट पुष्टीनंतरच तक्रार जमा केली जाईल.",
+      listeningSpeak: "ऐकत आहे — कृपया बोला...",
+      listeningAuto: "रेकॉर्डिंग सुरू — थांबल्यावर आपोआप बंद होईल",
+      transcribing: "तुमचा आवाज मजकुरात रूपांतरित होत आहे...",
+      voiceConsentPrompt:
+        "आवाज रेकॉर्ड आणि ट्रान्सक्राइब करण्याची परवानगी देता का? मजकूर संपादित करता येईल आणि आपोआप जमा होणार नाही.",
+      voiceConsentAllow: "परवानगी द्या आणि बोला",
+      enablePermissions: "स्थान आणि कॅमेरा सुरू करा",
+    },
   }[language];
 
   const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 1,
-      sender: "assistant",
-      text: copy.welcome
-    }
+    { id: 1, sender: "assistant", text: copy.welcome },
   ]);
-
   const [input, setInput] = useState("");
   const [isRecording, setIsRecording] = useState(false);
+  const [speechDetected, setSpeechDetected] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [waveformLevels, setWaveformLevels] = useState<number[]>(IDLE_WAVEFORM);
   const [voiceBusy, setVoiceBusy] = useState(false);
-  const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null);
-  const [categoryId, setCategoryId] = useState("");
-  const [talukaName, setTalukaName] = useState("");
+  const [voiceConsentGranted, setVoiceConsentGranted] = useState(false);
+  const [showVoiceConsentBar, setShowVoiceConsentBar] = useState(false);
+  const [isEditingDetails, setIsEditingDetails] = useState(false);
 
-  useEffect(() => {
-    const suggestedCategory = form.state.aiDraft?.categoryId;
-    if (suggestedCategory) {
-      void Promise.resolve().then(() => setCategoryId(suggestedCategory));
-    }
-  }, [form.state.aiDraft?.categoryId]);
+  const [permissions, setPermissions] = useState<CitizenPermissionsSnapshot>(() =>
+    getCitizenPermissionsSnapshot(),
+  );
+
   const [schema, setSchema] = useState<PolicyIntakeSchemaResponse | null>(null);
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [evaluation, setEvaluation] = useState<PolicyEvaluateResponse | null>(null);
   const [loadingSchema, setLoadingSchema] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [error, setError] = useState("");
+
   const [grievances, setGrievances] = useState<CitizenGrievanceSummary[]>([]);
   const [grievancesLoading, setGrievancesLoading] = useState(false);
   const [grievancesError, setGrievancesError] = useState("");
-  const [selectedGrievance, setSelectedGrievance] = useState<CitizenGrievanceDetail | null>(null);
+  const [selectedGrievance, setSelectedGrievance] =
+    useState<CitizenGrievanceDetail | null>(null);
   const [timeline, setTimeline] = useState<CitizenTimelineEvent[]>([]);
+  const [aiGuidance, setAiGuidance] =
+    useState<CitizenAIResolutionGuidance | null>(null);
+  const [aiGuidanceLoading, setAiGuidanceLoading] = useState(false);
+  const [aiGuidanceError, setAiGuidanceError] = useState("");
+  const [aiGuidanceNonce, setAiGuidanceNonce] = useState(0);
+
+  const activeGuidanceGrievanceId =
+    selectedGrievance?.grievance_id ||
+    (form.step === "receipt" ? form.state.receipt?.grievanceId : undefined) ||
+    "";
+
+  useEffect(() => {
+    if (!activeGuidanceGrievanceId) {
+      setAiGuidance(null);
+      setAiGuidanceLoading(false);
+      setAiGuidanceError("");
+      return;
+    }
+    let cancelled = false;
+    setAiGuidance(null);
+    setAiGuidanceError("");
+    setAiGuidanceLoading(true);
+    citizenApi
+      .getResolutionGuidance(activeGuidanceGrievanceId)
+      .then((res) => {
+        if (!cancelled) setAiGuidance(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAiGuidance(null);
+          setAiGuidanceError("Unable to load AI resolution analysis right now.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAiGuidanceLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGuidanceGrievanceId, aiGuidanceNonce]);
   const [detailLoading, setDetailLoading] = useState(false);
 
-  const loadMyGrievances = async () => {
+  const recorderRef = useRef<ChatAutoVoiceRecorder | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const schemaKeyRef = useRef<string>("");
+
+  const activeCategoryId = form.state.aiDraft?.categoryId ?? "";
+  const activeTalukaName = form.state.location.talukaName;
+
+  useEffect(() => {
+    return subscribeCitizenPermissions(setPermissions);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.cancel();
+    };
+  }, []);
+
+  const addAssistantMessage = useCallback((text: string) => {
+    setMessages((current) => [
+      ...current,
+      { id: Date.now() + Math.floor(Math.random() * 1000), sender: "assistant", text },
+    ]);
+  }, []);
+
+  const loadMyGrievances = useCallback(async () => {
     setGrievancesLoading(true);
     setGrievancesError("");
     try {
@@ -132,7 +283,47 @@ export default function CitizenChatWorkspace() {
     } finally {
       setGrievancesLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    void Promise.resolve().then(loadMyGrievances);
+  }, [loadMyGrievances]);
+
+  // Automatically load E01 policy intake questions whenever category + taluka are resolved.
+  useEffect(() => {
+    if (!form.state.description || !activeCategoryId || !activeTalukaName) {
+      return;
+    }
+    const key = `${activeCategoryId}::${activeTalukaName}`;
+    if (schemaKeyRef.current === key) return;
+    schemaKeyRef.current = key;
+
+    let cancelled = false;
+    void Promise.resolve().then(async () => {
+      setLoadingSchema(true);
+      setSchema(null);
+      setAnswers({});
+      setEvaluation(null);
+      try {
+        const response = await citizenApi.getPolicyIntakeSchema(
+          activeCategoryId,
+          activeTalukaName,
+        );
+        if (cancelled) return;
+        setSchema(response.data);
+      } catch {
+        if (!cancelled) {
+          setSchema(null);
+        }
+      } finally {
+        if (!cancelled) setLoadingSchema(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [form.state.description, activeCategoryId, activeTalukaName]);
 
   const openGrievance = async (id: string) => {
     setDetailLoading(true);
@@ -141,7 +332,7 @@ export default function CitizenChatWorkspace() {
     try {
       const [detailResponse, timelineResponse] = await Promise.all([
         citizenApi.getGrievance(id),
-        citizenApi.getTimeline(id, { page: 1, page_size: 50 })
+        citizenApi.getTimeline(id, { page: 1, page_size: 50 }),
       ]);
       setSelectedGrievance(detailResponse.data);
       setTimeline(timelineResponse.data.items);
@@ -152,178 +343,167 @@ export default function CitizenChatWorkspace() {
     }
   };
 
-  useEffect(() => {
-    void Promise.resolve().then(loadMyGrievances);
-  }, []);
+  const beginVoiceRecording = async () => {
+    setError("");
+    setShowVoiceConsentBar(false);
+    setRecordingSeconds(0);
+    setSpeechDetected(false);
+    setWaveformLevels(IDLE_WAVEFORM);
 
-  const addAssistantMessage = (text: string) => {
-    setMessages(current => [
-      ...current,
-      { id: Date.now(), sender: "assistant", text }
-    ]);
-  };
-
-  const convertToWav = async (blob: Blob): Promise<Blob> => {
-    const context = new AudioContext();
-    try {
-      const audioData = await context.decodeAudioData(await blob.arrayBuffer());
-      const samples = audioData.getChannelData(0);
-      const buffer = new ArrayBuffer(44 + samples.length * 2);
-      const view = new DataView(buffer);
-
-      const writeString = (offset: number, value: string) => {
-        for (let i = 0; i < value.length; i++) {
-          view.setUint8(offset + i, value.charCodeAt(i));
-        }
-      };
-
-      writeString(0, "RIFF");
-      view.setUint32(4, 36 + samples.length * 2, true);
-      writeString(8, "WAVE");
-      writeString(12, "fmt ");
-      view.setUint32(16, 16, true);
-      view.setUint16(20, 1, true);
-      view.setUint16(22, 1, true);
-      view.setUint32(24, audioData.sampleRate, true);
-      view.setUint32(28, audioData.sampleRate * 2, true);
-      view.setUint16(32, 2, true);
-      view.setUint16(34, 16, true);
-      writeString(36, "data");
-      view.setUint32(40, samples.length * 2, true);
-
-      for (let i = 0; i < samples.length; i++) {
-        const sample = Math.max(-1, Math.min(1, samples[i]));
-        view.setInt16(44 + i * 2, sample < 0 ? sample * 32768 : sample * 32767, true);
-      }
-
-      return new Blob([buffer], { type: "audio/wav" });
-    } finally {
-      await context.close();
-    }
-  };
-
-  const startVoiceRecording = async () => {
-    if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
-      setError("Voice recording is not supported by this browser.");
-      return;
-    }
-
-    if (!window.confirm(
-      "Do you consent to recording and sending your voice to the transcription service? The transcript will remain editable and will not submit a grievance."
-    )) return;
+    const recorder = new ChatAutoVoiceRecorder();
+    recorderRef.current = recorder;
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      const chunks: Blob[] = [];
-
-      recorder.ondataavailable = event => {
-        if (event.data.size > 0) chunks.push(event.data);
-      };
-
-      recorder.onstop = async () => {
-        stream.getTracks().forEach(track => track.stop());
-        setIsRecording(false);
-        setVoiceBusy(true);
-        setError("");
-
-        try {
-          const recordedBlob = new Blob(chunks, { type: recorder.mimeType });
-          const wavBlob = await convertToWav(recordedBlob);
-
-          if (wavBlob.size > 2 * 1024 * 1024) {
-            throw new Error("Recording exceeds the 2 MiB audio limit. Please record a shorter clip.");
-          }
-
-          const data = new FormData();
-          data.append("file", wavBlob, "saathi-recording.wav");
-
-          const response = await citizenApi.transcribeSpeech(data, language, true);
-          const result = response.data as {
-            complaint_text: string | null;
-            language: string | null;
-            needs_review: boolean;
-            editable: boolean;
-          };
-
-          if (!result.complaint_text?.trim()) {
-            throw new Error("No speech could be transcribed. Please try again.");
-          }
-
-          setInput(result.complaint_text);
-          addAssistantMessage(
-            "Voice transcription ready. Please review and edit the text before sending it."
-          );
-        } catch (error) {
-          setError(
-            error instanceof Error ? error.message : "Voice transcription failed."
-          );
-        } finally {
+      await recorder.start({
+        onLevels: (levels) => setWaveformLevels(levels),
+        onTick: (seconds, spoke) => {
+          setRecordingSeconds(seconds);
+          setSpeechDetected(spoke);
+        },
+        onError: (msg) => {
+          setIsRecording(false);
           setVoiceBusy(false);
-        }
-      };
+          setWaveformLevels(IDLE_WAVEFORM);
+          setError(msg);
+        },
+        onComplete: (result) => {
+          setIsRecording(false);
+          setWaveformLevels(IDLE_WAVEFORM);
+          recorderRef.current = null;
 
-      recorder.start();
-      setMediaRecorder(recorder);
+          if (result.stopReason === "no_speech" || result.wavBlob.size === 0) {
+            setError(
+              "No speech was detected. Tap the microphone and speak clearly, or type your problem.",
+            );
+            return;
+          }
+
+          if (result.wavBlob.size > 2 * 1024 * 1024) {
+            setError(
+              "Recording exceeded the 2 MiB audio limit. Please record a shorter segment.",
+            );
+            return;
+          }
+
+          setVoiceBusy(true);
+          setError("");
+          const formData = new FormData();
+          formData.append("file", result.wavBlob, "saathi-recording.wav");
+
+          void citizenApi
+            .transcribeSpeech(formData, "auto", true)
+            .then((response) => {
+              const data = response.data as {
+                complaint_text: string | null;
+                fallback?: string | null;
+                uncertainty?: string | null;
+              };
+              const transcript = data.complaint_text?.trim() || "";
+              if (!transcript) {
+                if (
+                  data.fallback === "text_or_retry" ||
+                  data.uncertainty === "unavailable"
+                ) {
+                  setError(
+                    "Speech transcription service is currently unavailable. Please type your complaint or retry.",
+                  );
+                } else {
+                  setError("Could not clearly hear speech. Please try speaking again.");
+                }
+                return;
+              }
+
+              // Append cleanly so citizens can record multiple segments for longer grievances.
+              setInput((prev) =>
+                prev.trim() ? `${prev.trim()} ${transcript}` : transcript,
+              );
+              const suffix =
+                result.stopReason === "max_duration"
+                  ? " (30s segment captured — tap mic again to add more, or press Send.)"
+                  : " Please review/edit the text below and press Send.";
+              addAssistantMessage(`Voice captured.${suffix}`);
+            })
+            .catch(() => {
+              setError("Voice transcription failed. Please retry or type your complaint.");
+            })
+            .finally(() => {
+              setVoiceBusy(false);
+            });
+        },
+      });
+
       setIsRecording(true);
-    } catch {
-      setError("Microphone permission denied or unavailable.");
+    } catch (err) {
+      recorderRef.current = null;
+      const msg =
+        err instanceof Error && err.message.includes("not supported")
+          ? err.message
+          : "Microphone permission denied or unavailable. Please allow mic access in your browser.";
+      setError(msg);
     }
   };
 
-  const toggleVoiceRecording = () => {
+  const handleMicButtonClick = () => {
     if (voiceBusy) return;
 
-    if (isRecording && mediaRecorder) {
-      mediaRecorder.stop();
-      setMediaRecorder(null);
+    if (isRecording) {
+      recorderRef.current?.stop("manual");
       return;
     }
 
-    void startVoiceRecording();
+    if (!voiceConsentGranted) {
+      setShowVoiceConsentBar(true);
+      return;
+    }
+
+    void beginVoiceRecording();
   };
+
+  const cancelVoiceRecording = () => {
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    setIsRecording(false);
+    setSpeechDetected(false);
+    setRecordingSeconds(0);
+    setWaveformLevels(IDLE_WAVEFORM);
+  };
+
   const sendMessage = async () => {
     const text = input.trim();
     if (!text) return;
 
-    setMessages(current => [
+    setMessages((current) => [
       ...current,
-      { id: Date.now(), sender: "citizen", text }
+      { id: Date.now(), sender: "citizen", text },
     ]);
     setInput("");
     setError("");
 
     // Existing grievance tracking must never enter new-grievance intake.
     const trackingMatch = text.match(
-      /\btrack(?:\s+my\s+grievance)?\s*[:#-]?\s*([A-Za-z0-9-]{5,})/i
+      /\btrack(?:\s+my\s+grievance)?\s*[:#-]?\s*([A-Za-z0-9-]{5,})/i,
     );
 
     if (trackingMatch) {
       const trackingNumber = trackingMatch[1];
-
       try {
         addAssistantMessage("I am retrieving your grievance status...");
-
         const detailResponse = await citizenApi.trackGrievance(trackingNumber);
         const grievance = detailResponse.data;
-
         const timelineResponse = await citizenApi.getTimeline(
           grievance.grievance_id,
-          { page: 1, page_size: 50 }
+          { page: 1, page_size: 50 },
         );
-
         setSelectedGrievance(grievance);
         setTimeline(timelineResponse.data.items);
-
         addAssistantMessage(
-          `Your grievance ${grievance.tracking_number} is currently ${grievance.status.replaceAll("_", " ")}. Department: ${grievance.department_name}.`
+          `Your grievance ${grievance.tracking_number} is currently ${grievance.status.replaceAll("_", " ")}. Department: ${grievance.department_name}.`,
         );
       } catch {
         addAssistantMessage(
-          "I could not find that grievance. Please check the tracking number and try again."
+          "I could not find that grievance. Please check the tracking number and try again.",
         );
       }
-
       return;
     }
 
@@ -331,71 +511,71 @@ export default function CitizenChatWorkspace() {
 
     if (text.length < 20) {
       addAssistantMessage(
-        "Please explain your problem in a little more detail (at least 20 characters)."
+        "Please explain your problem in a little more detail (at least 20 characters, including locality or issue details).",
       );
       return;
     }
 
-    try {
-      addAssistantMessage("I am analysing your grievance...");
-      await form.analyzeWithAi();
-    } catch {
-      setError("AI analysis failed. Please try again.");
-    }
-  };
+    addAssistantMessage("Analysing your complaint and preparing your grievance details...");
+    const outcome = await form.analyzeWithAi(text);
 
-  const loadPolicySchema = async () => {
-    if (!categoryId || !talukaName) {
-      setError("Please select category and taluka first.");
-      return;
-    }
-
-    setLoadingSchema(true);
-    setError("");
-    setSchema(null);
-    setAnswers({});
-    setEvaluation(null);
-
-    try {
-      const response = await citizenApi.getPolicyIntakeSchema(
-        categoryId,
-        talukaName
+    const summaryLines: string[] = [];
+    if (outcome.title) summaryLines.push(`Title: ${outcome.title}`);
+    if (outcome.categoryName) {
+      summaryLines.push(
+        `Category: ${outcome.categoryName}${
+          outcome.departmentName ? ` (${outcome.departmentName})` : ""
+        }`,
       );
+    }
+    if (outcome.talukaName) {
+      summaryLines.push(
+        `Location: ${outcome.talukaName}, Nanded${
+          outcome.locationDescription ? ` — ${outcome.locationDescription}` : ""
+        }`,
+      );
+    }
 
-      setSchema(response.data);
+    if (summaryLines.length > 0) {
+      const extraHint =
+        outcome.clarificationQuestions.length > 0
+          ? ` Note: ${outcome.clarificationQuestions[0]}`
+          : " Please review the summary below, click Edit if you want to change anything, and confirm to continue.";
       addAssistantMessage(
-        "Aapki grievance ke liye kuch additional information chahiye. Please neeche diye gaye questions answer karein."
+        `I have prepared your grievance details:\n${summaryLines.join(" • ")}.${extraHint}`,
       );
-    } catch {
-      setError("Policy questions load nahi ho paaye. Please retry karein.");
-    } finally {
-      setLoadingSchema(false);
+    } else if (outcome.errorMessage) {
+      addAssistantMessage(
+        "I saved your complaint description, but could not auto-classify everything. Please pick the category and taluka in the form below.",
+      );
     }
+
+    // Show clean summary view when all key fields were auto-filled; open editor if anything is missing.
+    const needsManualFill = !outcome.categoryId || !outcome.talukaName;
+    setIsEditingDetails(needsManualFill);
   };
 
   const evaluateAnswers = async () => {
-    if (!schema) return;
-
+    if (!schema || !activeCategoryId || !activeTalukaName) return;
     setEvaluating(true);
     setError("");
-
     try {
       const response = await citizenApi.evaluatePolicy({
-        category_id: categoryId,
-        taluka_name: talukaName,
-        answers
+        category_id: activeCategoryId,
+        taluka_name: activeTalukaName,
+        answers,
       });
-
       setEvaluation(response.data);
-
-      if (response.data.missing_fields.length > 0 ||
-          response.data.invalid_fields.length > 0) {
+      if (
+        response.data.missing_fields.length > 0 ||
+        response.data.invalid_fields.length > 0
+      ) {
         addAssistantMessage(
-          "Kuch answers incomplete ya invalid hain. Please highlighted questions check karein."
+          "Some required policy answers are missing or invalid. Please check the highlighted questions.",
         );
       } else {
         addAssistantMessage(
-          "Policy questions complete hain. Ab aap apni grievance review kar sakte hain."
+          "All policy questions passed validation. You can now review and confirm your grievance.",
         );
       }
     } catch {
@@ -405,10 +585,42 @@ export default function CitizenChatWorkspace() {
     }
   };
 
-  const canContinue =
-    Boolean(evaluation) &&
-    evaluation!.missing_fields.length === 0 &&
-    evaluation!.invalid_fields.length === 0;
+  const hasPolicyQuestions = Boolean(schema && schema.fields.length > 0);
+  const policyReady =
+    !hasPolicyQuestions ||
+    (Boolean(evaluation) &&
+      evaluation!.missing_fields.length === 0 &&
+      evaluation!.invalid_fields.length === 0);
+
+  const canProceedToReview =
+    Boolean(form.state.title.trim().length >= 5) &&
+    Boolean(activeCategoryId) &&
+    Boolean(activeTalukaName) &&
+    form.state.location.confirmed &&
+    policyReady &&
+    !form.analyzing &&
+    !loadingSchema;
+
+  const handleContinueToReview = () => {
+    if (schema && schema.fields.length > 0) {
+      form.setPolicyContext(schema.policy_revision, answers);
+    }
+    form.continueToReview();
+  };
+
+  const localizedDraft = form.state.aiDraft
+    ? getLocalizedCategoryLabel(
+        form.state.aiDraft.categoryId,
+        form.state.aiDraft.category,
+        form.state.aiDraft.subcategory,
+        language,
+      )
+    : null;
+
+  const formattedVoiceTimer = `00:${String(recordingSeconds).padStart(2, "0")} / 00:${CHAT_VOICE_MAX_SECONDS}`;
+  const showPermissionBanner =
+    permissions.locationStatus === "denied" ||
+    permissions.cameraStatus === "denied";
 
   return (
     <main className="saathi-workspace">
@@ -424,6 +636,7 @@ export default function CitizenChatWorkspace() {
         </div>
 
         <button
+          type="button"
           className="saathi-new-chat"
           onClick={() => window.location.reload()}
         >
@@ -433,7 +646,7 @@ export default function CitizenChatWorkspace() {
         <div className="saathi-sidebar-section">
           <span className="saathi-section-label">{copy.space}</span>
           <div className="saathi-sidebar-item active">
-            <MessageCircle size={17} /> Current conversation
+            <MessageCircle size={17} /> {copy.current}
           </div>
           <button
             type="button"
@@ -443,21 +656,25 @@ export default function CitizenChatWorkspace() {
               void loadMyGrievances();
             }}
           >
-            <FileText size={17} /> My complaints ({grievances.length})
+            <FileText size={17} /> {copy.complaints} ({grievances.length})
           </button>
 
           <div className="saathi-grievance-list">
-            {grievancesLoading && <p className="saathi-muted">Loading complaints...</p>}
+            {grievancesLoading && (
+              <p className="saathi-muted">Loading complaints...</p>
+            )}
             {grievancesError && <p className="saathi-error">{grievancesError}</p>}
             {!grievancesLoading && grievances.length === 0 && (
               <p className="saathi-muted">No submitted grievances yet.</p>
             )}
-            {grievances.map(item => (
+            {grievances.map((item) => (
               <button
                 type="button"
                 key={item.grievance_id}
                 className={`saathi-grievance-item ${
-                  selectedGrievance?.grievance_id === item.grievance_id ? "selected" : ""
+                  selectedGrievance?.grievance_id === item.grievance_id
+                    ? "selected"
+                    : ""
                 }`}
                 onClick={() => void openGrievance(item.grievance_id)}
               >
@@ -468,7 +685,7 @@ export default function CitizenChatWorkspace() {
             ))}
           </div>
           <div className="saathi-sidebar-item">
-            <Clock3 size={17} /> Saved drafts
+            <Clock3 size={17} /> {copy.drafts}
           </div>
         </div>
 
@@ -484,23 +701,52 @@ export default function CitizenChatWorkspace() {
             <h1>{copy.title}</h1>
             <p>{copy.subtitle}</p>
           </div>
-                    <select
-            className="saathi-language"
-            aria-label="Select language"
-            value={language}
-            onChange={(event) =>
-              setLanguage(event.target.value as "en" | "hi" | "mr")
-            }
-          >
-            <option value="en">English</option>
-            <option value="hi">हिन्दी</option>
-            <option value="mr">मराठी</option>
-          </select>
+          <div className="saathi-header-controls">
+            <div className="saathi-permission-pills">
+              {permissions.cachedLocation?.talukaName ? (
+                <span className="saathi-pill granted">
+                  <MapPin size={13} /> {permissions.cachedLocation.talukaName}
+                </span>
+              ) : permissions.locationStatus === "requesting" ? (
+                <span className="saathi-pill pending">
+                  <LoaderCircle size={13} className="saathi-spin" /> Detecting GPS...
+                </span>
+              ) : null}
+              {permissions.cameraStatus === "granted" && (
+                <span className="saathi-pill granted">
+                  <Camera size={13} /> Camera ready
+                </span>
+              )}
+              {showPermissionBanner && (
+                <button
+                  type="button"
+                  className="saathi-pill action"
+                  onClick={() =>
+                    void requestCitizenDevicePermissions(language, { force: true })
+                  }
+                >
+                  <MapPin size={13} /> {copy.enablePermissions}
+                </button>
+              )}
+            </div>
+            <select
+              className="saathi-language"
+              aria-label="Select language"
+              value={language}
+              onChange={(event) =>
+                setLanguage(event.target.value as "en" | "hi" | "mr")
+              }
+            >
+              <option value="en">English</option>
+              <option value="hi">हिन्दी</option>
+              <option value="mr">मराठी</option>
+            </select>
+          </div>
         </header>
 
         <div className="saathi-conversation">
           <div className="saathi-messages">
-            {messages.map(message => (
+            {messages.map((message) => (
               <div
                 key={message.id}
                 className={`saathi-message ${message.sender}`}
@@ -520,21 +766,65 @@ export default function CitizenChatWorkspace() {
               {selectedGrievance && (
                 <>
                   <h3>{selectedGrievance.title}</h3>
-                  <p><strong>Tracking number:</strong> {selectedGrievance.tracking_number}</p>
-                  <p><strong>Status:</strong> {selectedGrievance.status.replaceAll("_", " ")}</p>
-                  <p><strong>Department:</strong> {selectedGrievance.department_name}</p>
-                  <p><strong>Taluka:</strong> {selectedGrievance.taluka_name}</p>
-                  <p><strong>Priority:</strong> {selectedGrievance.priority}</p>
-                  <p><strong>Submitted:</strong> {new Date(selectedGrievance.submitted_at).toLocaleString()}</p>
+                  <p>
+                    <strong>Tracking number:</strong>{" "}
+                    {selectedGrievance.tracking_number}
+                  </p>
+                  <p>
+                    <strong>Status:</strong>{" "}
+                    {selectedGrievance.status.replaceAll("_", " ")}
+                  </p>
+                  <p>
+                    <strong>Department:</strong>{" "}
+                    {selectedGrievance.department_name}
+                  </p>
+                  <p>
+                    <strong>Taluka:</strong> {selectedGrievance.taluka_name}
+                  </p>
+                  <p>
+                    <strong>Priority:</strong> {selectedGrievance.priority}
+                  </p>
+                  <p>
+                    <strong>Submitted:</strong>{" "}
+                    {new Date(selectedGrievance.submitted_at).toLocaleString()}
+                  </p>
                   <p>{selectedGrievance.description}</p>
+
+                  {selectedGrievance.resolution?.public_resolution_summary && (
+                    <div
+                      style={{
+                        margin: "14px 0",
+                        padding: "12px 14px",
+                        borderRadius: 10,
+                        background: "#ecfdf5",
+                        border: "1px solid #a7f3d0",
+                      }}
+                    >
+                      <strong style={{ display: "block", color: "#065f46", marginBottom: 6 }}>
+                        Official Officer Resolution
+                      </strong>
+                      <p style={{ margin: 0, color: "#064e3b" }}>
+                        {selectedGrievance.resolution.public_resolution_summary}
+                      </p>
+                    </div>
+                  )}
+
+                  <AIResolutionGuidanceCard
+                    guidance={aiGuidance}
+                    loading={aiGuidanceLoading}
+                    error={aiGuidanceError}
+                    onRefresh={() => setAiGuidanceNonce((n) => n + 1)}
+                  />
 
                   <h4>Grievance timeline</h4>
                   {timeline.length === 0 && <p>No timeline events available.</p>}
-                  {timeline.map(event => (
+                  {timeline.map((event) => (
                     <div className="saathi-timeline-event" key={event.event_id}>
                       <strong>{event.event_type.replaceAll("_", " ")}</strong>
                       <span>{event.new_status.replaceAll("_", " ")}</span>
-                      <small>{new Date(event.occurred_at).toLocaleString()}</small>
+                      <small>
+                        {new Date(event.occurred_at).toLocaleString()}
+                      </small>
                     </div>
                   ))}
                 </>
@@ -543,224 +833,464 @@ export default function CitizenChatWorkspace() {
           )}
 
           {form.step === "review" && (
-            <ReviewConfirmScreen
-              state={form.state}
-              errors={form.errors}
-              submitting={form.submitting}
-              onConfirmChange={form.setFinalConfirmed}
-              onEditBack={() => form.setStep("form")}
-              onSubmit={() => void form.submitGrievance()}
-            />
-          )}
-          {form.step === "receipt" && form.state.receipt && (
-            <SubmissionReceiptScreen state={form.state} onReset={form.resetAll} />
-          )}
-          {form.step === "form" && form.state.description && (
             <section className="saathi-workflow-card">
-              <h3>Your grievance details</h3>
-
-              <label htmlFor="saathi-title">Grievance title</label>
-              <input
-                id="saathi-title"
-                value={form.state.title}
-                onChange={event => form.setTitle(event.target.value)}
+              <ReviewConfirmScreen
+                state={form.state}
+                errors={form.errors}
+                submitting={form.submitting}
+                onConfirmChange={form.setFinalConfirmed}
+                onEditBack={() => {
+                  form.setStep("form");
+                  setIsEditingDetails(true);
+                }}
+                onSubmit={() => void form.submitGrievance()}
               />
-
-              <label htmlFor="saathi-category">Category</label>
-              <select
-                id="saathi-category"
-                value={categoryId}
-                onChange={event => {
-                  setCategoryId(event.target.value);
-                  setSchema(null);
-                  setEvaluation(null);
-                }}
-              >
-                <option value="">Select category</option>
-                {form.categories.map(category => (
-                  <option
-                    key={category.category_id}
-                    value={category.category_id}
-                  >
-                    {category.category} — {category.subcategory}
-                  </option>
-                ))}
-              </select>
-
-              <label htmlFor="saathi-taluka">Taluka</label>
-              <select
-                id="saathi-taluka"
-                value={talukaName}
-                onChange={event => {
-                  setTalukaName(event.target.value);
-                  setSchema(null);
-                  setEvaluation(null);
-                }}
-              >
-                <option value="">{copy.selectTaluka}</option>
-                {form.talukaOptions.map(taluka => (
-                  <option key={taluka} value={taluka}>
-                    {taluka}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="button"
-                className="saathi-primary-action"
-                onClick={() => void loadPolicySchema()}
-                disabled={loadingSchema || !categoryId || !talukaName}
-              >
-                {loadingSchema
-                  ? <LoaderCircle size={17} />
-                  : <ShieldCheck size={17} />}
-                Load policy questions
-              </button>
+              {form.submitError && (
+                <p className="saathi-error" role="alert">
+                  {form.submitError}
+                </p>
+              )}
             </section>
           )}
 
-          {form.step === "review" && (
-            <ReviewConfirmScreen
-              state={form.state}
-              errors={form.errors}
-              submitting={form.submitting}
-              onConfirmChange={form.setFinalConfirmed}
-              onEditBack={() => form.setStep("form")}
-              onSubmit={() => void form.submitGrievance()}
-            />
-          )}
           {form.step === "receipt" && form.state.receipt && (
-            <SubmissionReceiptScreen state={form.state} onReset={form.resetAll} />
-          )}
-          {form.step === "form" && form.state.description && (
             <section className="saathi-workflow-card">
-              <h3>{copy.location}</h3>
-
-              <button
-                type="button"
-                className="saathi-primary-action"
-                onClick={form.detectGpsLocation}
-              >
-                Detect my location
-              </button>
-
-              <label htmlFor="saathi-location">Select your taluka</label>
-              <select
-                id="saathi-location"
-                value={form.state.location.talukaName}
-                onChange={(event) => form.setTalukaName(event.target.value)}
-              >
-                <option value="">{copy.selectTaluka}</option>
-                {form.talukaOptions.map((taluka) => (
-                  <option key={taluka} value={taluka}>{taluka}</option>
-                ))}
-              </select>
-
-              <label htmlFor="saathi-location-description">{copy.address}</label>
-              <input
-                id="saathi-location-description"
-                value={form.state.location.locationDescription}
-                onChange={(event) => form.setLocationDescription(event.target.value)}
-                placeholder="Enter locality or landmark"
-              />
-
-              <label>
-                <input
-                  type="checkbox"
-                  checked={form.state.location.confirmed}
-                  onChange={(event) => form.setLocationConfirmed(event.target.checked)}
-                />
-                I confirm this grievance location.
-              </label>
-
-              <h3>{copy.evidence}</h3>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                multiple
-                onChange={(event) => {
-                  const files = Array.from(event.target.files ?? []);
-                  form.addEvidenceFiles(files);
-                  event.target.value = "";
+              <SubmissionReceiptScreen
+                state={form.state}
+                onReset={() => {
+                  form.resetAll();
+                  schemaKeyRef.current = "";
+                  setSchema(null);
+                  setAnswers({});
+                  setEvaluation(null);
+                  setIsEditingDetails(false);
+                  void loadMyGrievances();
                 }}
               />
+              <AIResolutionGuidanceCard
+                guidance={aiGuidance}
+                loading={aiGuidanceLoading}
+                error={aiGuidanceError}
+                onRefresh={() => setAiGuidanceNonce((n) => n + 1)}
+              />
+            </section>
+          )}
 
-              {form.state.evidence.map((item) => (
-                <div key={item.id} className="saathi-evidence-item">
-                  <span>{item.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => form.removeEvidenceFile(item.id)}
-                  >
-                    Remove
-                  </button>
+          {form.step === "form" && form.state.description && (
+            <section className="saathi-workflow-card saathi-summary-card">
+              <div className="saathi-card-header">
+                <div>
+                  <div className="saathi-card-kicker">
+                    <Sparkles size={14} /> AI-assisted draft
+                  </div>
+                  <h3>{copy.summaryTitle}</h3>
+                  <p className="saathi-card-subtitle">{copy.summaryHint}</p>
                 </div>
-              ))}
-            </section>
-          )}
-          {schema && (
-            <section className="saathi-workflow-card">
-              <DynamicPolicyQuestions
-                fields={schema.fields}
-                answers={answers}
-                missingFields={evaluation?.missing_fields}
-                onChange={(fieldId, value) => {
-                  setAnswers(current => ({
-                    ...current,
-                    [fieldId]: value
-                  }));
-                  setEvaluation(null);
-                }}
-              />
+                <button
+                  type="button"
+                  className="saathi-secondary-action"
+                  onClick={() => setIsEditingDetails((prev) => !prev)}
+                >
+                  <Edit3 size={15} />
+                  {isEditingDetails ? copy.doneEditing : copy.editDetails}
+                </button>
+              </div>
 
-              <button
-                type="button"
-                className="saathi-primary-action"
-                onClick={() => void evaluateAnswers()}
-                disabled={evaluating}
-              >
-                {evaluating
-                  ? <LoaderCircle size={17} />
-                  : <ShieldCheck size={17} />}
-                Evaluate answers
-              </button>
+              {form.analyzing && (
+                <div className="saathi-inline-status">
+                  <LoaderCircle size={16} className="saathi-spin" />
+                  <span>Understanding your complaint and identifying category & location...</span>
+                </div>
+              )}
 
-              {evaluation && (
-                <p role="status">
-                  {canContinue
-                    ? "All policy questions passed validation."
-                    : "Please complete the missing or invalid answers."}
+              {form.aiError && (
+                <p className="saathi-warn-notice" role="status">
+                  {form.aiError}
                 </p>
               )}
 
-              {canContinue && (
+              {!isEditingDetails ? (
+                <div className="saathi-summary-grid">
+                  <div className="saathi-summary-item full">
+                    <span className="saathi-summary-label">{copy.grievanceTitle}</span>
+                    <strong>{form.state.title || "—"}</strong>
+                  </div>
+                  <div className="saathi-summary-item">
+                    <span className="saathi-summary-label">{copy.category}</span>
+                    <strong>
+                      {localizedDraft
+                        ? `${localizedDraft.category} — ${localizedDraft.subcategory}`
+                        : "Not classified yet (click Edit)"}
+                    </strong>
+                    {form.state.aiDraft?.departmentName && (
+                      <small>
+                        Department: {form.state.aiDraft.departmentName}
+                        {form.state.aiDraft.slaDays
+                          ? ` • SLA: ${form.state.aiDraft.slaDays} days`
+                          : ""}
+                      </small>
+                    )}
+                  </div>
+                  <div className="saathi-summary-item">
+                    <span className="saathi-summary-label">{copy.location}</span>
+                    <strong>
+                      {activeTalukaName
+                        ? `${activeTalukaName}, ${copy.districtLabel}`
+                        : "Select taluka (click Edit)"}
+                    </strong>
+                    {form.state.location.locationDescription && (
+                      <small>{form.state.location.locationDescription}</small>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="saathi-edit-panel">
+                  <label htmlFor="saathi-title">{copy.grievanceTitle}</label>
+                  <input
+                    id="saathi-title"
+                    value={form.state.title}
+                    onChange={(event) => form.setTitle(event.target.value)}
+                    placeholder="Short title of your complaint"
+                  />
+
+                  <label htmlFor="saathi-category">{copy.category}</label>
+                  <select
+                    id="saathi-category"
+                    value={activeCategoryId}
+                    onChange={(event) => {
+                      const nextCat = event.target.value;
+                      schemaKeyRef.current = "";
+                      setSchema(null);
+                      setEvaluation(null);
+                      void form.selectCategory(nextCat);
+                    }}
+                  >
+                    <option value="">Select category</option>
+                    {form.categories.map((category) => {
+                      const loc = getLocalizedCategoryLabel(
+                        category.category_id,
+                        category.category,
+                        category.subcategory,
+                        language,
+                      );
+                      return (
+                        <option
+                          key={category.category_id}
+                          value={category.category_id}
+                        >
+                          {loc.category} — {loc.subcategory}
+                        </option>
+                      );
+                    })}
+                  </select>
+
+                  <div className="saathi-location-edit-row">
+                    <div style={{ flex: 1 }}>
+                      <label htmlFor="saathi-taluka">{copy.taluka}</label>
+                      <select
+                        id="saathi-taluka"
+                        value={activeTalukaName}
+                        onChange={(event) => {
+                          schemaKeyRef.current = "";
+                          setSchema(null);
+                          setEvaluation(null);
+                          form.setTalukaName(event.target.value);
+                        }}
+                      >
+                        <option value="">{copy.selectTaluka}</option>
+                        {form.talukaOptions.map((taluka) => (
+                          <option key={taluka} value={taluka}>
+                            {taluka}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      className="saathi-secondary-action saathi-gps-btn"
+                      onClick={form.detectGpsLocation}
+                      disabled={form.state.location.status === "locating"}
+                    >
+                      <MapPin size={15} />
+                      {form.state.location.status === "locating"
+                        ? "Locating..."
+                        : copy.detect}
+                    </button>
+                  </div>
+
+                  {form.state.location.message && (
+                    <p className="saathi-helper-note">
+                      {form.state.location.message}
+                    </p>
+                  )}
+
+                  <label htmlFor="saathi-location-description">
+                    {copy.address}
+                  </label>
+                  <input
+                    id="saathi-location-description"
+                    value={form.state.location.locationDescription}
+                    onChange={(event) =>
+                      form.setLocationDescription(event.target.value)
+                    }
+                    placeholder="Locality, street, or nearby landmark"
+                  />
+                </div>
+              )}
+
+              <div className="saathi-evidence-block">
+                <div className="saathi-evidence-header">
+                  <span className="saathi-summary-label">{copy.evidence}</span>
+                  <div className="saathi-evidence-actions">
+                    <button
+                      type="button"
+                      className="saathi-secondary-action"
+                      onClick={() => cameraInputRef.current?.click()}
+                    >
+                      <Camera size={15} /> {copy.takePhoto}
+                    </button>
+                    <button
+                      type="button"
+                      className="saathi-secondary-action"
+                      onClick={() => uploadInputRef.current?.click()}
+                    >
+                      <ImagePlus size={15} /> {copy.uploadPhoto}
+                    </button>
+                  </div>
+                </div>
+
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  capture="environment"
+                  hidden
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files ?? []);
+                    if (files.length > 0) form.addEvidenceFiles(files);
+                    event.target.value = "";
+                  }}
+                />
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files ?? []);
+                    if (files.length > 0) form.addEvidenceFiles(files);
+                    event.target.value = "";
+                  }}
+                />
+
+                {form.state.evidence.length > 0 && (
+                  <div className="saathi-evidence-grid">
+                    {form.state.evidence.map((item) => (
+                      <div key={item.id} className="saathi-evidence-chip">
+                        <img
+                          src={item.previewUrl}
+                          alt={item.name}
+                          className="saathi-evidence-thumb"
+                        />
+                        <span>{item.name}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${item.name}`}
+                          onClick={() => form.removeEvidenceFile(item.id)}
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {loadingSchema && (
+                <div className="saathi-inline-status">
+                  <LoaderCircle size={15} className="saathi-spin" />
+                  <span>Checking department policy questions...</span>
+                </div>
+              )}
+
+              {hasPolicyQuestions && schema && (
+                <div className="saathi-policy-box">
+                  <DynamicPolicyQuestions
+                    fields={schema.fields}
+                    answers={answers}
+                    missingFields={evaluation?.missing_fields}
+                    onChange={(fieldId, value) => {
+                      setAnswers((current) => ({ ...current, [fieldId]: value }));
+                      setEvaluation(null);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="saathi-secondary-action"
+                    onClick={() => void evaluateAnswers()}
+                    disabled={evaluating}
+                  >
+                    {evaluating ? (
+                      <LoaderCircle size={15} className="saathi-spin" />
+                    ) : (
+                      <ShieldCheck size={15} />
+                    )}
+                    {copy.evaluate}
+                  </button>
+                  {evaluation && (
+                    <p
+                      role="status"
+                      className={
+                        policyReady ? "saathi-success-note" : "saathi-warn-notice"
+                      }
+                    >
+                      {policyReady
+                        ? "All policy questions passed validation."
+                        : "Please complete the missing or invalid answers above."}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <label className="saathi-confirm-check">
+                <input
+                  type="checkbox"
+                  checked={form.state.location.confirmed}
+                  onChange={(event) =>
+                    form.setLocationConfirmed(event.target.checked)
+                  }
+                />
+                <span>{copy.confirmLocation}</span>
+              </label>
+
+              {form.errors.title && (
+                <p className="saathi-error">{form.errors.title}</p>
+              )}
+              {form.errors.category && (
+                <p className="saathi-error">{form.errors.category}</p>
+              )}
+              {form.errors.location && (
+                <p className="saathi-error">{form.errors.location}</p>
+              )}
+
+              <div className="saathi-card-footer">
                 <button
                   type="button"
                   className="saathi-primary-action"
-                  onClick={() => {
-                    form.setPolicyContext(schema.policy_revision, answers);
-                    form.continueToReview();
-                  }}
+                  disabled={!canProceedToReview}
+                  onClick={handleContinueToReview}
                 >
-                  Continue to review
+                  <CheckCircle2 size={17} /> {copy.review}
                 </button>
-              )}
+              </div>
             </section>
           )}
 
-          {error && <p className="saathi-error" role="alert">{error}</p>}
+          {error && (
+            <p className="saathi-error" role="alert">
+              {error}
+            </p>
+          )}
         </div>
 
         <div className="saathi-composer-area">
+          {showVoiceConsentBar && !voiceConsentGranted && (
+            <div className="saathi-voice-consent-bar" role="region">
+              <span>{copy.voiceConsentPrompt}</span>
+              <div className="saathi-voice-consent-actions">
+                <button
+                  type="button"
+                  className="saathi-primary-action compact"
+                  onClick={() => {
+                    setVoiceConsentGranted(true);
+                    setShowVoiceConsentBar(false);
+                    void beginVoiceRecording();
+                  }}
+                >
+                  <Mic size={15} /> {copy.voiceConsentAllow}
+                </button>
+                <button
+                  type="button"
+                  className="saathi-secondary-action compact"
+                  onClick={() => setShowVoiceConsentBar(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isRecording && (
+            <div
+              className="saathi-voice-visualizer"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="saathi-voice-status-left">
+                <span className="saathi-rec-pulse" aria-hidden="true" />
+                <div>
+                  <strong>
+                    {speechDetected ? copy.listeningAuto : copy.listeningSpeak}
+                  </strong>
+                  <small>{formattedVoiceTimer}</small>
+                </div>
+              </div>
+
+              <div className="saathi-waveform" aria-hidden="true">
+                {waveformLevels.map((level, index) => (
+                  <span
+                    key={index}
+                    className="saathi-wave-bar"
+                    style={{
+                      height: `${Math.round(Math.max(14, level * 100))}%`,
+                    }}
+                  />
+                ))}
+              </div>
+
+              <div className="saathi-voice-controls">
+                <button
+                  type="button"
+                  className="saathi-voice-stop-btn"
+                  onClick={() => recorderRef.current?.stop("manual")}
+                >
+                  <Square size={13} /> Done
+                </button>
+                <button
+                  type="button"
+                  className="saathi-voice-cancel-btn"
+                  aria-label="Cancel recording"
+                  onClick={cancelVoiceRecording}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {voiceBusy && !isRecording && (
+            <div className="saathi-voice-busy-bar" role="status">
+              <LoaderCircle size={16} className="saathi-spin" />
+              <span>{copy.transcribing}</span>
+            </div>
+          )}
+
           <div className="saathi-composer">
-            <button className="saathi-icon-button" aria-label="Attachments" disabled>
-              <Paperclip size={20} />
+            <button
+              type="button"
+              className="saathi-icon-button"
+              aria-label="Take or attach photo"
+              title="Attach photo"
+              onClick={() => uploadInputRef.current?.click()}
+            >
+              <Camera size={20} />
             </button>
 
             <input
               value={input}
-              onChange={event => setInput(event.target.value)}
-              onKeyDown={event => {
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
                   void sendMessage();
@@ -771,34 +1301,33 @@ export default function CitizenChatWorkspace() {
 
             <button
               type="button"
-              className="saathi-icon-button"
+              className={`saathi-icon-button ${isRecording ? "recording" : ""}`}
               aria-label={isRecording ? "Stop recording" : "Start voice recording"}
-              onClick={toggleVoiceRecording}
+              onClick={handleMicButtonClick}
               disabled={voiceBusy}
-              title={isRecording ? "Stop recording" : "Record voice"}
+              title={isRecording ? "Stop recording" : "Speak your grievance"}
             >
               {voiceBusy ? (
-                <LoaderCircle size={20} />
+                <LoaderCircle size={20} className="saathi-spin" />
               ) : (
-                <Mic size={20} color={isRecording ? "#dc2626" : undefined} />
+                <Mic size={20} />
               )}
             </button>
 
             <button
+              type="button"
               className="saathi-send-button"
               onClick={() => void sendMessage()}
               aria-label="Send message"
+              disabled={!input.trim() || isRecording}
             >
               <Send size={19} />
             </button>
           </div>
 
-          <p className="saathi-disclaimer">
-            {copy.disclaimer}
-          </p>
+          <p className="saathi-disclaimer">{copy.disclaimer}</p>
         </div>
       </section>
     </main>
   );
 }
-

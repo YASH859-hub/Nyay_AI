@@ -783,7 +783,25 @@ def test_compose_renders_cleanly_when_docker_cli_available() -> None:
     assert db_init["labels"][DISPOSABLE_PHASE_LABEL_KEY] == DISPOSABLE_PHASE_LABEL_VALUE
     assert db_init["labels"][DISPOSABLE_RUN_LABEL_KEY] == run_token
     assert "ssl=on" in rendered["services"]["postgres"]["command"]
-    assert rendered["services"]["backend"]["environment"]["NYAY_IGNORE_ENV_FILE"] == "true"
+    backend = rendered["services"]["backend"]
+    assert backend["build"]["context"] == str(_REPO_ROOT)
+    assert backend["build"]["dockerfile"] == "backend/Dockerfile"
+    assert backend["image"] == f"nyay-p64-backend:{run_token}"
+    assert backend["working_dir"] == "/workspace"
+    assert backend["command"][:3] == ["python", "-m", "uvicorn"]
+    assert "pip install" not in " ".join(backend["command"])
+    assert backend["environment"]["NYAY_IGNORE_ENV_FILE"] == "true"
+    assert "postgres" in backend["depends_on"]
+    assert "db-init" in backend["depends_on"]
+    backend_mounts = {volume["target"]: volume for volume in backend["volumes"]}
+    assert set(backend_mounts) >= {
+        "/workspace/backend/__init__.py",
+        "/workspace/backend/app",
+        "/workspace/backend/requirements.txt",
+        "/workspace/data",
+    }
+    assert backend_mounts["/workspace/backend/app"]["read_only"] is True
+    assert backend["ports"][0]["target"] == 8000
     assert rendered["services"]["notification-dispatcher"]["environment"]["NYAY_NOTIFICATION_COMPOSE_LOCAL"] == "true"
     sim_targets = {v["target"]: v.get("read_only") for v in rendered["services"]["notification-simulator"]["volumes"]}
     assert sim_targets["/workspace/automation/n8n/templates"] is True
