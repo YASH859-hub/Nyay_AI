@@ -3,13 +3,13 @@ import { useLanguage } from "./LanguageContext";
 import type { Language } from "./translations";
 
 export default function LanguageSwitcher() {
-  const { language, setLanguage } = useLanguage();
+  const { language, setLanguage, t } = useLanguage();
 
   return (
     <label className="language-select">
       <Languages size={16} />
       <select
-        aria-label="Select language"
+        aria-label={t("selectLanguage")}
         value={language}
         onChange={(e) => setLanguage(e.target.value as Language)}
       >

@@ -14,6 +14,8 @@ import {
   Bell,
 } from "lucide-react";
 import { useAuth } from "../../auth/AuthContext";
+import { useLanguage } from "../../i18n/LanguageContext";
+import LanguageSwitcher from "../../i18n/LanguageSwitcher";
 import {
   STAFF_NOTIFICATION_UNREAD_EVENT,
   staffNotificationApi,
@@ -27,15 +29,19 @@ export default function OfficerPageShell({
   children: React.ReactNode;
 }) {
   const { user, signOut } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
   const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadCountError, setUnreadCountError] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
 
   useEffect(() => {
     const handleUnreadUpdate = (event: Event) => {
       const detail = (event as CustomEvent<StaffNotificationUnreadEventDetail>).detail;
       if (typeof detail?.unread_count === "number") {
         setUnreadCount(detail.unread_count);
+        setUnreadCountError(false);
       }
     };
 
@@ -51,10 +57,13 @@ export default function OfficerPageShell({
     let active = true;
     void staffNotificationApi.getUnreadCount()
       .then((response) => {
-        if (active) setUnreadCount(response.unread_count);
+        if (active) {
+          setUnreadCount(response.unread_count);
+          setUnreadCountError(false);
+        }
       })
       .catch(() => {
-        if (active) setUnreadCount(0);
+        if (active) setUnreadCountError(true);
       });
 
     return () => {
@@ -63,16 +72,17 @@ export default function OfficerPageShell({
   }, [location.pathname]);
 
   async function handleSignOut() {
+    setSignOutError("");
     try {
       await signOut();
       navigate("/login/officer", { replace: true });
     } catch {
-      // Preserve the current session if sign-out fails.
+      setSignOutError(t("signOutError"));
     }
   }
 
   const departmentCount = user?.department_memberships.length ?? 0;
-  const officerName = user?.display_name?.trim() || "Officer";
+  const officerName = user?.display_name?.trim() || t("departmentOfficer");
   const initials = officerName
     .split(/\s+/)
     .slice(0, 2)
@@ -90,33 +100,38 @@ export default function OfficerPageShell({
           <div className="officer-header-brand-copy">
             <div className="officer-header-brand-title">Nyay Saathi</div>
             <div className="officer-header-brand-subtitle">
-              Officer Portal • District Grievance Management
+            {t("officerPortalSubtitle")}
             </div>
           </div>
         </div>
 
         <div className="officer-header-context">
           <Building2 size={15} />
-          <span>Government of Maharashtra</span>
+          <span>{t("governmentOfMaharashtra")}</span>
           <span className="officer-header-context-divider">/</span>
-          <span>District Administration</span>
+          <span>{t("districtAdministration")}</span>
         </div>
 
-        <div className="officer-header-identity">
+        <LanguageSwitcher />
+        <NavLink
+          to="/officer/profile"
+          className="officer-header-identity"
+          aria-label={t("myProfile")}
+        >
           <div className="officer-header-avatar">{initials || "O"}</div>
           <div className="officer-header-identity-copy">
             <strong>{officerName}</strong>
-            <span>Department Officer</span>
+            <span>{t("departmentOfficer")}</span>
           </div>
-        </div>
+        </NavLink>
       </header>
 
       <div className="officer-layout">
         <aside className="officer-sidebar">
           <div className="officer-sidebar-divider" />
-          <div className="officer-nav-label">WORKSPACE</div>
+          <div className="officer-nav-label">{t("workspaceLabel")}</div>
 
-          <nav className="officer-navigation" aria-label="Officer navigation">
+          <nav className="officer-navigation" aria-label={t("officerPortal")}>
             <NavLink
               to="/officer/dashboard"
               className={({ isActive }) =>
@@ -124,7 +139,7 @@ export default function OfficerPageShell({
               }
             >
               <LayoutDashboard size={18} />
-              <span>Dashboard</span>
+              <span>{t("dashboard")}</span>
               <ChevronRight size={15} className="officer-nav-chevron" />
             </NavLink>
 
@@ -135,7 +150,7 @@ export default function OfficerPageShell({
               }
             >
               <FileText size={18} />
-              <span>Department Queue</span>
+              <span>{t("departmentQueue")}</span>
             </NavLink>
 
             <NavLink
@@ -145,7 +160,7 @@ export default function OfficerPageShell({
               }
             >
               <ClipboardList size={18} />
-              <span>Assigned to Me</span>
+              <span>{t("assignedToMe")}</span>
             </NavLink>
             <NavLink
               to="/officer/escalations"
@@ -154,7 +169,7 @@ export default function OfficerPageShell({
               }
             >
               <AlertTriangle size={18} />
-              <span>Escalations</span>
+              <span>{t("escalations")}</span>
             </NavLink>
             <NavLink
               to="/officer/reports"
@@ -163,7 +178,7 @@ export default function OfficerPageShell({
               }
             >
               <BarChart3 size={18} />
-              <span>Reports & Analytics</span>
+              <span>{t("reportsAnalytics")}</span>
             </NavLink>
             <NavLink
               to="/officer/profile"
@@ -172,17 +187,22 @@ export default function OfficerPageShell({
               }
             >
               <UserRound size={18} />
-              <span>My Profile</span>
+              <span>{t("myProfile")}</span>
             </NavLink>
             <NavLink
               to="/officer/notifications"
+              aria-label={unreadCountError
+                ? `${t("notifications")}, ${t("unreadCountUnavailable")}`
+                : t("notificationsUnread").replace("{count}", String(unreadCount))}
               className={({ isActive }) =>
                 `officer-nav-link ${isActive ? "active" : ""}`
               }
             >
               <Bell size={18} />
-              <span>Notifications</span>
-              {unreadCount > 0 && (
+              <span>{t("notifications")}</span>
+              {unreadCountError ? (
+                <span className="officer-nav-badge" title={t("unreadCountUnavailable")}>!</span>
+              ) : unreadCount > 0 && (
                 <span className="officer-nav-badge">{unreadCount}</span>
               )}
             </NavLink>
@@ -192,10 +212,9 @@ export default function OfficerPageShell({
             <div className="officer-access-card">
               <Building2 size={17} />
               <div>
-                <strong>Department access</strong>
+                <strong>{t("departmentAccess")}</strong>
                 <span>
-                  {departmentCount} authorised{" "}
-                  {departmentCount === 1 ? "department" : "departments"}
+                  {t("authorizedDepartments").replace("{count}", String(departmentCount))}
                 </span>
               </div>
             </div>
@@ -204,7 +223,7 @@ export default function OfficerPageShell({
               <div className="officer-avatar">{initials || "O"}</div>
               <div className="officer-profile-info">
                 <strong>{officerName}</strong>
-                <span>Department Officer</span>
+                <span>{t("departmentOfficer")}</span>
               </div>
             </div>
 
@@ -214,13 +233,16 @@ export default function OfficerPageShell({
               onClick={handleSignOut}
             >
               <LogOut size={17} />
-              <span>Sign out</span>
+              <span>{t("signOut")}</span>
             </button>
           </div>
         </aside>
 
         <main className="officer-main">
-          <div className="officer-main-content">{children}</div>
+          <div className="officer-main-content">
+            {signOutError && <div className="officer-shell-error" role="alert">{signOutError}</div>}
+            {children}
+          </div>
         </main>
       </div>
     </div>

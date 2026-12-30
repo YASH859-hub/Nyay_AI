@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 import logging
 import threading
 
@@ -28,6 +28,11 @@ from .intelligence.observability import shutdown_observability
 from .intelligence.orchestration.checkpointer import close_postgres_checkpointer
 from .schemas.grievance import Preview
 from .policies.master_gate import evaluate
+from .services.e03_policy_reconciler import E03PolicyReconciler
+from .services.policy_reconciliation import (
+    DEVEN_E03_CONSUMER,
+    get_policy_reconciliation_registry,
+)
 from .services.exceptions import (
     ResourceNotFoundError,
     ServiceDataIntegrityError,
@@ -77,8 +82,25 @@ def _start_notification_worker_if_enabled():
     return worker, thread
 
 
+@contextmanager
+def _open_e03_writable_session():
+    session = get_session_factory()()
+    try:
+        yield session
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    registry = get_policy_reconciliation_registry()
+    registry.register(
+        DEVEN_E03_CONSUMER,
+        E03PolicyReconciler(open_writable_session=_open_e03_writable_session),
+    )
     worker, worker_thread = _start_notification_worker_if_enabled()
     try:
         yield
@@ -87,6 +109,7 @@ async def lifespan(_: FastAPI):
             worker.stop()
         if worker_thread is not None and worker_thread.is_alive():
             worker_thread.join(timeout=2.0)
+        registry.unregister(DEVEN_E03_CONSUMER)
         shutdown_observability()
         close_postgres_checkpointer()
         dispose_engine()

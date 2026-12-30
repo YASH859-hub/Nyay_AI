@@ -194,6 +194,16 @@ class Settings(BaseSettings):
     notification_callback_max_bytes: int = Field(default=16384, ge=1024, le=65536)
     sla_monitor_batch_size: int = Field(default=50, ge=1, le=500)
     sla_monitor_warning_hours: int = Field(default=24, ge=1, le=168)
+    e03_escalation_department_id: str = Field(default="D020", min_length=1, max_length=64)
+
+    e05_followup_enabled: bool = True
+    e05_reminders_enabled: bool = True
+    e05_first_reminder_hours: int = Field(default=24, ge=1, le=720)
+    e05_second_reminder_hours: int = Field(default=48, ge=1, le=720)
+    e05_final_reminder_hours: int = Field(default=72, ge=1, le=720)
+    e05_max_reminders: int = Field(default=3, ge=0, le=20)
+    e05_monitor_batch_size: int = Field(default=50, ge=1, le=500)
+    e05_human_review_after_hours: int = Field(default=96, ge=1, le=1440)
 
     e05_followup_enabled: bool = True
     e05_reminders_enabled: bool = True
