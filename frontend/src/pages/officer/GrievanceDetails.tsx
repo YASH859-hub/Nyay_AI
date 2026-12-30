@@ -103,7 +103,7 @@ export default function GrievanceDetails() {
   }, [id]);
 
   useEffect(() => {
-    void loadDetails();
+    void Promise.resolve().then(() => loadDetails());
   }, [loadDetails]);
 
   const openEvidence = async (attachment: AttachmentResponse) => {

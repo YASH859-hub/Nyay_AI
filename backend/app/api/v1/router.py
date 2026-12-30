@@ -11,6 +11,11 @@ from .evidence import (
     grievance_evidence_router,
     staff_evidence_router,
 )
+from .followups import (
+    citizen_followups_router,
+    grievance_followups_router,
+    staff_followups_router,
+)
 from .grievance_feedback import router as grievance_feedback_router
 from .grievance_workflow import department_workflow_router, staff_workflow_router
 from .grievances import router as grievances_router
@@ -38,6 +43,8 @@ router.include_router(departments_router)
 router.include_router(department_workflow_router)
 router.include_router(grievance_evidence_router)
 router.include_router(grievance_feedback_router)
+router.include_router(citizen_followups_router)
+router.include_router(grievance_followups_router)
 router.include_router(grievances_router)
 router.include_router(hotspots_router)
 router.include_router(location_router)
@@ -46,6 +53,7 @@ router.include_router(grievance_policy_router)
 router.include_router(admin_policies_router)
 router.include_router(profiles_router)
 router.include_router(staff_evidence_router)
+router.include_router(staff_followups_router)
 router.include_router(staff_grievances_router)
 router.include_router(staff_notifications_router)
 router.include_router(staff_workflow_router)

@@ -34,6 +34,17 @@ import ReportsAnalytics from "./pages/officer/ReportsAnalytics";
 import MyProfile from "./pages/officer/MyProfile";
 import Notifications from "./pages/officer/Notifications";
 import OfficerPageShell from "./components/officer/OfficerPageShell";
+import SupervisorProtectedRoute from "./auth/SupervisorProtectedRoute";
+import SupervisorPageShell from "./components/supervisor/SupervisorPageShell";
+import SupervisorDashboard from "./pages/supervisor/SupervisorDashboard";
+import DepartmentOverview from "./pages/supervisor/DepartmentOverview";
+import GrievanceMonitoring from "./pages/supervisor/GrievanceMonitoring";
+import OfficerManagement from "./pages/supervisor/OfficerManagement";
+import AssignmentReassignment from "./pages/supervisor/AssignmentReassignment";
+import EscalationManagement from "./pages/supervisor/EscalationManagement";
+import SupervisorReports from "./pages/supervisor/SupervisorReports";
+import SupervisorNotifications from "./pages/supervisor/SupervisorNotifications";
+import SupervisorProfile from "./pages/supervisor/SupervisorProfile";
 
 function Landing() {
   const { t } = useLanguage();
@@ -53,6 +64,7 @@ function Landing() {
           <a href="#home" onClick={() => setMenuOpen(false)}>{t("home")}</a>
           <a href="#about" onClick={() => setMenuOpen(false)}>{t("about")}</a>
           <a href="#how" onClick={() => setMenuOpen(false)}>{t("howItWorks")}</a>
+          <Link to="/administration" onClick={() => setMenuOpen(false)}>{t("administration")}</Link>
           <a href="#contact" onClick={() => setMenuOpen(false)}>{t("contact")}</a>
           <LanguageSwitcher />
         </nav>
@@ -178,6 +190,11 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
       if (role === "officer") {
         await refreshUser();
         navigate("/officer/dashboard", { replace: true });
+        return;
+      }
+      if (role === "supervisor") {
+        await refreshUser();
+        navigate("/supervisor/dashboard", { replace: true });
         return;
       }
       setAuthSuccess(t("authSuccess"));
@@ -325,6 +342,19 @@ function App() {
           <Route path="/officer/grievances/:id/update" element={<OfficerPageShell><UpdateGrievance /></OfficerPageShell>} />
         </Route>
         <Route path="/login/supervisor" element={<Login role="supervisor" />} />
+        <Route element={<SupervisorProtectedRoute />}>
+          <Route element={<SupervisorPageShell />}>
+            <Route path="/supervisor/dashboard" element={<SupervisorDashboard />} />
+            <Route path="/supervisor/department" element={<DepartmentOverview />} />
+            <Route path="/supervisor/grievances" element={<GrievanceMonitoring />} />
+            <Route path="/supervisor/officers" element={<OfficerManagement />} />
+            <Route path="/supervisor/assignments" element={<AssignmentReassignment />} />
+            <Route path="/supervisor/escalations" element={<EscalationManagement />} />
+            <Route path="/supervisor/reports" element={<SupervisorReports />} />
+            <Route path="/supervisor/notifications" element={<SupervisorNotifications />} />
+            <Route path="/supervisor/profile" element={<SupervisorProfile />} />
+          </Route>
+        </Route>
         <Route path="/login/admin" element={<Login role="admin" />} />
         <Route path="*" element={<Landing />} />
       </Routes>
