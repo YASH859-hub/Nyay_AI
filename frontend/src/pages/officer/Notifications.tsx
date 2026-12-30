@@ -107,7 +107,7 @@ export default function Notifications() {
   }, [handleApiFailure]);
 
   useEffect(() => {
-    void loadNotifications(1, filter);
+    void Promise.resolve().then(() => loadNotifications(1, filter));
   }, [filter, loadNotifications]);
 
   const handleMarkRead = async (notification: StaffNotification) => {

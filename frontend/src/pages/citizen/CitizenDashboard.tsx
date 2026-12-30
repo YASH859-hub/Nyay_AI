@@ -170,7 +170,7 @@ export default function CitizenDashboard() {
     }
   }, [t.loadError]);
 
-  useEffect(() => { void loadDashboard(); }, [loadDashboard]);
+  useEffect(() => { void Promise.resolve().then(loadDashboard); }, [loadDashboard]);
 
   const sortedGrievances = useMemo(() => [...grievances].sort((a, b) => {
     const aTime = a.submitted_at ? new Date(a.submitted_at).getTime() : 0;

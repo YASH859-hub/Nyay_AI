@@ -35,7 +35,7 @@ export default function UpdateGrievance() {
     }
   }, [id]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   async function startWork() {
     if (!record?.allowed_actions.includes("START_WORK")) return;

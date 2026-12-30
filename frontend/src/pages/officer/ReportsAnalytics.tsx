@@ -54,7 +54,6 @@ function DonutChart({
   data: { label: string; value: number; color: string }[];
 }) {
   const total = data.reduce((sum, item) => sum + item.value, 0);
-  let offset = 0;
 
   if (!total) {
     return (
@@ -67,32 +66,37 @@ function DonutChart({
     );
   }
 
+  const segments = data.reduce<
+    { label: string; color: string; length: number; offset: number }[]
+  >((acc, item) => {
+    const length = (item.value / total) * 389.56;
+    const prev = acc[acc.length - 1];
+    const currentOffset = prev ? prev.offset + prev.length : 0;
+    acc.push({ label: item.label, color: item.color, length, offset: currentOffset });
+    return acc;
+  }, []);
+
   return (
     <div className="ra-donut-layout">
       <div className="ra-donut-visual">
         <svg viewBox="0 0 160 160" role="img" aria-label="Grievance status distribution">
           <circle cx="80" cy="80" r="62" fill="none" stroke="#edf1f6" strokeWidth="18" />
-          {data.map((item) => {
-            const length = (item.value / total) * 389.56;
-            const currentOffset = offset;
-            offset += length;
-            return (
-              <circle
-                key={item.label}
-                cx="80"
-                cy="80"
-                r="62"
-                fill="none"
-                stroke={item.color}
-                strokeWidth="18"
-                strokeDasharray={`${length} ${389.56 - length}`}
-                strokeDashoffset={-currentOffset}
-                transform="rotate(-90 80 80)"
-                strokeLinecap="butt"
-                className="ra-donut-segment"
-              />
-            );
-          })}
+          {segments.map((seg) => (
+            <circle
+              key={seg.label}
+              cx="80"
+              cy="80"
+              r="62"
+              fill="none"
+              stroke={seg.color}
+              strokeWidth="18"
+              strokeDasharray={`${seg.length} ${389.56 - seg.length}`}
+              strokeDashoffset={-seg.offset}
+              transform="rotate(-90 80 80)"
+              strokeLinecap="butt"
+              className="ra-donut-segment"
+            />
+          ))}
         </svg>
         <div className="ra-donut-center">
           <strong>{formatNumber(total)}</strong>
@@ -160,7 +164,7 @@ export default function ReportsAnalytics() {
   }, []);
 
   useEffect(() => {
-    void loadData();
+    void Promise.resolve().then(loadData);
   }, [loadData]);
 
   const filtered = useMemo(() => records.filter((item) => {

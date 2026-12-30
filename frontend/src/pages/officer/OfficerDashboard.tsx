@@ -119,7 +119,7 @@ export default function OfficerDashboard() {
   }, []);
 
   useEffect(() => {
-    void loadDashboard();
+    void Promise.resolve().then(() => loadDashboard());
   }, [loadDashboard]);
 
   const metrics = useMemo(() => {

@@ -242,6 +242,8 @@ export const citizenApi = {
       taluka_name: string;
       original_language: Language;
       location_description?: string | null;
+      policy_revision?: string;
+      answers?: Record<string, unknown>;
     },
     idempotencyKey?: string,
   ) =>

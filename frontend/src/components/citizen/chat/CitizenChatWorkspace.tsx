@@ -95,18 +95,19 @@ export default function CitizenChatWorkspace() {
     }
   ]);
 
-  useEffect(() => {
-    const suggestedCategory = form.state.aiDraft?.categoryId;
-    if (suggestedCategory) {
-      setCategoryId(suggestedCategory);
-    }
-  }, [form.state.aiDraft?.categoryId]);
   const [input, setInput] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null);
   const [categoryId, setCategoryId] = useState("");
   const [talukaName, setTalukaName] = useState("");
+
+  useEffect(() => {
+    const suggestedCategory = form.state.aiDraft?.categoryId;
+    if (suggestedCategory) {
+      void Promise.resolve().then(() => setCategoryId(suggestedCategory));
+    }
+  }, [form.state.aiDraft?.categoryId]);
   const [schema, setSchema] = useState<PolicyIntakeSchemaResponse | null>(null);
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [evaluation, setEvaluation] = useState<PolicyEvaluateResponse | null>(null);
@@ -152,7 +153,7 @@ export default function CitizenChatWorkspace() {
   };
 
   useEffect(() => {
-    void loadMyGrievances();
+    void Promise.resolve().then(loadMyGrievances);
   }, []);
 
   const addAssistantMessage = (text: string) => {
