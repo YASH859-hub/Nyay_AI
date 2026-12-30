@@ -930,6 +930,7 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
 
             def _insert_att(uploader: UUID, ev_type: str, sha: str, ts: datetime, status: str = "READY") -> UUID:
                 aid = uuid4()
+                shard = aid.hex[:4]
                 session.add(
                     GrievanceAttachment(
                         id=aid,
@@ -937,8 +938,8 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
                         uploaded_by=uploader,
                         evidence_type=ev_type,
                         storage_bucket="grievance-evidence",
-                        storage_object_key=f"ev/{aid}/full.webp",
-                        thumbnail_object_key=f"ev/{aid}/thumb.webp",
+                        storage_object_key=f"v1/{shard}/{aid}/image.webp",
+                        thumbnail_object_key=f"v1/{shard}/{aid}/thumbnail.webp",
                         source_mime_type="image/jpeg",
                         source_size_bytes=1024,
                         source_sha256=sha,
@@ -952,7 +953,7 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
                         content_sha256=sha,
                         thumbnail_sha256=sha,
                         upload_status=status,
-                        request_fingerprint=f"fp-{aid.hex}",
+                        request_fingerprint=f"{aid.hex}{aid.hex}",
                         storage_object_written=True,
                         thumbnail_object_written=True,
                         pending_expires_at=ts + timedelta(hours=1),
@@ -1005,6 +1006,7 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
 
 def test_e06_fix03_fix04_postgres_chronology_and_single_snapshot_load() -> None:
     """FIX-03 & FIX-04 PG17: Real PostgreSQL HotspotAnalyticsService uses GrievanceResolution.resolved_at, preserves NULL idempotency_key, and loads 1 policy snapshot per request."""
+    from datetime import timedelta
     from backend.app.models.grievance import Grievance
     from backend.app.models.grievance_workflow import GrievanceAssignment, GrievanceResolution
     from backend.app.services.hotspots import HotspotAnalyticsService
@@ -1025,30 +1027,34 @@ def test_e06_fix03_fix04_postgres_chronology_and_single_snapshot_load() -> None:
             jan20 = datetime(2026, 1, 20, 10, 0, tzinfo=UTC)
             feb1 = datetime(2026, 2, 1, 10, 0, tzinfo=UTC)
 
-            for gid_val, trk, sub_at, st in (
-                (g1_id, "NS-E06-0001", jan1, "RESOLVED"),
-                (g2_id, "NS-E06-0002", jan20, "SUBMITTED"),
+            for gid_val, sub_at, st in (
+                (g1_id, jan1, "RESOLVED"),
+                (g2_id, jan20, "SUBMITTED"),
             ):
                 session.add(
                     Grievance(
                         id=gid_val,
-                        tracking_number=trk,
+                        tracking_number=f"NYAY-2026-{gid_val.hex[:12].upper()}",
                         citizen_id=cit_id,
+                        title="Water pipeline leakage near Shivaji Nagar",
+                        description="Water pipeline leakage near Shivaji Nagar main road causing water loss.",
                         category_id="C003",
                         department_id="D002",
                         taluka_name="Nanded",
                         location_description="Shivaji Nagar Main Road",
-                        original_text="Water pipeline leakage near main road.",
                         original_language="en",
                         status=st,
                         priority="MEDIUM",
                         sla_days=3,
-                        sla_due_at=sub_at,
+                        sla_due_at=sub_at + timedelta(days=3),
                         is_sensitive=False,
                         identity_hiding=False,
+                        auto_resolution_allowed=False,
+                        submission_channel="WEB",
                         submitted_at=sub_at,
                         updated_at=datetime(2026, 5, 1, tzinfo=UTC),  # Later unrelated updated_at must NOT override GrievanceResolution.resolved_at
                         idempotency_key=None,
+                        request_fingerprint=None,
                     )
                 )
             session.flush()
