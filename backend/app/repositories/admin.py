@@ -8,7 +8,7 @@ import math
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import OperationalError, ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -946,6 +946,148 @@ class AdminRepository:
         self._session.add(membership)
         self._session.flush()
         return membership
+
+    def _table_name(self, base: str) -> str:
+        return f"app.{base}" if _supports_for_update(self._session) else base
+
+    def _uuid_param(self, value: UUID) -> Any:
+        return value if _supports_for_update(self._session) else value.hex
+
+    def insert_admin_assignment(
+        self,
+        *,
+        assignment_id: UUID,
+        grievance_id: UUID,
+        department_id: str,
+        officer_membership_id: UUID,
+        admin_user_id: UUID,
+        assigned_at: datetime,
+        assignment_reason: str,
+    ) -> None:
+        table = self._table_name("grievance_assignments")
+        self._session.execute(
+            text(
+                f"INSERT INTO {table} ("
+                "id, grievance_id, department_id, officer_membership_id, "
+                "assigned_by_membership_id, assigned_by_admin_user_id, "
+                "officer_role_snapshot, assigned_by_role_snapshot, assigned_at, "
+                "assignment_reason, is_active, created_at, updated_at"
+                ") VALUES ("
+                ":id, :grievance_id, :department_id, :officer_membership_id, "
+                "NULL, :admin_user_id, 'OFFICER', 'ADMIN', :assigned_at, "
+                ":assignment_reason, :is_active, :created_at, :updated_at"
+                ")"
+            ),
+            {
+                "id": self._uuid_param(assignment_id),
+                "grievance_id": self._uuid_param(grievance_id),
+                "department_id": department_id,
+                "officer_membership_id": self._uuid_param(officer_membership_id),
+                "admin_user_id": self._uuid_param(admin_user_id),
+                "assigned_at": assigned_at,
+                "assignment_reason": assignment_reason,
+                "is_active": True if _supports_for_update(self._session) else 1,
+                "created_at": assigned_at,
+                "updated_at": assigned_at,
+            },
+        )
+        self._session.flush()
+
+    def end_assignment_by_admin(
+        self,
+        *,
+        assignment_id: UUID,
+        admin_user_id: UUID,
+        ended_at: datetime,
+        end_reason: str,
+    ) -> None:
+        table = self._table_name("grievance_assignments")
+        self._session.execute(
+            text(
+                f"UPDATE {table} SET "
+                "is_active = :is_active, ended_at = :ended_at, "
+                "ended_by_membership_id = NULL, ended_by_admin_user_id = :admin_user_id, "
+                "end_reason = :end_reason, updated_at = :updated_at "
+                "WHERE id = :id"
+            ),
+            {
+                "id": self._uuid_param(assignment_id),
+                "is_active": False if _supports_for_update(self._session) else 0,
+                "ended_at": ended_at,
+                "admin_user_id": self._uuid_param(admin_user_id),
+                "end_reason": end_reason,
+                "updated_at": ended_at,
+            },
+        )
+        self._session.flush()
+
+    def insert_admin_workflow_audit(
+        self,
+        *,
+        audit_id: UUID,
+        grievance_id: UUID,
+        assignment_id: UUID,
+        action_type: str,
+        previous_status: str,
+        new_status: str,
+        admin_user_id: UUID,
+        department_id: str,
+        target_officer_membership_id: UUID,
+        internal_reason: str,
+        grievance_version: int,
+        occurred_at: datetime,
+    ) -> None:
+        table = self._table_name("grievance_workflow_audit")
+        self._session.execute(
+            text(
+                f"INSERT INTO {table} ("
+                "id, grievance_id, assignment_id, action_type, previous_status, new_status, "
+                "actor_membership_id, actor_admin_user_id, actor_role_snapshot, "
+                "department_id, target_officer_membership_id, internal_reason, "
+                "grievance_version, occurred_at"
+                ") VALUES ("
+                ":id, :grievance_id, :assignment_id, :action_type, :previous_status, :new_status, "
+                "NULL, :admin_user_id, 'ADMIN', "
+                ":department_id, :target_officer_membership_id, :internal_reason, "
+                ":grievance_version, :occurred_at"
+                ")"
+            ),
+            {
+                "id": self._uuid_param(audit_id),
+                "grievance_id": self._uuid_param(grievance_id),
+                "assignment_id": self._uuid_param(assignment_id),
+                "action_type": action_type,
+                "previous_status": previous_status,
+                "new_status": new_status,
+                "admin_user_id": self._uuid_param(admin_user_id),
+                "department_id": department_id,
+                "target_officer_membership_id": self._uuid_param(target_officer_membership_id),
+                "internal_reason": internal_reason,
+                "grievance_version": grievance_version,
+                "occurred_at": occurred_at,
+            },
+        )
+        self._session.flush()
+
+    def get_assignment_admin_user_map(self, grievance_id: UUID) -> dict[UUID, UUID]:
+        table = self._table_name("grievance_assignments")
+        try:
+            with self._session.begin_nested():
+                rows = self._session.execute(
+                    text(
+                        f"SELECT id, assigned_by_admin_user_id FROM {table} "
+                        "WHERE grievance_id = :grievance_id AND assigned_by_admin_user_id IS NOT NULL"
+                    ),
+                    {"grievance_id": self._uuid_param(grievance_id)},
+                ).all()
+                result: dict[UUID, UUID] = {}
+                for aid, uid in rows:
+                    aid_uuid = aid if isinstance(aid, UUID) else UUID(str(aid))
+                    uid_uuid = uid if isinstance(uid, UUID) else UUID(str(uid))
+                    result[aid_uuid] = uid_uuid
+                return result
+        except (OperationalError, ProgrammingError):
+            return {}
 
     def add_assignment(self, assignment: GrievanceAssignment) -> GrievanceAssignment:
         self._session.add(assignment)

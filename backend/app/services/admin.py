@@ -757,12 +757,8 @@ class AdminService:
             if a.assigned_by_membership_id is not None
         )
         mem_map = self._repo.membership_id_map(mem_ids)
-        admin_ids = {
-            a.assigned_by_admin_user_id
-            for a in raw_assigns
-            if a.assigned_by_role_snapshot == "ADMIN"
-            and a.assigned_by_admin_user_id is not None
-        }
+        assign_admin_user_map = self._repo.get_assignment_admin_user_map(g.id)
+        admin_ids = set(assign_admin_user_map.values())
         admin_map = self._repo.get_profile_map(admin_ids)
         assignments = tuple(
             AdminAssignmentHistoryItem(
@@ -778,11 +774,12 @@ class AdminService:
                 assigned_by_role=a.assigned_by_role_snapshot,
                 assigned_by_label=(
                     (
-                        admin_map[a.assigned_by_admin_user_id].display_name
+                        admin_map[assign_admin_user_map[a.id]].display_name
                         or "District Administrator"
                     )
                     if a.assigned_by_role_snapshot == "ADMIN"
-                    and a.assigned_by_admin_user_id in admin_map
+                    and a.id in assign_admin_user_map
+                    and assign_admin_user_map[a.id] in admin_map
                     else (
                         mem_map[a.assigned_by_membership_id][1].display_name
                         if a.assigned_by_membership_id in mem_map
@@ -1009,39 +1006,29 @@ class AdminService:
         grievance.version = new_version
         grievance.updated_at = now
 
-        assignment = GrievanceAssignment(
-            id=uuid4(),
+        assignment_id = uuid4()
+        self._repo.insert_admin_assignment(
+            assignment_id=assignment_id,
             grievance_id=grievance.id,
             department_id=grievance.department_id,
             officer_membership_id=membership.id,
-            assigned_by_membership_id=None,
-            assigned_by_admin_user_id=current_user.user_id,
-            officer_role_snapshot="OFFICER",
-            assigned_by_role_snapshot="ADMIN",
+            admin_user_id=current_user.user_id,
             assigned_at=now,
             assignment_reason=payload.assignment_reason.strip(),
-            is_active=True,
-            created_at=now,
-            updated_at=now,
         )
-        self._repo.add_assignment(assignment)
-        self._repo.add_workflow_audit(
-            GrievanceWorkflowAudit(
-                id=uuid4(),
-                grievance_id=grievance.id,
-                assignment_id=assignment.id,
-                action_type="ASSIGN",
-                previous_status=prev_status,
-                new_status=next_status,
-                actor_membership_id=None,
-                actor_admin_user_id=current_user.user_id,
-                actor_role_snapshot="ADMIN",
-                department_id=grievance.department_id,
-                target_officer_membership_id=membership.id,
-                internal_reason=payload.assignment_reason.strip(),
-                grievance_version=new_version,
-                occurred_at=now,
-            )
+        self._repo.insert_admin_workflow_audit(
+            audit_id=uuid4(),
+            grievance_id=grievance.id,
+            assignment_id=assignment_id,
+            action_type="ASSIGN",
+            previous_status=prev_status,
+            new_status=next_status,
+            admin_user_id=current_user.user_id,
+            department_id=grievance.department_id,
+            target_officer_membership_id=membership.id,
+            internal_reason=payload.assignment_reason.strip(),
+            grievance_version=new_version,
+            occurred_at=now,
         )
         seq = self._repo.get_next_event_sequence(grievance.id)
         self._repo.add_grievance_event(
@@ -1066,7 +1053,7 @@ class AdminService:
         self._repo.add_notification_outbox(
             NotificationOutbox(
                 id=uuid4(),
-                event_id=f"admin-assign-{assignment.id.hex[:16]}",
+                event_id=f"admin-assign-{assignment_id.hex[:16]}",
                 action_key=f"admin:assign:{grievance.id}:{new_version}",
                 grievance_id=grievance.id,
                 event_type="GRIEVANCE_ASSIGNED",
@@ -1097,7 +1084,7 @@ class AdminService:
         return AdminAssignmentActionResponse(
             grievance_id=grievance.id,
             tracking_number=grievance.tracking_number,
-            assignment_id=assignment.id,
+            assignment_id=assignment_id,
             department_id=grievance.department_id,
             officer_membership_id=membership.id,
             officer_display_name=officer_profile.display_name,
@@ -1152,51 +1139,40 @@ class AdminService:
         )
         prev_officer_mem_id = current_active.officer_membership_id
         prev_status = grievance.status
-        current_active.is_active = False
-        current_active.ended_at = now
-        current_active.ended_by_membership_id = None
-        current_active.ended_by_admin_user_id = current_user.user_id
-        current_active.end_reason = payload.reason.strip()
-        current_active.updated_at = now
-        self._repo.flush()
+        self._repo.end_assignment_by_admin(
+            assignment_id=current_active.id,
+            admin_user_id=current_user.user_id,
+            ended_at=now,
+            end_reason=payload.reason.strip(),
+        )
 
         new_version = grievance.version + 1
         grievance.version = new_version
         grievance.updated_at = now
 
-        assignment = GrievanceAssignment(
-            id=uuid4(),
+        assignment_id = uuid4()
+        self._repo.insert_admin_assignment(
+            assignment_id=assignment_id,
             grievance_id=grievance.id,
             department_id=grievance.department_id,
             officer_membership_id=membership.id,
-            assigned_by_membership_id=None,
-            assigned_by_admin_user_id=current_user.user_id,
-            officer_role_snapshot="OFFICER",
-            assigned_by_role_snapshot="ADMIN",
+            admin_user_id=current_user.user_id,
             assigned_at=now,
             assignment_reason=payload.reason.strip(),
-            is_active=True,
-            created_at=now,
-            updated_at=now,
         )
-        self._repo.add_assignment(assignment)
-        self._repo.add_workflow_audit(
-            GrievanceWorkflowAudit(
-                id=uuid4(),
-                grievance_id=grievance.id,
-                assignment_id=assignment.id,
-                action_type="REASSIGN",
-                previous_status=prev_status,
-                new_status=prev_status,
-                actor_membership_id=None,
-                actor_admin_user_id=current_user.user_id,
-                actor_role_snapshot="ADMIN",
-                department_id=grievance.department_id,
-                target_officer_membership_id=membership.id,
-                internal_reason=payload.reason.strip(),
-                grievance_version=new_version,
-                occurred_at=now,
-            )
+        self._repo.insert_admin_workflow_audit(
+            audit_id=uuid4(),
+            grievance_id=grievance.id,
+            assignment_id=assignment_id,
+            action_type="REASSIGN",
+            previous_status=prev_status,
+            new_status=prev_status,
+            admin_user_id=current_user.user_id,
+            department_id=grievance.department_id,
+            target_officer_membership_id=membership.id,
+            internal_reason=payload.reason.strip(),
+            grievance_version=new_version,
+            occurred_at=now,
         )
         seq = self._repo.get_next_event_sequence(grievance.id)
         self._repo.add_grievance_event(
@@ -1222,7 +1198,7 @@ class AdminService:
         self._repo.add_notification_outbox(
             NotificationOutbox(
                 id=uuid4(),
-                event_id=f"admin-reassign-{assignment.id.hex[:16]}",
+                event_id=f"admin-reassign-{assignment_id.hex[:16]}",
                 action_key=f"admin:reassign:{grievance.id}:{new_version}",
                 grievance_id=grievance.id,
                 event_type="GRIEVANCE_ASSIGNED",
@@ -1257,7 +1233,7 @@ class AdminService:
         return AdminAssignmentActionResponse(
             grievance_id=grievance.id,
             tracking_number=grievance.tracking_number,
-            assignment_id=assignment.id,
+            assignment_id=assignment_id,
             department_id=grievance.department_id,
             officer_membership_id=membership.id,
             officer_display_name=officer_profile.display_name,

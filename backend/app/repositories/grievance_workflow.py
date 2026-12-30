@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy import and_, case, func, literal_column, or_, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
@@ -689,7 +689,8 @@ class GrievanceWorkflowRepository:
         )
         if admin_prof is not None:
             stmt = stmt.outerjoin(
-                admin_prof, admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id
+                admin_prof,
+                admin_prof.id == literal_column("grievance_assignments.assigned_by_admin_user_id"),
             )
         stmt = stmt.where(
             GrievanceAssignment.grievance_id.in_(list(grievance_ids)),
@@ -830,10 +831,10 @@ class GrievanceWorkflowRepository:
         if assigned_admin_prof is not None and ended_admin_prof is not None:
             stmt = stmt.outerjoin(
                 assigned_admin_prof,
-                assigned_admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id,
+                assigned_admin_prof.id == literal_column("grievance_assignments.assigned_by_admin_user_id"),
             ).outerjoin(
                 ended_admin_prof,
-                ended_admin_prof.id == GrievanceAssignment.ended_by_admin_user_id,
+                ended_admin_prof.id == literal_column("grievance_assignments.ended_by_admin_user_id"),
             )
         stmt = (
             stmt.where(GrievanceAssignment.grievance_id == grievance_id)
@@ -917,7 +918,7 @@ class GrievanceWorkflowRepository:
         if actor_admin_prof is not None:
             stmt = stmt.outerjoin(
                 actor_admin_prof,
-                actor_admin_prof.id == GrievanceWorkflowAudit.actor_admin_user_id,
+                actor_admin_prof.id == literal_column("grievance_workflow_audit.actor_admin_user_id"),
             )
         stmt = (
             stmt.where(GrievanceWorkflowAudit.grievance_id == grievance_id)
@@ -1115,10 +1116,10 @@ class GrievanceWorkflowRepository:
         if assigned_admin_prof is not None and ended_admin_prof is not None:
             stmt = stmt.outerjoin(
                 assigned_admin_prof,
-                assigned_admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id,
+                assigned_admin_prof.id == literal_column("grievance_assignments.assigned_by_admin_user_id"),
             ).outerjoin(
                 ended_admin_prof,
-                ended_admin_prof.id == GrievanceAssignment.ended_by_admin_user_id,
+                ended_admin_prof.id == literal_column("grievance_assignments.ended_by_admin_user_id"),
             )
         stmt = (
             stmt.where(GrievanceAssignment.id == assignment_id)

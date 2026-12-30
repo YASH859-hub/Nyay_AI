@@ -69,6 +69,10 @@ def admin_env():
         AdminAuditEvent.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE grievance_assignments ADD COLUMN assigned_by_admin_user_id CHAR(32)")
+        conn.exec_driver_sql("ALTER TABLE grievance_assignments ADD COLUMN ended_by_admin_user_id CHAR(32)")
+        conn.exec_driver_sql("ALTER TABLE grievance_workflow_audit ADD COLUMN actor_admin_user_id CHAR(32)")
     SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
     now = datetime.now(timezone.utc)
