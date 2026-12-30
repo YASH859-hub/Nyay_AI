@@ -2168,6 +2168,228 @@
         }
       }
     },
+    "/api/v1/followups/me": {
+      "get": {
+        "tags": [
+          "Citizen Follow-Ups"
+        ],
+        "summary": "List authenticated citizen's pending and past follow-ups",
+        "operationId": "listMyFollowups",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "active_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Active Only"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitizenFollowupListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/grievances/{grievance_id}/followups": {
+      "get": {
+        "tags": [
+          "Citizen Follow-Ups"
+        ],
+        "summary": "List citizen follow-ups for one owned grievance",
+        "operationId": "listGrievanceFollowups",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "grievance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Grievance Id"
+            }
+          },
+          {
+            "name": "active_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Active Only"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitizenFollowupListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/grievances": {
       "post": {
         "tags": [
@@ -3996,6 +4218,565 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/staff/followups": {
+      "get": {
+        "tags": [
+          "Staff Follow-Ups"
+        ],
+        "summary": "List department-scoped citizen follow-ups for authorized staff",
+        "operationId": "listStaffFollowups",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Id"
+            }
+          },
+          {
+            "name": "awaiting_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Awaiting Only"
+            }
+          },
+          {
+            "name": "reminder_overdue",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Reminder Overdue"
+            }
+          },
+          {
+            "name": "human_review_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Human Review Only"
+            }
+          },
+          {
+            "name": "critical_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Critical Only"
+            }
+          },
+          {
+            "name": "followup_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "MISSING_INFORMATION",
+                    "INVALID_INFORMATION",
+                    "CITIZEN_CLARIFICATION",
+                    "ADDITIONAL_EVIDENCE",
+                    "RESOLUTION_CONFIRMATION"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Followup Type"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffFollowupListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/staff/followups/summary": {
+      "get": {
+        "tags": [
+          "Staff Follow-Ups"
+        ],
+        "summary": "Get operational follow-up and human-intervention summary for authorized departments",
+        "operationId": "getStaffFollowupSummary",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffFollowupSummaryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/staff/followups/{followup_id}": {
+      "get": {
+        "tags": [
+          "Staff Follow-Ups"
+        ],
+        "summary": "Get detailed follow-up and audit timeline for authorized staff",
+        "operationId": "getStaffFollowupDetail",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "followup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Followup Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffFollowupDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/staff/grievances/{grievance_id}/followups": {
+      "post": {
+        "tags": [
+          "Staff Follow-Ups"
+        ],
+        "summary": "Create a citizen follow-up request on an open department grievance",
+        "operationId": "createStaffGrievanceFollowup",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "grievance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Grievance Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffFollowupCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffFollowupDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/staff/followups/{followup_id}/acknowledge": {
+      "post": {
+        "tags": [
+          "Staff Follow-Ups"
+        ],
+        "summary": "Acknowledge human-intervention responsibility for a follow-up",
+        "operationId": "acknowledgeStaffFollowup",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "followup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Followup Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StaffFollowupAcknowledgeRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffFollowupAcknowledgeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         }
       }
@@ -8413,6 +9194,211 @@
         "title": "CitizenFeedbackItem",
         "description": "Citizen-safe feedback decision view for a resolution cycle."
       },
+      "CitizenFollowupListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CitizenFollowupResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Page Size"
+          },
+          "total_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Items"
+          },
+          "total_pages": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Pages"
+          },
+          "has_next": {
+            "type": "boolean",
+            "title": "Has Next"
+          },
+          "has_previous": {
+            "type": "boolean",
+            "title": "Has Previous"
+          },
+          "action_required_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Action Required Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total_items",
+          "total_pages",
+          "has_next",
+          "has_previous",
+          "action_required_count"
+        ],
+        "title": "CitizenFollowupListResponse",
+        "description": "Paginated citizen follow-up inbox response."
+      },
+      "CitizenFollowupResponse": {
+        "properties": {
+          "followup_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Followup Id"
+          },
+          "grievance_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grievance Id"
+          },
+          "tracking_number": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Tracking Number"
+          },
+          "followup_type": {
+            "type": "string",
+            "enum": [
+              "MISSING_INFORMATION",
+              "INVALID_INFORMATION",
+              "CITIZEN_CLARIFICATION",
+              "ADDITIONAL_EVIDENCE",
+              "RESOLUTION_CONFIRMATION"
+            ],
+            "title": "Followup Type"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AWAITING_RESPONSE",
+              "REMINDER_SCHEDULED",
+              "REMINDER_SENT",
+              "RESPONSE_RECEIVED",
+              "ACTION_REQUIRED",
+              "HUMAN_REVIEW_REQUIRED",
+              "CANCELLED",
+              "SUPERSEDED",
+              "COMPLETED"
+            ],
+            "title": "Status"
+          },
+          "requires_action": {
+            "type": "boolean",
+            "title": "Requires Action"
+          },
+          "requested_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Requested Fields",
+            "default": []
+          },
+          "reminder_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Reminder Count"
+          },
+          "next_reminder_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Reminder At"
+          },
+          "human_review_required": {
+            "type": "boolean",
+            "title": "Human Review Required",
+            "default": false
+          },
+          "preferred_language": {
+            "$ref": "#/components/schemas/PreferredLanguage",
+            "default": "mr"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Message"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "PROVIDE_INFORMATION",
+              "UPLOAD_EVIDENCE",
+              "CONFIRM_RESOLUTION",
+              "DISPUTE_RESOLUTION",
+              "VIEW_STATUS"
+            ],
+            "title": "Action"
+          },
+          "original_requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Original Requested At"
+          },
+          "responded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responded At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "followup_id",
+          "grievance_id",
+          "tracking_number",
+          "followup_type",
+          "status",
+          "requires_action",
+          "reminder_count",
+          "message",
+          "action",
+          "original_requested_at"
+        ],
+        "title": "CitizenFollowupResponse",
+        "description": "Citizen-facing privacy-safe follow-up contract for Haroon's frontend."
+      },
       "CitizenGrievanceDetail": {
         "properties": {
           "grievance_id": {
@@ -11939,6 +12925,752 @@
         "title": "StaffAssignmentSummary",
         "description": "Operational assignment metadata visible to authorized department staff."
       },
+      "StaffFollowupAcknowledgeRequest": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StaffFollowupAcknowledgeRequest",
+        "description": "Authorized staff acknowledgement accepting human-intervention attention responsibility."
+      },
+      "StaffFollowupAcknowledgeResponse": {
+        "properties": {
+          "followup_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Followup Id"
+          },
+          "grievance_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grievance Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AWAITING_RESPONSE",
+              "REMINDER_SCHEDULED",
+              "REMINDER_SENT",
+              "RESPONSE_RECEIVED",
+              "ACTION_REQUIRED",
+              "HUMAN_REVIEW_REQUIRED",
+              "CANCELLED",
+              "SUPERSEDED",
+              "COMPLETED"
+            ],
+            "title": "Status"
+          },
+          "human_review_required": {
+            "type": "boolean",
+            "title": "Human Review Required"
+          },
+          "human_acknowledged_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Human Acknowledged At"
+          },
+          "grievance_auto_closed": {
+            "type": "boolean",
+            "title": "Grievance Auto Closed",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "followup_id",
+          "grievance_id",
+          "status",
+          "human_review_required",
+          "human_acknowledged_at"
+        ],
+        "title": "StaffFollowupAcknowledgeResponse",
+        "description": "Acknowledgement confirmation (never automatically resolves or closes the grievance)."
+      },
+      "StaffFollowupCreateRequest": {
+        "properties": {
+          "followup_type": {
+            "type": "string",
+            "enum": [
+              "MISSING_INFORMATION",
+              "INVALID_INFORMATION",
+              "CITIZEN_CLARIFICATION",
+              "ADDITIONAL_EVIDENCE",
+              "RESOLUTION_CONFIRMATION"
+            ],
+            "title": "Followup Type"
+          },
+          "requested_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Requested Fields"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "followup_type"
+        ],
+        "title": "StaffFollowupCreateRequest",
+        "description": "Authorized staff request to create a citizen follow-up on an open grievance."
+      },
+      "StaffFollowupDetailResponse": {
+        "properties": {
+          "followup_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Followup Id"
+          },
+          "grievance_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grievance Id"
+          },
+          "tracking_number": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Tracking Number"
+          },
+          "department_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Department Id"
+          },
+          "grievance_status": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Grievance Status"
+          },
+          "grievance_priority": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Grievance Priority"
+          },
+          "followup_type": {
+            "type": "string",
+            "enum": [
+              "MISSING_INFORMATION",
+              "INVALID_INFORMATION",
+              "CITIZEN_CLARIFICATION",
+              "ADDITIONAL_EVIDENCE",
+              "RESOLUTION_CONFIRMATION"
+            ],
+            "title": "Followup Type"
+          },
+          "request_generation": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Request Generation"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AWAITING_RESPONSE",
+              "REMINDER_SCHEDULED",
+              "REMINDER_SENT",
+              "RESPONSE_RECEIVED",
+              "ACTION_REQUIRED",
+              "HUMAN_REVIEW_REQUIRED",
+              "CANCELLED",
+              "SUPERSEDED",
+              "COMPLETED"
+            ],
+            "title": "Status"
+          },
+          "requested_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Requested Fields",
+            "default": []
+          },
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version"
+          },
+          "policy_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Revision"
+          },
+          "original_requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Original Requested At"
+          },
+          "response_due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Due At"
+          },
+          "next_reminder_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Reminder At"
+          },
+          "last_reminder_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reminder At"
+          },
+          "reminder_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Reminder Count"
+          },
+          "maximum_reminders": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Maximum Reminders"
+          },
+          "urgency_level": {
+            "type": "string",
+            "enum": [
+              "ORDINARY",
+              "ELEVATED",
+              "CRITICAL"
+            ],
+            "title": "Urgency Level"
+          },
+          "is_sensitive_masked": {
+            "type": "boolean",
+            "title": "Is Sensitive Masked",
+            "default": false
+          },
+          "human_review_required": {
+            "type": "boolean",
+            "title": "Human Review Required",
+            "default": false
+          },
+          "human_review_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Review Reason"
+          },
+          "human_acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Acknowledged At"
+          },
+          "responded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responded At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/StaffFollowupEventItem"
+            },
+            "type": "array",
+            "title": "Events",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "followup_id",
+          "grievance_id",
+          "tracking_number",
+          "department_id",
+          "grievance_status",
+          "grievance_priority",
+          "followup_type",
+          "request_generation",
+          "status",
+          "policy_version",
+          "original_requested_at",
+          "reminder_count",
+          "maximum_reminders",
+          "urgency_level",
+          "version"
+        ],
+        "title": "StaffFollowupDetailResponse",
+        "description": "Detailed staff follow-up view including append-only audit timeline."
+      },
+      "StaffFollowupEventItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "event_type": {
+            "type": "string",
+            "title": "Event Type"
+          },
+          "actor_role": {
+            "type": "string",
+            "title": "Actor Role"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "summary_redacted": {
+            "type": "string",
+            "title": "Summary Redacted"
+          },
+          "policy_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Revision"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "event_type",
+          "actor_role",
+          "summary_redacted",
+          "occurred_at"
+        ],
+        "title": "StaffFollowupEventItem",
+        "description": "Redacted audit event entry for staff inspection of a citizen follow-up."
+      },
+      "StaffFollowupItem": {
+        "properties": {
+          "followup_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Followup Id"
+          },
+          "grievance_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grievance Id"
+          },
+          "tracking_number": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Tracking Number"
+          },
+          "department_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Department Id"
+          },
+          "grievance_status": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Grievance Status"
+          },
+          "grievance_priority": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Grievance Priority"
+          },
+          "followup_type": {
+            "type": "string",
+            "enum": [
+              "MISSING_INFORMATION",
+              "INVALID_INFORMATION",
+              "CITIZEN_CLARIFICATION",
+              "ADDITIONAL_EVIDENCE",
+              "RESOLUTION_CONFIRMATION"
+            ],
+            "title": "Followup Type"
+          },
+          "request_generation": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Request Generation"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AWAITING_RESPONSE",
+              "REMINDER_SCHEDULED",
+              "REMINDER_SENT",
+              "RESPONSE_RECEIVED",
+              "ACTION_REQUIRED",
+              "HUMAN_REVIEW_REQUIRED",
+              "CANCELLED",
+              "SUPERSEDED",
+              "COMPLETED"
+            ],
+            "title": "Status"
+          },
+          "requested_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Requested Fields",
+            "default": []
+          },
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version"
+          },
+          "policy_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Revision"
+          },
+          "original_requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Original Requested At"
+          },
+          "response_due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Due At"
+          },
+          "next_reminder_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Reminder At"
+          },
+          "last_reminder_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reminder At"
+          },
+          "reminder_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Reminder Count"
+          },
+          "maximum_reminders": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Maximum Reminders"
+          },
+          "urgency_level": {
+            "type": "string",
+            "enum": [
+              "ORDINARY",
+              "ELEVATED",
+              "CRITICAL"
+            ],
+            "title": "Urgency Level"
+          },
+          "is_sensitive_masked": {
+            "type": "boolean",
+            "title": "Is Sensitive Masked",
+            "default": false
+          },
+          "human_review_required": {
+            "type": "boolean",
+            "title": "Human Review Required",
+            "default": false
+          },
+          "human_review_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Review Reason"
+          },
+          "human_acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Acknowledged At"
+          },
+          "responded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responded At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "followup_id",
+          "grievance_id",
+          "tracking_number",
+          "department_id",
+          "grievance_status",
+          "grievance_priority",
+          "followup_type",
+          "request_generation",
+          "status",
+          "policy_version",
+          "original_requested_at",
+          "reminder_count",
+          "maximum_reminders",
+          "urgency_level",
+          "version"
+        ],
+        "title": "StaffFollowupItem",
+        "description": "Department-scoped staff view of a citizen follow-up."
+      },
+      "StaffFollowupListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StaffFollowupItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Page Size"
+          },
+          "total_items": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Items"
+          },
+          "total_pages": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Pages"
+          },
+          "has_next": {
+            "type": "boolean",
+            "title": "Has Next"
+          },
+          "has_previous": {
+            "type": "boolean",
+            "title": "Has Previous"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total_items",
+          "total_pages",
+          "has_next",
+          "has_previous"
+        ],
+        "title": "StaffFollowupListResponse",
+        "description": "Paginated department-scoped staff follow-up queue."
+      },
+      "StaffFollowupSummaryResponse": {
+        "properties": {
+          "awaiting_response_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Awaiting Response Count"
+          },
+          "reminder_overdue_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Reminder Overdue Count"
+          },
+          "human_review_required_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Human Review Required Count"
+          },
+          "critical_active_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Critical Active Count"
+          },
+          "unacknowledged_intervention_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Unacknowledged Intervention Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "awaiting_response_count",
+          "reminder_overdue_count",
+          "human_review_required_count",
+          "critical_active_count",
+          "unacknowledged_intervention_count"
+        ],
+        "title": "StaffFollowupSummaryResponse",
+        "description": "Operational counters for authorized staff departments."
+      },
       "StaffGrievanceDetail": {
         "properties": {
           "grievance_id": {
@@ -12424,6 +14156,11 @@
               "SLA_WARNING",
               "RESOLUTION_PROPOSED",
               "GRIEVANCE_REOPENED",
+              "CITIZEN_INFORMATION_REQUESTED",
+              "CITIZEN_REMINDER",
+              "RESOLUTION_CONFIRMATION_REMINDER",
+              "CITIZEN_RESPONSE_RECEIVED",
+              "HUMAN_INTERVENTION_REQUIRED",
               "REMINDER",
               "ESCALATION"
             ],

@@ -195,6 +195,15 @@ class Settings(BaseSettings):
     sla_monitor_batch_size: int = Field(default=50, ge=1, le=500)
     sla_monitor_warning_hours: int = Field(default=24, ge=1, le=168)
 
+    e05_followup_enabled: bool = True
+    e05_reminders_enabled: bool = True
+    e05_first_reminder_hours: int = Field(default=24, ge=1, le=720)
+    e05_second_reminder_hours: int = Field(default=48, ge=1, le=720)
+    e05_final_reminder_hours: int = Field(default=72, ge=1, le=720)
+    e05_max_reminders: int = Field(default=3, ge=0, le=20)
+    e05_monitor_batch_size: int = Field(default=50, ge=1, le=500)
+    e05_human_review_after_hours: int = Field(default=96, ge=1, le=1440)
+
     evidence_enabled: bool = False
     evidence_storage_provider: Literal["supabase"] = "supabase"
     evidence_storage_bucket: str = "grievance-evidence"
