@@ -29,7 +29,7 @@ export default function UpdateGrievance() {
     setAiLoading(true);
     setAiError("");
     try {
-      const response = await staffApi.analyzeCopilot(id, "RESOLUTION_REVIEW");
+      const response = await staffApi.analyzeCopilot(id, "FULL_LIFECYCLE");
       setAiProposal(response.data);
     } catch {
       setAiError("AI resolution proposal is currently unavailable. You can still enter the resolution manually.");
@@ -187,11 +187,27 @@ export default function UpdateGrievance() {
                   </button>
                 </div>
                 {aiError && <p className="ug-help" style={{ color: "#b91c1c", marginTop: 8 }}>{aiError}</p>}
-                {aiProposal?.a06?.proposed_action_redacted && (
+                {aiProposal?.a06 && (
                   <div style={{ marginTop: 10 }}>
+                    {aiProposal.a05 && (
+                      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 8, fontSize: "0.82rem", color: "#1e3a8a" }}>
+                        <span><strong>Predicted:</strong> {aiProposal.a05.median_resolution_days != null ? `~${aiProposal.a05.median_resolution_days.toFixed(1)}d` : "Within SLA"}</span>
+                        <span><strong>Risk:</strong> {aiProposal.a05.risk_level || "STANDARD"}</span>
+                        <span><strong>Lane:</strong> {(aiProposal.a05.recommended_queue_lane || "STANDARD").replaceAll("_", " ")}</span>
+                      </div>
+                    )}
                     <p style={{ margin: "0 0 8px", fontSize: "0.9rem", color: "#1e293b", lineHeight: 1.5 }}>
-                      {aiProposal.a06.proposed_action_redacted}
+                      {aiProposal.a06.problem_assessment || aiProposal.a06.proposed_action_redacted}
                     </p>
+                    {aiProposal.a06.resolution_steps && aiProposal.a06.resolution_steps.length > 0 && (
+                      <ol style={{ margin: "0 0 8px", paddingLeft: 18, fontSize: "0.85rem", color: "#334155", lineHeight: 1.45 }}>
+                        {aiProposal.a06.resolution_steps.map((step) => (
+                          <li key={step.step_number}>
+                            <strong>{step.title}</strong> ({step.responsible_party}): {step.detail}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                       <small style={{ color: "#475569" }}>
                         Advisory proposal only — officer verification and citizen confirmation required.
@@ -199,7 +215,13 @@ export default function UpdateGrievance() {
                       <button
                         type="button"
                         className="ug-secondary"
-                        onClick={() => setSummary(aiProposal.a06?.proposed_action_redacted || "")}
+                        onClick={() => {
+                          const steps = aiProposal.a06?.resolution_steps || [];
+                          const formatted = steps.length > 0
+                            ? steps.map((s) => `${s.step_number}. ${s.title}: ${s.detail}`).join("\n")
+                            : (aiProposal.a06?.proposed_action_redacted || "");
+                          setSummary(formatted.slice(0, 2000));
+                        }}
                       >
                         Use as Resolution Summary
                       </button>

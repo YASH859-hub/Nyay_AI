@@ -1629,10 +1629,30 @@
             "title": "Case Verified From Db",
             "type": "boolean"
           },
+          "citizen_next_steps": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Citizen Next Steps",
+            "type": "array"
+          },
           "dispute_rights_preserved": {
             "default": true,
             "title": "Dispute Rights Preserved",
             "type": "boolean"
+          },
+          "estimated_timeline_note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Timeline Note"
           },
           "evidence_refs": {
             "default": [],
@@ -1663,6 +1683,26 @@
               }
             ],
             "title": "Latest Feedback Decision"
+          },
+          "preventive_measures": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Preventive Measures",
+            "type": "array"
+          },
+          "problem_assessment": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem Assessment"
           },
           "proposal_status": {
             "enum": [
@@ -1705,6 +1745,23 @@
               }
             ],
             "title": "Resolution Cycle"
+          },
+          "resolution_steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ResolutionStepItem"
+            },
+            "title": "Resolution Steps",
+            "type": "array"
+          },
+          "synthesis_mode": {
+            "default": "DETERMINISTIC_PLAYBOOK",
+            "enum": [
+              "LLM_GROUNDED",
+              "DETERMINISTIC_PLAYBOOK"
+            ],
+            "title": "Synthesis Mode",
+            "type": "string"
           },
           "veto_reasons": {
             "default": [],
@@ -2606,19 +2663,150 @@
         "title": "CitizenAIIntakeResponse",
         "type": "object"
       },
+      "CitizenAIPredictionSummary": {
+        "additionalProperties": false,
+        "description": "Allowlisted citizen-safe SLA and deadline prediction derived from Agent A05.",
+        "properties": {
+          "deadline_risk": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "warning",
+                  "overdue"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Risk"
+          },
+          "escalation_recommended": {
+            "default": false,
+            "title": "Escalation Recommended",
+            "type": "boolean"
+          },
+          "historical_sample_size": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Historical Sample Size",
+            "type": "integer"
+          },
+          "official_sla_days": {
+            "title": "Official Sla Days",
+            "type": "integer"
+          },
+          "on_time_probability_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Time Probability Pct"
+          },
+          "predicted_resolution_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Resolution Days"
+          },
+          "prediction_available": {
+            "default": false,
+            "title": "Prediction Available",
+            "type": "boolean"
+          },
+          "prediction_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prediction Reason"
+          },
+          "recommended_queue_lane": {
+            "default": "STANDARD",
+            "title": "Recommended Queue Lane",
+            "type": "string"
+          },
+          "risk_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "LOW",
+                  "MEDIUM",
+                  "HIGH",
+                  "CRITICAL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Level"
+          }
+        },
+        "required": [
+          "official_sla_days"
+        ],
+        "title": "CitizenAIPredictionSummary",
+        "type": "object"
+      },
       "CitizenAIResolutionGuidanceResponse": {
         "additionalProperties": false,
-        "description": "Citizen-safe, advisory-only AI expected resolution guidance for an owned grievance.",
+        "description": "Citizen-safe, advisory-only 6-agent AI resolution analysis for an owned grievance.",
         "properties": {
           "advisory_note": {
             "minLength": 1,
             "title": "Advisory Note",
             "type": "string"
           },
+          "agent_pipeline": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CitizenAgentStepSummary"
+            },
+            "title": "Agent Pipeline",
+            "type": "array"
+          },
+          "citizen_next_steps": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Citizen Next Steps",
+            "type": "array"
+          },
           "department_name": {
             "minLength": 1,
             "title": "Department Name",
             "type": "string"
+          },
+          "estimated_timeline_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Timeline Note"
           },
           "expected_sla_days": {
             "title": "Expected Sla Days",
@@ -2633,21 +2821,75 @@
             "title": "Guidance Available",
             "type": "boolean"
           },
+          "historical_precedents_used": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Historical Precedents Used",
+            "type": "integer"
+          },
           "is_advisory_only": {
             "const": true,
             "default": true,
             "title": "Is Advisory Only",
             "type": "boolean"
           },
+          "is_recurring_area_issue": {
+            "default": false,
+            "title": "Is Recurring Area Issue",
+            "type": "boolean"
+          },
           "is_sensitive": {
             "title": "Is Sensitive",
             "type": "boolean"
+          },
+          "prediction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitizenAIPredictionSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preventive_measures": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Preventive Measures",
+            "type": "array"
+          },
+          "problem_assessment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem Assessment"
+          },
+          "related_active_cases_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Related Active Cases Count",
+            "type": "integer"
           },
           "requires_officer_verification": {
             "const": true,
             "default": true,
             "title": "Requires Officer Verification",
             "type": "boolean"
+          },
+          "resolution_steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ResolutionStepItem"
+            },
+            "title": "Resolution Steps",
+            "type": "array"
           },
           "status": {
             "minLength": 1,
@@ -2664,6 +2906,15 @@
               }
             ],
             "title": "Suggested Resolution"
+          },
+          "synthesis_mode": {
+            "default": "DETERMINISTIC_PLAYBOOK",
+            "enum": [
+              "LLM_GROUNDED",
+              "DETERMINISTIC_PLAYBOOK"
+            ],
+            "title": "Synthesis Mode",
+            "type": "string"
           },
           "tracking_number": {
             "minLength": 1,
@@ -2682,6 +2933,50 @@
           "advisory_note"
         ],
         "title": "CitizenAIResolutionGuidanceResponse",
+        "type": "object"
+      },
+      "CitizenAgentStepSummary": {
+        "additionalProperties": false,
+        "description": "Privacy-safe citizen-visible execution summary for one V9 agent (A01-A06).",
+        "properties": {
+          "agent_id": {
+            "enum": [
+              "A01",
+              "A02",
+              "A03",
+              "A04",
+              "A05",
+              "A06"
+            ],
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "status": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "label",
+          "status",
+          "summary"
+        ],
+        "title": "CitizenAgentStepSummary",
         "type": "object"
       },
       "CitizenFeedbackAction": {
@@ -6428,6 +6723,44 @@
         ],
         "title": "ReopeningSource",
         "type": "string"
+      },
+      "ResolutionStepItem": {
+        "additionalProperties": false,
+        "description": "Single actionable resolution step synthesized by Agent A06.",
+        "properties": {
+          "detail": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Detail",
+            "type": "string"
+          },
+          "responsible_party": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Responsible Party",
+            "type": "string"
+          },
+          "step_number": {
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Step Number",
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_number",
+          "title",
+          "detail",
+          "responsible_party"
+        ],
+        "title": "ResolutionStepItem",
+        "type": "object"
       },
       "ResolvedAdministrativeLocation": {
         "additionalProperties": false,

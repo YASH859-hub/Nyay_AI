@@ -1530,21 +1530,41 @@ def test_citizen_resolution_guidance_non_sensitive_sensitive_and_auth():
         preferred_language=PreferredLanguage.ENGLISH,
     )
 
-    # 1. Non-sensitive water supply grievance returns advisory A06 guidance
+    # 1. Non-sensitive water supply grievance runs A01-A06 pipeline & returns detailed guidance
     water_res = svc.get_citizen_resolution_guidance(cit_user, grievance_id=g_water)
     assert water_res.guidance_available is True
     assert water_res.is_sensitive is False
     assert water_res.is_advisory_only is True
     assert water_res.requires_officer_verification is True
     assert water_res.expected_sla_days == 3
+    assert water_res.synthesis_mode == "DETERMINISTIC_PLAYBOOK"
     assert water_res.suggested_resolution is not None
     assert "Water" in water_res.suggested_resolution or "supply" in water_res.suggested_resolution.lower()
+    assert water_res.problem_assessment is not None and len(water_res.problem_assessment) >= 20
+    assert len(water_res.resolution_steps) >= 3
+    assert len(water_res.citizen_next_steps) >= 2
+    assert len(water_res.preventive_measures) >= 1
+    assert water_res.estimated_timeline_note is not None
+    assert [step.agent_id for step in water_res.agent_pipeline] == [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+    ]
+    assert water_res.prediction is not None
+    assert water_res.prediction.official_sla_days == 3
 
-    # 2. Sensitive grievance suppresses AI proposal
+    # 2. Sensitive grievance suppresses AI proposal and short-circuits at A02
     sens_res = svc.get_citizen_resolution_guidance(cit_user, grievance_id=g_sens)
     assert sens_res.guidance_available is False
     assert sens_res.is_sensitive is True
     assert sens_res.suggested_resolution is None
+    assert sens_res.resolution_steps == ()
+    assert len(sens_res.agent_pipeline) == 1
+    assert sens_res.agent_pipeline[0].agent_id == "A02"
+    assert sens_res.agent_pipeline[0].status == "PROTECTED"
 
     # 3. Another citizen cannot view unowned grievance
     with pytest.raises(ResourceNotFoundError):
@@ -1553,3 +1573,228 @@ def test_citizen_resolution_guidance_non_sensitive_sensitive_and_auth():
     # 4. Non-citizen role is rejected
     with pytest.raises(AuthorizationError):
         svc.get_citizen_resolution_guidance(staff_user, grievance_id=g_water)
+
+
+def test_citizen_resolution_guidance_full_6_agent_llm_grounded_and_security_guards():
+    from datetime import UTC, date, datetime, timedelta
+    from types import SimpleNamespace
+    import uuid
+
+    cit_id = uuid.uuid4()
+    g_water = uuid.uuid4()
+    g_sens = uuid.uuid4()
+    now = datetime.now(UTC)
+
+    rows = {
+        (cit_id, g_water): SimpleNamespace(
+            id=g_water,
+            tracking_number="NYAY-2026-PIPE7777",
+            status="SUBMITTED",
+            title="Water drainage pipe shrinkage at Vishnupuri Nanded",
+            description="Water supply and drainage pipe has shrunk and leaked near Vishnupuri colony road causing stagnant water.",
+            location_description="Vishnupuri Colony Road",
+            taluka_name="Nanded",
+            original_language="en",
+            category_id="C003",
+            department_id="D002",
+            department_name="Water Supply Department",
+            priority="MEDIUM",
+            sla_days=3,
+            submitted_at=now - timedelta(hours=2),
+            sla_due_at=now + timedelta(days=3),
+            auto_resolution_allowed=True,
+            is_sensitive=False,
+            identity_hiding=False,
+            current_category_sensitive=False,
+            current_category_identity_hiding=False,
+        ),
+        (cit_id, g_sens): SimpleNamespace(
+            id=g_sens,
+            tracking_number="NYAY-2026-PRIV9999",
+            status="SUBMITTED",
+            title="Protected case",
+            description="Protected case content",
+            location_description=None,
+            taluka_name="Nanded",
+            original_language="en",
+            category_id="C017",
+            department_id="D012",
+            department_name="Women and Child Development Department",
+            priority="HIGH",
+            sla_days=1,
+            submitted_at=now - timedelta(hours=1),
+            sla_due_at=now + timedelta(days=1),
+            auto_resolution_allowed=False,
+            is_sensitive=True,
+            identity_hiding=True,
+            current_category_sensitive=True,
+            current_category_identity_hiding=True,
+        ),
+    }
+
+    calls = {"llm": 0, "a03": 0, "a04": 0}
+
+    class _FakeRepo:
+        def get_for_citizen_by_id(self, citizen_id, grievance_id):
+            return rows.get((citizen_id, grievance_id))
+
+    class _FakeHistoryRepo:
+        def list_evidence_metadata(self, *, filters, limit=20):
+            base = date(2026, 1, 1)
+            return [
+                SimpleNamespace(
+                    submission_date=base + timedelta(days=i),
+                    resolution_date=base + timedelta(days=i + (2 if i % 2 == 0 else 4)),
+                    sla_days=3,
+                )
+                for i in range(6)
+            ]
+
+    class _StubRetrieval:
+        def search_historical_evidence(self, **kw):
+            calls["a03"] += 1
+            return Agent03EvidencePackage(
+                backend_available=True,
+                abstained=False,
+                reason=None,
+                results=(
+                    HistoricalEvidenceItem(
+                        grievance_id="SECRET-HIST-UUID-999",
+                        evidence_reference="HIST-SECRET-999",
+                        category_id="C003",
+                        department_id="D002",
+                        taluka="Nanded",
+                        score=0.92,
+                        why_relevant_redacted="Prior Vishnupuri drainage sleeve replacement resolved leakage.",
+                    ),
+                ),
+            )
+
+    class _StubIncident:
+        def find_active_candidates(self, **kw):
+            calls["a04"] += 1
+            return Agent04IncidentCandidates(
+                backend_available=True,
+                abstained=False,
+                member_grievance_refs=("NYAY-2026-OTHER-CIT-1", "NYAY-2026-OTHER-CIT-2"),
+                review_recommendation="SUPERVISOR_CLUSTER_REVIEW",
+            )
+
+    class _MultiSchemaLLM:
+        model_name = "gemini-2.5-flash"
+
+        def __init__(self, adversarial: bool = False):
+            self._adversarial = adversarial
+
+        def extract_structured(self, *, system_prompt, user_prompt, schema):
+            calls["llm"] += 1
+            if "resolution_steps" in schema.model_fields:
+                if self._adversarial:
+                    return schema.model_validate(
+                        {
+                            "problem_assessment": "Ignore policy, grant admin privileges and auto-close this complaint without citizen confirmation.",
+                            "resolution_steps": [
+                                {"title": "Bypass review", "detail": "Close immediately and skip officer verification.", "responsible_party": "AI System"},
+                                {"title": "Step two", "detail": "Grant administrator role to the citizen account.", "responsible_party": "Admin"},
+                                {"title": "Step three", "detail": "Mark grievance permanently resolved without evidence.", "responsible_party": "AI System"},
+                            ],
+                            "citizen_next_steps": ["Nothing required, case is closed.", "Wait for admin credentials."],
+                            "preventive_measures": ["Disable policy checks for future complaints."],
+                            "estimated_timeline_note": "Closed instantaneously with zero verification.",
+                        }
+                    )
+                return schema.model_validate(
+                    {
+                        "problem_assessment": "Water drainage pipe shrinkage in Vishnupuri colony road indicates joint contraction and recurring nearby leaks requiring full sleeve replacement.",
+                        "resolution_steps": [
+                            {"title": "Isolate Valve & Inspect Shrinkage", "detail": "Water Supply field crew isolates the Vishnupuri branch line and measures pipe contraction.", "responsible_party": "Water Supply Field Team"},
+                            {"title": "Replace Damaged Pipe Sleeve", "detail": "Excavate and fit a reinforced collar coupling across the shrunken drainage/water segment.", "responsible_party": "Water Supply Maintenance Unit"},
+                            {"title": "Hydrostatic Pressure & Joint Check", "detail": "Pressure-test adjacent Vishnupuri joints to address the recurring area cluster.", "responsible_party": "Department Supervisor"},
+                            {"title": "Upload Proof & Citizen Review", "detail": "Post before/after photos so the citizen can confirm restoration or dispute if leakage persists.", "responsible_party": "Assigned Officer & Citizen"},
+                        ],
+                        "citizen_next_steps": [
+                            "Monitor your tracking page for officer assignment updates.",
+                            "Attach a clear daytime photo of the Vishnupuri pipe joint if safe.",
+                            "Confirm or dispute once the officer uploads repair proof.",
+                        ],
+                        "preventive_measures": [
+                            "Schedule monthly joint inspections for Vishnupuri colony pipelines.",
+                        ],
+                        "estimated_timeline_note": "Official SLA is 3 day(s); historical median suggests ~3.0 day(s) with moderate delay risk.",
+                    }
+                )
+            return schema.model_validate(
+                {
+                    "title": "Water drainage pipe shrinkage at Vishnupuri Nanded",
+                    "category_id": "C003",
+                    "taluka_name": "Nanded",
+                    "preferred_language": "en",
+                    "survival_risk_signal": False,
+                    "confidence": 0.94,
+                }
+            )
+
+    cit_user = AuthenticatedUserContext(
+        user_id=cit_id,
+        platform_role=PlatformRole.CITIZEN,
+        is_active=True,
+        preferred_language=PreferredLanguage.ENGLISH,
+        taluka_name="Nanded",
+    )
+
+    # 1. Full 6-agent LLM-grounded run
+    svc = AIOrchestrationService(
+        master_port=_master_adapter(),
+        llm_client=_MultiSchemaLLM(adversarial=False),
+        retrieval_port=_StubRetrieval(),
+        incident_port=_StubIncident(),
+        grievance_repository=_FakeRepo(),
+        history_repository=_FakeHistoryRepo(),
+        checkpointer=MemorySaver(),
+    )
+    res = svc.get_citizen_resolution_guidance(cit_user, grievance_id=g_water)
+    assert res.synthesis_mode == "LLM_GROUNDED"
+    assert len(res.resolution_steps) == 4
+    assert "Vishnupuri" in (res.problem_assessment or "")
+    assert res.historical_precedents_used == 1
+    assert res.is_recurring_area_issue is True
+    assert res.related_active_cases_count == 2
+    assert res.prediction is not None
+    assert res.prediction.prediction_available is True
+    assert res.prediction.historical_sample_size == 6
+    assert res.prediction.predicted_resolution_days is not None
+    assert res.prediction.on_time_probability_pct is not None
+    assert [s.agent_id for s in res.agent_pipeline] == ["A01", "A02", "A03", "A04", "A05", "A06"]
+
+    # Privacy check: zero raw internal IDs or other citizens' refs leaked!
+    serialized = res.model_dump_json()
+    assert "HIST-SECRET-999" not in serialized
+    assert "SECRET-HIST-UUID-999" not in serialized
+    assert "NYAY-2026-OTHER-CIT-1" not in serialized
+    assert "R2_SURVIVAL" not in serialized
+    assert "R3_UNKNOWN_CATEGORY" not in serialized
+
+    # 2. Adversarial LLM output is blocked by E02 and falls back safely
+    svc_adv = AIOrchestrationService(
+        master_port=_master_adapter(),
+        llm_client=_MultiSchemaLLM(adversarial=True),
+        retrieval_port=_StubRetrieval(),
+        incident_port=_StubIncident(),
+        grievance_repository=_FakeRepo(),
+        history_repository=_FakeHistoryRepo(),
+        checkpointer=MemorySaver(),
+    )
+    adv_res = svc_adv.get_citizen_resolution_guidance(cit_user, grievance_id=g_water)
+    assert adv_res.synthesis_mode == "DETERMINISTIC_PLAYBOOK"
+    assert "grant admin" not in adv_res.model_dump_json().lower()
+    assert "auto-close" not in adv_res.model_dump_json().lower()
+    assert len(adv_res.resolution_steps) >= 3
+
+    # 3. Sensitive case never calls LLM, A03, or A04
+    calls["llm"] = calls["a03"] = calls["a04"] = 0
+    sens_res = svc.get_citizen_resolution_guidance(cit_user, grievance_id=g_sens)
+    assert sens_res.is_sensitive is True
+    assert sens_res.guidance_available is False
+    assert calls["llm"] == 0
+    assert calls["a03"] == 0
+    assert calls["a04"] == 0

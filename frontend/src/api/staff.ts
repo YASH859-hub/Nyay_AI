@@ -310,6 +310,27 @@ export type ReassignPayload = {
   reason: string;
 };
 
+export type StaffAIResolutionStep = {
+  step_number: number;
+  title: string;
+  detail: string;
+  responsible_party: string;
+};
+
+export type StaffAICopilotA05 = {
+  grievance_id?: string | null;
+  sla_days?: number | null;
+  effective_review_priority?: string | null;
+  recommended_queue_lane?: string | null;
+  escalation_recommended?: boolean;
+  prediction_available?: boolean;
+  deadline_risk?: "none" | "warning" | "overdue" | null;
+  risk_level?: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
+  historical_sample_size?: number;
+  late_fraction?: number | null;
+  median_resolution_days?: number | null;
+};
+
 export type StaffAICopilotA06 = {
   grievance_id?: string | null;
   proposal_status: string;
@@ -320,6 +341,12 @@ export type StaffAICopilotA06 = {
   can_close: boolean;
   reopening_count: number;
   veto_reasons: string[];
+  problem_assessment?: string | null;
+  resolution_steps?: StaffAIResolutionStep[];
+  citizen_next_steps?: string[];
+  preventive_measures?: string[];
+  estimated_timeline_note?: string | null;
+  synthesis_mode?: "LLM_GROUNDED" | "DETERMINISTIC_PLAYBOOK";
 };
 
 export type StaffAICopilotResponse = {
@@ -330,7 +357,10 @@ export type StaffAICopilotResponse = {
   a04?: {
     is_cluster_candidate?: boolean;
     duplicate_candidates?: unknown[];
+    member_grievance_refs?: string[];
+    review_recommendation?: string;
   } | null;
+  a05?: StaffAICopilotA05 | null;
   a06?: StaffAICopilotA06 | null;
   security_notices?: string[];
 };
@@ -477,7 +507,7 @@ export const staffApi = {
 
   analyzeCopilot: (
     grievanceId: string,
-    track: "RESOLUTION_REVIEW" | "OFFICER_COPILOT" = "RESOLUTION_REVIEW",
+    track: "FULL_LIFECYCLE" | "RESOLUTION_REVIEW" | "OFFICER_COPILOT" = "FULL_LIFECYCLE",
   ) =>
     api.post<StaffAICopilotResponse>(
       "/ai/copilot/analyze",
@@ -485,6 +515,6 @@ export const staffApi = {
         track,
         existing_grievance_id: grievanceId,
       },
-      { timeout: 30_000 },
+      { timeout: 35_000 },
     ),
 };
