@@ -1,24 +1,43 @@
-﻿import { useState } from "react";
-import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
+import { useState } from "react";
+import { BrowserRouter, Routes, Route, Link, useNavigate } from "react-router-dom";
 import {
   ArrowRight, ShieldCheck, Clock3, MapPin, Menu, X, Mail, LockKeyhole, Eye, EyeOff, ChevronRight,
-  FileText, Users, CheckCircle2
+  Users, CheckCircle2
 } from "lucide-react";
 import "./App.css";
+import "./foundation.css";
 import { useLanguage } from "./i18n/LanguageContext";
 import LanguageSwitcher from "./i18n/LanguageSwitcher";
 import { signIn, signOut } from "./api/supabase";
 import { getCurrentUser } from "./api/auth";
+import CitizenSignup from "./pages/CitizenSignup";
+import Administration from "./pages/Administration";
+import CitizenDashboard from "./pages/citizen/CitizenDashboard";
+import SubmitGrievance from "./pages/citizen/SubmitGrievance";
+import MyGrievances from "./pages/citizen/MyGrievances";
+import CitizenGrievanceDetails from "./pages/citizen/GrievanceDetails";
+import UpdateGrievance from "./pages/officer/UpdateGrievance";
+import OfficerGrievanceDetails from "./pages/officer/GrievanceDetails";
+import TrackGrievance from "./pages/citizen/TrackGrievance";
+import CitizenProfile from "./pages/citizen/CitizenProfile";
+import HelpSupport from "./pages/citizen/HelpSupport";
+import CitizenProtectedRoute from "./components/citizen/CitizenProtectedRoute";
+import PublicHeader from "./components/PublicHeader";
+import { Alert, Button, Card } from "./components/ui";
+import { useAuth } from "./auth/AuthContext";
+import OfficerProtectedRoute from "./auth/OfficerProtectedRoute";
+import OfficerDashboard from "./pages/officer/OfficerDashboard";
+import DepartmentQueue from "./pages/officer/DepartmentQueue";
+import AssignedToMe from "./pages/officer/AssignedToMe";
+import Escalations from "./pages/officer/Escalations";
+import ReportsAnalytics from "./pages/officer/ReportsAnalytics";
+import MyProfile from "./pages/officer/MyProfile";
+import Notifications from "./pages/officer/Notifications";
+import OfficerPageShell from "./components/officer/OfficerPageShell";
 
 function Landing() {
   const { t } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
-
-  const portals = [
-    { title: t("citizenPortal"), desc: t("citizenDescription"), path: "/login/citizen", color: "teal", icon: <Users size={25} /> },
-    { title: t("officerPortal"), desc: t("officerDescription"), path: "/login/officer", color: "blue", icon: <FileText size={25} /> },
-    { title: t("supervisorPortal"), desc: t("supervisorDescription"), path: "/login/supervisor", color: "purple", icon: <ShieldCheck size={25} /> },
-  ];
 
   return (
     <main className="landing">
@@ -97,10 +116,19 @@ const loginConfig = {
     color: "purple", image: "/assets/supervisor/image_1.png",
     note: "needAccess", link: "contactAdmin",
   },
+  admin: {
+    title: "adminLogin", subtitle: "adminWelcome",
+    heading: "adminHeading", description: "adminLoginDescription",
+    label: "officialEmail", placeholder: "officialEmailPlaceholder", button: "signIn",
+    color: "dark", image: "/assets/nanded/image_1.png",
+    note: "needAccess", link: "contactAdmin",
+  },
 } as const;
 
 function Login({ role }: { role: keyof typeof loginConfig }) {
   const { t } = useLanguage();
+  const navigate = useNavigate();
+  const { refreshUser } = useAuth();
   const config = loginConfig[role];
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
@@ -123,13 +151,15 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
 
       if (!user.is_active) {
         await signOut();
-        throw new Error("Your account is inactive. Please contact the administrator.");
+        throw new Error(t("authAccountInactive"));
       }
 
       const allowed =
         role === "citizen"
           ? user.platform_role === "CITIZEN"
-          : user.platform_role === "STAFF" &&
+          : role === "admin"
+            ? user.platform_role === "ADMIN"
+            : user.platform_role === "STAFF" &&
             user.department_memberships.some((m) =>
               role === "officer"
                 ? m.department_role === "OFFICER"
@@ -138,16 +168,24 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
 
       if (!allowed) {
         await signOut();
-        throw new Error("This account does not have access to the selected portal.");
+        throw new Error(t("authPortalDenied"));
       }
 
-      if (role === "citizen") { window.location.href = "/citizen/dashboard"; return; }
-      setAuthSuccess("Authentication successful.");
+      if (role === "citizen") {
+        navigate("/citizen/dashboard", { replace: true });
+        return;
+      }
+      if (role === "officer") {
+        await refreshUser();
+        navigate("/officer/dashboard", { replace: true });
+        return;
+      }
+      setAuthSuccess(t("authSuccess"));
     } catch (error) {
       setAuthError(
         error instanceof Error
           ? error.message
-          : "Login failed. Please check your credentials and try again."
+          : t("authGenericError")
       );
     } finally {
       setLoading(false);
@@ -158,14 +196,7 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
     <main className={`login-page ${config.color}`}>
       <div className="login-background" style={{ backgroundImage: `url("${config.image}")` }} />
       <div className="login-overlay" />
-      <Link to="/" className="login-brand">
-        <ShieldCheck size={27} />
-        <span>NYAY SAATHI<small>न्याय साथी</small></span>
-      </Link>
-      <div className="login-top-actions">
-        <LanguageSwitcher />
-        <Link to="/" className="back-home">← {t("backHome")}</Link>
-      </div>
+      <PublicHeader variant="compact" />
 
       <section className="login-layout">
         <div className="login-intro">
@@ -175,7 +206,7 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
           <div className="login-trust"><ShieldCheck size={18} /> {t("governmentPlatform")}</div>
         </div>
 
-        <div className="login-card">
+        <Card className="login-card">
           <div className="login-card-icon"><LockKeyhole size={23} /></div>
           <h2>{t(config.title)}</h2>
           <p className="login-subtitle">{t(config.subtitle)}</p>
@@ -191,7 +222,7 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
             <div className="input-wrap">
               <LockKeyhole size={18} />
               <input id="password" type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("passwordPlaceholder")} required />
-              <button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label="Toggle password visibility">
+              <button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? t("hidePassword") : t("showPassword")}>
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
@@ -201,16 +232,16 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
               <button type="button" className="forgot">{t("forgotPassword")}</button>
             </div>
 
-            {authError && <p role="alert" className="auth-error">{authError}</p>}
-            {authSuccess && <p role="status" className="auth-success">{authSuccess}</p>}
-            <button className="login-submit" type="submit" disabled={loading}>
-              {loading ? "Please wait..." : t(config.button)} <ChevronRight size={18} />
-            </button>
+            {authError && <Alert>{authError}</Alert>}
+            {authSuccess && <Alert tone="success">{authSuccess}</Alert>}
+            <Button className="login-submit" type="submit" disabled={loading}>
+              {loading ? t("pleaseWait") : t(config.button)} <ChevronRight size={18} />
+            </Button>
           </form>
 
-          <div className="login-note">{t(config.note)} <span>{t(config.link)}</span></div>
+          <div className="login-note">{t(config.note)} {role === "citizen" ? <Link to="/signup/citizen">{t(config.link)}</Link> : <span>{t(config.link)}</span>}</div>
           <div className="login-security"><ShieldCheck size={15} /> {t("protected")}</div>
-        </div>
+        </Card>
       </section>
       <div className="login-footer">© 2026 {t("copyright")}</div>
     </main>
@@ -223,8 +254,78 @@ function App() {
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/login/citizen" element={<Login role="citizen" />} />
+        <Route path="/signup/citizen" element={<CitizenSignup />} />
+        <Route
+          path="/citizen/dashboard"
+          element={
+            <CitizenProtectedRoute>
+              <CitizenDashboard />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/submit"
+          element={
+            <CitizenProtectedRoute>
+              <SubmitGrievance />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/grievances"
+          element={
+            <CitizenProtectedRoute>
+              <MyGrievances />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/grievance/:id"
+          element={
+            <CitizenProtectedRoute>
+              <CitizenGrievanceDetails />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/track"
+          element={
+            <CitizenProtectedRoute>
+              <TrackGrievance />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/profile"
+          element={
+            <CitizenProtectedRoute>
+              <CitizenProfile />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route
+          path="/citizen/help"
+          element={
+            <CitizenProtectedRoute>
+              <HelpSupport />
+            </CitizenProtectedRoute>
+          }
+        />
+        <Route path="/administration" element={<Administration />} />
         <Route path="/login/officer" element={<Login role="officer" />} />
+                        <Route element={<OfficerProtectedRoute />}>
+          <Route path="/officer/dashboard" element={<OfficerPageShell><OfficerDashboard /></OfficerPageShell>} />
+          <Route path="/officer/queue" element={<OfficerPageShell><DepartmentQueue /></OfficerPageShell>} />
+          <Route path="/officer/assigned" element={<OfficerPageShell><AssignedToMe /></OfficerPageShell>} />
+          <Route path="/officer/escalations" element={<OfficerPageShell><Escalations /></OfficerPageShell>} />
+          <Route path="/officer/reports" element={<OfficerPageShell><ReportsAnalytics /></OfficerPageShell>} />
+          <Route path="/officer/profile" element={<OfficerPageShell><MyProfile /></OfficerPageShell>} />
+          <Route path="/officer/notifications" element={<OfficerPageShell><Notifications /></OfficerPageShell>} />
+          <Route path="/officer/grievances/:id" element={<OfficerPageShell><OfficerGrievanceDetails /></OfficerPageShell>} />
+          <Route path="/officer/grievances/:id/update" element={<OfficerPageShell><UpdateGrievance /></OfficerPageShell>} />
+        </Route>
         <Route path="/login/supervisor" element={<Login role="supervisor" />} />
+        <Route path="/login/admin" element={<Login role="admin" />} />
         <Route path="*" element={<Landing />} />
       </Routes>
     </BrowserRouter>
@@ -232,4 +333,3 @@ function App() {
 }
 
 export default App;
-
