@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { citizenApi } from "../../../api/citizen";
 import type {
+  CitizenAIResolutionGuidance,
   CitizenGrievanceDetail,
   CitizenGrievanceSummary,
   CitizenTimelineEvent,
@@ -41,6 +42,7 @@ import ReviewConfirmScreen from "../submit/ReviewConfirmScreen";
 import SubmissionReceiptScreen from "../submit/SubmissionReceiptScreen";
 import { useSubmitGrievanceState } from "../submit/useSubmitGrievanceState";
 import DynamicPolicyQuestions from "./DynamicPolicyQuestions";
+import AIResolutionGuidanceCard from "../AIResolutionGuidanceCard";
 import "../../../citizen-submit.css";
 import "./citizen-chat.css";
 
@@ -203,6 +205,46 @@ export default function CitizenChatWorkspace() {
   const [selectedGrievance, setSelectedGrievance] =
     useState<CitizenGrievanceDetail | null>(null);
   const [timeline, setTimeline] = useState<CitizenTimelineEvent[]>([]);
+  const [aiGuidance, setAiGuidance] =
+    useState<CitizenAIResolutionGuidance | null>(null);
+  const [aiGuidanceLoading, setAiGuidanceLoading] = useState(false);
+  const [aiGuidanceError, setAiGuidanceError] = useState("");
+  const [aiGuidanceNonce, setAiGuidanceNonce] = useState(0);
+
+  const activeGuidanceGrievanceId =
+    selectedGrievance?.grievance_id ||
+    (form.step === "receipt" ? form.state.receipt?.grievanceId : undefined) ||
+    "";
+
+  useEffect(() => {
+    if (!activeGuidanceGrievanceId) {
+      setAiGuidance(null);
+      setAiGuidanceLoading(false);
+      setAiGuidanceError("");
+      return;
+    }
+    let cancelled = false;
+    setAiGuidance(null);
+    setAiGuidanceError("");
+    setAiGuidanceLoading(true);
+    citizenApi
+      .getResolutionGuidance(activeGuidanceGrievanceId)
+      .then((res) => {
+        if (!cancelled) setAiGuidance(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAiGuidance(null);
+          setAiGuidanceError("Unable to load AI resolution analysis right now.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAiGuidanceLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGuidanceGrievanceId, aiGuidanceNonce]);
   const [detailLoading, setDetailLoading] = useState(false);
 
   const recorderRef = useRef<ChatAutoVoiceRecorder | null>(null);
@@ -748,6 +790,32 @@ export default function CitizenChatWorkspace() {
                   </p>
                   <p>{selectedGrievance.description}</p>
 
+                  {selectedGrievance.resolution?.public_resolution_summary && (
+                    <div
+                      style={{
+                        margin: "14px 0",
+                        padding: "12px 14px",
+                        borderRadius: 10,
+                        background: "#ecfdf5",
+                        border: "1px solid #a7f3d0",
+                      }}
+                    >
+                      <strong style={{ display: "block", color: "#065f46", marginBottom: 6 }}>
+                        Official Officer Resolution
+                      </strong>
+                      <p style={{ margin: 0, color: "#064e3b" }}>
+                        {selectedGrievance.resolution.public_resolution_summary}
+                      </p>
+                    </div>
+                  )}
+
+                  <AIResolutionGuidanceCard
+                    guidance={aiGuidance}
+                    loading={aiGuidanceLoading}
+                    error={aiGuidanceError}
+                    onRefresh={() => setAiGuidanceNonce((n) => n + 1)}
+                  />
+
                   <h4>Grievance timeline</h4>
                   {timeline.length === 0 && <p>No timeline events available.</p>}
                   {timeline.map((event) => (
@@ -798,6 +866,12 @@ export default function CitizenChatWorkspace() {
                   setIsEditingDetails(false);
                   void loadMyGrievances();
                 }}
+              />
+              <AIResolutionGuidanceCard
+                guidance={aiGuidance}
+                loading={aiGuidanceLoading}
+                error={aiGuidanceError}
+                onRefresh={() => setAiGuidanceNonce((n) => n + 1)}
               />
             </section>
           )}

@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, CheckCircle2, Image as ImageIcon } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import CitizenPageShell from "../../components/CitizenPageShell";
+import AIResolutionGuidanceCard from "../../components/citizen/AIResolutionGuidanceCard";
 import EvidenceGallery from "../../components/citizen/EvidenceGallery";
 import PriorityBadge from "../../components/citizen/PriorityBadge";
 import StateNotice from "../../components/citizen/StateNotice";
 import StatusBadge from "../../components/citizen/StatusBadge";
 import {
   citizenApi,
+  type CitizenAIResolutionGuidance,
   type CitizenGrievanceDetail,
   type CitizenTimelineEvent,
   type GrievanceStatus,
@@ -34,7 +36,40 @@ export default function GrievanceDetails() {
   const [actionMessage, setActionMessage] = useState("");
   const [actionIsError, setActionIsError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [aiGuidance, setAiGuidance] = useState<CitizenAIResolutionGuidance | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const [aiNonce, setAiNonce] = useState(0);
   const notFoundText = t("grievanceNotFound");
+
+  useEffect(() => {
+    if (!detail?.grievance_id) {
+      setAiGuidance(null);
+      setAiLoading(false);
+      setAiError("");
+      return;
+    }
+    let active = true;
+    setAiLoading(true);
+    setAiError("");
+    citizenApi
+      .getResolutionGuidance(detail.grievance_id)
+      .then((res) => {
+        if (active) setAiGuidance(res.data);
+      })
+      .catch(() => {
+        if (active) {
+          setAiGuidance(null);
+          setAiError("Unable to load AI resolution analysis right now.");
+        }
+      })
+      .finally(() => {
+        if (active) setAiLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [detail?.grievance_id, aiNonce]);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -258,6 +293,13 @@ export default function GrievanceDetails() {
               </div>
             </section>
           )}
+
+          <AIResolutionGuidanceCard
+            guidance={aiGuidance}
+            loading={aiLoading}
+            error={aiError}
+            onRefresh={() => setAiNonce((n) => n + 1)}
+          />
 
           {detail.available_actions.length > 0 && detail.resolution && (
             <section className="citizen-page__card citizen-section-gap">

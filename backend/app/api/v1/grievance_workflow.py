@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from ...repositories import (
     CategoryRepository,
     DepartmentRepository,
+    DepartmentTaskRepository,
     GrievanceFeedbackRepository,
     GrievanceRepository,
     GrievanceWorkflowRepository,
@@ -60,6 +61,7 @@ def _build_workflow_service(session: Session) -> GrievanceWorkflowService:
         DepartmentRepository(session),
         feedback_repository=GrievanceFeedbackRepository(session),
         notification_outbox=NotificationOutboxService(session),
+        department_task_repository=DepartmentTaskRepository(session),
     )
 
 

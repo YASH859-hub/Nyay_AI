@@ -74,12 +74,98 @@ def expected_next_policy_version(active_version: str) -> str:
     raise ValueError(f"Unsupported active policy version format: {active_version!r}")
 
 
+class RequestScopedLivePolicyResolver:
+    """Request-scoped immutable snapshot wrapper for ``DatabaseLivePolicyResolver``.
+
+    Loads the authoritative active policy snapshot from PostgreSQL at most ONCE
+    per request and memoizes pure deterministic ``resolve_effective_policy()``
+    evaluations by ``(category_id, canonical_taluka)`` for the lifetime of that
+    request only (never cached process-globally).
+    """
+
+    def __init__(self, resolver: DatabaseLivePolicyResolver) -> None:
+        self._resolver = resolver
+        self._loaded: tuple[PolicySnapshot, ActivePolicySummary, UUID | None] | None = None
+        self._policy_cache: dict[tuple[str, str], EffectivePolicy] = {}
+
+    def _ensure_snapshot(self) -> tuple[PolicySnapshot, ActivePolicySummary, UUID | None]:
+        if self._loaded is None:
+            self._loaded = self._resolver.get_active_snapshot_and_summary()
+        return self._loaded
+
+    def get_active_policy(self) -> ActivePolicySummary:
+        _, summary, _ = self._ensure_snapshot()
+        return summary
+
+    def resolve_policy(
+        self,
+        *,
+        category_id: str,
+        taluka_name: str,
+        submitted_at: datetime | None = None,
+        answers: Mapping[str, object] | None = None,
+    ) -> EffectivePolicy:
+        snapshot, summary, _ = self._ensure_snapshot()
+        cat_key = category_id.strip().upper()
+        taluka_key = taluka_name.strip().casefold()
+        cacheable = submitted_at is None and answers is None
+        if cacheable and (cat_key, taluka_key) in self._policy_cache:
+            return self._policy_cache[(cat_key, taluka_key)]
+
+        if category_id not in snapshot.categories:
+            raise InvalidCategoryError(
+                f"Category {category_id!r} does not exist in active policy {summary.policy_version}."
+            )
+        try:
+            eff = resolve_effective_policy(
+                snapshot,
+                category_id=category_id,
+                taluka_name=taluka_name,
+                policy_revision=summary.policy_revision,
+                submitted_at=submitted_at,
+                answers=answers,
+            )
+        except KeyError as exc:
+            raise InvalidCategoryError(str(exc)) from None
+
+        if cacheable:
+            self._policy_cache[(cat_key, taluka_key)] = eff
+        return eff
+
+    def validate_answers(
+        self,
+        *,
+        category_id: str,
+        taluka_name: str,
+        answers: Mapping[str, object],
+    ) -> DynamicAnswerValidationResult:
+        eff = self.resolve_policy(
+            category_id=category_id,
+            taluka_name=taluka_name,
+            answers=answers,
+        )
+        return validate_dynamic_answers(eff.required_fields, answers)
+
+    def get_effective_policy_for_grievance(
+        self,
+        *,
+        grievance_id: UUID,
+    ) -> EffectivePolicy:
+        return self._resolver.get_effective_policy_for_grievance(
+            grievance_id=grievance_id
+        )
+
+
 class DatabaseLivePolicyResolver:
     """Authoritative PostgreSQL-backed implementation of ``LivePolicyResolverPort``."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
         self._repo = LivePolicyRepository(session)
+
+    def create_request_scoped_resolver(self) -> RequestScopedLivePolicyResolver:
+        """Return a fresh request-scoped resolver that loads the active snapshot once."""
+        return RequestScopedLivePolicyResolver(self)
 
     def get_active_policy(self) -> ActivePolicySummary:
         _, summary, _ = self._repo.load_active_snapshot()

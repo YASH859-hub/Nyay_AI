@@ -8,7 +8,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.orm import Session
 
-from ...repositories import GrievanceFeedbackRepository, GrievanceRepository
+from ...repositories import (
+    DepartmentTaskRepository,
+    GrievanceFeedbackRepository,
+    GrievanceRepository,
+)
 from ...schemas.api import ApiErrorResponse
 from ...schemas.auth import AuthenticatedUserContext
 from ...schemas.common import PaginationParams
@@ -43,6 +47,7 @@ def _build_feedback_service(session: Session) -> GrievanceFeedbackService:
         GrievanceFeedbackRepository(session),
         GrievanceRepository(session),
         notification_outbox=NotificationOutboxService(session),
+        department_task_repository=DepartmentTaskRepository(session),
     )
 
 

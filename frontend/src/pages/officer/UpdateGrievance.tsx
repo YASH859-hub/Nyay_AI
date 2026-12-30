@@ -1,11 +1,11 @@
-﻿import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
 import {
   ArrowLeft, ShieldCheck, FileText, UploadCloud, CheckCircle2,
-  AlertCircle, RefreshCw, LockKeyhole, ClipboardCheck
+  AlertCircle, RefreshCw, LockKeyhole, ClipboardCheck, Sparkles
 } from "lucide-react";
-import { staffApi, type StaffGrievanceDetail } from "../../api/staff";
+import { staffApi, type StaffAICopilotResponse, type StaffGrievanceDetail } from "../../api/staff";
 import "./update-grievance.css";
 
 export default function UpdateGrievance() {
@@ -20,6 +20,23 @@ export default function UpdateGrievance() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [uploadedAttachmentIds, setUploadedAttachmentIds] = useState<string[]>([]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiProposal, setAiProposal] = useState<StaffAICopilotResponse | null>(null);
+  const [aiError, setAiError] = useState("");
+
+  async function generateAiProposal() {
+    if (!id || !record || record.is_sensitive || record.identity_hiding) return;
+    setAiLoading(true);
+    setAiError("");
+    try {
+      const response = await staffApi.analyzeCopilot(id, "FULL_LIFECYCLE");
+      setAiProposal(response.data);
+    } catch {
+      setAiError("AI resolution proposal is currently unavailable. You can still enter the resolution manually.");
+    } finally {
+      setAiLoading(false);
+    }
+  }
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -152,6 +169,67 @@ export default function UpdateGrievance() {
 
           <article className="ug-card">
             <div className="ug-card-title"><div className="ug-icon"><FileText size={19} /></div><div><span>RESOLUTION RECORD</span><h2>Resolution details</h2></div></div>
+            {!restricted && (
+              <div style={{ marginBottom: 16, padding: "12px 14px", borderRadius: 10, background: "#f0f7ff", border: "1px solid #bfdbfe" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <Sparkles size={16} color="#1d4ed8" />
+                    <strong style={{ fontSize: "0.92rem", color: "#1e3a8a" }}>AI Suggested Resolution (A06 Copilot)</strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="ug-secondary"
+                    disabled={aiLoading || busy}
+                    onClick={() => void generateAiProposal()}
+                  >
+                    {aiLoading ? <RefreshCw size={15} className="ug-spin" /> : <Sparkles size={15} />}
+                    {aiLoading ? "Analyzing..." : aiProposal ? "Refresh AI Proposal" : "Generate AI Proposal"}
+                  </button>
+                </div>
+                {aiError && <p className="ug-help" style={{ color: "#b91c1c", marginTop: 8 }}>{aiError}</p>}
+                {aiProposal?.a06 && (
+                  <div style={{ marginTop: 10 }}>
+                    {aiProposal.a05 && (
+                      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 8, fontSize: "0.82rem", color: "#1e3a8a" }}>
+                        <span><strong>Predicted:</strong> {aiProposal.a05.median_resolution_days != null ? `~${aiProposal.a05.median_resolution_days.toFixed(1)}d` : "Within SLA"}</span>
+                        <span><strong>Risk:</strong> {aiProposal.a05.risk_level || "STANDARD"}</span>
+                        <span><strong>Lane:</strong> {(aiProposal.a05.recommended_queue_lane || "STANDARD").replaceAll("_", " ")}</span>
+                      </div>
+                    )}
+                    <p style={{ margin: "0 0 8px", fontSize: "0.9rem", color: "#1e293b", lineHeight: 1.5 }}>
+                      {aiProposal.a06.problem_assessment || aiProposal.a06.proposed_action_redacted}
+                    </p>
+                    {aiProposal.a06.resolution_steps && aiProposal.a06.resolution_steps.length > 0 && (
+                      <ol style={{ margin: "0 0 8px", paddingLeft: 18, fontSize: "0.85rem", color: "#334155", lineHeight: 1.45 }}>
+                        {aiProposal.a06.resolution_steps.map((step) => (
+                          <li key={step.step_number}>
+                            <strong>{step.title}</strong> ({step.responsible_party}): {step.detail}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                      <small style={{ color: "#475569" }}>
+                        Advisory proposal only — officer verification and citizen confirmation required.
+                      </small>
+                      <button
+                        type="button"
+                        className="ug-secondary"
+                        onClick={() => {
+                          const steps = aiProposal.a06?.resolution_steps || [];
+                          const formatted = steps.length > 0
+                            ? steps.map((s) => `${s.step_number}. ${s.title}: ${s.detail}`).join("\n")
+                            : (aiProposal.a06?.proposed_action_redacted || "");
+                          setSummary(formatted.slice(0, 2000));
+                        }}
+                      >
+                        Use as Resolution Summary
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             <label className="ug-label" htmlFor="ug-summary">Public resolution summary *</label>
             <p className="ug-help">This summary becomes part of the citizen-facing resolution record. Minimum 20 characters.</p>
             <textarea id="ug-summary" value={summary} onChange={e => setSummary(e.target.value)} maxLength={2000} placeholder="Describe the action taken and outcome..." />

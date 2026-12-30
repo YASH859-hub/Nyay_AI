@@ -1384,6 +1384,13 @@ def run_suite(
                 _run_compose(
                     project,
                     env,
+                    ["build", "backend"],
+                    env_file=empty_env_file,
+                    secrets_to_redact=secrets_tuple,
+                )
+                _run_compose(
+                    project,
+                    env,
                     ["up", "-d", "postgres"],
                     env_file=empty_env_file,
                     secrets_to_redact=secrets_tuple,

@@ -391,3 +391,112 @@ def test_openapi_artifact_includes_staff_notification_routes():
     }
     assert expected_paths.issubset(set(live["paths"].keys()))
     assert expected_paths.issubset(set(artifact["paths"].keys()))
+
+
+def test_e03_loop_escalation_copy_and_pre_014_and_supervisor_sql_scoping():
+    """Verify loop alerts use accurate escalation copy, pre-014 inbox stays safe, and supervisor scoping compiles."""
+    from sqlalchemy.dialects import postgresql
+    from backend.app.repositories.staff_notification import StaffNotificationRepository
+    from backend.app.services.staff_notification import _build_safe_copy
+
+    # 1. Accurate wording for e03:loop: alerts (both standard and sensitive-masked)
+    now = datetime.now(timezone.utc)
+    std_row = StaffNotificationRow(
+        id=uuid4(),
+        event_type="SLA_WARNING",
+        grievance_id=uuid4(),
+        grievance_reference="NS-2026-000888",
+        department_id="D002",
+        taluka_name="Nanded",
+        priority="HIGH",
+        is_sensitive_masked=False,
+        created_at=now,
+        read_at=None,
+        action_key="e03:loop:task-1:1",
+    )
+    title, msg = _build_safe_copy(std_row)
+    assert title == "Hand-off loop escalation — supervisor intervention required"
+    assert "transfer-locked" in msg.lower()
+    assert "supervisor intervention" in msg.lower()
+    assert "SLA" not in title
+
+    sens_row = StaffNotificationRow(
+        id=uuid4(),
+        event_type="SLA_WARNING",
+        grievance_id=uuid4(),
+        grievance_reference="NS-2026-000889",
+        department_id="D002",
+        taluka_name="Kinwat",
+        priority="HIGH",
+        is_sensitive_masked=True,
+        created_at=now,
+        read_at=None,
+        action_key="e03:loop:task-2:1",
+    )
+    s_title, s_msg = _build_safe_copy(sens_row)
+    assert s_title == "Hand-off loop escalation — supervisor intervention required"
+    assert "Kinwat" not in s_msg
+    assert "Protected grievance" in s_msg
+
+    # 2. Pre-Migration-014 safety & post-Migration-014 supervisor-only EXISTS filter
+    class _RecSession:
+        def __init__(self) -> None:
+            self.sqls: list[str] = []
+
+        def execute(self, stmt):
+            self.sqls.append(str(stmt.compile(dialect=postgresql.dialect())))
+
+            class _Res:
+                def scalar_one(self):
+                    return 0
+
+                def all(self):
+                    return []
+
+            return _Res()
+
+    uid = uuid4()
+    # Pre-014: _e03_tables_present() returns False -> SQL must NOT reference grievance_department_tasks
+    sess_pre = _RecSession()
+    repo_pre = StaffNotificationRepository(sess_pre)  # type: ignore[arg-type]
+    repo_pre.list_notifications(
+        user_id=uid,
+        department_ids=("D002",),
+        supervisor_department_ids=("D020",),
+        page=1,
+        page_size=20,
+    )
+    assert all("grievance_department_tasks" not in q for q in sess_pre.sqls)
+
+    # Post-014: non-supervisor excludes e03:loop: without EXISTS; supervisor includes EXISTS with owner check
+    sess_off = _RecSession()
+    repo_off = StaffNotificationRepository(sess_off)  # type: ignore[arg-type]
+    repo_off._e03_tables_present = lambda: True  # type: ignore[method-assign]
+    repo_off.list_notifications(
+        user_id=uid,
+        department_ids=("D002",),
+        supervisor_department_ids=(),
+        page=1,
+        page_size=20,
+    )
+    assert any("action_key" in q for q in sess_off.sqls)
+    assert all("grievance_department_tasks" not in q for q in sess_off.sqls)
+
+    sess_sup = _RecSession()
+    repo_sup = StaffNotificationRepository(sess_sup)  # type: ignore[arg-type]
+    repo_sup._e03_tables_present = lambda: True  # type: ignore[method-assign]
+    repo_sup.list_notifications(
+        user_id=uid,
+        department_ids=("D020",),
+        supervisor_department_ids=("D020",),
+        page=1,
+        page_size=20,
+    )
+    assert any(
+        "grievance_department_tasks" in q
+        and "responsible_owner_user_id" in q
+        and "transfers_locked" in q
+        and "transfer_leg_sequence" in q
+        and "replace(" in q.lower()
+        for q in sess_sup.sqls
+    )

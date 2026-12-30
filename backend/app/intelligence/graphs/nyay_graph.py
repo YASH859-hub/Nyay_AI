@@ -50,9 +50,6 @@ def _route_after_authorize(state: NyaySaathiGraphState) -> str:
 
 
 def _route_after_a03(state: NyaySaathiGraphState) -> str:
-    track = WorkflowTrack(state.get("track") or WorkflowTrack.INTAKE_DRAFT)
-    if track == WorkflowTrack.RESOLUTION_REVIEW:
-        return "a06_resolution"
     return "a04_incidents"
 
 
@@ -60,6 +57,8 @@ def _route_after_a04(state: NyaySaathiGraphState) -> str:
     track = WorkflowTrack(state.get("track") or WorkflowTrack.INTAKE_DRAFT)
     if track == WorkflowTrack.INTAKE_DRAFT:
         return "confirmation_gate"
+    if track == WorkflowTrack.RESOLUTION_REVIEW:
+        return "a06_resolution"
     return "a05_triage_sla"
 
 
@@ -208,7 +207,7 @@ def build_nyay_saathi_graph(
         return run_a05_triage_sla(state)
 
     def node_a06(state: NyaySaathiGraphState) -> dict[str, Any]:
-        return run_a06_resolution(state)
+        return run_a06_resolution(state, llm_client=llm_client)
 
     def node_confirmation_gate(state: NyaySaathiGraphState) -> dict[str, Any]:
         """Pause graph execution via LangGraph interrupt until explicit citizen confirmation."""
@@ -442,7 +441,7 @@ def build_nyay_saathi_graph(
                     or state.get("a06") is not None
                 )
             ):
-                a06_recheck = run_a06_resolution(updated_state)  # type: ignore[arg-type]
+                a06_recheck = run_a06_resolution(updated_state, llm_client=llm_client)  # type: ignore[arg-type]
                 updated_state["a06"] = a06_recheck.get("a06")
                 if a06_recheck.get("security_assessment") is not None:
                     updated_state["security_assessment"] = a06_recheck["security_assessment"]
@@ -600,6 +599,7 @@ def build_nyay_saathi_graph(
         {
             "confirmation_gate": "confirmation_gate",
             "a05_triage_sla": "a05_triage_sla",
+            "a06_resolution": "a06_resolution",
         },
     )
     builder.add_conditional_edges(
