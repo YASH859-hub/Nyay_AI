@@ -4,26 +4,16 @@ import {
   ArrowRight, CheckCircle2, CircleHelp, Clock3, FilePlus2,
   FolderOpen, LayoutDashboard, LogOut, MapPin, Search, ShieldCheck, Sparkles,
 } from "lucide-react";
-import { citizenApi } from "../../api/citizen";
-import { signOut } from "../../api/supabase";
+import {
+  citizenApi,
+  getAllMyGrievances,
+  type CitizenGrievanceSummary,
+  type CitizenProfile,
+} from "../../api/citizen";
+import { useAuth } from "../../auth/AuthContext";
 import CitizenUpdatesBell from "../../components/citizen/CitizenUpdatesBell";
 import LanguageSwitcher from "../../i18n/LanguageSwitcher";
 import { useLanguage } from "../../i18n/LanguageContext";
-
-type Grievance = {
-  grievance_id: string;
-  tracking_number?: string;
-  title?: string;
-  category?: string;
-  status?: string;
-  submitted_at?: string;
-  priority?: string;
-};
-type Profile = {
-  display_name?: string | null;
-  preferred_language?: "en" | "hi" | "mr";
-  taluka_name?: string | null;
-};
 
 const copy = {
   en: {
@@ -38,7 +28,7 @@ const copy = {
     noLatest: "Your latest submission will appear here.", assistance: "Nyay Saathi AI Sahayak", assistanceText: "Need help putting your concern into words? Start a grievance in your preferred language.",
     start: "Start a grievance", footer: "Nyay Saathi · Citizen Grievance Support", accessibility: "Accessibility", charter: "Citizen Charter", privacy: "Privacy Policy",
     signOut: "Sign out", search: "Search by reference, title or category…", noResults: "No matching grievances found.", district: "Nanded District", retry: "Try again", refreshing: "Refreshing…", refresh: "Refresh",
-    greetingFallback: "Citizen", pendingHint: "Submitted or assigned", profile: "Citizen account",
+    greetingFallback: "Citizen", pendingHint: "Submitted or assigned", profile: "Citizen account", signOutError: "We couldn’t sign you out. Please try again.",
   },
   hi: {
     portal: "नागरिक शिकायत पोर्टल", districtLine: "नांदेड़ जिला · नागरिक शिकायत सहायता", verified: "सत्यापित नागरिक",
@@ -52,7 +42,7 @@ const copy = {
     noLatest: "आपकी नवीनतम शिकायत यहां दिखाई देगी।", assistance: "न्याय साथी AI सहायक", assistanceText: "अपनी समस्या बताने में मदद चाहिए? अपनी पसंदीदा भाषा में शिकायत शुरू करें।",
     start: "शिकायत शुरू करें", footer: "न्याय साथी · नागरिक शिकायत सहायता", accessibility: "सुगम्यता", charter: "नागरिक चार्टर", privacy: "गोपनीयता नीति",
     signOut: "लॉग आउट", search: "संदर्भ, शीर्षक या श्रेणी खोजें…", noResults: "कोई मिलती-जुलती शिकायत नहीं मिली।", district: "नांदेड़ जिला", retry: "फिर कोशिश करें", refreshing: "रीफ्रेश हो रहा है…", refresh: "रीफ्रेश",
-    greetingFallback: "नागरिक", pendingHint: "दर्ज या आवंटित", profile: "नागरिक खाता",
+    greetingFallback: "नागरिक", pendingHint: "दर्ज या आवंटित", profile: "नागरिक खाता", signOutError: "लॉग आउट नहीं हो सका। कृपया फिर से कोशिश करें।",
   },
   mr: {
     portal: "नागरिक तक्रार पोर्टल", districtLine: "नांदेड जिल्हा · नागरी तक्रार सहाय्य", verified: "सत्यापित नागरिक",
@@ -66,7 +56,7 @@ const copy = {
     noLatest: "तुमची नवीनतम तक्रार येथे दिसेल.", assistance: "न्याय साथी AI सहाय्यक", assistanceText: "समस्या मांडण्यासाठी मदत हवी आहे? आपल्या पसंतीच्या भाषेत तक्रार सुरू करा.",
     start: "तक्रार सुरू करा", footer: "न्याय साथी · नागरिक तक्रार सहाय्य", accessibility: "सुलभता", charter: "नागरिक सनद", privacy: "गोपनीयता धोरण",
     signOut: "बाहेर पडा", search: "संदर्भ, शीर्षक किंवा वर्ग शोधा…", noResults: "जुळणारी तक्रार आढळली नाही.", district: "नांदेड जिल्हा", retry: "पुन्हा प्रयत्न करा", refreshing: "रीफ्रेश होत आहे…", refresh: "रीफ्रेश",
-    greetingFallback: "नागरिक", pendingHint: "नोंदवलेली किंवा नियुक्त", profile: "नागरिक खाते",
+    greetingFallback: "नागरिक", pendingHint: "नोंदवलेली किंवा नियुक्त", profile: "नागरिक खाते", signOutError: "बाहेर पडता आले नाही. कृपया पुन्हा प्रयत्न करा.",
   },
 } as const;
 
@@ -78,17 +68,6 @@ const statusLabels: Record<string, { en: string; hi: string; mr: string }> = {
   RESOLVED: { en: "Resolved", hi: "समाधान हुआ", mr: "निकाली" },
   CLOSED: { en: "Closed", hi: "बंद", mr: "बंद" },
 };
-
-function normalizeGrievances(data: unknown): Grievance[] {
-  if (Array.isArray(data)) return data as Grievance[];
-  if (data && typeof data === "object") {
-    const value = data as { items?: unknown; grievances?: unknown; results?: unknown };
-    if (Array.isArray(value.items)) return value.items as Grievance[];
-    if (Array.isArray(value.grievances)) return value.grievances as Grievance[];
-    if (Array.isArray(value.results)) return value.results as Grievance[];
-  }
-  return [];
-}
 
 function romanNameToDevanagari(value: string) {
   // Display-only phonetic transliteration; the saved profile name is untouched.
@@ -143,32 +122,46 @@ function localizedDisplayName(name: string | null | undefined, language: "en" | 
 
 export default function CitizenDashboard() {
   const navigate = useNavigate();
+  const { user, signOut } = useAuth();
   const { language } = useLanguage();
   const t = copy[language];
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const displayName = localizedDisplayName(profile?.display_name, language);
-  const [grievances, setGrievances] = useState<Grievance[]>([]);
+  const [profile, setProfile] = useState<CitizenProfile | null>(null);
+  const displayName = localizedDisplayName(
+    user?.display_name ?? profile?.display_name,
+    language,
+  );
+  const [grievances, setGrievances] = useState<CitizenGrievanceSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [logoutError, setLogoutError] = useState("");
   const [query, setQuery] = useState("");
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setError("");
-    try {
-      const [profileResult, grievanceResult] = await Promise.allSettled([
-        citizenApi.getProfile(),
-        citizenApi.getMyGrievances(),
-      ]);
-      if (profileResult.status === "fulfilled") setProfile(profileResult.value.data as Profile);
-      if (grievanceResult.status === "fulfilled") setGrievances(normalizeGrievances(grievanceResult.value.data));
-      if (profileResult.status === "rejected" && grievanceResult.status === "rejected") throw new Error("dashboard-load-failed");
-      if (grievanceResult.status === "rejected") throw new Error("grievances-load-failed");
-    } catch {
-      setError(t.loadError);
-    } finally {
-      setLoading(false);
+    setProfile(null);
+    setGrievances([]);
+    const [profileResult, grievanceResult] = await Promise.allSettled([
+      citizenApi.getProfile(),
+      getAllMyGrievances(),
+    ]);
+    if (profileResult.status === "fulfilled") {
+      setProfile(profileResult.value.data);
+    } else {
+      setProfile(null);
     }
+    if (grievanceResult.status === "fulfilled") {
+      setGrievances(grievanceResult.value.items);
+    } else {
+      setGrievances([]);
+    }
+    if (
+      profileResult.status === "rejected" ||
+      grievanceResult.status === "rejected"
+    ) {
+      setError(t.loadError);
+    }
+    setLoading(false);
   }, [t.loadError]);
 
   useEffect(() => { void Promise.resolve().then(loadDashboard); }, [loadDashboard]);
@@ -207,7 +200,13 @@ export default function CitizenDashboard() {
   };
 
   async function logout() {
-    try { await signOut(); } finally { navigate("/login/citizen", { replace: true }); }
+    setLogoutError("");
+    try {
+      await signOut();
+      navigate("/login/citizen", { replace: true });
+    } catch {
+      setLogoutError(t.signOutError);
+    }
   }
 
   const stats = [
@@ -242,7 +241,7 @@ export default function CitizenDashboard() {
       <header className="ns-header">
         <div className="ns-shell ns-head-inner">
           <div className="ns-brand"><div className="ns-brand-icon"><ShieldCheck size={26} /></div><div><div className="ns-brand-row"><span className="ns-brand-name">Nyay Saathi</span><span className="ns-pill">{t.portal}</span></div><div className="ns-brand-sub">{t.districtLine}</div></div></div>
-          <div className="ns-head-tools"><div className="ns-location"><MapPin size={14} />{t.district}{profile?.taluka_name ? ` · ${profile.taluka_name}` : ""}</div><LanguageSwitcher /><CitizenUpdatesBell buttonClassName="ns-notice" grievances={sortedGrievances} /><Link to="/citizen/profile" className="ns-user" title="My Profile"><div className="ns-avatar">{displayName.trim().charAt(0).toLocaleUpperCase()}</div><div><div className="ns-user-name">{displayName}</div><div className="ns-user-meta">{profile?.taluka_name || t.district} · {t.verified}</div></div></Link></div>
+          <div className="ns-head-tools"><div className="ns-location"><MapPin size={14} />{t.district}{(user?.taluka_name || profile?.taluka_name) ? ` · ${user?.taluka_name || profile?.taluka_name}` : ""}</div><LanguageSwitcher /><CitizenUpdatesBell buttonClassName="ns-notice" grievances={sortedGrievances} /><Link to="/citizen/profile" className="ns-user" title={t.profile}><div className="ns-avatar">{displayName.trim().charAt(0).toLocaleUpperCase()}</div><div><div className="ns-user-name">{displayName}</div><div className="ns-user-meta">{user?.taluka_name || profile?.taluka_name || t.district} · {t.verified}</div></div></Link></div>
         </div>
         <nav className="ns-nav" aria-label="Primary portal navigation"><div className="ns-shell ns-nav-inner"><div className="ns-nav-links"><Link className="ns-nav-link active" to="/citizen/dashboard" aria-current="page"><LayoutDashboard size={16} />{t.dashboard}</Link><Link className="ns-nav-link" to="/citizen/submit"><FilePlus2 size={16} />{t.submit}</Link><Link className="ns-nav-link" to="/citizen/grievances"><FolderOpen size={16} />{t.myGrievances}</Link><Link className="ns-nav-link" to="/citizen/track"><Search size={16} />{t.track}</Link><button className="ns-nav-link" type="button" onClick={logout} style={{ background: "transparent", border: 0, cursor: "pointer" }}><LogOut size={16} />{t.signOut}</button></div><div className="ns-helpline"><CircleHelp size={14} />{t.helpline}</div></div></nav>
       </header>
@@ -251,6 +250,7 @@ export default function CitizenDashboard() {
         <section className="ns-hero"><div className="ns-hero-copy"><div className="ns-kicker"><CheckCircle2 size={15} />{t.portal} · {profile?.taluka_name || t.district}</div><h1>{t.welcome}, {displayName}</h1><p>{t.welcomeText}</p></div><div className="ns-actions"><Link to="/citizen/submit" className="ns-btn ns-btn-primary"><FilePlus2 size={16} />{t.submitNew}</Link><Link to="/citizen/track" className="ns-btn ns-btn-secondary"><Search size={16} />{t.track}</Link></div></section>
 
         {error && <div className="ns-error" role="alert"><span>{error}</span><button type="button" className="ns-retry" onClick={() => void loadDashboard()}>{t.retry}</button></div>}
+        {logoutError && <div className="ns-error" role="alert">{logoutError}</div>}
 
         <section className="ns-stats" aria-label="Grievance statistics">{stats.map((item) => <article className={`ns-stat ns-tone-${item.tone}`} key={item.label}><div className="ns-stat-top"><span>{item.label}</span><span className="ns-stat-icon">{item.icon}</span></div><div className="ns-stat-number" aria-live="polite">{loading ? "—" : item.value}</div><div className="ns-stat-foot">{item.foot}</div></article>)}</section>
 

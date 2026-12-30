@@ -217,30 +217,33 @@ export default function CitizenChatWorkspace() {
     "";
 
   useEffect(() => {
-    if (!activeGuidanceGrievanceId) {
-      setAiGuidance(null);
-      setAiGuidanceLoading(false);
-      setAiGuidanceError("");
-      return;
-    }
     let cancelled = false;
-    setAiGuidance(null);
-    setAiGuidanceError("");
-    setAiGuidanceLoading(true);
-    citizenApi
-      .getResolutionGuidance(activeGuidanceGrievanceId)
-      .then((res) => {
-        if (!cancelled) setAiGuidance(res.data);
-      })
-      .catch(() => {
+    const loadGuidance = async () => {
+      if (!activeGuidanceGrievanceId) {
+        setAiGuidance(null);
+        setAiGuidanceLoading(false);
+        setAiGuidanceError("");
+        return;
+      }
+
+      setAiGuidance(null);
+      setAiGuidanceError("");
+      setAiGuidanceLoading(true);
+      try {
+        const response = await citizenApi.getResolutionGuidance(
+          activeGuidanceGrievanceId,
+        );
+        if (!cancelled) setAiGuidance(response.data);
+      } catch {
         if (!cancelled) {
           setAiGuidance(null);
           setAiGuidanceError("Unable to load AI resolution analysis right now.");
         }
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setAiGuidanceLoading(false);
-      });
+      }
+    };
+    void Promise.resolve().then(loadGuidance);
     return () => {
       cancelled = true;
     };

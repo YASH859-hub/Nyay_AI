@@ -51,7 +51,8 @@ export async function signUp(
 }
 
 export async function signOut() {
-  return getSupabase().auth.signOut()
+  const { error } = await getSupabase().auth.signOut()
+  if (error) throw error
 }
 
 export async function refreshSession() {

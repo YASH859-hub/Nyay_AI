@@ -43,29 +43,32 @@ export default function GrievanceDetails() {
   const notFoundText = t("grievanceNotFound");
 
   useEffect(() => {
-    if (!detail?.grievance_id) {
-      setAiGuidance(null);
-      setAiLoading(false);
-      setAiError("");
-      return;
-    }
     let active = true;
-    setAiLoading(true);
-    setAiError("");
-    citizenApi
-      .getResolutionGuidance(detail.grievance_id)
-      .then((res) => {
-        if (active) setAiGuidance(res.data);
-      })
-      .catch(() => {
+    const loadGuidance = async () => {
+      if (!detail?.grievance_id) {
+        setAiGuidance(null);
+        setAiLoading(false);
+        setAiError("");
+        return;
+      }
+
+      setAiLoading(true);
+      setAiError("");
+      try {
+        const response = await citizenApi.getResolutionGuidance(
+          detail.grievance_id,
+        );
+        if (active) setAiGuidance(response.data);
+      } catch {
         if (active) {
           setAiGuidance(null);
           setAiError("Unable to load AI resolution analysis right now.");
         }
-      })
-      .finally(() => {
+      } finally {
         if (active) setAiLoading(false);
-      });
+      }
+    };
+    void Promise.resolve().then(loadGuidance);
     return () => {
       active = false;
     };

@@ -388,6 +388,26 @@
   border-bottom: 0;
 }
 
+.citizen-page__pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.citizen-page__pagination > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.citizen-page__pagination button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .citizen-page__status {
   display: inline-flex;
   padding: 5px 9px;
@@ -509,6 +529,18 @@
   .citizen-page__header-inner {
     align-items: flex-start;
     flex-wrap: wrap;
+  }
+
+  @media (max-width: 520px) {
+    .citizen-page__pagination {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+
+    .citizen-page__pagination > div {
+      width: 100%;
+      justify-content: space-between;
+    }
   }
 
   .citizen-page__tools {

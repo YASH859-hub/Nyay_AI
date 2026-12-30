@@ -357,6 +357,19 @@
   justify-content: flex-end;
   gap: 10px;
   min-width: 205px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 0.15s ease;
+}
+
+.officer-header-identity:hover {
+  background: rgb(255 255 255 / 8%);
+}
+
+.officer-header-identity:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
 }
 
 .officer-header-avatar {
@@ -463,6 +476,28 @@
 }
 
 .officer-global-header {
-  grid-template-columns: 1fr auto !important;
+  grid-template-columns: 1fr auto auto !important;
+}
+
+.officer-global-header .language-select {
+  color: #d5e1ef;
+}
+
+.officer-global-header .language-select select {
+  color: #fff;
+}
+
+.officer-global-header .language-select option {
+  color: #142942;
+}
+
+.officer-shell-error {
+  margin: 0 0 16px;
+  padding: 11px 14px;
+  border: 1px solid #f2caca;
+  border-radius: 8px;
+  background: #fff1f1;
+  color: #9b2525;
+  font-size: 13px;
 }
 

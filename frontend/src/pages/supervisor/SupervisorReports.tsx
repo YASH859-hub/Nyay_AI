@@ -43,7 +43,7 @@ export default function SupervisorReports() {
   }, [departmentId]);
 
   useEffect(() => {
-    void load();
+    void Promise.resolve().then(load);
   }, [load]);
 
   const metrics = useMemo(() => {

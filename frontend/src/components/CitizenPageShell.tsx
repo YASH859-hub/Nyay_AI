@@ -12,10 +12,12 @@ import {
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { citizenApi, type CitizenProfile } from "../api/citizen";
-import { isSupabaseConfigured, signOut } from "../api/supabase";
+import { isSupabaseConfigured } from "../api/supabase";
+import { useAuth } from "../auth/AuthContext";
 import CitizenUpdatesBell from "./citizen/CitizenUpdatesBell";
 import { useLanguage } from "../i18n/LanguageContext";
 import LanguageSwitcher from "../i18n/LanguageSwitcher";
+import StateNotice from "./citizen/StateNotice";
 import "../citizen-pages.css";
 
 type CitizenPageShellProps = {
@@ -28,35 +30,49 @@ export default function CitizenPageShell({
   children,
 }: CitizenPageShellProps) {
   const navigate = useNavigate();
+  const { user, signOut } = useAuth();
   const { t } = useLanguage();
   const [profile, setProfile] = useState<CitizenProfile | null>(null);
+  const [profileError, setProfileError] = useState(false);
+  const [profileAttempt, setProfileAttempt] = useState(0);
+  const [logoutError, setLogoutError] = useState("");
 
   useEffect(() => {
     if (!isSupabaseConfigured()) return;
     let activeRequest = true;
     citizenApi.getProfile()
       .then((response) => {
-        if (activeRequest) setProfile(response.data);
+        if (activeRequest) {
+          setProfile(response.data);
+          setProfileError(false);
+        }
       })
       .catch(() => {
-        if (activeRequest) setProfile(null);
+        if (activeRequest) {
+          setProfile(null);
+          setProfileError(true);
+        }
       });
     return () => {
       activeRequest = false;
     };
-  }, []);
+  }, [profileAttempt]);
 
   async function logout() {
+    setLogoutError("");
     try {
       await signOut();
-    } finally {
       navigate("/login/citizen", { replace: true });
+    } catch {
+      setLogoutError(t("signOutError"));
     }
   }
 
-  const displayName = profile?.display_name?.trim() || t("citizenAccount");
-  const location = profile?.taluka_name
-    ? `${t("citizenPageDistrict")} · ${profile.taluka_name}`
+  const displayName =
+    user?.display_name?.trim() || profile?.display_name?.trim() || t("citizenAccount");
+  const talukaName = user?.taluka_name?.trim() || profile?.taluka_name?.trim();
+  const location = talukaName
+    ? `${t("citizenPageDistrict")} · ${talukaName}`
     : t("citizenPageDistrict");
 
   const nav = [
@@ -119,7 +135,18 @@ export default function CitizenPageShell({
         </nav>
       </header>
 
-      <main className="citizen-page__main">{children}</main>
+      <main className="citizen-page__main">
+        {profileError && (
+          <StateNotice
+            variant="error"
+            message={t("profileLoadError")}
+            actionLabel={t("retry")}
+            onAction={() => setProfileAttempt((value) => value + 1)}
+          />
+        )}
+        {logoutError && <StateNotice variant="error" message={logoutError} />}
+        {children}
+      </main>
       <footer className="citizen-page__footer">
         <span>Nyay Saathi · {t("citizenPagePortal")}</span>
         <span>{t("citizenPageDistrict")}</span>

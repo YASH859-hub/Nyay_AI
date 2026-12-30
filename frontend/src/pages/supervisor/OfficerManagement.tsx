@@ -55,10 +55,10 @@ export default function OfficerManagement() {
   }, [departmentId]);
 
   useEffect(() => {
-    void load();
+    void Promise.resolve().then(load);
   }, [load]);
 
-  const allOfficers = officers?.items ?? [];
+  const allOfficers = useMemo(() => officers?.items ?? [], [officers]);
 
   const totals = useMemo(() => allOfficers.reduce(
     (result, officer) => ({

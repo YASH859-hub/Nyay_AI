@@ -65,7 +65,7 @@ export default function EscalationManagement() {
   }, [departmentId]);
 
   useEffect(() => {
-    void load();
+    void Promise.resolve().then(load);
   }, [load]);
 
   const candidates = useMemo(

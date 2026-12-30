@@ -1,185 +1,396 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, ArrowDownToLine, RefreshCw, Activity,
-  CheckCircle2, Clock3, ShieldAlert, FileBarChart2
+  Activity,
+  AlertTriangle,
+  Clock3,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
 } from "lucide-react";
 import { useSupervisorDepartment } from "../../auth/SupervisorDepartmentContext";
 import { staffApi, type StaffGrievanceQueueItem } from "../../api/staff";
-import { supervisorApiErrorMessage } from "./supervisor-api-error";
+import {
+  supervisorApiErrorMessage,
+  supervisorCaseLabel,
+} from "./supervisor-api-error";
 import "./supervisor-pages.css";
 
-const statuses = ["SUBMITTED", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "CLOSED", "REOPENED"];
+type RiskFilter = "ALL" | "OVERDUE" | "CRITICAL" | "REOPENED" | "DUE_SOON";
+type Risk = Exclude<RiskFilter, "ALL"> | "NORMAL";
 
-export default function SupervisorReports() {
+const terminal = (status: string) =>
+  status === "RESOLVED" || status === "CLOSED";
+
+const dueSoon = (item: StaffGrievanceQueueItem) =>
+  !terminal(item.status) &&
+  !item.is_overdue &&
+  item.remaining_seconds > 0 &&
+  item.remaining_seconds <= 86400;
+
+function riskOf(item: StaffGrievanceQueueItem): Risk {
+  if (terminal(item.status)) return "NORMAL";
+  if (item.is_overdue || item.remaining_seconds <= 0) return "OVERDUE";
+  if (item.priority === "CRITICAL") return "CRITICAL";
+  if (item.status === "REOPENED") return "REOPENED";
+  if (dueSoon(item)) return "DUE_SOON";
+  return "NORMAL";
+}
+
+function riskLabel(risk: Risk) {
+  return {
+    OVERDUE: "SLA overdue",
+    CRITICAL: "Critical priority",
+    REOPENED: "Reopened grievance",
+    DUE_SOON: "Due within 24 hours",
+    NORMAL: "Standard monitoring",
+  }[risk];
+}
+
+function remaining(seconds: number) {
+  if (seconds <= 0) return "Overdue";
+  const hours = Math.ceil(seconds / 3600);
+  return hours < 24 ? `${hours}h remaining` : `${Math.ceil(hours / 24)}d remaining`;
+}
+
+const filters: ReadonlyArray<[RiskFilter, string]> = [
+  ["ALL", "All candidates"],
+  ["OVERDUE", "Overdue"],
+  ["CRITICAL", "Critical"],
+  ["REOPENED", "Reopened"],
+  ["DUE_SOON", "Due soon"],
+];
+
+export default function EscalationManagement() {
   const { departmentId } = useSupervisorDepartment();
   const [items, setItems] = useState<StaffGrievanceQueueItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<RiskFilter>("ALL");
 
   const load = useCallback(async () => {
     if (!departmentId) {
+      setItems([]);
       setLoading(false);
       setError("No authorised supervisor department is available.");
       return;
     }
+
     setRefreshing(true);
     setError("");
+
     try {
-      const response = await staffApi.getAllStaffQueue({ department_id: departmentId });
+      const response = await staffApi.getAllStaffQueue({
+        department_id: departmentId,
+      });
       setItems(response.items);
-      setLastUpdated(new Date());
     } catch (caught) {
-      setError(supervisorApiErrorMessage(caught, "Unable to load reports data."));
+      setItems([]);
+      setError(
+        supervisorApiErrorMessage(
+          caught,
+          "Unable to load department risk indicators.",
+        ),
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, [departmentId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void Promise.resolve().then(load);
+  }, [load]);
 
-  const metrics = useMemo(() => {
-    const resolved = items.filter(i => i.status === "RESOLVED" || i.status === "CLOSED").length;
-    const overdue = items.filter(i => i.is_overdue).length;
-    const critical = items.filter(i => i.priority === "CRITICAL").length;
-    const sensitive = items.filter(i => i.is_sensitive || i.identity_hiding).length;
-    const high = items.filter(i => i.priority === "HIGH").length;
-    const medium = items.filter(i => i.priority === "MEDIUM").length;
-    const low = items.filter(i => i.priority === "LOW").length;
-    const statusEntries = statuses.map(status => ({
-      status,
-      value: items.filter(i => i.status === status).length
-    }));
-    const categoryMap = new Map<string, number>();
-    items.forEach(i => categoryMap.set(i.category || "Uncategorised", (categoryMap.get(i.category || "Uncategorised") || 0) + 1));
-    const categories = [...categoryMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
-    return {
-      resolved, overdue, critical, sensitive, high, medium, low,
-      statusEntries, categories,
-      resolutionRate: items.length ? Math.round(resolved / items.length * 100) : 0
-    };
-  }, [items]);
+  const candidates = useMemo(
+    () =>
+      items
+        .filter((item) => riskOf(item) !== "NORMAL")
+        .sort((a, b) => a.remaining_seconds - b.remaining_seconds),
+    [items],
+  );
 
-  function exportCsv() {
-    const rows = [
-      ["Tracking number", "Category", "Status", "Priority", "Submitted", "Overdue"],
-      ...items.map(i => [i.tracking_number, i.category, i.status, i.priority, i.submitted_at, i.is_overdue ? "Yes" : "No"])
-    ];
-    const csv = rows.map(row => row.map(value => `"${String(value ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
-    const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "nyay-saathi-department-report.csv";
-    anchor.click();
-    URL.revokeObjectURL(url);
-  }
+  const metrics = useMemo(
+    () => ({
+      overdue: items.filter(
+        (item) => !terminal(item.status) &&
+          (item.is_overdue || item.remaining_seconds <= 0),
+      ).length,
+      critical: items.filter(
+        (item) => !terminal(item.status) && item.priority === "CRITICAL",
+      ).length,
+      reopened: items.filter((item) => item.status === "REOPENED").length,
+      dueSoon: items.filter(dueSoon).length,
+    }),
+    [items],
+  );
 
-  const cards = [
-    { label: "Loaded records", value: items.length, note: "Current department queue", icon: FileBarChart2, tone: "blue" },
-    { label: "Resolved / closed", value: metrics.resolved, note: `${metrics.resolutionRate}% resolution share`, icon: CheckCircle2, tone: "green" },
-    { label: "Overdue grievances", value: metrics.overdue, note: "Records past SLA", icon: Clock3, tone: "red" },
-    { label: "Critical priority", value: metrics.critical, note: "Critical-priority records", icon: ShieldAlert, tone: "orange" },
-    { label: "Sensitive records", value: metrics.sensitive, note: "Protected handling indicators", icon: Activity, tone: "purple" }
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return candidates.filter((item) => {
+      const risk = riskOf(item);
+      const text = [
+        item.tracking_number,
+        item.category,
+        item.taluka_name,
+        item.active_assignment?.officer_display_name ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return (filter === "ALL" || risk === filter) &&
+        (!needle || text.includes(needle));
+    });
+  }, [candidates, filter, query]);
+
+  const metricCards = [
+    {
+      label: "Review candidates",
+      value: candidates.length,
+      note: "Records requiring additional review",
+      icon: Activity,
+      color: "blue",
+    },
+    {
+      label: "Overdue grievances",
+      value: metrics.overdue,
+      note: "Records past SLA",
+      icon: AlertTriangle,
+      color: "red",
+    },
+    {
+      label: "Critical priority",
+      value: metrics.critical,
+      note: "Critical-priority records",
+      icon: ShieldAlert,
+      color: "orange",
+    },
+    {
+      label: "Reopened cases",
+      value: metrics.reopened,
+      note: "Returned to workflow",
+      icon: RotateCcw,
+      color: "purple",
+    },
+    {
+      label: "Due within 24 hours",
+      value: metrics.dueSoon,
+      note: "Approaching SLA deadline",
+      icon: Clock3,
+      color: "amber",
+    },
   ];
 
   return (
-    <main className="supervisor-page reports-page">
+    <main className="supervisor-page escalation-page">
       <header className="supervisor-page-header">
         <div>
-          <div className="supervisor-eyebrow">OPERATIONAL INSIGHTS</div>
-          <h1>Reports &amp; <span>Analytics</span></h1>
-          <p>Department performance overview based on the currently loaded live queue.</p>
+          <div className="supervisor-eyebrow">RISK &amp; INTERVENTION</div>
+          <h1>Escalation <span>Management</span></h1>
+          <p>
+            Identify time-sensitive grievances and monitor departmental risk
+            indicators.
+          </p>
         </div>
-        <div className="supervisor-header-actions">
-          <button className="supervisor-button" onClick={() => void load()} disabled={refreshing}>
-            <RefreshCw size={15} className={refreshing ? "reports-spin" : ""}/>
-            {refreshing ? "Refreshing..." : "Refresh"}
-          </button>
-          <button className="supervisor-button primary" onClick={exportCsv} disabled={!items.length || loading}>
-            <ArrowDownToLine size={15}/> Export CSV
-          </button>
-        </div>
+        <button
+          className="supervisor-button"
+          type="button"
+          onClick={() => void load()}
+          disabled={refreshing}
+        >
+          <RefreshCw size={15} className={refreshing ? "escalation-spin" : ""} />
+          {refreshing ? "Refreshing..." : "Refresh"}
+        </button>
       </header>
 
-      <div className="reports-snapshot-strip">
-        <span><Activity size={15}/> LIVE QUEUE SNAPSHOT</span>
-        <span>{lastUpdated ? `Last updated ${lastUpdated.toLocaleString()}` : "Waiting for data"}</span>
-      </div>
+      {error && (
+        <div className="supervisor-alert" role="alert">
+          <AlertTriangle size={18} />
+          <span>{error}</span>
+          <button type="button" onClick={() => void load()}>Retry</button>
+        </div>
+      )}
 
-      {error && <div className="supervisor-alert" role="alert">
-        <AlertTriangle size={18}/><span>{error}</span><button onClick={() => void load()}>Retry</button>
-      </div>}
-
-      <section className="reports-kpi-grid">
-        {cards.map(card => {
+      <section className="escalation-metrics">
+        {metricCards.map((card) => {
           const Icon = card.icon;
-          return <article className="reports-kpi" key={card.label}>
-            <div className="reports-kpi-heading"><span>{card.label}</span><div className={`reports-kpi-icon ${card.tone}`}><Icon size={18}/></div></div>
-            <strong>{loading || error ? "--" : card.value}</strong>
-            <small>{card.note}</small>
-          </article>;
+          return (
+            <article className="escalation-metric" key={card.label}>
+              <div className="escalation-metric-top">
+                <span>{card.label}</span>
+                <div className={`escalation-icon ${card.color}`}>
+                  <Icon size={18} />
+                </div>
+              </div>
+              <strong>{error ? "--" : loading ? "..." : card.value}</strong>
+              <small>{card.note}</small>
+            </article>
+          );
         })}
       </section>
 
-      {error ? <section className="supervisor-panel"><div className="supervisor-empty">
-        <AlertTriangle size={24}/><h3>Analytics unavailable</h3><p>Retry to load current authorised department records.</p>
-      </div></section> : <>
-        <section className="reports-analysis-grid">
-          <article className="supervisor-panel reports-analysis-panel">
-            <div className="supervisor-panel-heading"><div><h2>Workflow distribution</h2><p>Grievance count by current status</p></div></div>
-            {loading ? <div className="supervisor-loading-state">Loading workflow data...</div> :
-              <div className="reports-bars">
-                {metrics.statusEntries.map(entry => {
-                  const percentage = items.length ? Math.round(entry.value / items.length * 100) : 0;
-                  return <div className="reports-bar-row" key={entry.status}>
-                    <div className="reports-bar-label"><span>{entry.status.replaceAll("_", " ")}</span><strong>{entry.value} <small>({percentage}%)</small></strong></div>
-                    <div className="reports-bar-track"><div className="reports-bar-fill" style={{ width: `${percentage}%` }}/></div>
-                  </div>;
+      <section className="supervisor-panel escalation-register">
+        <div className="supervisor-panel-heading">
+          <div>
+            <h2>Department risk register</h2>
+            <p>
+              {loading
+                ? "Retrieving records..."
+                : `${filtered.length} matching candidates`}
+            </p>
+          </div>
+          <span className="escalation-live-label"><span />Department queue</span>
+        </div>
+
+        <div className="escalation-controls">
+          <div className="escalation-search">
+            <Search size={17} />
+            <input
+              aria-label="Search risk records"
+              placeholder="Search reference, category, taluka or officer..."
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          <div className="escalation-filter-row">
+            {filters.map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={`escalation-filter ${filter === value ? "active" : ""}`}
+                aria-pressed={filter === value}
+                onClick={() => setFilter(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="supervisor-loading-state">
+            Loading department risk records...
+          </div>
+        ) : error ? (
+          <div className="supervisor-empty">
+            <AlertTriangle size={25} />
+            <h3>Risk records unavailable</h3>
+            <p>Retry to retrieve the authorised department queue.</p>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="supervisor-empty">
+            <ShieldCheck size={28} />
+            <h3>
+              {candidates.length === 0
+                ? "No immediate risk indicators"
+                : "No matching records"}
+            </h3>
+            <p>
+              {candidates.length === 0
+                ? "No overdue, critical, reopened or due-soon cases were identified in the loaded queue."
+                : "Change the search term or risk filter."}
+            </p>
+          </div>
+        ) : (
+          <div className="supervisor-table-wrap">
+            <table className="supervisor-table escalation-table">
+              <thead>
+                <tr>
+                  <th>Grievance reference</th>
+                  <th>Category / Location</th>
+                  <th>Risk indicator</th>
+                  <th>Priority</th>
+                  <th>Workflow status</th>
+                  <th>Assigned officer</th>
+                  <th>SLA position</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((item) => {
+                  const risk = riskOf(item);
+                  return (
+                    <tr key={item.grievance_id}>
+                      <td>
+                        <span className="supervisor-reference">
+                          {item.tracking_number}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="supervisor-table-title">
+                          {supervisorCaseLabel(item)}
+                        </div>
+                        <div className="supervisor-table-sub">
+                          {item.taluka_name}
+                        </div>
+                      </td>
+                      <td>
+                        <span
+                          className={`escalation-risk-badge ${risk.toLowerCase()}`}
+                        >
+                          <span />
+                          {riskLabel(risk)}
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          className={`supervisor-status priority-${item.priority.toLowerCase()}`}
+                        >
+                          {item.priority}
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          className={`supervisor-status status-${item.status.toLowerCase()}`}
+                        >
+                          {item.status.replaceAll("_", " ")}
+                        </span>
+                      </td>
+                      <td>
+                        {item.active_assignment?.officer_display_name ||
+                          "Unassigned"}
+                      </td>
+                      <td>
+                        <span
+                          className={`escalation-sla ${risk === "OVERDUE" ? "overdue" : ""}`}
+                        >
+                          {risk === "OVERDUE"
+                            ? <AlertTriangle size={13} />
+                            : <Clock3 size={13} />}
+                          {remaining(item.remaining_seconds)}
+                        </span>
+                      </td>
+                    </tr>
+                  );
                 })}
-              </div>}
-          </article>
+              </tbody>
+            </table>
+          </div>
+        )}
 
-          <article className="supervisor-panel reports-analysis-panel">
-            <div className="supervisor-panel-heading"><div><h2>Priority distribution</h2><p>Current queue by priority level</p></div></div>
-            {loading ? <div className="supervisor-loading-state">Loading priority data...</div> :
-              <div className="reports-priority-list">
-                {[
-                  { label: "Critical", value: metrics.critical, tone: "critical" },
-                  { label: "High", value: metrics.high, tone: "high" },
-                  { label: "Medium", value: metrics.medium, tone: "medium" },
-                  { label: "Low", value: metrics.low, tone: "low" }
-                ].map(entry => <div className="reports-priority-row" key={entry.label}>
-                  <span className={`reports-priority-dot ${entry.tone}`}/>
-                  <span>{entry.label}</span><strong>{entry.value}</strong>
-                  <small>{items.length ? Math.round(entry.value / items.length * 100) : 0}%</small>
-                </div>)}
-              </div>}
-            <div className="reports-resolution-summary">
-              <div><span>Resolution share</span><strong>{loading ? "--" : `${metrics.resolutionRate}%`}</strong></div>
-              <div className="reports-resolution-track"><span style={{ width: `${metrics.resolutionRate}%` }}/></div>
-              <small>Resolved and closed records within the loaded queue.</small>
-            </div>
-          </article>
-        </section>
+        <footer className="escalation-register-footer">
+          <span>
+            {loading
+              ? "Loading records"
+              : error
+                ? "Records unavailable"
+                : `${filtered.length} of ${candidates.length} candidates shown`}
+          </span>
+          <span>Derived from live queue · Not a formal escalation register</span>
+        </footer>
+      </section>
 
-        <section className="supervisor-panel reports-category-panel">
-          <div className="supervisor-panel-heading"><div><h2>Top grievance categories</h2><p>Most represented categories in the loaded records</p></div></div>
-          {loading ? <div className="supervisor-loading-state">Loading category data...</div> :
-            metrics.categories.length ? <div className="reports-category-grid">
-              {metrics.categories.map(([name, count], index) => <div className="reports-category-item" key={name}>
-                <span className="reports-category-index">{String(index + 1).padStart(2, "0")}</span>
-                <div><strong>{name}</strong><small>{count} {count === 1 ? "record" : "records"}</small></div>
-                <b>{items.length ? Math.round(count / items.length * 100) : 0}%</b>
-              </div>)}
-            </div> : <div className="supervisor-empty"><FileBarChart2 size={24}/><h3>No category data</h3><p>No records are available in the loaded queue.</p></div>}
-        </section>
-      </>}
-
-      <div className="reports-governance-note">
-        <ShieldAlert size={17}/>
-        <p><strong>Reporting scope:</strong> These metrics are calculated from the currently loaded department queue. They are not historical trends, full-period SLA statistics or audited performance reports.</p>
+      <div className="escalation-governance">
+        <ShieldCheck size={17} />
+        <div>
+          <strong>Human-supervised risk review</strong>
+          <p>
+            These indicators are derived from live grievance records. They do
+            not represent formal escalation decisions. All workflow
+            interventions remain subject to authorised supervisor review.
+          </p>
+        </div>
       </div>
     </main>
   );

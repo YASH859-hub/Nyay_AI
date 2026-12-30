@@ -146,7 +146,7 @@ function inferCategoryIdFromText(
   }
   if (bestId) return bestId;
 
-  const tokens = lower.split(/[^a-z0-9\u0900-\u097f]+/).filter((w) => w.length >= 4);
+  const tokens = lower.split(/[^\p{L}\p{M}0-9]+/u).filter((w) => w.length >= 4);
   for (const cat of categories) {
     const hay = `${cat.category} ${cat.subcategory}`.toLowerCase();
     let score = 0;

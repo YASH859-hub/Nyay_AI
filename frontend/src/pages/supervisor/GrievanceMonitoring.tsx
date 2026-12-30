@@ -115,17 +115,12 @@ export default function GrievanceMonitoring() {
     };
 
     return [...result].sort((a, b) => {
-      let comparison = 0;
-
-      if (sortKey === "reference") {
-        comparison = a.tracking_number.localeCompare(b.tracking_number);
-      } else if (sortKey === "priority") {
-        comparison =
-          (priorityRank[a.priority] ?? 0) -
-          (priorityRank[b.priority] ?? 0);
-      } else {
-        comparison = a.remaining_seconds - b.remaining_seconds;
-      }
+      const comparison = sortKey === "reference"
+        ? a.tracking_number.localeCompare(b.tracking_number)
+        : sortKey === "priority"
+          ? (priorityRank[a.priority] ?? 0) -
+            (priorityRank[b.priority] ?? 0)
+          : a.remaining_seconds - b.remaining_seconds;
 
       return sortDirection === "asc" ? comparison : -comparison;
     });
