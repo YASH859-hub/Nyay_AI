@@ -1,6 +1,22 @@
 import axios from "axios";
 import type { StaffGrievanceQueueItem } from "../../api/staff";
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function backendMessage(error: unknown): string | null {
+  if (!axios.isAxiosError(error)) return null;
+
+  const responseData: unknown = error.response?.data;
+  if (!isRecord(responseData) || !isRecord(responseData.error)) return null;
+
+  const message = responseData.error.message;
+  return typeof message === "string" && message.trim()
+    ? message.trim()
+    : null;
+}
+
 export function supervisorApiErrorMessage(error: unknown, fallback: string): string {
   if (!axios.isAxiosError(error)) return fallback;
 
@@ -8,11 +24,13 @@ export function supervisorApiErrorMessage(error: unknown, fallback: string): str
     case 401:
       return "Your session is no longer valid. Sign in again to continue.";
     case 403:
-      return "Access denied. Your account is not authorised for this department action.";
+      return backendMessage(error)
+        ?? "Access denied. Your account is not authorised for this department action.";
     case 404:
-      return "The requested department record is no longer available.";
+      return backendMessage(error)
+        ?? "The requested department record is no longer available.";
     default:
-      return fallback;
+      return backendMessage(error) ?? fallback;
   }
 }
 
