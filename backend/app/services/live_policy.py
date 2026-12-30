@@ -1203,6 +1203,15 @@ class GrievancePolicyService:
         grievance.version = int(grievance.version) + 1
         self._session.flush()
 
+        from .citizen_followup import safe_sync_followups_after_answer_update
+
+        safe_sync_followups_after_answer_update(
+            session=self._session,
+            grievance=grievance,
+            effective=eff,
+            actor_user_id=current_user.user_id,
+        )
+
         return GrievanceAnswersPatchResponse(
             grievance_id=grievance.id,
             policy_version=eff.policy_version,
