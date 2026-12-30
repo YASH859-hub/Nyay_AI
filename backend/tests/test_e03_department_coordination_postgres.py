@@ -942,32 +942,16 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
             t2 = t0 + timedelta(hours=4)
 
             d002_asg_id = uuid4()
-            d002_asg_id_2 = uuid4()
-            session.add_all(
-                [
-                    GrievanceAssignment(
-                        id=d002_asg_id,
-                        grievance_id=gid,
-                        department_id="D002",
-                        officer_membership_id=off_w_mems["D002"],
-                        assigned_by_membership_id=sup_mems["D002"],
-                        assigned_at=t0,
-                        is_active=True,
-                    ),
-                    GrievanceAssignment(
-                        id=d002_asg_id_2,
-                        grievance_id=gid,
-                        department_id="D002",
-                        officer_membership_id=off_w_mems["D002"],
-                        assigned_by_membership_id=sup_mems["D002"],
-                        assigned_at=t0,
-                        is_active=False,
-                        ended_at=t1,
-                        ended_by_membership_id=sup_mems["D002"],
-                        end_reason="Prior assignment cycle",
-                    ),
-                ]
+            asg1 = GrievanceAssignment(
+                id=d002_asg_id,
+                grievance_id=gid,
+                department_id="D002",
+                officer_membership_id=off_w_mems["D002"],
+                assigned_by_membership_id=sup_mems["D002"],
+                assigned_at=t0,
+                is_active=True,
             )
+            session.add(asg1)
             session.flush()
 
             def _insert_att(
@@ -1018,6 +1002,26 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
             cit_att = _insert_att(cit_id, "CITIZEN_INITIAL", "1" * 64, t0)
             old_off_att = _insert_att(off_w_id, "OFFICER_RESOLUTION", "2" * 64, t0 + timedelta(minutes=30))
             new_off_att = _insert_att(off_w_id, "OFFICER_RESOLUTION", "3" * 64, t2)
+
+            # Rotate to a second active assignment cycle so Migration 011 allows inserting a duplicate-SHA256 attachment
+            asg1.is_active = False
+            asg1.ended_at = t2 + timedelta(minutes=1)
+            asg1.ended_by_membership_id = sup_mems["D002"]
+            asg1.end_reason = "Rotated assignment cycle"
+            session.flush()
+            d002_asg_id_2 = uuid4()
+            session.add(
+                GrievanceAssignment(
+                    id=d002_asg_id_2,
+                    grievance_id=gid,
+                    department_id="D002",
+                    officer_membership_id=off_w_mems["D002"],
+                    assigned_by_membership_id=sup_mems["D002"],
+                    assigned_at=t2 + timedelta(minutes=2),
+                    is_active=True,
+                )
+            )
+            session.flush()
             dup_sha_att = _insert_att(
                 off_w_id,
                 "OFFICER_RESOLUTION",
