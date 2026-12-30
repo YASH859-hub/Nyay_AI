@@ -166,6 +166,7 @@ class GrievanceAssignment(Base):
             name="grievance_assignments_assigned_by_admin_user_id_fkey",
         ),
         nullable=True,
+        deferred=True,
     )
     officer_role_snapshot: Mapped[str] = mapped_column(
         Text,
@@ -217,6 +218,7 @@ class GrievanceAssignment(Base):
             name="grievance_assignments_ended_by_admin_user_id_fkey",
         ),
         nullable=True,
+        deferred=True,
     )
     end_reason: Mapped[str | None] = mapped_column(
         String(500),
@@ -484,6 +486,7 @@ class GrievanceWorkflowAudit(Base):
             name="grievance_workflow_audit_actor_admin_user_id_fkey",
         ),
         nullable=True,
+        deferred=True,
     )
     actor_role_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
     department_id: Mapped[str] = mapped_column(

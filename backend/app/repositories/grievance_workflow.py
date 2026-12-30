@@ -184,6 +184,43 @@ class GrievanceWorkflowRepository:
         except SQLAlchemyError as exc:
             raise translate_sqlalchemy_error(exc) from None
 
+    def admin_attribution_columns_present(self) -> bool:
+        """Return True iff Migration 019 admin attribution columns exist in the bound DB."""
+        bind = self._session.get_bind()
+        dialect_name = bind.dialect.name if bind is not None else ""
+        try:
+            with self._session.no_autoflush:
+                if dialect_name == "postgresql":
+                    count = self._session.execute(
+                        text(
+                            "SELECT COUNT(*) FROM information_schema.columns "
+                            "WHERE table_schema = 'app' AND ("
+                            "(table_name = 'grievance_assignments' AND column_name IN ('assigned_by_admin_user_id', 'ended_by_admin_user_id')) "
+                            "OR (table_name = 'grievance_workflow_audit' AND column_name = 'actor_admin_user_id')"
+                            ")"
+                        )
+                    ).scalar_one()
+                    return int(count or 0) == 3
+                a_cols = {
+                    row[1]
+                    for row in self._session.execute(
+                        text("PRAGMA table_info('grievance_assignments')")
+                    ).all()
+                }
+                w_cols = {
+                    row[1]
+                    for row in self._session.execute(
+                        text("PRAGMA table_info('grievance_workflow_audit')")
+                    ).all()
+                }
+                return (
+                    "assigned_by_admin_user_id" in a_cols
+                    and "ended_by_admin_user_id" in a_cols
+                    and "actor_admin_user_id" in w_cols
+                )
+        except SQLAlchemyError:
+            return False
+
     def get_membership_with_profile(
         self,
         membership_id: UUID,
@@ -618,7 +655,15 @@ class GrievanceWorkflowRepository:
         sup_mem = aliased(DepartmentMembership)
         officer_prof = aliased(Profile)
         sup_prof = aliased(Profile)
-        admin_prof = aliased(Profile)
+        has_admin_cols = self.admin_attribution_columns_present()
+        if has_admin_cols:
+            admin_prof = aliased(Profile)
+            assigned_by_name_expr = func.coalesce(
+                sup_prof.display_name, admin_prof.display_name
+            )
+        else:
+            admin_prof = None
+            assigned_by_name_expr = sup_prof.display_name
         stmt = (
             select(
                 GrievanceAssignment.id,
@@ -627,7 +672,7 @@ class GrievanceWorkflowRepository:
                 GrievanceAssignment.officer_membership_id,
                 officer_prof.display_name,
                 GrievanceAssignment.assigned_by_membership_id,
-                func.coalesce(sup_prof.display_name, admin_prof.display_name),
+                assigned_by_name_expr,
                 GrievanceAssignment.officer_role_snapshot,
                 GrievanceAssignment.assigned_by_role_snapshot,
                 GrievanceAssignment.assigned_at,
@@ -641,11 +686,14 @@ class GrievanceWorkflowRepository:
             .join(officer_prof, officer_prof.id == officer_mem.user_id)
             .outerjoin(sup_mem, sup_mem.id == GrievanceAssignment.assigned_by_membership_id)
             .outerjoin(sup_prof, sup_prof.id == sup_mem.user_id)
-            .outerjoin(admin_prof, admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id)
-            .where(
-                GrievanceAssignment.grievance_id.in_(list(grievance_ids)),
-                GrievanceAssignment.is_active.is_(True),
+        )
+        if admin_prof is not None:
+            stmt = stmt.outerjoin(
+                admin_prof, admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id
             )
+        stmt = stmt.where(
+            GrievanceAssignment.grievance_id.in_(list(grievance_ids)),
+            GrievanceAssignment.is_active.is_(True),
         )
         try:
             with self._session.no_autoflush:
@@ -738,8 +786,21 @@ class GrievanceWorkflowRepository:
         officer_prof = aliased(Profile)
         sup_prof = aliased(Profile)
         end_prof = aliased(Profile)
-        assigned_admin_prof = aliased(Profile)
-        ended_admin_prof = aliased(Profile)
+        has_admin_cols = self.admin_attribution_columns_present()
+        if has_admin_cols:
+            assigned_admin_prof = aliased(Profile)
+            ended_admin_prof = aliased(Profile)
+            assigned_by_name_expr = func.coalesce(
+                sup_prof.display_name, assigned_admin_prof.display_name
+            )
+            ended_by_name_expr = func.coalesce(
+                end_prof.display_name, ended_admin_prof.display_name
+            )
+        else:
+            assigned_admin_prof = None
+            ended_admin_prof = None
+            assigned_by_name_expr = sup_prof.display_name
+            ended_by_name_expr = end_prof.display_name
         stmt = (
             select(
                 GrievanceAssignment.id,
@@ -748,7 +809,7 @@ class GrievanceWorkflowRepository:
                 GrievanceAssignment.officer_membership_id,
                 officer_prof.display_name,
                 GrievanceAssignment.assigned_by_membership_id,
-                func.coalesce(sup_prof.display_name, assigned_admin_prof.display_name),
+                assigned_by_name_expr,
                 GrievanceAssignment.officer_role_snapshot,
                 GrievanceAssignment.assigned_by_role_snapshot,
                 GrievanceAssignment.assigned_at,
@@ -756,18 +817,26 @@ class GrievanceWorkflowRepository:
                 GrievanceAssignment.is_active,
                 GrievanceAssignment.ended_at,
                 GrievanceAssignment.ended_by_membership_id,
-                func.coalesce(end_prof.display_name, ended_admin_prof.display_name),
+                ended_by_name_expr,
                 GrievanceAssignment.end_reason,
             )
             .join(officer_mem, officer_mem.id == GrievanceAssignment.officer_membership_id)
             .join(officer_prof, officer_prof.id == officer_mem.user_id)
             .outerjoin(sup_mem, sup_mem.id == GrievanceAssignment.assigned_by_membership_id)
             .outerjoin(sup_prof, sup_prof.id == sup_mem.user_id)
-            .outerjoin(assigned_admin_prof, assigned_admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id)
             .outerjoin(end_mem, end_mem.id == GrievanceAssignment.ended_by_membership_id)
             .outerjoin(end_prof, end_prof.id == end_mem.user_id)
-            .outerjoin(ended_admin_prof, ended_admin_prof.id == GrievanceAssignment.ended_by_admin_user_id)
-            .where(GrievanceAssignment.grievance_id == grievance_id)
+        )
+        if assigned_admin_prof is not None and ended_admin_prof is not None:
+            stmt = stmt.outerjoin(
+                assigned_admin_prof,
+                assigned_admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id,
+            ).outerjoin(
+                ended_admin_prof,
+                ended_admin_prof.id == GrievanceAssignment.ended_by_admin_user_id,
+            )
+        stmt = (
+            stmt.where(GrievanceAssignment.grievance_id == grievance_id)
             .order_by(
                 GrievanceAssignment.assigned_at.asc(),
                 GrievanceAssignment.id.asc(),
@@ -809,8 +878,16 @@ class GrievanceWorkflowRepository:
         actor_mem = aliased(DepartmentMembership)
         target_mem = aliased(DepartmentMembership)
         actor_prof = aliased(Profile)
-        actor_admin_prof = aliased(Profile)
         target_prof = aliased(Profile)
+        has_admin_cols = self.admin_attribution_columns_present()
+        if has_admin_cols:
+            actor_admin_prof = aliased(Profile)
+            actor_name_expr = func.coalesce(
+                actor_prof.display_name, actor_admin_prof.display_name
+            )
+        else:
+            actor_admin_prof = None
+            actor_name_expr = actor_prof.display_name
         stmt = (
             select(
                 GrievanceWorkflowAudit.id,
@@ -820,7 +897,7 @@ class GrievanceWorkflowRepository:
                 GrievanceWorkflowAudit.previous_status,
                 GrievanceWorkflowAudit.new_status,
                 GrievanceWorkflowAudit.actor_membership_id,
-                func.coalesce(actor_prof.display_name, actor_admin_prof.display_name),
+                actor_name_expr,
                 GrievanceWorkflowAudit.actor_role_snapshot,
                 GrievanceWorkflowAudit.department_id,
                 GrievanceWorkflowAudit.target_officer_membership_id,
@@ -831,13 +908,19 @@ class GrievanceWorkflowRepository:
             )
             .outerjoin(actor_mem, actor_mem.id == GrievanceWorkflowAudit.actor_membership_id)
             .outerjoin(actor_prof, actor_prof.id == actor_mem.user_id)
-            .outerjoin(actor_admin_prof, actor_admin_prof.id == GrievanceWorkflowAudit.actor_admin_user_id)
             .outerjoin(
                 target_mem,
                 target_mem.id == GrievanceWorkflowAudit.target_officer_membership_id,
             )
             .outerjoin(target_prof, target_prof.id == target_mem.user_id)
-            .where(GrievanceWorkflowAudit.grievance_id == grievance_id)
+        )
+        if actor_admin_prof is not None:
+            stmt = stmt.outerjoin(
+                actor_admin_prof,
+                actor_admin_prof.id == GrievanceWorkflowAudit.actor_admin_user_id,
+            )
+        stmt = (
+            stmt.where(GrievanceWorkflowAudit.grievance_id == grievance_id)
             .order_by(
                 GrievanceWorkflowAudit.occurred_at.asc(),
                 GrievanceWorkflowAudit.id.asc(),
@@ -988,8 +1071,21 @@ class GrievanceWorkflowRepository:
         officer_prof = aliased(Profile)
         sup_prof = aliased(Profile)
         end_prof = aliased(Profile)
-        assigned_admin_prof = aliased(Profile)
-        ended_admin_prof = aliased(Profile)
+        has_admin_cols = self.admin_attribution_columns_present()
+        if has_admin_cols:
+            assigned_admin_prof = aliased(Profile)
+            ended_admin_prof = aliased(Profile)
+            assigned_by_name_expr = func.coalesce(
+                sup_prof.display_name, assigned_admin_prof.display_name
+            )
+            ended_by_name_expr = func.coalesce(
+                end_prof.display_name, ended_admin_prof.display_name
+            )
+        else:
+            assigned_admin_prof = None
+            ended_admin_prof = None
+            assigned_by_name_expr = sup_prof.display_name
+            ended_by_name_expr = end_prof.display_name
         stmt = (
             select(
                 GrievanceAssignment.id,
@@ -998,7 +1094,7 @@ class GrievanceWorkflowRepository:
                 GrievanceAssignment.officer_membership_id,
                 officer_prof.display_name,
                 GrievanceAssignment.assigned_by_membership_id,
-                func.coalesce(sup_prof.display_name, assigned_admin_prof.display_name),
+                assigned_by_name_expr,
                 GrievanceAssignment.officer_role_snapshot,
                 GrievanceAssignment.assigned_by_role_snapshot,
                 GrievanceAssignment.assigned_at,
@@ -1006,18 +1102,26 @@ class GrievanceWorkflowRepository:
                 GrievanceAssignment.is_active,
                 GrievanceAssignment.ended_at,
                 GrievanceAssignment.ended_by_membership_id,
-                func.coalesce(end_prof.display_name, ended_admin_prof.display_name),
+                ended_by_name_expr,
                 GrievanceAssignment.end_reason,
             )
             .join(officer_mem, officer_mem.id == GrievanceAssignment.officer_membership_id)
             .join(officer_prof, officer_prof.id == officer_mem.user_id)
             .outerjoin(sup_mem, sup_mem.id == GrievanceAssignment.assigned_by_membership_id)
             .outerjoin(sup_prof, sup_prof.id == sup_mem.user_id)
-            .outerjoin(assigned_admin_prof, assigned_admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id)
             .outerjoin(end_mem, end_mem.id == GrievanceAssignment.ended_by_membership_id)
             .outerjoin(end_prof, end_prof.id == end_mem.user_id)
-            .outerjoin(ended_admin_prof, ended_admin_prof.id == GrievanceAssignment.ended_by_admin_user_id)
-            .where(GrievanceAssignment.id == assignment_id)
+        )
+        if assigned_admin_prof is not None and ended_admin_prof is not None:
+            stmt = stmt.outerjoin(
+                assigned_admin_prof,
+                assigned_admin_prof.id == GrievanceAssignment.assigned_by_admin_user_id,
+            ).outerjoin(
+                ended_admin_prof,
+                ended_admin_prof.id == GrievanceAssignment.ended_by_admin_user_id,
+            )
+        stmt = (
+            stmt.where(GrievanceAssignment.id == assignment_id)
             .limit(1)
         )
         try:

@@ -760,7 +760,8 @@ class AdminService:
         admin_ids = {
             a.assigned_by_admin_user_id
             for a in raw_assigns
-            if a.assigned_by_admin_user_id is not None
+            if a.assigned_by_role_snapshot == "ADMIN"
+            and a.assigned_by_admin_user_id is not None
         }
         admin_map = self._repo.get_profile_map(admin_ids)
         assignments = tuple(

@@ -4630,6 +4630,7 @@
         "properties": {
           "archive": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "Archive",
             "type": "string"
           },
@@ -4665,6 +4666,7 @@
         "properties": {
           "archive": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "Archive",
             "type": "string"
           },
@@ -4686,6 +4688,7 @@
         "properties": {
           "archive": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "Archive",
             "type": "string"
           },
@@ -4712,6 +4715,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -4752,6 +4756,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -4782,6 +4787,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
