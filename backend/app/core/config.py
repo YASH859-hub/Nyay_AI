@@ -173,6 +173,7 @@ class Settings(BaseSettings):
     notifications_enabled: bool = False
     notification_dispatcher_enabled: bool = False
     sla_monitor_enabled: bool = False
+    escalation_monitor_enabled: bool = False
     n8n_base_url: str = Field(default="http://n8n:5678", repr=False)
     n8n_event_secret: SecretStr | None = Field(default=None, repr=False)
     n8n_callback_secret: SecretStr | None = Field(default=None, repr=False)
@@ -194,6 +195,12 @@ class Settings(BaseSettings):
     notification_callback_max_bytes: int = Field(default=16384, ge=1024, le=65536)
     sla_monitor_batch_size: int = Field(default=50, ge=1, le=500)
     sla_monitor_warning_hours: int = Field(default=24, ge=1, le=168)
+    escalation_monitor_batch_size: int = Field(default=50, ge=1, le=500)
+    escalation_monitor_poll_interval_seconds: float = Field(
+        default=60.0,
+        ge=1.0,
+        le=3600.0,
+    )
 
     evidence_enabled: bool = False
     evidence_storage_provider: Literal["supabase"] = "supabase"

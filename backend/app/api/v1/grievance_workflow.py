@@ -8,9 +8,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, Response, status
 from sqlalchemy.orm import Session
 
+from ...core.config import get_settings
 from ...repositories import (
     CategoryRepository,
     DepartmentRepository,
+    GrievanceEscalationRepository,
     GrievanceFeedbackRepository,
     GrievanceRepository,
     GrievanceWorkflowRepository,
@@ -53,6 +55,11 @@ staff_workflow_router = APIRouter(
 
 
 def _build_workflow_service(session: Session) -> GrievanceWorkflowService:
+    escalation_repository = (
+        GrievanceEscalationRepository(session)
+        if get_settings().escalation_monitor_enabled
+        else None
+    )
     return GrievanceWorkflowService(
         GrievanceWorkflowRepository(session),
         GrievanceRepository(session),
@@ -60,6 +67,7 @@ def _build_workflow_service(session: Session) -> GrievanceWorkflowService:
         DepartmentRepository(session),
         feedback_repository=GrievanceFeedbackRepository(session),
         notification_outbox=NotificationOutboxService(session),
+        escalation_repository=escalation_repository,
     )
 
 

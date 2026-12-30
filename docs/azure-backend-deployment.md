@@ -259,7 +259,7 @@ az containerapp ingress traffic set `
 
 ## 9. Optional: Background Worker Scheduled Jobs (Same Image)
 
-Because [backend/Dockerfile](../backend/Dockerfile) includes `scripts/run_notification_dispatcher.py` and `scripts/run_sla_monitor.py`, you can run scheduled workers in Azure Container Apps Jobs using the **exact same ACR image**:
+Because [backend/Dockerfile](../backend/Dockerfile) includes `scripts/run_notification_dispatcher.py`, `scripts/run_sla_monitor.py`, and `scripts/run_escalation_monitor.py`, you can run scheduled workers in Azure Container Apps Jobs using the **exact same ACR image**. The E07 worker requires migration 019 to be applied first; it acquires a singleton database advisory lock and creates inbox-only intents with no external delivery rows.
 
 ```powershell
 # Example: SLA monitor every 15 minutes

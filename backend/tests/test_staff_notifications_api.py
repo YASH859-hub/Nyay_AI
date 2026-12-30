@@ -20,6 +20,7 @@ from backend.app.schemas.auth import (
     AuthenticatedUserContext,
     DepartmentMembershipSummary,
 )
+from backend.app.schemas.common import PaginationParams
 from backend.app.schemas.identity import (
     DepartmentRole,
     PlatformRole,
@@ -65,6 +66,7 @@ class _InMemoryStaffNotificationRepo:
                 is_sensitive_masked=r.is_sensitive_masked,
                 created_at=r.created_at,
                 read_at=self._reads.get((r.id, user_id)),
+                manual_assignment_required=r.manual_assignment_required,
             )
             for r in vis
         ]
@@ -200,6 +202,33 @@ def test_staff_notifications_require_authentication():
     assert client.get("/api/v1/staff/notifications/unread-count").status_code == 401
     assert client.patch(f"/api/v1/staff/notifications/{uuid4()}/read").status_code == 401
     assert client.post("/api/v1/staff/notifications/read-all").status_code == 401
+
+
+def test_manual_escalation_copy_requests_assignment_without_case_details():
+    row = StaffNotificationRow(
+        id=uuid4(),
+        event_type="ESCALATION",
+        grievance_id=uuid4(),
+        grievance_reference="NS-2026-000104",
+        department_id="D002",
+        taluka_name=None,
+        priority="HIGH",
+        is_sensitive_masked=True,
+        created_at=datetime.now(timezone.utc),
+        read_at=None,
+        manual_assignment_required=True,
+    )
+    response = StaffNotificationService(
+        _InMemoryStaffNotificationRepo([row])
+    ).list_notifications(
+        _officer_ctx(),
+        pagination=PaginationParams(page=1, page_size=10),
+    )
+
+    assert response.items[0].event_type == "ESCALATION"
+    assert "manual assignment" in response.items[0].message
+    assert "human review" in response.items[0].message
+    assert "citizen" not in response.items[0].message.casefold()
 
 
 def test_staff_notifications_reject_citizens_and_unassigned_staff():

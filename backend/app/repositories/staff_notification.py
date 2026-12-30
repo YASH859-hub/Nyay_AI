@@ -7,12 +7,15 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import uuid
 
-from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy import and_, case, desc, exists, func, not_, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from ..models.department_membership import DepartmentMembership
 from ..models.grievance import Grievance
+from ..models.grievance_escalation import GrievanceEscalationHistory
 from ..models.notification import NotificationOutbox
+from ..models.profile import Profile
 from ..models.staff_notification_read import StaffNotificationRead
 
 # Staff-relevant notification selection:
@@ -35,6 +38,7 @@ class StaffNotificationRow:
     is_sensitive_masked: bool
     created_at: datetime
     read_at: datetime | None
+    manual_assignment_required: bool = False
 
 
 class StaffNotificationRepository:
@@ -43,14 +47,74 @@ class StaffNotificationRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def _staff_visibility_filter(self, department_ids: Sequence[str]):
-        return and_(
+    def _staff_visibility_filter(
+        self,
+        *,
+        user_id: uuid.UUID,
+        department_ids: Sequence[str],
+    ):
+        has_e07_history = exists(
+            select(1).where(
+                GrievanceEscalationHistory.outbox_id == NotificationOutbox.id
+            )
+        )
+        direct_target = exists(
+            select(1)
+            .select_from(GrievanceEscalationHistory)
+            .join(
+                DepartmentMembership,
+                and_(
+                    DepartmentMembership.id
+                    == GrievanceEscalationHistory.target_membership_id,
+                    DepartmentMembership.user_id
+                    == GrievanceEscalationHistory.target_user_id,
+                    DepartmentMembership.department_role
+                    == GrievanceEscalationHistory.owner_role,
+                    DepartmentMembership.is_active.is_(True),
+                ),
+            )
+            .join(Profile, Profile.id == DepartmentMembership.user_id)
+            .where(
+                GrievanceEscalationHistory.outbox_id == NotificationOutbox.id,
+                GrievanceEscalationHistory.target_user_id == user_id,
+                DepartmentMembership.department_id.in_(tuple(department_ids)),
+                Profile.platform_role == "STAFF",
+                Profile.is_active.is_(True),
+            )
+        )
+        supervisor_fallback = exists(
+            select(1)
+            .select_from(GrievanceEscalationHistory)
+            .join(
+                DepartmentMembership,
+                and_(
+                    DepartmentMembership.department_id
+                    == GrievanceEscalationHistory.target_department_id,
+                    DepartmentMembership.department_role == "SUPERVISOR",
+                    DepartmentMembership.is_active.is_(True),
+                ),
+            )
+            .join(Profile, Profile.id == DepartmentMembership.user_id)
+            .where(
+                GrievanceEscalationHistory.outbox_id == NotificationOutbox.id,
+                GrievanceEscalationHistory.manual_assignment_required.is_(True),
+                GrievanceEscalationHistory.target_user_id.is_(None),
+                GrievanceEscalationHistory.target_membership_id.is_(None),
+                DepartmentMembership.user_id == user_id,
+                DepartmentMembership.department_id.in_(tuple(department_ids)),
+                Profile.platform_role == "STAFF",
+                Profile.is_active.is_(True),
+            )
+        )
+        generic_department_item = and_(
             Grievance.department_id.in_(tuple(department_ids)),
             or_(
                 NotificationOutbox.recipient_alias.in_(_STAFF_RECIPIENT_ALIASES),
                 NotificationOutbox.event_type == "GRIEVANCE_REGISTERED",
             ),
+            not_(has_e07_history),
         )
+        return or_(direct_target, supervisor_fallback, generic_department_item)
 
     def list_notifications(
         self,
@@ -65,7 +129,38 @@ class StaffNotificationRepository:
         if not department_ids:
             return [], 0, 0
 
-        vis = self._staff_visibility_filter(department_ids)
+        vis = self._staff_visibility_filter(
+            user_id=user_id,
+            department_ids=department_ids,
+        )
+        has_e07_history = exists(
+            select(1).where(
+                GrievanceEscalationHistory.outbox_id == NotificationOutbox.id
+            )
+        )
+        e07_department_id = (
+            select(
+                func.coalesce(
+                    GrievanceEscalationHistory.target_department_id,
+                    DepartmentMembership.department_id,
+                )
+            )
+            .select_from(GrievanceEscalationHistory)
+            .outerjoin(
+                DepartmentMembership,
+                DepartmentMembership.id
+                == GrievanceEscalationHistory.target_membership_id,
+            )
+            .where(GrievanceEscalationHistory.outbox_id == NotificationOutbox.id)
+            .limit(1)
+            .scalar_subquery()
+        )
+        e07_manual_assignment = (
+            select(GrievanceEscalationHistory.manual_assignment_required)
+            .where(GrievanceEscalationHistory.outbox_id == NotificationOutbox.id)
+            .limit(1)
+            .scalar_subquery()
+        )
         read_join_cond = and_(
             StaffNotificationRead.notification_id == NotificationOutbox.id,
             StaffNotificationRead.user_id == user_id,
@@ -88,10 +183,19 @@ class StaffNotificationRepository:
         rows_stmt = (
             select(
                 NotificationOutbox.id,
-                NotificationOutbox.event_type,
+                case(
+                    (has_e07_history, "ESCALATION"),
+                    else_=NotificationOutbox.event_type,
+                ).label("event_type"),
                 NotificationOutbox.grievance_id,
                 Grievance.tracking_number,
-                Grievance.department_id,
+                func.coalesce(
+                    e07_department_id,
+                    Grievance.department_id,
+                ).label("department_id"),
+                func.coalesce(e07_manual_assignment, False).label(
+                    "manual_assignment_required"
+                ),
                 Grievance.taluka_name,
                 Grievance.priority,
                 NotificationOutbox.is_sensitive_masked,
@@ -132,6 +236,7 @@ class StaffNotificationRepository:
                     ),
                     created_at=r.created_at,
                     read_at=r.read_at,
+                    manual_assignment_required=bool(r.manual_assignment_required),
                 )
             )
         return results, total_items, unread_count
@@ -144,7 +249,10 @@ class StaffNotificationRepository:
     ) -> int:
         if not department_ids:
             return 0
-        vis = self._staff_visibility_filter(department_ids)
+        vis = self._staff_visibility_filter(
+            user_id=user_id,
+            department_ids=department_ids,
+        )
         read_join_cond = and_(
             StaffNotificationRead.notification_id == NotificationOutbox.id,
             StaffNotificationRead.user_id == user_id,
@@ -170,7 +278,10 @@ class StaffNotificationRepository:
         if not department_ids:
             return None
 
-        vis = self._staff_visibility_filter(department_ids)
+        vis = self._staff_visibility_filter(
+            user_id=user_id,
+            department_ids=department_ids,
+        )
         exists_stmt = (
             select(NotificationOutbox.id)
             .select_from(NotificationOutbox)
@@ -215,7 +326,10 @@ class StaffNotificationRepository:
         if not department_ids:
             return 0
 
-        vis = self._staff_visibility_filter(department_ids)
+        vis = self._staff_visibility_filter(
+            user_id=user_id,
+            department_ids=department_ids,
+        )
         read_join_cond = and_(
             StaffNotificationRead.notification_id == NotificationOutbox.id,
             StaffNotificationRead.user_id == user_id,

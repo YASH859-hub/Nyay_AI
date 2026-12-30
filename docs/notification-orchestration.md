@@ -28,6 +28,7 @@ Feature flags default to `false` so existing FastAPI endpoints and deployments w
 - `NOTIFICATIONS_ENABLED=false`
 - `NOTIFICATION_DISPATCHER_ENABLED=false`
 - `SLA_MONITOR_ENABLED=false`
+- `ESCALATION_MONITOR_ENABLED=false`
 - `N8N_BASE_URL=http://n8n:5678` (HTTPS enforced outside private Compose / loopback networking)
 - `N8N_EVENT_SECRET` (SecretStr, must differ from `N8N_CALLBACK_SECRET`)
 - `N8N_CALLBACK_SECRET` (SecretStr, verifies `POST /api/v1/callbacks/n8n`)
@@ -37,6 +38,18 @@ Feature flags default to `false` so existing FastAPI endpoints and deployments w
 - `NOTIFICATION_RETRY_BASE_SECONDS=30`, `NOTIFICATION_RETRY_MAX_SECONDS=1800`
 - `NOTIFICATION_CALLBACK_TIMEOUT_SECONDS=60`, `NOTIFICATION_LEASE_SECONDS=60`, `NOTIFICATION_CALLBACK_MAX_BYTES=16384`
 - `SLA_MONITOR_BATCH_SIZE=50`, `SLA_MONITOR_WARNING_HOURS=24`
+- `ESCALATION_MONITOR_BATCH_SIZE=50`, `ESCALATION_MONITOR_POLL_INTERVAL_SECONDS=60`
+
+The separate E07 worker (`scripts.run_escalation_monitor`) requires migration
+`019_grievance_escalation.sql` to be applied beforehand; it checks for both
+escalation tables and never creates schema. With
+`ESCALATION_MONITOR_ENABLED=true`, new submissions initialize Duty Officer
+state in the submission transaction, and the worker lazily initializes eligible
+legacy grievances in bounded batches. Both require an available live E01 policy
+and preserve its version/revision; unavailable policy is surfaced for retry.
+The worker holds a PostgreSQL advisory lock to prevent duplicate workers. E07
+notification intents are inbox-only: the worker creates no external delivery
+rows and does not send email, SMS, or WhatsApp messages.
 
 Do **not** modify `.env` or `.env.example` templates blindly during verification; pass secrets through local runtime environments outside Git.
 
@@ -68,4 +81,5 @@ uv run python -m scripts.verify_notifications --offline
 # One-shot dispatcher & SLA monitor
 uv run python -m scripts.run_notification_dispatcher --once
 uv run python -m scripts.run_sla_monitor --once
+uv run python -m scripts.run_escalation_monitor --once
 ```

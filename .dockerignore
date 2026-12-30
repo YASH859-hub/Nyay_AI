@@ -17,6 +17,7 @@
 !scripts/
 !scripts/run_notification_dispatcher.py
 !scripts/run_sla_monitor.py
+!scripts/run_escalation_monitor.py
 
 # Defensive exclusions inside allowlisted trees
 **/__pycache__/

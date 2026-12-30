@@ -19,6 +19,7 @@ from ..repositories.grievance import (
     GrievanceRepository,
     StaffGrievanceFilters,
 )
+from ..repositories.grievance_escalation import GrievanceEscalationRepository
 from ..repositories.grievance_feedback import GrievanceFeedbackRepository
 from ..repositories.grievance_workflow import (
     AssignmentProjectionRow,
@@ -141,6 +142,7 @@ class GrievanceWorkflowService:
         clock: Clock = utc_now,
         feedback_repository: GrievanceFeedbackRepository | None = None,
         notification_outbox: NotificationOutboxService | None = None,
+        escalation_repository: GrievanceEscalationRepository | None = None,
     ) -> None:
         self._workflow = workflow_repository
         self._grievances = grievance_repository
@@ -149,6 +151,7 @@ class GrievanceWorkflowService:
         self._clock = clock
         self._feedback = feedback_repository
         self._notifications = notification_outbox
+        self._escalations = escalation_repository
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -1333,6 +1336,15 @@ class GrievanceWorkflowService:
             grievance.version = new_version
             grievance.updated_at = now
             self._workflow.flush()
+            if self._escalations is not None and not (
+                self._escalations.resolve_state_for_terminal_grievance(
+                    grievance_id=grievance.id,
+                    resolved_at=now,
+                )
+            ):
+                raise ServiceDataIntegrityError(
+                    "E07 state changed while resolving the grievance."
+                )
 
             resolve_source_event: GrievanceEvent | None = None
             if should_emit_citizen_timeline_event(
@@ -1413,6 +1425,7 @@ class GrievanceWorkflowService:
             AssignmentRequiredError,
             ResolutionAlreadyExistsError,
             InvalidStatusTransitionError,
+            ServiceDataIntegrityError,
             InvalidEvidenceAssociationError,
             EvidenceQuotaExceededError,
         ):

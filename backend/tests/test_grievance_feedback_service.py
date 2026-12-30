@@ -20,11 +20,13 @@ from backend.app.models.grievance_workflow import (
     GrievanceResolution,
     GrievanceWorkflowAudit,
 )
+from backend.app.models.grievance_escalation import GrievanceEscalationState
 from backend.app.models.profile import Profile
 from backend.app.repositories import (
     CategoryRepository,
     DepartmentRepository,
     GrievanceEventRepository,
+    GrievanceEscalationRepository,
     GrievanceFeedbackRepository,
     GrievanceRepository,
     GrievanceWorkflowRepository,
@@ -51,6 +53,7 @@ from backend.app.schemas.grievance_workflow import (
     GrievanceStartWorkRequest,
 )
 from backend.app.schemas.identity import DepartmentRole, PlatformRole, PreferredLanguage
+from backend.app.intelligence.prediction.escalation import EscalationStatus
 from backend.app.services.authorization import AuthorizationError
 from backend.app.repositories.pagination import PaginationRequest
 from backend.app.services.exceptions import (
@@ -92,6 +95,10 @@ def _ctx(
 
 def _open_services(SessionLocal, *, now_ref: list[datetime]):
     s = SessionLocal()
+    GrievanceEscalationState.__table__.create(
+        bind=s.connection(),
+        checkfirst=True,
+    )
     g_repo = GrievanceRepository(s)
     e_repo = GrievanceEventRepository(s)
     p_repo = ProfileRepository(s)
@@ -100,6 +107,7 @@ def _open_services(SessionLocal, *, now_ref: list[datetime]):
     t_repo = TalukaRepository(s)
     wf_repo = GrievanceWorkflowRepository(s)
     fb_repo = GrievanceFeedbackRepository(s)
+    escalation_repo = GrievanceEscalationRepository(s)
     clock = lambda: now_ref[0]
     gs = GrievanceService(
         g_repo,
@@ -119,8 +127,14 @@ def _open_services(SessionLocal, *, now_ref: list[datetime]):
         d_repo,
         clock=clock,
         feedback_repository=fb_repo,
+        escalation_repository=escalation_repo,
     )
-    fbs = GrievanceFeedbackService(fb_repo, g_repo, clock=clock)
+    fbs = GrievanceFeedbackService(
+        fb_repo,
+        g_repo,
+        clock=clock,
+        escalation_repository=escalation_repo,
+    )
     return s, gs, wfs, fbs
 
 
@@ -147,6 +161,15 @@ def test_feedback_service_three_cycles_confirm_dispute_reopen_replay_and_rollbac
         )
         gid = rec.grievance_id
         orig_sla = rec.sla_due_at
+        escalation_repo = GrievanceEscalationRepository(s)
+        escalation_repo.create_state(
+            grievance_id=gid,
+            current_stage="DUTY_OFFICER",
+            stage_entered_at=now_ref[0],
+            state_version=1,
+            policy_version="V9",
+            policy_revision="r17",
+        )
 
         # Missing resolution rejected cleanly if tried early
         with pytest.raises((InvalidStatusTransitionError, ResolutionNotAvailableError)):
@@ -168,6 +191,9 @@ def test_feedback_service_three_cycles_confirm_dispute_reopen_replay_and_rollbac
             idempotency_key=uuid.uuid4(),
         )
         rid1 = res1.resolution.resolution_id  # type: ignore[union-attr]
+        resolved_state = escalation_repo.get_state(gid)
+        assert resolved_state.escalation_status == EscalationStatus.RESOLVED
+        assert resolved_state.state_version == 2
 
         d_r1 = gs.get_my_grievance(cit, gid)
         assert d_r1.available_actions == [CitizenFeedbackAction.CONFIRM_RESOLUTION, CitizenFeedbackAction.DISPUTE_RESOLUTION]
@@ -183,6 +209,7 @@ def test_feedback_service_three_cycles_confirm_dispute_reopen_replay_and_rollbac
             idempotency_key=k_conf1,
         )
         assert (c1.status, c1.version, c1.resolution_cycle, c1.reopening_id) == (GrievanceStatus.CLOSED, 5, 1, None)
+        assert escalation_repo.get_state(gid).state_version == 2
 
         d_closed = gs.get_my_grievance(cit, gid)
         assert d_closed.available_actions == [CitizenFeedbackAction.REOPEN_CLOSED_GRIEVANCE]
@@ -213,6 +240,11 @@ def test_feedback_service_three_cycles_confirm_dispute_reopen_replay_and_rollbac
             6,
             c1.feedback_id,
         )
+        reopened_state = escalation_repo.get_state(gid)
+        assert reopened_state.escalation_status == EscalationStatus.ACTIVE
+        assert reopened_state.current_stage == resolved_state.current_stage
+        assert reopened_state.state_version == 3
+        assert reopened_state.resolved_at is None
 
         # Duplicate reopening on cycle 1 while REOPENED blocked cleanly
         with pytest.raises((InvalidStatusTransitionError, GrievanceAlreadyReopenedError)):
@@ -258,6 +290,7 @@ def test_feedback_service_three_cycles_confirm_dispute_reopen_replay_and_rollbac
         )
         rid2 = res2.resolution.resolution_id  # type: ignore[union-attr]
         assert res2.resolution.resolution_cycle == 2  # type: ignore[union-attr]
+        assert escalation_repo.get_state(gid).escalation_status == EscalationStatus.RESOLVED
 
         # Cannot target earlier resolution cycle 1 once cycle 2 is RESOLVED
         with pytest.raises(ResolutionMismatchError):
@@ -277,6 +310,10 @@ def test_feedback_service_three_cycles_confirm_dispute_reopen_replay_and_rollbac
             idempotency_key=k_disp2,
         )
         assert (d2.status, d2.version, d2.resolution_cycle) == (GrievanceStatus.REOPENED, 11, 2) and d2.reopening_id is not None
+        disputed_state = escalation_repo.get_state(gid)
+        assert disputed_state.escalation_status == EscalationStatus.ACTIVE
+        assert disputed_state.current_stage == resolved_state.current_stage
+        assert disputed_state.state_version == 5
 
         # Cannot confirm cycle 2 after cycle 2 was disputed
         with pytest.raises((InvalidStatusTransitionError, DuplicateDecisionError)):
