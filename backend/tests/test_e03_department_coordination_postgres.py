@@ -919,8 +919,8 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
                 role="STAFF",
                 department_roles=(("D002", "SUPERVISOR"), ("D005", "SUPERVISOR"), ("D020", "SUPERVISOR")),
             )
-            off_w_id, _ = _seed_user(session, role="STAFF", department_roles=(("D002", "OFFICER"),))
-            off_e_id, off_e_mems = _seed_user(session, role="STAFF", department_roles=(("D005", "OFFICER"),))
+            off_w_id, off_w_mems = _seed_user(session, role="STAFF", department_roles=(("D002", "OFFICER"),))
+            off_e_id, _ = _seed_user(session, role="STAFF", department_roles=(("D005", "OFFICER"),))
             session.commit()
 
             cit_ctx = _ctx(cit_id, platform_role=PlatformRole.CITIZEN)
@@ -941,14 +941,14 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
             t1 = t0 + timedelta(hours=2)
             t2 = t0 + timedelta(hours=4)
 
-            d005_asg_id = uuid4()
+            d002_asg_id = uuid4()
             session.add(
                 GrievanceAssignment(
-                    id=d005_asg_id,
+                    id=d002_asg_id,
                     grievance_id=gid,
-                    department_id="D005",
-                    officer_membership_id=off_e_mems["D005"],
-                    assigned_by_membership_id=sup_mems["D005"],
+                    department_id="D002",
+                    officer_membership_id=off_w_mems["D002"],
+                    assigned_by_membership_id=sup_mems["D002"],
                     assigned_at=t0,
                     is_active=True,
                 )
@@ -964,7 +964,7 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
                         grievance_id=gid,
                         uploaded_by=uploader,
                         evidence_type=ev_type,
-                        assignment_id=d005_asg_id if ev_type == "OFFICER_RESOLUTION" else None,
+                        assignment_id=d002_asg_id if ev_type == "OFFICER_RESOLUTION" else None,
                         storage_bucket="grievance-evidence",
                         storage_object_key=f"v1/{shard}/{aid}/image.webp",
                         thumbnail_object_key=f"v1/{shard}/{aid}/thumbnail.webp",
@@ -994,42 +994,42 @@ def test_e03_fix02_trustworthy_evidence_progress_postgres() -> None:
                 return aid
 
             cit_att = _insert_att(cit_id, "CITIZEN_INITIAL", "1" * 64, t0)
-            old_off_att = _insert_att(off_e_id, "OFFICER_RESOLUTION", "2" * 64, t0 + timedelta(minutes=30))
-            new_off_att = _insert_att(off_e_id, "OFFICER_RESOLUTION", "3" * 64, t2)
-            dup_sha_att = _insert_att(off_e_id, "OFFICER_RESOLUTION", "3" * 64, t2 + timedelta(minutes=5))
+            old_off_att = _insert_att(off_w_id, "OFFICER_RESOLUTION", "2" * 64, t0 + timedelta(minutes=30))
+            new_off_att = _insert_att(off_w_id, "OFFICER_RESOLUTION", "3" * 64, t2)
+            dup_sha_att = _insert_att(off_w_id, "OFFICER_RESOLUTION", "3" * 64, t2 + timedelta(minutes=5))
             session.commit()
 
             svc_t0 = DepartmentCoordinationService(session, clock=lambda: t0)
             task = svc_t0.create_task(
                 sup_ctx, gid,
                 DepartmentTaskCreateRequest(
-                    task_key="EV-PG-1", title="Joint pole check", department_id="D002",
-                    owner_user_id=off_w_id, deadline_at=t0 + timedelta(days=5),
+                    task_key="EV-PG-1", title="Joint pole check", department_id="D005",
+                    owner_user_id=off_e_id, deadline_at=t0 + timedelta(days=5),
                 ),
             )
             svc_t1 = DepartmentCoordinationService(session, clock=lambda: t1)
-            svc_t1.transfer_task(off_w_ctx, task.id, TaskTransferRequest(to_department_id="D005", reason="Check pole", new_owner_user_id=off_e_id))
+            svc_t1.transfer_task(off_e_ctx, task.id, TaskTransferRequest(to_department_id="D002", reason="Check water main", new_owner_user_id=off_w_id))
 
             svc_t2 = DepartmentCoordinationService(session, clock=lambda: t2)
             # Citizen initial photo rejected on both record_progress and transfer_task
             with pytest.raises(ServiceValidationError):
-                svc_t2.record_progress(off_e_ctx, task.id, TaskProgressCreateRequest(summary="Using citizen photo", evidence_attachment_id=cit_att))
+                svc_t2.record_progress(off_w_ctx, task.id, TaskProgressCreateRequest(summary="Using citizen photo", evidence_attachment_id=cit_att))
             with pytest.raises(ServiceValidationError):
-                svc_t2.transfer_task(off_e_ctx, task.id, TaskTransferRequest(to_department_id="D002", reason="Return with citizen photo", new_owner_user_id=off_w_id, progress_evidence_attachment_id=cit_att))
+                svc_t2.transfer_task(off_w_ctx, task.id, TaskTransferRequest(to_department_id="D005", reason="Return with citizen photo", new_owner_user_id=off_e_id, progress_evidence_attachment_id=cit_att))
 
             # Old officer evidence predating t1 transfer rejected
             with pytest.raises(ServiceValidationError):
-                svc_t2.record_progress(off_e_ctx, task.id, TaskProgressCreateRequest(summary="Old photo", evidence_attachment_id=old_off_att))
+                svc_t2.record_progress(off_w_ctx, task.id, TaskProgressCreateRequest(summary="Old photo", evidence_attachment_id=old_off_att))
 
             # Valid post-transfer officer evidence accepted & increments progress_count
-            updated = svc_t2.record_progress(off_e_ctx, task.id, TaskProgressCreateRequest(summary="Isolated electrical feeder with field photo", evidence_attachment_id=new_off_att))
+            updated = svc_t2.record_progress(off_w_ctx, task.id, TaskProgressCreateRequest(summary="Repaired leaking joint with field photo", evidence_attachment_id=new_off_att))
             assert updated.progress_count == 1
 
             # Reusing same attachment ID or identical SHA-256 rejected
             with pytest.raises(ServiceValidationError):
-                svc_t2.record_progress(off_e_ctx, task.id, TaskProgressCreateRequest(summary="Reuse ID", evidence_attachment_id=new_off_att))
+                svc_t2.record_progress(off_w_ctx, task.id, TaskProgressCreateRequest(summary="Reuse ID", evidence_attachment_id=new_off_att))
             with pytest.raises(ServiceValidationError):
-                svc_t2.record_progress(off_e_ctx, task.id, TaskProgressCreateRequest(summary="Reuse SHA", evidence_attachment_id=dup_sha_att))
+                svc_t2.record_progress(off_w_ctx, task.id, TaskProgressCreateRequest(summary="Reuse SHA", evidence_attachment_id=dup_sha_att))
 
 
 def test_e06_fix03_fix04_postgres_chronology_and_single_snapshot_load() -> None:
@@ -1055,36 +1055,55 @@ def test_e06_fix03_fix04_postgres_chronology_and_single_snapshot_load() -> None:
             jan20 = datetime(2026, 1, 20, 10, 0, tzinfo=UTC)
             feb1 = datetime(2026, 2, 1, 10, 0, tzinfo=UTC)
 
-            for gid_val, sub_at, st in (
-                (g1_id, jan1, "RESOLVED"),
-                (g2_id, jan20, "SUBMITTED"),
-            ):
-                session.add(
-                    Grievance(
-                        id=gid_val,
-                        tracking_number=f"NYAY-2026-{gid_val.hex[:12].upper()}",
-                        citizen_id=cit_id,
-                        title="Water pipeline leakage near Shivaji Nagar",
-                        description="Water pipeline leakage near Shivaji Nagar main road causing water loss.",
-                        category_id="C003",
-                        department_id="D002",
-                        taluka_name="Nanded",
-                        location_description="Shivaji Nagar Main Road",
-                        original_language="en",
-                        status=st,
-                        priority="MEDIUM",
-                        sla_days=3,
-                        sla_due_at=sub_at + timedelta(days=3),
-                        is_sensitive=False,
-                        identity_hiding=False,
-                        auto_resolution_allowed=False,
-                        submission_channel="WEB",
-                        submitted_at=sub_at,
-                        updated_at=datetime(2026, 5, 1, tzinfo=UTC),  # Later unrelated updated_at must NOT override GrievanceResolution.resolved_at
-                        idempotency_key=None,
-                        request_fingerprint=None,
-                    )
-                )
+            g1 = Grievance(
+                id=g1_id,
+                tracking_number=f"NYAY-2026-{g1_id.hex[:12].upper()}",
+                citizen_id=cit_id,
+                title="Water pipeline leakage near Shivaji Nagar",
+                description="Water pipeline leakage near Shivaji Nagar main road causing water loss.",
+                category_id="C003",
+                department_id="D002",
+                taluka_name="Nanded",
+                location_description="Shivaji Nagar Main Road",
+                original_language="en",
+                status="IN_PROGRESS",
+                priority="MEDIUM",
+                sla_days=3,
+                sla_due_at=jan1 + timedelta(days=3),
+                is_sensitive=False,
+                identity_hiding=False,
+                auto_resolution_allowed=False,
+                submission_channel="WEB",
+                submitted_at=jan1,
+                updated_at=jan1,
+                idempotency_key=None,
+                request_fingerprint=None,
+            )
+            g2 = Grievance(
+                id=g2_id,
+                tracking_number=f"NYAY-2026-{g2_id.hex[:12].upper()}",
+                citizen_id=cit_id,
+                title="Water pipeline leakage near Shivaji Nagar",
+                description="Water pipeline leakage near Shivaji Nagar main road causing water loss.",
+                category_id="C003",
+                department_id="D002",
+                taluka_name="Nanded",
+                location_description="Shivaji Nagar Main Road",
+                original_language="en",
+                status="SUBMITTED",
+                priority="MEDIUM",
+                sla_days=3,
+                sla_due_at=jan20 + timedelta(days=3),
+                is_sensitive=False,
+                identity_hiding=False,
+                auto_resolution_allowed=False,
+                submission_channel="WEB",
+                submitted_at=jan20,
+                updated_at=jan20,
+                idempotency_key=None,
+                request_fingerprint=None,
+            )
+            session.add_all([g1, g2])
             session.flush()
             asg_id = uuid4()
             session.add(
@@ -1111,6 +1130,9 @@ def test_e06_fix03_fix04_postgres_chronology_and_single_snapshot_load() -> None:
                     created_at=feb1,
                 )
             )
+            session.flush()
+            g1.status = "RESOLVED"
+            g1.updated_at = datetime(2026, 5, 1, tzinfo=UTC)  # Later unrelated updated_at must NOT override GrievanceResolution.resolved_at
             session.commit()
 
             resolver = DatabaseLivePolicyResolver(session)
