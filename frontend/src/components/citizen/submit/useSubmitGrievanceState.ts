@@ -74,6 +74,93 @@ function detectTalukaMentionFromText(
   return "";
 }
 
+const CATEGORY_KEYWORD_RULES: ReadonlyArray<{ id: string; terms: readonly string[]; weight?: number }> = [
+  { id: "C017", weight: 5, terms: ["domestic violence", "harassment", "dowry", "women safety", "assault", "abuse", "घरगुती हिंसाचार", "घरेलू हिंसा", "छळ"] },
+  { id: "C018", weight: 5, terms: ["child labour", "child abuse", "child marriage", "child safety", "बालमजुरी", "बाल सुरक्षा"] },
+  { id: "C026", weight: 5, terms: ["bribe", "corruption", "kickback", "demanding money", "लाच", "भ्रष्टाचार", "रिश्वत"] },
+  { id: "C003", weight: 4, terms: ["pipeline", "water leak", "pipe burst", "burst pipe", "water pipe", "leaking pipe", "pipe leakage", "shrinkage", "पाइपलाइन", "पाणी गळती", "पाईप फुटली", "पाइप लीक"] },
+  { id: "C005", weight: 4, terms: ["contaminated water", "dirty water", "muddy water", "water quality", "foul smell water", "दूषित पाणी", "गंदा पानी"] },
+  { id: "C004", weight: 3, terms: ["no water", "water supply", "drinking water", "water shortage", "irregular water", "low pressure", "पाणीपुरवठा", "पाणी नाही", "पीण्याचे पाणी", "पानी नहीं", "पानी की सप्लाई"] },
+  { id: "C008", weight: 4, terms: ["blocked drain", "drainage", "gutter", "sewage", "manhole", "nalla", "clogged drain", "नाला", "गटार", "ड्रेनेज", "नाली बंद"] },
+  { id: "C001", weight: 3, terms: ["pothole", "road damage", "broken road", "damaged road", "road repair", "road", "खड्डे", "रस्ता खराब", "सड़क", "गड्ढे"] },
+  { id: "C002", weight: 4, terms: ["footpath", "sidewalk", "pavement", "पदमार्ग", "फुटपाथ"] },
+  { id: "C007", weight: 4, terms: ["open dumping", "dumping ground", "illegal dumping", "कचरा ढीग"] },
+  { id: "C006", weight: 3, terms: ["garbage", "waste collection", "trash", "rubbish", "dustbin", "कचरा", "कूड़ा"] },
+  { id: "C009", weight: 4, terms: ["streetlight", "street light", "lamp post", "pole light", "पथदिवे", "स्ट्रीट लाइट"] },
+  { id: "C010", weight: 3, terms: ["electricity", "power cut", "power outage", "transformer", "voltage", "electric wire", "वीज", "बिजली", "ट्रान्सफॉर्मर"] },
+  { id: "C011", weight: 3, terms: ["hospital", "phc", "health centre", "clinic", "doctor", "medicine", "आरोग्य केंद्र", "रुग्णालय", "अस्पताल"] },
+  { id: "C012", weight: 3, terms: ["public toilet", "sanitation hazard", "unsanitary", "स्वच्छतागृह", "शौचालय"] },
+  { id: "C014", weight: 4, terms: ["7/12", "satbara", "land record", "mutation", "ferfar", "सातबारा", "फेरफार", "भूमि अभिलेख"] },
+  { id: "C013", weight: 3, terms: ["certificate", "caste certificate", "income certificate", "domicile", "revenue", "दाखला", "प्रमाणपत्र"] },
+  { id: "C015", weight: 3, terms: ["gram panchayat", "sarpanch", "gram sevak", "ग्रामपंचायत"] },
+  { id: "C016", weight: 3, terms: ["park", "garden", "playground", "उद्यान", "बगीचा"] },
+  { id: "C019", weight: 3, terms: ["pension", "welfare", "scholarship", "scheme", "अनुदान", "योजना", "पेन्शन"] },
+  { id: "C020", weight: 3, terms: ["school", "teacher", "classroom", "education", "शाळा", "विद्यालय", "स्कूल"] },
+  { id: "C021", weight: 3, terms: ["bus stop", "bus stand", "msrtc", "st bus", "transport", "बस स्थानक", "बस स्टॉप"] },
+  { id: "C023", weight: 4, terms: ["irrigation", "canal", "सिंचन", "कालवा", "नहर"] },
+  { id: "C022", weight: 3, terms: ["agriculture", "crop", "farmer", "fertilizer", "seeds", "शेती", "शेतकरी", "कृषी", "फसल"] },
+  { id: "C024", weight: 4, terms: ["veterinary", "cattle", "livestock", "animal", "पशुवैद्यकीय", "जनावर"] },
+  { id: "C025", weight: 4, terms: ["ration", "pds", "fair price shop", "रेशन", "राशन"] },
+  { id: "C027", weight: 4, terms: ["flood", "waterlogging", "storm", "fallen tree", "disaster", "पूर", "वादळ", "बाढ़"] },
+  { id: "C028", weight: 4, terms: ["wrong department", "wrongly routed", "misrouted", "चुकीचा विभाग"] },
+  { id: "C029", weight: 3, terms: ["repeated", "unresolved", "multiple times", "reopened", "वारंवार", "बार-बार"] },
+];
+
+function inferCategoryIdFromText(
+  rawText: string,
+  categories: CategorySummary[],
+  aiCategoryNameHint?: string,
+): string {
+  if (categories.length === 0) return "";
+  const validIds = new Set(categories.map((c) => c.category_id));
+
+  if (aiCategoryNameHint?.trim()) {
+    const hint = aiCategoryNameHint.trim().toLowerCase();
+    const direct = categories.find(
+      (c) =>
+        c.category_id.toLowerCase() === hint ||
+        c.category.toLowerCase() === hint ||
+        c.subcategory.toLowerCase() === hint ||
+        `${c.category} ${c.subcategory}`.toLowerCase().includes(hint),
+    );
+    if (direct) return direct.category_id;
+  }
+
+  const lower = rawText.toLowerCase();
+  let bestId = "";
+  let bestScore = 0;
+
+  for (const rule of CATEGORY_KEYWORD_RULES) {
+    if (!validIds.has(rule.id)) continue;
+    let score = 0;
+    const baseWeight = rule.weight ?? 2;
+    for (const term of rule.terms) {
+      if (lower.includes(term)) {
+        score += term.includes(" ") ? baseWeight * 2 : baseWeight;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = rule.id;
+    }
+  }
+  if (bestId) return bestId;
+
+  const tokens = lower.split(/[^a-z0-9\u0900-\u097f]+/).filter((w) => w.length >= 4);
+  for (const cat of categories) {
+    const hay = `${cat.category} ${cat.subcategory}`.toLowerCase();
+    let score = 0;
+    for (const tok of tokens) {
+      if (hay.includes(tok)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = cat.category_id;
+    }
+  }
+  return bestScore > 0 ? bestId : "";
+}
+
 function createInitialState(language: "en" | "hi" | "mr"): SubmitFormState {
   const cached = getCitizenPermissionsSnapshot().cachedLocation;
   return {
@@ -275,6 +362,17 @@ export function useSubmitGrievanceState() {
       let resolvedDepartmentName = draft?.department_name || "";
       let resolvedSlaDays = draft?.sla_days ?? undefined;
 
+      if (!resolvedCategoryId || !categories.some((c) => c.category_id === resolvedCategoryId)) {
+        const inferredId = inferCategoryIdFromText(
+          rawText,
+          categories,
+          resolvedCategoryId || resolvedCategoryName || undefined,
+        );
+        if (inferredId) {
+          resolvedCategoryId = inferredId;
+        }
+      }
+
       if (resolvedCategoryId) {
         const matched = categories.find((c) => c.category_id === resolvedCategoryId);
         if (matched) {
@@ -372,16 +470,79 @@ export function useSubmitGrievanceState() {
         state.location.talukaName ||
         cachedDeviceTaluka ||
         detectTalukaMentionFromText(rawText, talukaOptions);
+      const fallbackCategoryId = inferCategoryIdFromText(rawText, categories);
+
+      let fbCategoryName = "";
+      let fbSubcategory = "";
+      let fbDeptId = "";
+      let fbDeptName = "";
+      let fbSlaDays: number | undefined;
+
+      if (fallbackCategoryId) {
+        const matched = categories.find((c) => c.category_id === fallbackCategoryId);
+        if (matched) {
+          fbCategoryName = matched.category;
+          fbSubcategory = matched.subcategory;
+        }
+        try {
+          const detailRes = await citizenApi.getCategory(fallbackCategoryId);
+          fbCategoryName = detailRes.data.category;
+          fbSubcategory = detailRes.data.subcategory;
+          fbDeptId = detailRes.data.responsible_department_id;
+          fbDeptName = detailRes.data.responsible_department;
+          fbSlaDays = detailRes.data.sla_days;
+        } catch {
+          // Keep matched catalog summary if detail fetch fails.
+        }
+      }
 
       setState((prev) => ({
         ...prev,
         description: rawText,
         title: prev.title.trim().length >= TITLE_MIN_LENGTH ? prev.title : fallbackTitle,
+        aiDraft: fallbackCategoryId
+          ? {
+              suggestedTitle: fallbackTitle || undefined,
+              categoryId: fallbackCategoryId,
+              category: fbCategoryName || fallbackCategoryId,
+              subcategory: fbSubcategory || t("notAvailable"),
+              departmentId: fbDeptId,
+              departmentName: fbDeptName || t("notAvailable"),
+              slaDays: fbSlaDays,
+            }
+          : prev.aiDraft,
         location: {
           ...prev.location,
           talukaName: fallbackTaluka || prev.location.talukaName,
+          status:
+            fallbackTaluka && prev.location.status === "idle"
+              ? "resolved"
+              : prev.location.status,
+          message:
+            fallbackTaluka && !prev.location.message
+              ? `Suggested Nanded taluka: ${fallbackTaluka}. Please review and confirm.`
+              : prev.location.message,
         },
       }));
+
+      if (fallbackCategoryId) {
+        setErrors((prev) => ({
+          ...prev,
+          title: undefined,
+          category: undefined,
+        }));
+        return {
+          ok: true,
+          title: fallbackTitle,
+          categoryId: fallbackCategoryId,
+          categoryName: fbCategoryName || fallbackCategoryId,
+          subcategory: fbSubcategory || undefined,
+          departmentName: fbDeptName || undefined,
+          talukaName: fallbackTaluka || undefined,
+          slaDays: fbSlaDays,
+          clarificationQuestions: [],
+        };
+      }
 
       const msg =
         "Live AI intake is currently unavailable. Please review and pick a category below.";
