@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import {
   staffApi,
+  type EvidenceAssessmentResponse,
   type StaffAICopilotResponse,
   type StaffGrievanceDetail,
   type StaffGrievanceWorkflowHistoryResponse,
@@ -51,6 +52,14 @@ export default function GrievanceDetails() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [evidenceLoading, setEvidenceLoading] = useState<string | null>(null);
+  const [previewEvidence, setPreviewEvidence] = useState<{
+    title: string;
+    url: string;
+    mimeType: string;
+  } | null>(null);
+  const [assessmentLoading, setAssessmentLoading] = useState(false);
+  const [assessment, setAssessment] = useState<EvidenceAssessmentResponse | null>(null);
+  const [assessmentError, setAssessmentError] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [aiProposal, setAiProposal] = useState<StaffAICopilotResponse | null>(null);
   const [aiError, setAiError] = useState("");
@@ -128,13 +137,32 @@ export default function GrievanceDetails() {
     if (!id || !attachment.access_allowed || attachment.restricted_by_privacy) return;
 
     setEvidenceLoading(attachment.attachment_id);
+    setError("");
     try {
       const response = await staffApi.getEvidenceAccess(attachment.attachment_id, "full");
-      window.open(response.data.access_url, "_blank", "noopener,noreferrer");
+      setPreviewEvidence({
+        title: attachment.caption || `Evidence · ${attachment.evidence_type.replaceAll("_", " ")}`,
+        url: response.data.access_url,
+        mimeType: attachment.mime_type,
+      });
     } catch {
       setError("Evidence access is unavailable or has expired. Refresh and try again.");
     } finally {
       setEvidenceLoading(null);
+    }
+  };
+
+  const runEvidenceAssessment = async () => {
+    if (!id || !grievance || grievance.is_sensitive || grievance.identity_hiding) return;
+    setAssessmentLoading(true);
+    setAssessmentError("");
+    try {
+      const response = await staffApi.getEvidenceAssessment(id);
+      setAssessment(response.data);
+    } catch {
+      setAssessmentError("Unable to run E04 before/after evidence assessment right now.");
+    } finally {
+      setAssessmentLoading(false);
     }
   };
 
@@ -368,7 +396,7 @@ export default function GrievanceDetails() {
                         disabled={evidenceLoading === attachment.attachment_id}
                       >
                         {evidenceLoading === attachment.attachment_id ? <RefreshCw size={15} className="gd-spin" /> : <ExternalLink size={15} />}
-                        Open
+                        {evidenceLoading === attachment.attachment_id ? "Loading..." : "Preview"}
                       </button>
                     ) : (
                       <span className="gd-restricted-label"><LockKeyhole size={13} /> Restricted</span>
@@ -377,7 +405,134 @@ export default function GrievanceDetails() {
                 ))}
               </div>
             )}
+
+            {!sensitive && attachments.length > 0 && (
+              <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid #e2e8f0" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  <div>
+                    <strong style={{ fontSize: "0.9rem", color: "#0f172a" }}>E04 Before / After Field Verification</strong>
+                    <p style={{ margin: "2px 0 0", fontSize: "0.8rem", color: "#64748b" }}>
+                      Advisory comparison for reused photos, timestamp/location uncertainty, and human review.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="gd-file-action"
+                    disabled={assessmentLoading}
+                    onClick={() => void runEvidenceAssessment()}
+                  >
+                    {assessmentLoading ? <RefreshCw size={14} className="gd-spin" /> : <ShieldCheck size={14} />}
+                    {assessmentLoading ? "Assessing..." : assessment ? "Refresh E04 Check" : "Run E04 Verification"}
+                  </button>
+                </div>
+
+                {assessmentError && (
+                  <p style={{ color: "#b91c1c", fontSize: "0.84rem", marginTop: 8 }}>{assessmentError}</p>
+                )}
+
+                {assessment && (
+                  <div style={{ marginTop: 10, display: "grid", gap: 10 }}>
+                    {assessment.pairs.length === 0 ? (
+                      <div className="gd-no-data">
+                        No linked before-and-after evidence pair yet. Start work and upload an After-repair photo on Update Grievance to compare.
+                      </div>
+                    ) : (
+                      assessment.pairs.map((pair) => (
+                        <div
+                          key={`${pair.before_attachment_id}-${pair.after_attachment_id}`}
+                          style={{
+                            padding: "12px 14px",
+                            borderRadius: 10,
+                            border: pair.possible_reuse ? "1px solid #fca5a5" : "1px solid #cbd5e1",
+                            background: pair.possible_reuse ? "#fef2f2" : "#f8fafc",
+                            fontSize: "0.86rem",
+                          }}
+                        >
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 6 }}>
+                            <strong style={{ color: "#0f172a" }}>Assessment: {pair.assessment.replaceAll("_", " ")}</strong>
+                            {pair.possible_reuse && (
+                              <span style={{ background: "#dc2626", color: "#fff", padding: "2px 8px", borderRadius: 999, fontSize: "0.75rem", fontWeight: 700 }}>
+                                POSSIBLE REUSED PHOTO — HUMAN REVIEW REQUIRED
+                              </span>
+                            )}
+                            <span style={{ background: "#e2e8f0", color: "#334155", padding: "2px 8px", borderRadius: 999, fontSize: "0.75rem" }}>
+                              Repair proven by AI: {pair.repair_proven ? "Yes" : "No (human review required)"}
+                            </span>
+                          </div>
+                          <div style={{ color: "#475569", fontSize: "0.82rem", marginBottom: 6 }}>
+                            Location: <strong>{pair.location_consistency.replaceAll("_", " ")}</strong> · Timestamp: <strong>{pair.timestamp_consistency.replaceAll("_", " ")}</strong>
+                          </div>
+                          {pair.observations.length > 0 && (
+                            <ul style={{ margin: "4px 0", paddingLeft: 18, color: "#1e293b" }}>
+                              {pair.observations.map((obs, idx) => <li key={idx}>{obs}</li>)}
+                            </ul>
+                          )}
+                          {pair.officer_note && (
+                            <p style={{ margin: "6px 0 0", color: "#334155", fontStyle: "italic" }}>{pair.officer_note}</p>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
+
+          {previewEvidence && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Evidence image preview"
+              onClick={() => setPreviewEvidence(null)}
+              style={{
+                position: "fixed",
+                inset: 0,
+                background: "rgba(15, 23, 42, 0.72)",
+                display: "grid",
+                placeItems: "center",
+                zIndex: 1000,
+                padding: 20,
+              }}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  background: "#ffffff",
+                  borderRadius: 14,
+                  maxWidth: 860,
+                  width: "100%",
+                  maxHeight: "90vh",
+                  overflow: "auto",
+                  padding: 16,
+                  boxShadow: "0 24px 60px rgba(0, 0, 0, 0.35)",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 12 }}>
+                  <strong style={{ color: "#0f172a" }}>{previewEvidence.title}</strong>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <a
+                      href={previewEvidence.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="gd-file-action"
+                      style={{ textDecoration: "none" }}
+                    >
+                      <ExternalLink size={14} /> Open in new tab
+                    </a>
+                    <button type="button" className="gd-file-action" onClick={() => setPreviewEvidence(null)}>
+                      Close
+                    </button>
+                  </div>
+                </div>
+                <img
+                  src={previewEvidence.url}
+                  alt={previewEvidence.title}
+                  style={{ width: "100%", maxHeight: "72vh", objectFit: "contain", borderRadius: 8, background: "#f1f5f9" }}
+                />
+              </div>
+            </div>
+          )}
 
           <section className="gd-card">
             <div className="gd-card-heading">
