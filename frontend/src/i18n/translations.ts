@@ -411,6 +411,8 @@ export const translations = {
     submitClearText: "Clear text",
     submitVoiceTitle: "Voice Input (Optional)",
     submitVoiceHint: "Record up to 30 seconds in English, Hindi, or Marathi (PCM WAV, max 2 MiB).",
+    saathiWelcome:
+      "Hello! I am Saathi. Describe or speak your problem — I will automatically fill your grievance title, category, and location so you can simply review and confirm.",
     submitVoiceConsent: "I consent to temporary audio processing for speech-to-text transcription.",
     submitVoiceStart: "Start Recording",
     submitVoiceStop: "Stop Recording",
@@ -881,6 +883,8 @@ export const translations = {
     submitClearText: "टेक्स्ट साफ़ करें",
     submitVoiceTitle: "वॉइस इनपुट (वैकल्पिक)",
     submitVoiceHint: "अंग्रेजी, हिंदी या मराठी में 30 सेकंड तक रिकॉर्ड करें (PCM WAV, अधिकतम 2 MiB)।",
+    saathiWelcome:
+      "नमस्ते! मैं साथी हूँ। अपनी समस्या लिखें या बोलकर बताएं — मैं शीर्षक, श्रेणी और स्थान अपने आप भर दूँगा, ताकि आप बस जाँच कर पुष्टि कर सकें।",
     submitVoiceConsent: "मैं स्पीच-टू-टेक्स्ट ट्रांसक्रिप्शन के लिए अस्थायी ऑडियो प्रोसेसिंग की सहमति देता/देती हूं।",
     submitVoiceStart: "रिकॉर्डिंग शुरू करें",
     submitVoiceStop: "रिकॉर्डिंग रोकें",
@@ -1351,6 +1355,8 @@ export const translations = {
     submitClearText: "मजकूर साफ करा",
     submitVoiceTitle: "आवाज इनपुट (ऐच्छिक)",
     submitVoiceHint: "इंग्रजी, हिंदी किंवा मराठीत 30 सेकंदांपर्यंत रेकॉर्ड करा (PCM WAV, कमाल 2 MiB).",
+    saathiWelcome:
+      "नमस्कार! मी साथी आहे. तुमची समस्या लिहा किंवा बोलून सांगा — मी शीर्षक, श्रेणी आणि स्थान आपोआप भरेन, म्हणजे तुम्हाला फक्त तपासून पुष्टी करायची आहे.",
     submitVoiceConsent: "स्पीच-टू-टेक्स्ट रूपांतरणासाठी तात्पुरत्या ऑडिओ प्रक्रियेस माझी संमती आहे.",
     submitVoiceStart: "रेकॉर्डिंग सुरू करा",
     submitVoiceStop: "रेकॉर्डिंग थांबवा",

@@ -3,7 +3,8 @@ import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import SpeakButton from "../src/components/citizen/SpeakButton";
 import { LanguageProvider } from "../src/i18n/LanguageContext";
-import type { Language } from "../src/i18n/translations";
+import { translations, type Language } from "../src/i18n/translations";
+import { resolveTextSpeechLanguage } from "../src/utils/speechSynthesis";
 
 class FakeUtterance {
   text: string;
@@ -275,4 +276,114 @@ test("SpeakButton disables playback without orange/red alert when browser has ze
       assert.doesNotMatch(html, /role="status"/);
     });
   }
+});
+
+test("Saathi screenshot cases: localized welcome greeting for en, hi, mr uses same-language fallback with no orange/red or missing-translation notices", () => {
+  const enUsOnly = [
+    {
+      name: "Microsoft David - English (United States)",
+      lang: "en-US",
+      voiceURI: "Microsoft David - English (United States)",
+      localService: true,
+    } as SpeechSynthesisVoice,
+  ];
+  const withHiMrRegional = [
+    ...enUsOnly,
+    { name: "Hindi Regional", lang: "hi", voiceURI: "hi-gen", localService: true } as SpeechSynthesisVoice,
+    { name: "Marathi Regional", lang: "mr-XX", voiceURI: "mr-xx", localService: true } as SpeechSynthesisVoice,
+  ];
+
+  // Case 1: English screenshot — en-US allowed, neutral voice label, no warnings
+  assert.equal(resolveTextSpeechLanguage(translations.en.saathiWelcome, "en").contentLanguage, "en");
+  assert.equal(resolveTextSpeechLanguage(translations.en.saathiWelcome, "en").translationMissing, false);
+  withSpeechEnv("en", enUsOnly, () => {
+    const html = renderSpeak("en", {
+      text: translations.en.saathiWelcome,
+      language: "en",
+      preferredLanguage: "en",
+      compact: true,
+    });
+    assert.doesNotMatch(html, /disabled=""/);
+    assert.match(html, /Microsoft David - English \(United States\) \(en-US\)/);
+    assert.match(html, /color:#64748b/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+    assert.doesNotMatch(html, /translation/i);
+  });
+
+  // Case 2: Hindi screenshot — localized Hindi greeting, no en-US cross-language playback, no alerts
+  assert.match(translations.hi.saathiWelcome, /नमस्ते! मैं साथी हूँ/);
+  assert.equal(resolveTextSpeechLanguage(translations.hi.saathiWelcome, "hi").contentLanguage, "hi");
+  assert.equal(resolveTextSpeechLanguage(translations.hi.saathiWelcome, "hi").translationMissing, false);
+  withSpeechEnv("hi", enUsOnly, () => {
+    const html = renderSpeak("hi", {
+      text: translations.hi.saathiWelcome,
+      language: "hi",
+      preferredLanguage: "hi",
+      compact: true,
+    });
+    assert.match(html, /disabled=""/);
+    assert.doesNotMatch(html, /Microsoft David/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+    assert.doesNotMatch(html, /अनुवाद/);
+  });
+  withSpeechEnv("hi", withHiMrRegional, () => {
+    const html = renderSpeak("hi", {
+      text: translations.hi.saathiWelcome,
+      language: "hi",
+      preferredLanguage: "hi",
+      compact: true,
+    });
+    assert.doesNotMatch(html, /disabled=""/);
+    assert.match(html, /Hindi Regional \(hi\)/);
+    assert.doesNotMatch(html, /Microsoft David|Marathi Regional/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+  });
+
+  // Case 3: Marathi screenshot — localized Marathi greeting, no en-US cross-language playback, no alerts
+  assert.match(translations.mr.saathiWelcome, /नमस्कार! मी साथी आहे/);
+  assert.equal(resolveTextSpeechLanguage(translations.mr.saathiWelcome, "mr").contentLanguage, "mr");
+  assert.equal(resolveTextSpeechLanguage(translations.mr.saathiWelcome, "mr").translationMissing, false);
+  withSpeechEnv("mr", enUsOnly, () => {
+    const html = renderSpeak("mr", {
+      text: translations.mr.saathiWelcome,
+      language: "mr",
+      preferredLanguage: "mr",
+      compact: true,
+    });
+    assert.match(html, /disabled=""/);
+    assert.doesNotMatch(html, /Microsoft David/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+    assert.doesNotMatch(html, /भाषांतर/);
+  });
+  withSpeechEnv("mr", withHiMrRegional, () => {
+    const html = renderSpeak("mr", {
+      text: translations.mr.saathiWelcome,
+      language: "mr",
+      preferredLanguage: "mr",
+      compact: true,
+    });
+    assert.doesNotMatch(html, /disabled=""/);
+    assert.match(html, /Marathi Regional \(mr-XX\)/);
+    assert.doesNotMatch(html, /Microsoft David|Hindi Regional/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+  });
+
+  // Honesty check: English text is never marked as Hindi/Marathi and any notice stays neutral (no orange/red)
+  const untranslatedEnOnHi = resolveTextSpeechLanguage(translations.en.saathiWelcome, "hi");
+  assert.equal(untranslatedEnOnHi.contentLanguage, "en");
+  assert.equal(untranslatedEnOnHi.translationMissing, true);
+  withSpeechEnv("hi", enUsOnly, () => {
+    const html = renderSpeak("hi", {
+      text: translations.en.saathiWelcome,
+      preferredLanguage: "hi",
+      compact: true,
+    });
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.match(html, /color:#475569/);
+  });
 });

@@ -58,11 +58,9 @@ const IDLE_WAVEFORM = new Array<number>(18).fill(0.14);
 
 export default function CitizenChatWorkspace() {
   const form = useSubmitGrievanceState();
-  const { language, setLanguage } = useLanguage();
+  const { language, setLanguage, t } = useLanguage();
   const copy = {
     en: {
-      welcome:
-        "Hello! I am Saathi. Describe or speak your problem — I will automatically fill your grievance title, category, and location so you can simply review and confirm.",
       title: "Saathi Assistant",
       subtitle: "Your grievance assistance companion",
       space: "YOUR SPACE",
@@ -100,8 +98,6 @@ export default function CitizenChatWorkspace() {
       enablePermissions: "Enable Location & Camera",
     },
     hi: {
-      welcome:
-        "नमस्ते! मैं साथी हूँ। अपनी समस्या लिखें या बोलकर बताएं — मैं शीर्षक, श्रेणी और स्थान अपने आप भर दूँगा, ताकि आप बस जाँच कर पुष्टि कर सकें।",
       title: "साथी सहायक",
       subtitle: "आपका शिकायत सहायता साथी",
       space: "आपकी जगह",
@@ -138,8 +134,6 @@ export default function CitizenChatWorkspace() {
       enablePermissions: "स्थान और कैमरा चालू करें",
     },
     mr: {
-      welcome:
-        "नमस्कार! मी साथी आहे. तुमची समस्या लिहा किंवा बोलून सांगा — मी शीर्षक, श्रेणी आणि स्थान आपोआप भरेन, म्हणजे तुम्हाला फक्त तपासून पुष्टी करायची आहे.",
       title: "साथी सहाय्यक",
       subtitle: "तुमचा तक्रार सहाय्यक",
       space: "तुमची जागा",
@@ -178,7 +172,7 @@ export default function CitizenChatWorkspace() {
   }[language];
 
   const [messages, setMessages] = useState<Message[]>([
-    { id: 1, sender: "assistant", text: copy.welcome },
+    { id: 1, sender: "assistant", text: t("saathiWelcome"), language },
   ]);
   const [input, setInput] = useState("");
   const [isRecording, setIsRecording] = useState(false);
@@ -779,28 +773,34 @@ export default function CitizenChatWorkspace() {
 
         <div className="saathi-conversation">
           <div className="saathi-messages">
-            {messages.map((message) => (
-              <div
-                key={message.id}
-                className={`saathi-message ${message.sender}`}
-              >
-                {message.sender === "assistant" && (
-                  <span className="saathi-avatar">S</span>
-                )}
-                <div className="saathi-bubble">
-                  <div>{message.text}</div>
+            {messages.map((message) => {
+              const isWelcome = message.id === 1;
+              const displayText = isWelcome ? t("saathiWelcome") : message.text;
+              const displayLanguage = isWelcome ? language : message.language;
+              return (
+                <div
+                  key={message.id}
+                  className={`saathi-message ${message.sender}`}
+                >
                   {message.sender === "assistant" && (
-                    <div style={{ marginTop: 6 }}>
-                      <SpeakButton
-                        compact
-                        preferredLanguage={message.language ?? language}
-                        text={message.text}
-                      />
-                    </div>
+                    <span className="saathi-avatar">S</span>
                   )}
+                  <div className="saathi-bubble">
+                    <div>{displayText}</div>
+                    {message.sender === "assistant" && (
+                      <div style={{ marginTop: 6 }}>
+                        <SpeakButton
+                          compact
+                          language={displayLanguage}
+                          preferredLanguage={displayLanguage ?? language}
+                          text={displayText}
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {(detailLoading || selectedGrievance) && (
