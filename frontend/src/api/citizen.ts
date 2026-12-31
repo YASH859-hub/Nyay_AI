@@ -217,6 +217,19 @@ export type CitizenAIResolutionGuidance = {
   advisory_note: string;
 };
 
+export type CitizenResolutionSpeechText = {
+  grievance_id: string;
+  resolution_id: string;
+  original_language: Language;
+  playback_language: Language;
+  playback_text: string;
+  translated: boolean;
+  translation_available: boolean;
+  translation_provider: string;
+  original_text_preserved: true;
+  fallback_reason: string | null;
+};
+
 export const citizenApi = {
   transcribeSpeech: (
     formData: FormData,
@@ -287,6 +300,11 @@ export const citizenApi = {
   getResolutionGuidance: (id: string) =>
     api.get<CitizenAIResolutionGuidance>(
       `/ai/grievances/${encodeURIComponent(id)}/resolution-guidance`,
+      { timeout: 35_000 },
+    ),
+  getResolutionSpeechText: (id: string) =>
+    api.get<CitizenResolutionSpeechText>(
+      `/ai/grievances/${encodeURIComponent(id)}/resolution-speech-text`,
       { timeout: 35_000 },
     ),
   getTimeline: (id: string, params?: { page?: number; page_size?: number }) =>

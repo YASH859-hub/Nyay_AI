@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
 from ...intelligence.llm import build_llm_client
+from ...intelligence.llm.base import StructuredLLMClient
 from ...intelligence.observability import get_observability_adapter
 from ...intelligence.orchestration import (
     GrievanceIncidentSearchAdapter,
@@ -23,6 +24,9 @@ from ...intelligence.orchestration import (
 )
 from ...intelligence.orchestration.redaction import redact_text
 from ...intelligence.speech.input_handler import prepare_input
+from ...intelligence.speech.resolution_translation import (
+    translate_resolution_for_playback,
+)
 from ...intelligence.speech.sarvam_client import MAX_BYTES as SPEECH_MAX_BYTES
 from ...intelligence.speech.title_generator import generate_title_from_transcript
 from ...repositories import (
@@ -43,17 +47,18 @@ from ...schemas.ai import (
     AISpeechTranscribeResponse,
     CitizenAIIntakeResponse,
     CitizenAIResolutionGuidanceResponse,
+    CitizenResolutionSpeechTextResponse,
 )
 from ...schemas.api import ApiErrorResponse
 from ...schemas.auth import AuthenticatedUserContext
-from ...schemas.identity import PlatformRole
+from ...schemas.identity import PlatformRole, PreferredLanguage
 from ...services.ai_audit import build_ai_audit_service
 from ...services.ai_orchestration import (
     AIOrchestrationService,
     execute_citizen_intake_released,
 )
 from ...services.embedding import HistoricalEmbeddingService
-from ...services.exceptions import ServiceValidationError
+from ...services.exceptions import ResourceNotFoundError, ServiceValidationError
 from ..auth_dependencies import require_citizen_released, require_staff
 from ..dependencies import (
     get_reference_db,
@@ -317,6 +322,76 @@ def analyze_staff_copilot(
 ) -> AIOrchestrationResponse:
     set_private_cache_headers(response)
     return service.analyze_staff_copilot(current_user, payload)
+
+
+def get_resolution_translation_llm_client() -> StructuredLLMClient | None:
+    """Return local/private Ollama client only; never auto-call paid external LLMs."""
+    settings = get_settings()
+    if settings.llm_provider != "ollama":
+        return None
+    return build_llm_client(settings)
+
+
+@router.get(
+    "/grievances/{grievance_id}/resolution-speech-text",
+    response_model=CitizenResolutionSpeechTextResponse,
+    responses={
+        401: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        404: {"model": ApiErrorResponse},
+    },
+    summary="Get playback-only officer resolution text in the citizen's complaint language (preserves stored text)",
+    operation_id="getCitizenResolutionSpeechText",
+)
+def get_citizen_resolution_speech_text(
+    grievance_id: UUID,
+    response: Response,
+    _: Annotated[None, Depends(reject_detail_query)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen_released)],
+    session: Annotated[Session, Depends(get_reference_db)],
+    llm_client: Annotated[StructuredLLMClient | None, Depends(get_resolution_translation_llm_client)],
+) -> CitizenResolutionSpeechTextResponse:
+    set_private_cache_headers(response)
+    if current_user.platform_role != PlatformRole.CITIZEN:
+        from ...core.exceptions import AuthorizationError
+
+        raise AuthorizationError("Only active citizens can access resolution speech playback.")
+
+    grievance_repo = GrievanceRepository(session)
+    feedback_repo = GrievanceFeedbackRepository(session)
+    grievance = grievance_repo.get_for_citizen_by_id(current_user.user_id, grievance_id)
+    if grievance is None:
+        raise ResourceNotFoundError("Grievance was not found.")
+    latest_res = feedback_repo.get_latest_resolution_projection(grievance_id)
+    if latest_res is None:
+        raise ResourceNotFoundError("No officer resolution is available for this grievance.")
+
+    summary = latest_res.public_resolution_summary
+    target_language = str(grievance.original_language)
+    is_sensitive = bool(grievance.is_sensitive or grievance.identity_hiding)
+    resolution_id = latest_res.id
+    # Release DB connection before calling local Ollama translation.
+    session.close()
+    settings = get_settings()
+    result = translate_resolution_for_playback(
+        summary=summary,
+        target_language=target_language,
+        is_sensitive=is_sensitive,
+        llm_provider=settings.llm_provider,
+        llm_client=llm_client,
+    )
+    return CitizenResolutionSpeechTextResponse(
+        grievance_id=grievance_id,
+        resolution_id=resolution_id,
+        original_language=PreferredLanguage(result.original_language),
+        playback_language=PreferredLanguage(result.playback_language),
+        playback_text=result.playback_text,
+        translated=result.translated,
+        translation_available=result.translation_available,
+        translation_provider=result.translation_provider,
+        original_text_preserved=True,
+        fallback_reason=result.fallback_reason,
+    )
 
 
 @router.get(
