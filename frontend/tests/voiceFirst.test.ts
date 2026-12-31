@@ -172,7 +172,7 @@ test("toSpeechLocale and matchBestVoice prefer exact Indian locales and never mi
   assert.equal(matchBestVoice([], "mr").matchKind, "none");
 });
 
-test("matchBestVoice supports exact Marathi (mr-IN) and refuses cross-language fallback", () => {
+test("matchBestVoice supports exact Marathi (mr-IN), same-language hi/mr regional fallback, and refuses cross-language fallback", () => {
   const withMarathi = [
     { name: "Marathi India", lang: "mr-IN", voiceURI: "mr-in", localService: true },
   ] as SpeechSynthesisVoice[];
@@ -184,6 +184,79 @@ test("matchBestVoice supports exact Marathi (mr-IN) and refuses cross-language f
   // Marathi-only device must not fall back to Marathi for Hindi or English
   assert.equal(matchBestVoice(withMarathi, "hi").voice, null);
   assert.equal(matchBestVoice(withMarathi, "en").voice, null);
+
+  // Same-language regional fallback for Hindi and Marathi when exact -IN is missing
+  const regionalHiMr = [
+    { name: "Hindi Generic", lang: "hi", voiceURI: "hi-gen", localService: true },
+    { name: "Hindi Regional", lang: "hi_FJ", voiceURI: "hi-fj", localService: false },
+    { name: "Marathi Generic", lang: "mr", voiceURI: "mr-gen", localService: true },
+  ] as SpeechSynthesisVoice[];
+
+  const origWindow = (globalThis as { window?: unknown }).window;
+  const origUtterance = (globalThis as { SpeechSynthesisUtterance?: unknown })
+    .SpeechSynthesisUtterance;
+
+  class FakeUtterance {
+    text: string;
+    lang = "";
+    rate = 1;
+    voice: SpeechSynthesisVoice | null = null;
+    onstart: (() => void) | null = null;
+    onend: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(text: string) {
+      this.text = text;
+    }
+  }
+
+  const spoken: FakeUtterance[] = [];
+  (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance =
+    FakeUtterance;
+  (globalThis as { window?: unknown }).window = {
+    speechSynthesis: {
+      speaking: false,
+      pending: false,
+      cancel() {},
+      getVoices() {
+        return regionalHiMr;
+      },
+      speak(u: FakeUtterance) {
+        spoken.push(u);
+        u.onstart?.();
+      },
+    },
+  };
+
+  try {
+    const hiCap = getSpeechCapability("hi");
+    assert.equal(hiCap.hasExactVoice, false);
+    assert.equal(hiCap.hasAnyLanguageVoice, true);
+    assert.equal(hiCap.matchKind, "same_language_other_region");
+    assert.equal(hiCap.voiceName, "Hindi Generic");
+    assert.equal(hiCap.matchedLang, "hi");
+    assert.equal(speakText("सड़क की मरम्मत पूरी हो गई है।", "hi"), true);
+    assert.equal(spoken[0].voice?.lang, "hi");
+
+    const mrCap = getSpeechCapability("mr");
+    assert.equal(mrCap.hasExactVoice, false);
+    assert.equal(mrCap.hasAnyLanguageVoice, true);
+    assert.equal(mrCap.matchKind, "same_language_other_region");
+    assert.equal(mrCap.voiceName, "Marathi Generic");
+    assert.equal(mrCap.matchedLang, "mr");
+    assert.equal(speakText("पाण्याची पाइपलाइन फुटली आहे.", "mr"), true);
+    assert.equal(spoken[1].voice?.lang, "mr");
+
+    // English must NOT fall back to Hindi or Marathi voices
+    const enCap = getSpeechCapability("en");
+    assert.equal(enCap.hasAnyLanguageVoice, false);
+    assert.equal(enCap.voiceName, null);
+    assert.equal(speakText("Water supply restored.", "en"), false);
+    assert.equal(spoken.length, 2);
+  } finally {
+    (globalThis as { window?: unknown }).window = origWindow;
+    (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance =
+      origUtterance;
+  }
 });
 
 test("resolveTextSpeechLanguage follows grievance/detected language and flags missing translations", () => {

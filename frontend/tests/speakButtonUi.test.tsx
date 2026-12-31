@@ -101,6 +101,92 @@ test("SpeakButton shows actual en-US voice name/locale with no orange/red warnin
   }
 });
 
+test("SpeakButton compact mode (e.g. Saathi welcome) shows actual voice name/locale in neutral UI without warnings", () => {
+  const enUsOnly = [
+    {
+      name: "Microsoft David - English (United States)",
+      lang: "en-US",
+      voiceURI: "Microsoft David - English (United States)",
+      localService: true,
+    } as SpeechSynthesisVoice,
+  ];
+
+  withSpeechEnv("en", enUsOnly, () => {
+    const html = renderSpeak("en", {
+      text: "Hello! I am Saathi. Describe or speak your problem.",
+      preferredLanguage: "en",
+      compact: true,
+    });
+
+    assert.doesNotMatch(html, /disabled=""/);
+    assert.doesNotMatch(html, /<select/);
+    assert.match(html, /Microsoft David - English \(United States\) \(en-US\)/);
+    assert.match(html, /color:#64748b/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+  });
+});
+
+test("SpeakButton enables same-language Hindi and Marathi regional fallback with neutral voice display and no warnings", () => {
+  const regionalVoices = [
+    {
+      name: "Hindi Regional",
+      lang: "hi",
+      voiceURI: "hi-gen",
+      localService: true,
+    } as SpeechSynthesisVoice,
+    {
+      name: "Marathi Regional",
+      lang: "mr-XX",
+      voiceURI: "mr-xx",
+      localService: true,
+    } as SpeechSynthesisVoice,
+  ];
+
+  withSpeechEnv("hi", regionalVoices, () => {
+    const html = renderSpeak("hi", {
+      text: "सड़क की मरम्मत पूरी हो गई है।",
+      preferredLanguage: "hi",
+      showVoiceSelector: true,
+    });
+
+    assert.doesNotMatch(html, /disabled=""/);
+    assert.match(html, /Hindi Regional \(hi\)/);
+    assert.doesNotMatch(html, /Marathi Regional/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+  });
+
+  withSpeechEnv("mr", regionalVoices, () => {
+    const html = renderSpeak("mr", {
+      text: "पाण्याची पाइपलाइन फुटली आहे.",
+      preferredLanguage: "mr",
+      showVoiceSelector: true,
+    });
+
+    assert.doesNotMatch(html, /disabled=""/);
+    assert.match(html, /Marathi Regional \(mr-XX\)/);
+    assert.doesNotMatch(html, /Hindi Regional/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+  });
+
+  // With only Hindi and Marathi installed, English stays disabled with no warning UI
+  withSpeechEnv("en", regionalVoices, () => {
+    const html = renderSpeak("en", {
+      text: "Official resolution text.",
+      preferredLanguage: "en",
+      showVoiceSelector: true,
+    });
+
+    assert.match(html, /disabled=""/);
+    assert.doesNotMatch(html, /<select/);
+    assert.doesNotMatch(html, /Hindi Regional|Marathi Regional/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+  });
+});
+
 test("SpeakButton prefers exact en-IN voice and keeps exact name/locale options visible without warnings", () => {
   const mixedVoices = [
     {

@@ -230,6 +230,17 @@ export default function SpeakButton({
           )}
           <span>{buttonText}</span>
         </button>
+        {!showVoiceSelector && capability.voiceName && capability.matchedLang && (
+          <span
+            style={{
+              fontSize: compact ? "0.69rem" : "0.73rem",
+              color: "#64748b",
+              lineHeight: 1.25,
+            }}
+          >
+            {capability.voiceName} ({capability.matchedLang})
+          </span>
+        )}
         {showVoiceSelector && capability.availableVoices.length > 0 && (
           <label
             htmlFor={selectId}
