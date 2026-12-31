@@ -429,6 +429,7 @@ export default function GrievanceDetails() {
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
                 <h2 className="citizen-section-title" style={{ margin: 0 }}>{t("resolution")}</h2>
                 <SpeakButton
+                  showVoiceSelector
                   language={language}
                   text={`${t("resolution")}. ${detail.resolution.public_resolution_summary}. ${t("resolvedWithinSla")}: ${detail.resolution.resolved_within_sla ? t("yesLabel") : t("noLabel")}.`}
                 />

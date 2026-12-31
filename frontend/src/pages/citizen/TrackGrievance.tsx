@@ -170,6 +170,7 @@ export default function TrackGrievance() {
             </div>
             <div className="citizen-shell-actions" style={{ alignItems: "center", flexWrap: "wrap", gap: 10 }}>
               <SpeakButton
+                showVoiceSelector
                 language={language}
                 text={[
                   `${t("reference")}: ${detail.tracking_number}.`,

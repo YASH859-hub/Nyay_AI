@@ -2,21 +2,38 @@ import type { Language } from "../i18n/translations";
 
 export type SpeechLocale = "mr-IN" | "hi-IN" | "en-IN";
 
+export type VoiceMatchKind = "exact_indian" | "same_language_other_region" | "none";
+
+export type VoiceMatch = {
+  voice: SpeechSynthesisVoice | null;
+  matchKind: VoiceMatchKind;
+  matchedLang: string | null;
+};
+
 export type SpeechCapability = {
   supported: boolean;
   hasExactVoice: boolean;
+  hasAnyLanguageVoice: boolean;
+  matchKind: VoiceMatchKind;
   voiceName: string | null;
+  matchedLang: string | null;
   requestedLocale: SpeechLocale;
+  availableVoices: SpeechSynthesisVoice[];
   fallbackReason:
     | "none"
     | "browser_unsupported"
-    | "voice_unavailable_for_language";
+    | "voice_unavailable_for_language"
+    | "using_non_indian_fallback_voice";
 };
 
 export function toSpeechLocale(language: Language): SpeechLocale {
   if (language === "mr") return "mr-IN";
   if (language === "hi") return "hi-IN";
   return "en-IN";
+}
+
+function normalizeLangTag(lang: string): string {
+  return lang.trim().replace(/_/g, "-").toLowerCase();
 }
 
 function getSynth(): SpeechSynthesis | null {
@@ -27,60 +44,147 @@ function getSynth(): SpeechSynthesis | null {
   return window.speechSynthesis;
 }
 
-export function findBestVoice(
+/**
+ * List browser voices compatible with the citizen's language, sorted with
+ * exact Indian locale voices (`en-IN`, `hi-IN`, `mr-IN`) first, then local
+ * service voices, then other regional variants of the same base language.
+ */
+export function listVoicesForLanguage(
   voices: readonly SpeechSynthesisVoice[],
   language: Language,
-): SpeechSynthesisVoice | null {
+): SpeechSynthesisVoice[] {
   const target = toSpeechLocale(language).toLowerCase();
   const baseLang = language.toLowerCase();
 
-  const exact = voices.find((v) => v.lang.toLowerCase() === target);
-  if (exact) return exact;
+  const matching = voices.filter((voice) => {
+    const tag = normalizeLangTag(voice.lang);
+    return tag === target || tag === baseLang || tag.startsWith(`${baseLang}-`);
+  });
 
-  const sameLang = voices.find((v) =>
-    v.lang.toLowerCase().startsWith(`${baseLang}-`) || v.lang.toLowerCase() === baseLang,
-  );
-  return sameLang ?? null;
+  return [...matching].sort((a, b) => {
+    const aExact = normalizeLangTag(a.lang) === target ? 0 : 1;
+    const bExact = normalizeLangTag(b.lang) === target ? 0 : 1;
+    if (aExact !== bExact) return aExact - bExact;
+    const aLocal = a.localService ? 0 : 1;
+    const bLocal = b.localService ? 0 : 1;
+    if (aLocal !== bLocal) return aLocal - bLocal;
+    return a.name.localeCompare(b.name);
+  });
 }
 
-export function getSpeechCapability(language: Language): SpeechCapability {
+/**
+ * Strictly match a browser voice for the citizen's preferred Indian locale.
+ * Prefers exact `en-IN` / `hi-IN` / `mr-IN` voices over other accents of the
+ * same base language, and reports `matchKind` honestly so callers never
+ * mislabel a non-Indian voice as Indian.
+ */
+export function matchBestVoice(
+  voices: readonly SpeechSynthesisVoice[],
+  language: Language,
+  preferredVoiceURI?: string | null,
+): VoiceMatch {
+  const target = toSpeechLocale(language).toLowerCase();
+  const candidates = listVoicesForLanguage(voices, language);
+
+  if (preferredVoiceURI) {
+    const explicit = candidates.find(
+      (v) => v.voiceURI === preferredVoiceURI || v.name === preferredVoiceURI,
+    );
+    if (explicit) {
+      const normalized = normalizeLangTag(explicit.lang);
+      return {
+        voice: explicit,
+        matchKind:
+          normalized === target ? "exact_indian" : "same_language_other_region",
+        matchedLang: explicit.lang,
+      };
+    }
+  }
+
+  const best = candidates[0] ?? null;
+  if (!best) {
+    return { voice: null, matchKind: "none", matchedLang: null };
+  }
+
+  const normalized = normalizeLangTag(best.lang);
+  return {
+    voice: best,
+    matchKind:
+      normalized === target ? "exact_indian" : "same_language_other_region",
+    matchedLang: best.lang,
+  };
+}
+
+export function findBestVoice(
+  voices: readonly SpeechSynthesisVoice[],
+  language: Language,
+  preferredVoiceURI?: string | null,
+): SpeechSynthesisVoice | null {
+  return matchBestVoice(voices, language, preferredVoiceURI).voice;
+}
+
+export function getSpeechCapability(
+  language: Language,
+  preferredVoiceURI?: string | null,
+): SpeechCapability {
   const requestedLocale = toSpeechLocale(language);
   const synth = getSynth();
   if (!synth) {
     return {
       supported: false,
       hasExactVoice: false,
+      hasAnyLanguageVoice: false,
+      matchKind: "none",
       voiceName: null,
+      matchedLang: null,
       requestedLocale,
+      availableVoices: [],
       fallbackReason: "browser_unsupported",
     };
   }
 
   const voices = synth.getVoices();
-  const matched = findBestVoice(voices, language);
-  if (!matched) {
+  const availableVoices = listVoicesForLanguage(voices, language);
+  const match = matchBestVoice(voices, language, preferredVoiceURI);
+
+  if (!match.voice) {
     return {
       supported: true,
       hasExactVoice: false,
+      hasAnyLanguageVoice: false,
+      matchKind: "none",
       voiceName: null,
+      matchedLang: null,
       requestedLocale,
+      availableVoices,
       fallbackReason: "voice_unavailable_for_language",
     };
   }
 
+  const hasExactVoice = match.matchKind === "exact_indian";
   return {
     supported: true,
-    hasExactVoice: true,
-    voiceName: matched.name,
+    hasExactVoice,
+    hasAnyLanguageVoice: true,
+    matchKind: match.matchKind,
+    voiceName: match.voice.name,
+    matchedLang: match.matchedLang,
     requestedLocale,
-    fallbackReason: "none",
+    availableVoices,
+    fallbackReason: hasExactVoice ? "none" : "using_non_indian_fallback_voice",
   };
 }
 
 export type SpeakCallbacks = {
-  onStart?: () => void;
+  preferredVoiceURI?: string | null;
+  onStart?: (match: VoiceMatch) => void;
   onEnd?: () => void;
-  onError?: (reason: "browser_unsupported" | "voice_unavailable_for_language" | "playback_failed") => void;
+  onError?: (
+    reason:
+      | "browser_unsupported"
+      | "voice_unavailable_for_language"
+      | "playback_failed",
+  ) => void;
 };
 
 export function stopSpeaking(): void {
@@ -105,21 +209,21 @@ export function speakText(
   }
 
   synth.cancel();
-  const utterance = new SpeechSynthesisUtterance(cleaned);
-  utterance.lang = toSpeechLocale(language);
-  utterance.rate = 0.95;
-
   const voices = synth.getVoices();
-  const matched = findBestVoice(voices, language);
-  if (matched) {
-    utterance.voice = matched;
-  } else if (voices.length > 0) {
-    // Be honest with the citizen when the browser has loaded voices but lacks one for this language.
+  const match = matchBestVoice(voices, language, callbacks.preferredVoiceURI);
+
+  if (!match.voice) {
+    // Refuse to claim playback works when no voice for this language is installed.
     callbacks.onError?.("voice_unavailable_for_language");
     return false;
   }
 
-  utterance.onstart = () => callbacks.onStart?.();
+  const utterance = new SpeechSynthesisUtterance(cleaned);
+  utterance.voice = match.voice;
+  utterance.lang = match.voice.lang;
+  utterance.rate = 0.95;
+
+  utterance.onstart = () => callbacks.onStart?.(match);
   utterance.onend = () => callbacks.onEnd?.();
   utterance.onerror = () => callbacks.onError?.("playback_failed");
 
