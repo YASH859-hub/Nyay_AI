@@ -217,6 +217,27 @@ class AISpeechTranscribeResponse(BaseModel):
     editable: StrictBool = True
 
 
+class AISpeechSynthesizeRequest(BaseModel):
+    """Bounded text-to-speech synthesis request using Sarvam Bulbul TTS."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    text: str = Field(min_length=1, max_length=500)
+    locale: str = Field(default="en-IN", min_length=2, max_length=16)
+
+
+class AISpeechSynthesizeResponse(BaseModel):
+    """Ephemeral base64 WAV audio response from Sarvam Bulbul TTS (never persisted)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    audio_base64: str | None = Field(default=None, repr=False)
+    mime_type: str = "audio/wav"
+    language: str
+    provider: Literal["sarvam", "unavailable"] = "sarvam"
+    fallback: str | None = None
+
+
 class CitizenAgentStepSummary(BaseModel):
     """Privacy-safe citizen-visible execution summary for one V9 agent (A01-A06)."""
 

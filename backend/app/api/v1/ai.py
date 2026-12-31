@@ -23,7 +23,11 @@ from ...intelligence.orchestration import (
 )
 from ...intelligence.orchestration.redaction import redact_text
 from ...intelligence.speech.input_handler import prepare_input
-from ...intelligence.speech.sarvam_client import MAX_BYTES as SPEECH_MAX_BYTES
+from ...intelligence.speech.sarvam_client import (
+    MAX_BYTES as SPEECH_MAX_BYTES,
+    SpeechUnavailable,
+    synthesize_speech,
+)
 from ...intelligence.speech.title_generator import generate_title_from_transcript
 from ...repositories import (
     CategoryRepository,
@@ -40,6 +44,8 @@ from ...schemas.ai import (
     AIIntakeAnalyzeRequest,
     AIIntakeConfirmRequest,
     AIOrchestrationResponse,
+    AISpeechSynthesizeRequest,
+    AISpeechSynthesizeResponse,
     AISpeechTranscribeResponse,
     CitizenAIIntakeResponse,
     CitizenAIResolutionGuidanceResponse,
@@ -238,6 +244,62 @@ async def transcribe_citizen_speech(
         uncertainty=result.get("uncertainty"),
         editable=bool(result.get("editable", True)),
     )
+
+
+@router.post(
+    "/speech/synthesize",
+    response_model=AISpeechSynthesizeResponse,
+    responses={
+        401: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        422: {"model": ApiErrorResponse},
+    },
+    summary="Synthesize Marathi/Hindi/English text into ephemeral WAV audio via Sarvam Bulbul TTS",
+    operation_id="synthesizeSpeech",
+)
+async def synthesize_speech_endpoint(
+    payload: AISpeechSynthesizeRequest,
+    response: Response,
+    _: Annotated[None, Depends(reject_detail_query)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_active_user)],
+    client: Annotated[httpx.Client, Depends(get_speech_httpx_client)],
+) -> AISpeechSynthesizeResponse:
+    set_private_cache_headers(response)
+    _ = current_user
+    normalized_locale = _SPEECH_LOCALE_ALIASES.get(payload.locale.strip().casefold())
+    if normalized_locale is None or normalized_locale == "auto":
+        raise ServiceValidationError("Unsupported TTS locale; use en-IN, hi-IN, or mr-IN.")
+
+    settings = get_settings()
+    raw_key = settings.sarvam_api_key.get_secret_value() if settings.sarvam_api_key is not None else ""
+    api_key = raw_key.strip() or None
+
+    try:
+        synthesized = await anyio.to_thread.run_sync(
+            lambda: synthesize_speech(
+                text=payload.text,
+                locale=normalized_locale,
+                api_key=api_key,
+                client=client,
+            )
+        )
+        return AISpeechSynthesizeResponse(
+            audio_base64=synthesized.audio_base64,
+            mime_type=synthesized.mime_type,
+            language=synthesized.language,
+            provider="sarvam",
+            fallback=None,
+        )
+    except SpeechUnavailable as exc:
+        return AISpeechSynthesizeResponse(
+            audio_base64=None,
+            mime_type="audio/wav",
+            language=normalized_locale,
+            provider="unavailable",
+            fallback=str(exc),
+        )
+    except ValueError as exc:
+        raise ServiceValidationError(str(exc)) from None
 
 
 @router.post(

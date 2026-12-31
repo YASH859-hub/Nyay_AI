@@ -115,3 +115,65 @@ def transcribe(
         raise SpeechUnavailable(
             "Speech unavailable; use text or retry"
         ) from exc
+
+
+TTS_MAX_CHARS = 500
+TTS_SPEAKER = "anushka"
+TTS_MODEL = "bulbul:v2"
+
+
+@dataclass(frozen=True)
+class SynthesizedSpeech:
+    audio_base64: str
+    mime_type: str = "audio/wav"
+    language: str = "en-IN"
+    provider: str = "sarvam"
+
+
+def synthesize_speech(
+    text: str,
+    locale: str,
+    api_key: str | None,
+    client: httpx.Client,
+) -> SynthesizedSpeech:
+    """Synthesize speech audio via Sarvam Bulbul TTS. No audio is persisted."""
+    clean_text = " ".join(text.split()).strip()
+    if not clean_text:
+        raise ValueError("Text must not be empty")
+    if locale not in LANGUAGES:
+        raise ValueError("Unsupported TTS language")
+    if not api_key:
+        raise SpeechUnavailable("Text-to-speech unavailable; use browser voice or read on screen")
+
+    bounded_text = clean_text[:TTS_MAX_CHARS]
+    try:
+        response = client.post(
+            "https://api.sarvam.ai/text-to-speech",
+            headers={
+                "api-subscription-key": api_key,
+                "Content-Type": "application/json",
+            },
+            json={
+                "inputs": [bounded_text],
+                "target_language_code": locale,
+                "speaker": TTS_SPEAKER,
+                "model": TTS_MODEL,
+                "enable_preprocessing": True,
+            },
+            timeout=15.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+        audios = data.get("audios")
+        if not isinstance(audios, list) or not audios or not isinstance(audios[0], str) or not audios[0].strip():
+            raise ValueError("Empty TTS audio response")
+        return SynthesizedSpeech(
+            audio_base64=audios[0].strip(),
+            mime_type="audio/wav",
+            language=locale,
+            provider="sarvam",
+        )
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
+        raise SpeechUnavailable(
+            "Text-to-speech unavailable; use browser voice or read on screen"
+        ) from exc

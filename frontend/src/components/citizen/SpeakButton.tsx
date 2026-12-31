@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { RotateCcw, Square, Volume2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Loader2, RotateCcw, Square, Volume2 } from "lucide-react";
+import { api } from "../../api/client";
 import { useLanguage } from "../../i18n/LanguageContext";
 import type { Language } from "../../i18n/translations";
-import { speakText, stopSpeaking } from "../../utils/speechSynthesis";
+import { speakText, stopSpeaking, toSpeechLocale } from "../../utils/speechSynthesis";
 
 type SpeakButtonProps = {
   text: string;
@@ -11,10 +12,19 @@ type SpeakButtonProps = {
   compact?: boolean;
 };
 
+type SynthesizeResponse = {
+  audio_base64: string | null;
+  mime_type: string;
+  language: string;
+  provider: "sarvam" | "unavailable";
+  fallback: string | null;
+};
+
 const LABELS: Record<
   Language,
   {
     listen: string;
+    loading: string;
     stop: string;
     replay: string;
     unsupported: string;
@@ -24,6 +34,7 @@ const LABELS: Record<
 > = {
   en: {
     listen: "Listen",
+    loading: "Loading...",
     stop: "Stop",
     replay: "Replay",
     unsupported: "Voice playback is not supported in this browser. Read the text shown on screen.",
@@ -32,6 +43,7 @@ const LABELS: Record<
   },
   hi: {
     listen: "सुनें",
+    loading: "लोड हो रहा है...",
     stop: "रोकें",
     replay: "फिर से सुनें",
     unsupported: "इस ब्राउज़र में वॉइस प्लेबैक उपलब्ध नहीं है। कृपया स्क्रीन पर लिखा पाठ पढ़ें।",
@@ -40,6 +52,7 @@ const LABELS: Record<
   },
   mr: {
     listen: "ऐका",
+    loading: "लोड होत आहे...",
     stop: "थांबवा",
     replay: "पुन्हा ऐका",
     unsupported: "या ब्राउझरमध्ये आवाज प्लेबॅक उपलब्ध नाही. कृपया स्क्रीनवरील मजकूर वाचा.",
@@ -57,26 +70,35 @@ export default function SpeakButton({
   const { language: ctxLanguage } = useLanguage();
   const lang = overrideLanguage ?? ctxLanguage;
   const copy = LABELS[lang];
+  const [loading, setLoading] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [hasPlayed, setHasPlayed] = useState(false);
   const [notice, setNotice] = useState("");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const cachedAudioUrlRef = useRef<{ key: string; url: string } | null>(null);
+
+  function stopAllAudio() {
+    stopSpeaking();
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+  }
 
   useEffect(() => {
     return () => {
-      stopSpeaking();
+      stopAllAudio();
+      if (cachedAudioUrlRef.current) {
+        URL.revokeObjectURL(cachedAudioUrlRef.current.url);
+        cachedAudioUrlRef.current = null;
+      }
     };
   }, []);
 
   if (!text.trim()) return null;
 
-  function handleToggle() {
-    if (speaking) {
-      stopSpeaking();
-      setSpeaking(false);
-      return;
-    }
-
-    setNotice("");
+  function playBrowserFallback() {
     const started = speakText(text, lang, {
       onStart: () => {
         setSpeaking(true);
@@ -101,11 +123,86 @@ export default function SpeakButton({
     }
   }
 
-  const buttonText = speaking
-    ? copy.stop
-    : hasPlayed
-      ? copy.replay
-      : label ?? copy.listen;
+  function playAudioUrl(url: string) {
+    stopAllAudio();
+    const audio = new Audio(url);
+    audioRef.current = audio;
+    audio.onplay = () => {
+      setSpeaking(true);
+      setHasPlayed(true);
+    };
+    audio.onended = () => {
+      setSpeaking(false);
+      audioRef.current = null;
+    };
+    audio.onerror = () => {
+      setSpeaking(false);
+      audioRef.current = null;
+      playBrowserFallback();
+    };
+    void audio.play().catch(() => {
+      setSpeaking(false);
+      audioRef.current = null;
+      playBrowserFallback();
+    });
+  }
+
+  async function handleToggle() {
+    if (speaking || loading) {
+      stopAllAudio();
+      setLoading(false);
+      setSpeaking(false);
+      return;
+    }
+
+    setNotice("");
+    const locale = toSpeechLocale(lang);
+    const trimmed = text.trim().slice(0, 500);
+    const cacheKey = `${locale}|${trimmed}`;
+
+    if (cachedAudioUrlRef.current?.key === cacheKey) {
+      playAudioUrl(cachedAudioUrlRef.current.url);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { data } = await api.post<SynthesizeResponse>("/ai/speech/synthesize", {
+        text: trimmed,
+        locale,
+      });
+      if (data.provider === "sarvam" && data.audio_base64) {
+        const binary = window.atob(data.audio_base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: data.mime_type || "audio/wav" });
+        const url = URL.createObjectURL(blob);
+        if (cachedAudioUrlRef.current) {
+          URL.revokeObjectURL(cachedAudioUrlRef.current.url);
+        }
+        cachedAudioUrlRef.current = { key: cacheKey, url };
+        setLoading(false);
+        playAudioUrl(url);
+        return;
+      }
+    } catch {
+      // Gracefully fall back to browser Web Speech API
+    } finally {
+      setLoading(false);
+    }
+
+    playBrowserFallback();
+  }
+
+  const buttonText = loading
+    ? copy.loading
+    : speaking
+      ? copy.stop
+      : hasPlayed
+        ? copy.replay
+        : label ?? copy.listen;
 
   return (
     <span
@@ -118,7 +215,7 @@ export default function SpeakButton({
     >
       <button
         type="button"
-        onClick={handleToggle}
+        onClick={() => void handleToggle()}
         aria-label={buttonText}
         aria-pressed={speaking}
         style={{
@@ -135,7 +232,9 @@ export default function SpeakButton({
           fontWeight: 600,
         }}
       >
-        {speaking ? (
+        {loading ? (
+          <Loader2 size={compact ? 11 : 13} aria-hidden="true" className="admin-spin" />
+        ) : speaking ? (
           <Square size={compact ? 11 : 13} aria-hidden="true" />
         ) : hasPlayed ? (
           <RotateCcw size={compact ? 11 : 13} aria-hidden="true" />
