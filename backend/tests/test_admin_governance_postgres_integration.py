@@ -243,7 +243,7 @@ def _create_grievance_via_service(
         department_repository=DepartmentRepository(session),
         taluka_repository=TalukaRepository(session),
     )
-    res = svc.create_grievance(
+    receipt, replayed = svc.submit_grievance(
         _ctx(citizen_id, platform_role=PlatformRole.CITIZEN),
         GrievanceCreateRequest(
             title=title,
@@ -255,7 +255,8 @@ def _create_grievance_via_service(
         ),
         idempotency_key=uuid4(),
     )
-    return res.grievance_id
+    assert replayed is False
+    return receipt.grievance_id
 
 
 def _lookup_standard_and_sensitive_categories(session: Session) -> tuple[tuple[str, str], tuple[str, str]]:
