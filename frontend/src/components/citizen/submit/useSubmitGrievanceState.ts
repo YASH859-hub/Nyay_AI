@@ -41,8 +41,8 @@ function deriveConciseTitle(rawText: string): string {
   const firstClause = cleaned.split(/[.!?\n]/, 1)[0]?.trim() || cleaned;
   const candidate = firstClause.length >= TITLE_MIN_LENGTH ? firstClause : cleaned;
   const truncated =
-    candidate.length > 90
-      ? `${candidate.slice(0, 87).replace(/\s+\S*$/, "").trim()}...`
+    candidate.length > 180
+      ? `${candidate.slice(0, 177).replace(/\s+\S*$/, "").trim()}...`
       : candidate;
   return truncated.charAt(0).toUpperCase() + truncated.slice(1);
 }
