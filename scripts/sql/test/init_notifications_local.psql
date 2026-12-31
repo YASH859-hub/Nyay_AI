@@ -1,0 +1,655 @@
+-- ============================================================
+-- NYAY SAATHI
+-- PHASE 6.4 — RESTART-SAFE LOCAL NOTIFICATIONS DB INIT DRIVER
+--
+-- Target: Disposable PostgreSQL 17 + pgvector local Compose stack ONLY.
+-- Never run against hosted Supabase or production databases.
+--
+-- Usage (single psql session with TLS and ON_ERROR_STOP):
+--   psql -h postgres -p 5432 -X -w -v ON_ERROR_STOP=1 \
+--     -f /sql/test/init_notifications_local.psql
+-- ============================================================
+
+\set ON_ERROR_STOP on
+\pset pager off
+
+-- Acquire deterministic session-level advisory lock to serialize concurrent
+-- initialization attempts cleanly across container restarts or races.
+SELECT pg_catalog.pg_advisory_lock(640064001) AS nyay_init_lock_acquired \gset
+
+-- Preflight safety guard: enforce disposable local database identity and TLS
+-- for non-loopback connections BEFORE inspecting or mutating anything.
+DO $preflight$
+DECLARE
+    db_name text := pg_catalog.current_database();
+    role_name text := CURRENT_USER;
+    client_ip inet := pg_catalog.inet_client_addr();
+    ssl_active boolean := false;
+    pg_major integer := pg_catalog.current_setting('server_version_num')::integer / 10000;
+BEGIN
+    IF pg_major < 17 THEN
+        RAISE EXCEPTION 'nyay-db-init: PostgreSQL 17+ required, detected major version %', pg_major;
+    END IF;
+
+    IF db_name !~ '^nyay_grievance_test(_[a-z0-9_]{1,32})?$' THEN
+        RAISE EXCEPTION 'nyay-db-init: refusing unsafe target database (must match disposable nyay_grievance_test naming)';
+    END IF;
+
+    IF role_name !~ '^nyay_grievance_test(_[a-z0-9_]{1,32})?$' THEN
+        RAISE EXCEPTION 'nyay-db-init: refusing unsafe database role (must match disposable nyay_grievance_test naming)';
+    END IF;
+
+    IF client_ip IS NOT NULL
+       AND NOT (client_ip <<= inet '127.0.0.0/8' OR client_ip <<= inet '::1/128') THEN
+        SELECT COALESCE(s.ssl, false)
+        INTO ssl_active
+        FROM pg_catalog.pg_stat_ssl AS s
+        WHERE s.pid = pg_catalog.pg_backend_pid();
+
+        IF ssl_active IS NOT TRUE THEN
+            RAISE EXCEPTION 'nyay-db-init: refusing unencrypted non-loopback PostgreSQL connection (TLS required)';
+        END IF;
+    END IF;
+END;
+$preflight$;
+
+-- Classify database state strictly:
+--   'true'  -> completely fresh disposable database (no app/auth schemas and no Nyay tables in public)
+--   'false' -> existing or partially initialized database (NEVER overwrite or replay migrations)
+SELECT
+    CASE
+        WHEN NOT EXISTS (
+            SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname IN ('app', 'auth')
+        )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_class AS c
+            JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relkind IN ('r', 'p', 'v', 'm')
+              AND c.relname IN (
+                  'test_environment_marker',
+                  'talukas',
+                  'department_directory',
+                  'grievance_category_master',
+                  'mock_grievance_history',
+                  'profiles',
+                  'department_memberships',
+                  'grievance_history_embeddings',
+                  'grievances',
+                  'grievance_events',
+                  'grievance_assignments',
+                  'grievance_resolutions',
+                  'grievance_workflow_audit',
+                  'grievance_workflow_requests',
+                  'grievance_feedback',
+                  'grievance_reopenings',
+                  'grievance_feedback_requests',
+                  'checkpoint_migrations',
+                  'checkpoints',
+                  'checkpoint_blobs',
+                  'checkpoint_writes',
+                  'notification_outbox',
+                  'notification_deliveries',
+                  'notification_delivery_attempts',
+                  'notification_callback_receipts',
+                  'sla_alert_claims'
+              )
+        )
+        THEN 'true'
+        ELSE 'false'
+    END AS nyay_is_fresh \gset
+
+\if :nyay_is_fresh
+\echo nyay-db-init: fresh disposable database detected; applying bootstrap fixtures and migrations 004-010
+\ir init_grievance_test.sql
+\ir init_phase_6_test.sql
+\ir ../migrations/004_identity_schema.sql
+\ir ../migrations/005_history_embeddings.sql
+\ir ../migrations/006_grievance_foundation.sql
+\ir ../migrations/007_grievance_workflow.sql
+\ir ../migrations/008_grievance_feedback.sql
+\ir ../migrations/009_ai_checkpoints.sql
+\ir ../migrations/010_notification_outbox.sql
+\else
+\echo nyay-db-init: existing database detected; skipping bootstrap and migrations 004-010 (read-only contract verification)
+\endif
+
+-- ============================================================
+-- READ-ONLY COMPLETE DATABASE CONTRACT VALIDATION
+-- Runs after BOTH fresh initialization and existing-volume restarts.
+-- Never mutates, truncates, resets, or repairs any table or row.
+-- Supports previously initialized local volumes that predate this driver.
+-- ============================================================
+BEGIN TRANSACTION READ ONLY;
+
+DO $validate$
+DECLARE
+    marker_count integer;
+    marker_valid boolean;
+    ext_schema text;
+    vector_type_oid oid;
+    missing_item text;
+    dept_cnt integer;
+    cat_cnt integer;
+    hist_cnt integer;
+    taluka_cnt integer;
+    ckpt_ver_cnt integer;
+    bad_col_cnt integer;
+    bad_con_cnt integer;
+    bad_idx_cnt integer;
+    bad_priv_cnt integer;
+BEGIN
+    -- 1. Required schemas and client roles
+    FOR missing_item IN
+        SELECT req.name
+        FROM (VALUES ('auth'), ('app')) AS req(name)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = req.name
+        )
+    LOOP
+        RAISE EXCEPTION 'nyay-db-init: missing required schema %', missing_item;
+    END LOOP;
+
+    FOR missing_item IN
+        SELECT req.name
+        FROM (VALUES ('anon'), ('authenticated')) AS req(name)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = req.name
+        )
+    LOOP
+        RAISE EXCEPTION 'nyay-db-init: missing required database role %', missing_item;
+    END LOOP;
+
+    -- 2. Disposable environment marker validation (exact single marker nyay_grievance_test_v1)
+    IF pg_catalog.to_regclass('app.test_environment_marker') IS NULL THEN
+        RAISE EXCEPTION 'nyay-db-init: missing required disposable marker table app.test_environment_marker';
+    END IF;
+
+    SELECT
+        pg_catalog.count(*)::integer,
+        COALESCE(pg_catalog.bool_and(marker = 'nyay_grievance_test_v1'), false)
+    INTO marker_count, marker_valid
+    FROM app.test_environment_marker;
+
+    IF marker_count <> 1 OR marker_valid IS NOT TRUE THEN
+        RAISE EXCEPTION 'nyay-db-init: invalid or missing disposable environment marker (expected exactly nyay_grievance_test_v1)';
+    END IF;
+
+    -- 3. pgvector extension, type, functions, and cosine operator
+    SELECT n.nspname
+    INTO ext_schema
+    FROM pg_catalog.pg_extension AS e
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = e.extnamespace
+    WHERE e.extname = 'vector';
+
+    IF ext_schema IS NULL THEN
+        RAISE EXCEPTION 'nyay-db-init: required pgvector extension is not installed';
+    END IF;
+
+    SELECT t.oid
+    INTO vector_type_oid
+    FROM pg_catalog.pg_type AS t
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = t.typnamespace
+    WHERE n.nspname = ext_schema
+      AND t.typname = 'vector';
+
+    IF vector_type_oid IS NULL THEN
+        RAISE EXCEPTION 'nyay-db-init: pgvector type missing in schema %', ext_schema;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_proc AS p
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+        WHERE n.nspname = ext_schema
+          AND p.proname = 'vector_dims'
+          AND p.pronargs = 1
+          AND p.proargtypes[0] = vector_type_oid
+    ) OR NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_operator AS o
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = o.oprnamespace
+        WHERE n.nspname = ext_schema
+          AND o.oprname = '<=>'
+          AND o.oprleft = vector_type_oid
+          AND o.oprright = vector_type_oid
+    ) THEN
+        RAISE EXCEPTION 'nyay-db-init: incomplete pgvector operator/function installation in schema %', ext_schema;
+    END IF;
+
+    -- 4. All 27 required tables across auth and app schemas
+    FOR missing_item IN
+        SELECT req.fqname
+        FROM (
+            VALUES
+                ('auth.users'),
+                ('app.test_environment_marker'),
+                ('app.talukas'),
+                ('app.department_directory'),
+                ('app.grievance_category_master'),
+                ('app.mock_grievance_history'),
+                ('app.profiles'),
+                ('app.department_memberships'),
+                ('app.grievance_history_embeddings'),
+                ('app.grievances'),
+                ('app.grievance_events'),
+                ('app.grievance_assignments'),
+                ('app.grievance_resolutions'),
+                ('app.grievance_workflow_audit'),
+                ('app.grievance_workflow_requests'),
+                ('app.grievance_feedback'),
+                ('app.grievance_reopenings'),
+                ('app.grievance_feedback_requests'),
+                ('app.checkpoint_migrations'),
+                ('app.checkpoints'),
+                ('app.checkpoint_blobs'),
+                ('app.checkpoint_writes'),
+                ('app.notification_outbox'),
+                ('app.notification_deliveries'),
+                ('app.notification_delivery_attempts'),
+                ('app.notification_callback_receipts'),
+                ('app.sla_alert_claims')
+        ) AS req(fqname)
+        WHERE pg_catalog.to_regclass(req.fqname) IS NULL
+    LOOP
+        RAISE EXCEPTION 'nyay-db-init: incomplete schema; missing required table %', missing_item;
+    END LOOP;
+
+    -- Reject misplaced application tables in public schema
+    FOR missing_item IN
+        SELECT req.tbl
+        FROM (
+            VALUES
+                ('profiles'),
+                ('grievances'),
+                ('grievance_history_embeddings'),
+                ('checkpoints'),
+                ('notification_outbox'),
+                ('notification_deliveries'),
+                ('notification_delivery_attempts'),
+                ('notification_callback_receipts'),
+                ('sla_alert_claims')
+        ) AS req(tbl)
+        WHERE pg_catalog.to_regclass('public.' || req.tbl) IS NOT NULL
+    LOOP
+        RAISE EXCEPTION 'nyay-db-init: incompatible placement; unexpected table public.%', missing_item;
+    END LOOP;
+
+    -- 5. Synthetic reference data counts (operational tables may be empty or populated)
+    SELECT pg_catalog.count(*)::integer INTO dept_cnt FROM app.department_directory;
+    SELECT pg_catalog.count(*)::integer INTO cat_cnt FROM app.grievance_category_master;
+    SELECT pg_catalog.count(*)::integer INTO hist_cnt FROM app.mock_grievance_history;
+    SELECT pg_catalog.count(*)::integer INTO taluka_cnt FROM app.talukas;
+
+    IF dept_cnt <> 20 OR cat_cnt <> 30 OR hist_cnt <> 800 OR taluka_cnt <> 16 THEN
+        RAISE EXCEPTION 'nyay-db-init: reference data mismatch (departments=%, categories=%, history=%, talukas=%; expected 20/30/800/16)',
+            dept_cnt, cat_cnt, hist_cnt, taluka_cnt;
+    END IF;
+
+    -- 6. Critical Phase 6 historical + embedding + checkpoint contracts
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_attribute AS a
+        WHERE a.attrelid = 'app.mock_grievance_history'::regclass
+          AND a.attname = 'complaint_text'
+          AND a.attnotnull
+          AND NOT a.attisdropped
+    ) OR NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_attribute AS a
+        WHERE a.attrelid = 'app.mock_grievance_history'::regclass
+          AND a.attname = 'data_origin'
+          AND a.attnotnull
+          AND NOT a.attisdropped
+    ) THEN
+        RAISE EXCEPTION 'nyay-db-init: incomplete Phase 6 historical schema on app.mock_grievance_history';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_class AS idx
+        JOIN pg_catalog.pg_index AS i ON i.indexrelid = idx.oid
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = idx.relnamespace
+        WHERE n.nspname = 'app'
+          AND idx.relname = 'grievance_history_embeddings_contract_lookup_idx'
+          AND i.indisvalid
+          AND i.indisready
+    ) THEN
+        RAISE EXCEPTION 'nyay-db-init: missing or invalid lookup index on app.grievance_history_embeddings';
+    END IF;
+
+    SELECT pg_catalog.count(*)::integer
+    INTO ckpt_ver_cnt
+    FROM app.checkpoint_migrations
+    WHERE v BETWEEN 0 AND 9;
+
+    IF ckpt_ver_cnt <> 10 THEN
+        RAISE EXCEPTION 'nyay-db-init: incomplete AI checkpoint migration metadata (found % of 10 versions)', ckpt_ver_cnt;
+    END IF;
+
+    -- 7. Exact notification table column contract (54 columns from Migration 010)
+    WITH expected_columns(table_name, column_name, expected_type, expected_notnull) AS (
+        VALUES
+            ('notification_outbox', 'id', 'uuid', true),
+            ('notification_outbox', 'event_id', 'text', true),
+            ('notification_outbox', 'action_key', 'text', true),
+            ('notification_outbox', 'grievance_id', 'uuid', false),
+            ('notification_outbox', 'source_event_id', 'uuid', false),
+            ('notification_outbox', 'event_type', 'text', true),
+            ('notification_outbox', 'recipient_alias', 'text', true),
+            ('notification_outbox', 'preferred_language', 'text', true),
+            ('notification_outbox', 'template', 'text', true),
+            ('notification_outbox', 'trace_id', 'text', true),
+            ('notification_outbox', 'is_sensitive_masked', 'boolean', true),
+            ('notification_outbox', 'created_at', 'timestamp with time zone', true),
+            ('notification_outbox', 'updated_at', 'timestamp with time zone', true),
+            ('notification_deliveries', 'id', 'uuid', true),
+            ('notification_deliveries', 'delivery_id', 'text', true),
+            ('notification_deliveries', 'outbox_id', 'uuid', true),
+            ('notification_deliveries', 'channel', 'text', true),
+            ('notification_deliveries', 'canonical_payload', 'text', true),
+            ('notification_deliveries', 'payload_hash', 'text', true),
+            ('notification_deliveries', 'status', 'text', true),
+            ('notification_deliveries', 'attempt_count', 'integer', true),
+            ('notification_deliveries', 'max_attempts', 'integer', true),
+            ('notification_deliveries', 'next_attempt_at', 'timestamp with time zone', false),
+            ('notification_deliveries', 'last_attempt_at', 'timestamp with time zone', false),
+            ('notification_deliveries', 'lease_owner', 'text', false),
+            ('notification_deliveries', 'lease_expires_at', 'timestamp with time zone', false),
+            ('notification_deliveries', 'delivered_at', 'timestamp with time zone', false),
+            ('notification_deliveries', 'last_error_code', 'text', false),
+            ('notification_deliveries', 'created_at', 'timestamp with time zone', true),
+            ('notification_deliveries', 'updated_at', 'timestamp with time zone', true),
+            ('notification_delivery_attempts', 'id', 'uuid', true),
+            ('notification_delivery_attempts', 'delivery_id', 'text', true),
+            ('notification_delivery_attempts', 'attempt_number', 'integer', true),
+            ('notification_delivery_attempts', 'started_at', 'timestamp with time zone', true),
+            ('notification_delivery_attempts', 'completed_at', 'timestamp with time zone', false),
+            ('notification_delivery_attempts', 'result_status', 'text', true),
+            ('notification_delivery_attempts', 'http_status', 'integer', false),
+            ('notification_delivery_attempts', 'error_code', 'text', false),
+            ('notification_delivery_attempts', 'callback_received_at', 'timestamp with time zone', false),
+            ('notification_delivery_attempts', 'created_at', 'timestamp with time zone', true),
+            ('notification_callback_receipts', 'id', 'uuid', true),
+            ('notification_callback_receipts', 'delivery_id', 'text', true),
+            ('notification_callback_receipts', 'receipt_fingerprint', 'text', true),
+            ('notification_callback_receipts', 'reported_status', 'text', true),
+            ('notification_callback_receipts', 'callback_timestamp', 'bigint', true),
+            ('notification_callback_receipts', 'replay_flag', 'boolean', true),
+            ('notification_callback_receipts', 'processing_outcome', 'text', true),
+            ('notification_callback_receipts', 'received_at', 'timestamp with time zone', true),
+            ('sla_alert_claims', 'id', 'uuid', true),
+            ('sla_alert_claims', 'grievance_id', 'uuid', true),
+            ('sla_alert_claims', 'deadline_at', 'timestamp with time zone', true),
+            ('sla_alert_claims', 'threshold', 'text', true),
+            ('sla_alert_claims', 'outbox_id', 'uuid', true),
+            ('sla_alert_claims', 'claimed_at', 'timestamp with time zone', true)
+    ),
+    actual_columns AS (
+        SELECT
+            c.relname AS table_name,
+            a.attname AS column_name,
+            pg_catalog.format_type(a.atttypid, a.atttypmod) AS actual_type,
+            a.attnotnull AS actual_notnull
+        FROM pg_catalog.pg_attribute AS a
+        JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'app'
+          AND c.relname IN (
+              'notification_outbox',
+              'notification_deliveries',
+              'notification_delivery_attempts',
+              'notification_callback_receipts',
+              'sla_alert_claims'
+          )
+          AND a.attnum > 0
+          AND NOT a.attisdropped
+    )
+    SELECT pg_catalog.count(*)::integer
+    INTO bad_col_cnt
+    FROM expected_columns AS e
+    LEFT JOIN actual_columns AS a
+      ON a.table_name = e.table_name
+     AND a.column_name = e.column_name
+    WHERE a.actual_type IS DISTINCT FROM e.expected_type
+       OR a.actual_notnull IS DISTINCT FROM e.expected_notnull;
+
+    IF bad_col_cnt <> 0 THEN
+        RAISE EXCEPTION 'nyay-db-init: notification column contract mismatch (% invalid or missing columns)', bad_col_cnt;
+    END IF;
+
+    -- 8. Exact notification constraints (23 PK/FK/UNIQUE/CHECK constraints)
+    SELECT pg_catalog.count(*)::integer
+    INTO bad_con_cnt
+    FROM (
+        VALUES
+            ('notification_outbox', 'notification_outbox_pkey', 'p'),
+            ('notification_deliveries', 'notification_deliveries_pkey', 'p'),
+            ('notification_delivery_attempts', 'notification_delivery_attempts_pkey', 'p'),
+            ('notification_callback_receipts', 'notification_callback_receipts_pkey', 'p'),
+            ('sla_alert_claims', 'sla_alert_claims_pkey', 'p'),
+            ('notification_outbox', 'notification_outbox_grievance_id_fkey', 'f'),
+            ('notification_outbox', 'notification_outbox_source_event_id_fkey', 'f'),
+            ('notification_deliveries', 'notification_deliveries_outbox_id_fkey', 'f'),
+            ('notification_delivery_attempts', 'notification_delivery_attempts_delivery_fkey', 'f'),
+            ('notification_callback_receipts', 'notification_callback_receipts_delivery_fkey', 'f'),
+            ('sla_alert_claims', 'sla_alert_claims_grievance_fkey', 'f'),
+            ('sla_alert_claims', 'sla_alert_claims_outbox_fkey', 'f'),
+            ('notification_outbox', 'notification_outbox_event_id_key', 'u'),
+            ('notification_outbox', 'notification_outbox_action_key_key', 'u'),
+            ('notification_deliveries', 'notification_deliveries_delivery_id_key', 'u'),
+            ('notification_deliveries', 'notification_deliveries_outbox_channel_key', 'u'),
+            ('notification_delivery_attempts', 'notification_delivery_attempts_seq_key', 'u'),
+            ('notification_callback_receipts', 'notification_callback_receipts_fingerprint_key', 'u'),
+            ('sla_alert_claims', 'sla_alert_claims_unique_key', 'u'),
+            ('notification_deliveries', 'notification_deliveries_delivered_consistency_check', 'c'),
+            ('notification_deliveries', 'notification_deliveries_attempt_count_check', 'c'),
+            ('notification_deliveries', 'notification_deliveries_lease_pair_check', 'c'),
+            ('notification_callback_receipts', 'notification_callback_receipts_outcome_check', 'c')
+    ) AS req(table_name, conname, contype)
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_constraint AS con
+        JOIN pg_catalog.pg_class AS c ON c.oid = con.conrelid
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'app'
+          AND c.relname = req.table_name
+          AND con.conname = req.conname
+          AND con.contype = req.contype
+          AND con.convalidated
+          AND (req.contype <> 'f' OR con.confdeltype = 'r')
+    );
+
+    IF bad_con_cnt <> 0 THEN
+        RAISE EXCEPTION 'nyay-db-init: notification constraint contract mismatch (% missing or unvalidated constraints)', bad_con_cnt;
+    END IF;
+
+    -- 9. Exact notification & checkpoint indexes
+    SELECT pg_catalog.count(*)::integer
+    INTO bad_idx_cnt
+    FROM (
+        VALUES
+            ('checkpoints', 'checkpoints_thread_id_idx'),
+            ('checkpoint_blobs', 'checkpoint_blobs_thread_id_idx'),
+            ('checkpoint_writes', 'checkpoint_writes_thread_id_idx'),
+            ('notification_outbox', 'notification_outbox_grievance_created_idx'),
+            ('notification_deliveries', 'notification_deliveries_due_dispatch_idx'),
+            ('notification_deliveries', 'notification_deliveries_expired_lease_idx'),
+            ('notification_deliveries', 'notification_deliveries_awaiting_cb_idx'),
+            ('notification_deliveries', 'notification_deliveries_outbox_idx'),
+            ('notification_delivery_attempts', 'notification_delivery_attempts_delivery_idx'),
+            ('notification_callback_receipts', 'notification_callback_receipts_delivery_idx'),
+            ('sla_alert_claims', 'sla_alert_claims_outbox_idx')
+    ) AS req(table_name, index_name)
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_class AS idx
+        JOIN pg_catalog.pg_index AS i ON i.indexrelid = idx.oid
+        JOIN pg_catalog.pg_class AS tbl ON tbl.oid = i.indrelid
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = idx.relnamespace
+        WHERE n.nspname = 'app'
+          AND tbl.relname = req.table_name
+          AND idx.relname = req.index_name
+          AND i.indisvalid
+          AND i.indisready
+    );
+
+    IF bad_idx_cnt <> 0 THEN
+        RAISE EXCEPTION 'nyay-db-init: missing or invalid required indexes (% failed)', bad_idx_cnt;
+    END IF;
+
+    -- 10. Required integrity triggers across Phases 4A-6.2
+    FOR missing_item IN
+        SELECT req.relname || '.' || req.tgname
+        FROM (
+            VALUES
+                ('auth.users', 'provision_app_profile_after_auth_user'),
+                ('app.grievance_history_embeddings', 'grievance_history_embeddings_set_updated_at'),
+                ('app.grievances', 'grievances_protect_immutable_fields'),
+                ('app.grievance_events', 'grievance_events_append_only_row_guard'),
+                ('app.grievance_assignments', 'grievance_assignments_enforce_integrity'),
+                ('app.grievance_resolutions', 'grievance_resolutions_enforce_integrity'),
+                ('app.grievance_feedback', 'grievance_feedback_enforce_integrity'),
+                ('app.grievance_reopenings', 'grievance_reopenings_enforce_integrity'),
+                ('app.notification_deliveries', 'trg_notification_delivery_monotonic')
+        ) AS req(relname, tgname)
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_trigger AS tg
+            WHERE tg.tgrelid = pg_catalog.to_regclass(req.relname)
+              AND tg.tgname = req.tgname
+              AND NOT tg.tgisinternal
+              AND tg.tgenabled <> 'D'
+        )
+    LOOP
+        RAISE EXCEPTION 'nyay-db-init: missing or disabled required trigger %', missing_item;
+    END LOOP;
+
+    -- Verify notification monotonic trigger function hardening
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_trigger AS tg
+        JOIN pg_catalog.pg_proc AS p ON p.oid = tg.tgfoid
+        JOIN pg_catalog.pg_namespace AS pn ON pn.oid = p.pronamespace
+        WHERE tg.tgrelid = pg_catalog.to_regclass('app.notification_deliveries')
+          AND tg.tgname = 'trg_notification_delivery_monotonic'
+          AND NOT tg.tgisinternal
+          AND tg.tgenabled <> 'D'
+          AND pn.nspname = 'app'
+          AND p.proname = 'enforce_notification_delivery_monotonic'
+          AND NOT p.prosecdef
+          AND 'search_path=pg_catalog' = ANY (COALESCE(p.proconfig, ARRAY[]::text[]))
+    ) THEN
+        RAISE EXCEPTION 'nyay-db-init: notification monotonic trigger function failed security contract';
+    END IF;
+
+    -- 11. Row-Level Security enabled on all 21 protected app tables
+    FOR missing_item IN
+        SELECT req.tbl
+        FROM (
+            VALUES
+                ('profiles'),
+                ('department_memberships'),
+                ('grievance_history_embeddings'),
+                ('grievances'),
+                ('grievance_events'),
+                ('grievance_assignments'),
+                ('grievance_resolutions'),
+                ('grievance_workflow_audit'),
+                ('grievance_workflow_requests'),
+                ('grievance_feedback'),
+                ('grievance_reopenings'),
+                ('grievance_feedback_requests'),
+                ('checkpoint_migrations'),
+                ('checkpoints'),
+                ('checkpoint_blobs'),
+                ('checkpoint_writes'),
+                ('notification_outbox'),
+                ('notification_deliveries'),
+                ('notification_delivery_attempts'),
+                ('notification_callback_receipts'),
+                ('sla_alert_claims')
+        ) AS req(tbl)
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_class AS c
+            JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'app'
+              AND c.relname = req.tbl
+              AND c.relrowsecurity IS TRUE
+        )
+    LOOP
+        RAISE EXCEPTION 'nyay-db-init: Row-Level Security disabled on app.%', missing_item;
+    END LOOP;
+
+    -- 12. Zero PUBLIC/anon/authenticated policies or effective privileges on notification & checkpoint tables
+    SELECT pg_catalog.count(*)::integer
+    INTO bad_priv_cnt
+    FROM (
+        SELECT 1
+        FROM pg_catalog.pg_policies AS pol
+        WHERE pol.schemaname = 'app'
+          AND pol.tablename IN (
+              'checkpoint_migrations',
+              'checkpoints',
+              'checkpoint_blobs',
+              'checkpoint_writes',
+              'notification_outbox',
+              'notification_deliveries',
+              'notification_delivery_attempts',
+              'notification_callback_receipts',
+              'sla_alert_claims'
+          )
+          AND pol.roles && ARRAY['public', 'anon', 'authenticated']::name[]
+        UNION ALL
+        SELECT 1
+        FROM pg_catalog.pg_roles AS r
+        CROSS JOIN (
+            VALUES
+                ('checkpoint_migrations'),
+                ('checkpoints'),
+                ('checkpoint_blobs'),
+                ('checkpoint_writes'),
+                ('notification_outbox'),
+                ('notification_deliveries'),
+                ('notification_delivery_attempts'),
+                ('notification_callback_receipts'),
+                ('sla_alert_claims')
+        ) AS t(tbl)
+        JOIN pg_catalog.pg_namespace AS n ON n.nspname = 'app'
+        JOIN pg_catalog.pg_class AS c ON c.relnamespace = n.oid AND c.relname = t.tbl
+        WHERE r.rolname IN ('anon', 'authenticated')
+          AND (
+              pg_catalog.has_table_privilege(r.rolname, c.oid, 'SELECT,INSERT,UPDATE,DELETE')
+              OR pg_catalog.has_any_column_privilege(r.rolname, c.oid, 'SELECT,INSERT,UPDATE')
+          )
+        UNION ALL
+        SELECT 1
+        FROM information_schema.table_privileges
+        WHERE table_schema = 'app'
+          AND table_name IN (
+              'checkpoint_migrations',
+              'checkpoints',
+              'checkpoint_blobs',
+              'checkpoint_writes',
+              'notification_outbox',
+              'notification_deliveries',
+              'notification_delivery_attempts',
+              'notification_callback_receipts',
+              'sla_alert_claims'
+          )
+          AND grantee IN ('PUBLIC', 'anon', 'authenticated')
+    ) AS violations;
+
+    IF bad_priv_cnt <> 0 THEN
+        RAISE EXCEPTION 'nyay-db-init: unauthorized client RLS policy or privilege detected (% violations)', bad_priv_cnt;
+    END IF;
+END;
+$validate$;
+
+COMMIT;
+
+-- Release session-level advisory lock cleanly before disconnecting
+SELECT pg_catalog.pg_advisory_unlock(640064001) AS nyay_init_lock_released \gset
+\echo nyay-db-init: complete database contract verified (PASS)

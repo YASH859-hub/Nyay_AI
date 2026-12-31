@@ -1,0 +1,33 @@
+﻿.ug-page{max-width:1440px;margin:auto;padding:28px 34px 50px;color:#142b45}
+.ug-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:28px}
+.ug-back{border:0;background:transparent;color:#34516d;display:flex;align-items:center;gap:9px;font-weight:650;cursor:pointer}
+.ug-secure{display:flex;align-items:center;gap:8px;color:#08766d;font-size:10px;font-weight:800;letter-spacing:1px}
+.ug-heading{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:25px;gap:20px}
+.ug-eyebrow{font-size:10px;letter-spacing:1.5px;font-weight:800;color:#668098}
+.ug-heading h1{font-size:30px;margin:8px 0;color:#09294b}.ug-heading p{margin:0;color:#718297;font-size:13px}
+.ug-reference{background:#f2f7fa;border:1px solid #e0e9ef;border-radius:12px;padding:14px 18px;min-width:210px;display:grid;gap:5px}
+.ug-reference span,.ug-reference small{font-size:10px;color:#718297;letter-spacing:1px}.ug-reference strong{font-size:15px;color:#123a5b}
+.ug-layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(270px,.8fr);gap:22px;align-items:start}
+.ug-main{display:grid;gap:18px}.ug-card{background:#fff;border:1px solid #e5ebf0;border-radius:15px;padding:23px;box-shadow:0 5px 22px #183b5708}
+.ug-card-title{display:flex;align-items:center;gap:13px;margin-bottom:21px}.ug-icon{width:40px;height:40px;border-radius:11px;background:#eaf4f4;color:#08766d;display:grid;place-items:center}
+.ug-card-title span{font-size:9px;letter-spacing:1.3px;font-weight:800;color:#7890a2}.ug-card-title h2,.ug-summary-card h2{font-size:18px;margin:4px 0 0;color:#12314e}
+.ug-status-row{display:flex;gap:12px;margin-bottom:20px}.ug-status-row div{background:#f6f9fb;border:1px solid #e9eff3;border-radius:10px;padding:12px 15px;flex:1;display:grid;gap:5px}
+.ug-status-row span{font-size:11px;color:#74869a}.ug-status-row strong{font-size:13px;color:#193b58}
+.ug-primary,.ug-secondary{border:0;border-radius:9px;padding:12px 17px;display:inline-flex;align-items:center;justify-content:center;gap:9px;font-weight:700;cursor:pointer}
+.ug-primary{background:#006a63;color:white}.ug-primary:hover{background:#00564f}.ug-secondary{background:#eaf2f6;color:#17415f;margin-top:13px}
+.ug-primary:disabled,.ug-secondary:disabled{opacity:.5;cursor:not-allowed}
+.ug-label{display:block;font-size:13px;font-weight:750;color:#24445f;margin:18px 0 6px}.ug-label b{color:#c44b45}
+.ug-help{font-size:12px;color:#7b8c9d;line-height:1.5;margin:0 0 10px}
+.ug-card textarea{width:100%;min-height:115px;resize:vertical;border:1px solid #dce5eb;border-radius:9px;padding:13px;font:inherit;font-size:13px;color:#193750;outline:none}
+.ug-card textarea:focus{border-color:#278b84;box-shadow:0 0 0 3px #08766d12}.ug-counter{text-align:right;color:#8b99a7;font-size:10px;margin-top:5px}
+.ug-drop{min-height:125px;border:1px dashed #a9c4cc;border-radius:11px;background:#f7fbfc;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;color:#28746f;cursor:pointer}
+.ug-drop strong{font-size:13px}.ug-drop span{font-size:11px;color:#81919d}.ug-drop input{max-width:210px;font-size:11px}
+.ug-file{font-size:11px;color:#34546a}.ug-side{position:sticky;top:20px}.ug-summary-card{padding:22px}.ug-summary-card h2{margin:8px 0 20px}
+.ug-check{display:grid;grid-template-columns:18px 1fr auto;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid #edf1f4;color:#168078;font-size:12px}
+.ug-check span{color:#526b80}.ug-check strong{font-size:11px;color:#1e405b}.ug-resolve{width:100%;margin-top:20px}.ug-footnote{font-size:10px;color:#8997a4;line-height:1.5;margin:12px 0 0}
+.ug-alert,.ug-privacy{display:flex;align-items:center;gap:10px;padding:13px 15px;border-radius:9px;font-size:12px;line-height:1.5;margin-bottom:16px}
+.ug-alert.error{background:#fff1f0;color:#a43c36}.ug-alert.success{background:#edf8f3;color:#18734f}.ug-privacy{background:#fff8e9;color:#89621c}
+.ug-state{min-height:55vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#557084}
+.ug-spin{animation:ugspin 1s linear infinite}@keyframes ugspin{to{transform:rotate(360deg)}}
+@media(max-width:900px){.ug-layout{grid-template-columns:1fr}.ug-side{position:static}.ug-heading{align-items:flex-start;flex-direction:column}}
+@media(max-width:600px){.ug-page{padding:20px 14px 35px}.ug-secure{font-size:9px}.ug-heading h1{font-size:25px}.ug-card{padding:17px}.ug-status-row{flex-direction:column}}

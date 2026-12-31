@@ -1,0 +1,1125 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nyay Saathi — Grievance Overview (Nanded District)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'nav-surface': '#0B1528',
+        'nav-surface-elevated': '#13203B',
+        'nav-on-surface': '#F8FAFC',
+        'nav-on-surface-muted': '#94A3B8',
+        'nav-border': '#1E2D4A',
+        'nav-active': '#1D4ED8',
+        'on-nav-active': '#FFFFFF',
+        'success': '#0F766E',
+        'on-success': '#FFFFFF',
+        'success-container': '#CCFBF1',
+        'on-success-container': '#115E59',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'light-primary': '#1D4ED8',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#DBEAFE',
+        'light-on-primary-container': '#1E3A8A',
+        'light-secondary': '#006A61',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#CCFBF1',
+        'light-on-secondary-container': '#005049',
+        'light-tertiary': '#7F2500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFDBCF',
+        'light-on-tertiary-container': '#5C1900',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#F4F6FA',
+        'light-on-background': '#0F172A',
+        'light-surface': '#F4F6FA',
+        'light-surface-dim': '#E2E8F0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F8FAFC',
+        'light-surface-container': '#EFF2F7',
+        'light-surface-container-high': '#E2E8F0',
+        'light-surface-container-highest': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-surface-variant': '#E2E8F0',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#64748B',
+        'light-outline-variant': '#CBD5E1',
+        'light-inverse-surface': '#0F172A',
+        'light-inverse-on-surface': '#F8FAFC',
+        'light-inverse-primary': '#93C5FD',
+        'light-shadow': '#0B1528',
+        'light-scrim': '#000000',
+        'dark-primary': '#93C5FD',
+        'dark-on-primary': '#002682',
+        'dark-primary-container': '#1E3A8A',
+        'dark-on-primary-container': '#DBEAFE',
+        'dark-secondary': '#5EEAD4',
+        'dark-on-secondary': '#003732',
+        'dark-secondary-container': '#0F766E',
+        'dark-on-secondary-container': '#CCFBF1',
+        'dark-tertiary': '#FFB59C',
+        'dark-on-tertiary': '#5C1900',
+        'dark-tertiary-container': '#A73400',
+        'dark-on-tertiary-container': '#FFDBCF',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0B1326',
+        'dark-on-background': '#E2E8F0',
+        'dark-surface': '#0B1326',
+        'dark-surface-dim': '#060E20',
+        'dark-surface-bright': '#1E293B',
+        'dark-surface-container-lowest': '#060E20',
+        'dark-surface-container-low': '#131B2E',
+        'dark-surface-container': '#171F33',
+        'dark-surface-container-high': '#222A3D',
+        'dark-surface-container-highest': '#2D3449',
+        'dark-on-surface': '#E2E8F0',
+        'dark-surface-variant': '#334155',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#94A3B8',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#F8FAFC',
+        'dark-inverse-on-surface': '#0F172A',
+        'dark-inverse-primary': '#1D4ED8',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '24px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['34px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.3px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+
+  <div class="min-h-[1024px] flex flex-col lg:flex-row" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Persistent Midnight Navy Sidebar -->
+    <aside id="sidebar-nav" class="bg-nav-surface text-nav-on-surface w-full lg:w-64 lg:min-h-[1024px] shrink-0 border-b lg:border-b-0 lg:border-r border-nav-border flex flex-col justify-between" data-stitch-vh="lg:min-h-[1024px]===lg:min-h-screen">
+      <div>
+        <!-- Brand Header inside Sidebar -->
+        <div class="h-16 px-gutter-lg flex items-center justify-between border-b border-nav-border">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded bg-nav-active flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-on-nav-active text-headline-md" aria-hidden="true">balance</span>
+            </div>
+            <div>
+              <p class="font-headline text-title-md text-nav-on-surface leading-tight">Nyay Saathi</p>
+              <p class="font-label text-label-sm text-nav-on-surface-muted">Supervisor Portal</p>
+            </div>
+          </div>
+          <button id="mobile-menu-toggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded bg-nav-surface-elevated text-nav-on-surface border border-nav-border">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">menu</span>
+          </button>
+        </div>
+
+        <!-- Primary Navigation -->
+        <nav id="sidebar-links" aria-label="Supervisor Navigation" class="hidden lg:flex flex-col gap-gutter-xs p-gutter-md">
+          <a href="#dashboard" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">dashboard</span>
+            <span>Dashboard</span>
+          </a>
+          <a href="#grievance-overview" aria-current="page" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-nav-active text-on-nav-active font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">assignment</span>
+            <span>Grievance Overview</span>
+          </a>
+          <a href="#escalation-management" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">priority_high</span>
+              <span>Escalation Management</span>
+            </span>
+            <span class="px-gutter-sm py-0.5 rounded-full bg-light-error text-light-on-error font-label text-label-sm tabular-nums">4</span>
+          </a>
+          <a href="#officer-management" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">badge</span>
+            <span>Officer Management</span>
+          </a>
+          <a href="#reports-analytics" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">analytics</span>
+            <span>Reports &amp; Analytics</span>
+          </a>
+          <a href="#notifications" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+              <span>Notifications</span>
+            </span>
+            <span class="px-gutter-sm py-0.5 rounded-full bg-nav-surface-elevated text-nav-on-surface font-label text-label-sm tabular-nums">6</span>
+          </a>
+          <a href="#profile" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">account_circle</span>
+            <span>Profile</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Scope & Audit Assurance Block -->
+      <div class="hidden lg:block p-gutter-md border-t border-nav-border">
+        <div class="rounded bg-nav-surface-elevated border border-nav-border p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center gap-gutter-xs text-nav-on-surface">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">verified_user</span>
+            <span class="font-label text-label-sm">Authorized Scope</span>
+          </div>
+          <p class="font-body text-body-sm text-nav-on-surface-muted">
+            Nanded District only. Citizen PII masked; all actions logged.
+          </p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Operational Workspace -->
+    <div class="flex-1 flex flex-col min-w-0">
+
+      <!-- Top Midnight Navy Command Header -->
+      <header class="bg-nav-surface text-nav-on-surface border-b border-nav-border h-auto min-h-16 px-gutter-lg py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-nav-surface-elevated border border-nav-border font-label text-label-sm text-nav-on-surface">
+            <span class="material-symbols-outlined text-body-md" aria-hidden="true">location_on</span>
+            <span>Nanded District, Maharashtra</span>
+          </span>
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-nav-active text-on-nav-active font-label text-label-sm">
+            <span>HackFusion Prototype</span>
+          </span>
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">
+            <span class="material-symbols-outlined text-body-sm" aria-hidden="true">science</span>
+            <span>Demo Data Only</span>
+          </span>
+        </div>
+
+        <div class="flex items-center gap-gutter-md">
+          <!-- Notifications Icon Button -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications: 6 unread alerts" class="relative inline-flex items-center justify-center w-9 h-9 rounded bg-nav-surface-elevated text-nav-on-surface border border-nav-border hover:bg-nav-active focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+            <span class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-light-error" aria-hidden="true"></span>
+          </button>
+
+          <!-- Supervisor Account & Role -->
+          <div class="flex items-center gap-gutter-sm pl-gutter-md border-l border-nav-border">
+            <div class="w-9 h-9 rounded-full bg-nav-active text-on-nav-active flex items-center justify-center font-label text-label-lg shrink-0">
+              SD
+            </div>
+            <div class="text-left">
+              <p class="font-label text-label-lg text-nav-on-surface leading-tight">S. Deshmukh</p>
+              <p class="font-body text-body-sm text-nav-on-surface-muted leading-tight">District Supervisor • Nanded</p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Grievance Overview Content Area -->
+      <main id="grievance-overview" class="flex-1 p-gutter-lg flex flex-col gap-section max-w-7xl w-full mx-auto">
+
+        <!-- Page Heading & Context Bar -->
+        <section class="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <h1 class="font-headline text-headline-lg text-light-on-surface text-balance">Grievance Overview</h1>
+            <p class="font-body text-body-md text-light-on-surface-variant text-pretty">
+              Monitor and review grievances across authorised departments in Nanded District.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface-variant">
+              <span class="material-symbols-outlined text-body-md text-light-secondary" aria-hidden="true">database</span>
+              <span>Synthetic Demo Dataset (No Live Govt DB)</span>
+            </span>
+            <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+              Snapshot: 23 Dec 2026, 09:15 IST
+            </span>
+          </div>
+        </section>
+
+        <!-- Summary Cards (4 Mutually Exclusive KPIs) -->
+        <section aria-label="Grievance Summary Metrics" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md items-stretch">
+          <!-- Card 1: Total Grievances -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Total Grievances</h2>
+              <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">folder_open</span>
+            </header>
+            <div class="flex items-baseline justify-between gap-gutter-sm">
+              <p class="font-display text-display-md text-light-on-surface tabular-nums" data-design-text-token="display-md">1,482</p>
+            </div>
+            <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Nanded District scope • 6 departments</p>
+          </article>
+
+          <!-- Card 2: Pending (Within SLA) -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Pending (Within SLA)</h2>
+              <span class="material-symbols-outlined text-warning text-headline-md" aria-hidden="true">hourglass_top</span>
+            </header>
+            <div class="flex items-baseline justify-between gap-gutter-sm">
+              <p class="font-display text-display-md text-light-on-surface tabular-nums" data-design-text-token="display-md">246</p>
+            </div>
+            <p class="font-body text-body-sm text-warning" data-design-text-token="body-sm">16.6% of total • Excludes overdue</p>
+          </article>
+
+          <!-- Card 3: Resolved -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Resolved</h2>
+              <span class="material-symbols-outlined text-success text-headline-md" aria-hidden="true">task_alt</span>
+            </header>
+            <div class="flex items-baseline justify-between gap-gutter-sm">
+              <p class="font-display text-display-md text-light-on-surface tabular-nums" data-design-text-token="display-md">1,178</p>
+            </div>
+            <p class="font-body text-body-sm text-success" data-design-text-token="body-sm">79.5% of total • Verified closures</p>
+          </article>
+
+          <!-- Card 4: Overdue (SLA Breached) -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Overdue (SLA Breached)</h2>
+              <span class="material-symbols-outlined text-light-error text-headline-md" aria-hidden="true">warning</span>
+            </header>
+            <div class="flex items-baseline justify-between gap-gutter-sm">
+              <p class="font-display text-display-md text-light-error tabular-nums" data-design-text-token="display-md">58</p>
+            </div>
+            <p class="font-body text-body-sm text-light-error" data-design-text-token="body-sm">3.9% of total • Includes 14 critical breaches</p>
+          </article>
+        </section>
+
+        <!-- Filter Section -->
+        <section aria-label="Grievance Filters" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">filter_list</span>
+              <h2 class="font-headline text-title-md text-light-on-surface">Filter District Register</h2>
+            </div>
+            <button id="clear-filters-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">restart_alt</span>
+              <span data-design-text-token="label-sm">Clear Filters</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-gutter-md items-end">
+            <!-- Search by Reference ID or Complaint Title -->
+            <div class="sm:col-span-2 lg:col-span-6 flex flex-col gap-gutter-xs">
+              <label for="filter-search" class="font-label text-label-sm text-light-on-surface-variant">
+                <span data-design-text-token="label-sm">Search Reference ID or Title</span>
+              </label>
+              <div class="relative">
+                <span class="material-symbols-outlined text-light-outline text-headline-md absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+                <input id="filter-search" type="text" placeholder="e.g. NS-ND-2026-4812 or drainage" class="w-full pl-10 pr-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+              </div>
+            </div>
+
+            <!-- Department -->
+            <div class="sm:col-span-2 lg:col-span-6 flex flex-col gap-gutter-xs">
+              <label for="filter-department" class="font-label text-label-sm text-light-on-surface-variant">
+                <span data-design-text-token="label-sm">Department</span>
+              </label>
+              <select id="filter-department" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                <option value>All Authorised Departments</option>
+                <option value="Water Supply &amp; Sanitation">Water Supply &amp; Sanitation</option>
+                <option value="Public Works Department (PWD)">Public Works Department (PWD)</option>
+                <option value="Revenue &amp; Land Records">Revenue &amp; Land Records</option>
+                <option value="Municipal Health &amp; Hygiene">Municipal Health &amp; Hygiene</option>
+                <option value="MSEDCL &amp; Street Lighting">MSEDCL &amp; Street Lighting</option>
+                <option value="Rural Development &amp; Panchayat">Rural Development &amp; Panchayat</option>
+              </select>
+            </div>
+
+            <!-- Grievance Status -->
+            <div class="lg:col-span-4 flex flex-col gap-gutter-xs">
+              <label for="filter-status" class="font-label text-label-sm text-light-on-surface-variant">
+                <span data-design-text-token="label-sm">Grievance Status</span>
+              </label>
+              <select id="filter-status" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                <option value>All Statuses</option>
+                <option value="Overdue">Overdue (SLA Breached)</option>
+                <option value="Escalated">Escalated</option>
+                <option value="Pending">Pending (Within SLA)</option>
+                <option value="Resolved">Resolved</option>
+              </select>
+            </div>
+
+            <!-- Priority -->
+            <div class="lg:col-span-4 flex flex-col gap-gutter-xs">
+              <label for="filter-priority" class="font-label text-label-sm text-light-on-surface-variant">
+                <span data-design-text-token="label-sm">Priority</span>
+              </label>
+              <select id="filter-priority" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                <option value>All Priorities</option>
+                <option value="Critical">Critical</option>
+                <option value="High">High</option>
+                <option value="Medium">Medium</option>
+                <option value="Standard">Standard</option>
+              </select>
+            </div>
+
+            <!-- Date Range -->
+            <div class="lg:col-span-4 flex flex-col gap-gutter-xs">
+              <label for="filter-date" class="font-label text-label-sm text-light-on-surface-variant">
+                <span data-design-text-token="label-sm">Date Range</span>
+              </label>
+              <select id="filter-date" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                <option value="30d">Last 30 Days (Demo)</option>
+                <option value="7d">Last 7 Days</option>
+                <option value="90d">Last 90 Days</option>
+                <option value="all">All Demo Records</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- Grievance Register Table + Pagination -->
+        <section aria-label="District Grievance Register" class="bg-light-surface-container-lowest border border-light-outline-variant rounded shadow-sm overflow-hidden">
+          <header class="px-gutter-lg py-gutter-md border-b border-light-outline-variant flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div>
+              <h2 class="font-headline text-headline-md text-light-on-surface">District Grievance Register</h2>
+              <p class="font-body text-body-sm text-light-on-surface-variant">
+                Nanded District authorised scope • Citizen PII masked • Human authorisation required for all decisions
+              </p>
+            </div>
+            <span id="table-count-badge" class="px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm tabular-nums">
+              Showing 1–10 of 1,482 records
+            </span>
+          </header>
+
+          <div class="w-full overflow-x-auto">
+            <!-- COMPONENT: table-standard -->
+            <div data-component-id="table-standard" data-component-type="table" data-component-variant="standard">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-light-surface-container-low border-b border-light-outline-variant">
+                  <tr>
+                    <th scope="col" class="px-1.5 py-2 font-label text-label-sm text-light-on-surface-variant uppercase whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Reference ID</span>
+                    </th>
+                    <th scope="col" class="px-1.5 py-2 font-label text-label-sm text-light-on-surface-variant uppercase min-w-[180px]">
+                      <span data-design-text-token="label-sm">Complaint Title</span>
+                    </th>
+                    <th scope="col" class="px-1.5 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Department</span>
+                    </th>
+                    <th scope="col" class="px-1.5 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Location</span>
+                    </th>
+                    <th scope="col" class="px-1.5 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Submission Date</span>
+                    </th>
+                    <th scope="col" class="px-1.5 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Priority</span>
+                    </th>
+                    <th scope="col" class="px-1.5 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Current Status</span>
+                    </th>
+                    <th scope="col" class="px-1.5 py-2 font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Assigned Officer</span>
+                    </th>
+                    <th scope="col" class="px-1.5 py-2 font-label text-label-sm text-light-on-surface-variant uppercase text-right">
+                      <span data-design-text-token="label-sm">Action</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody id="grievance-tbody" class="divide-y divide-light-outline-variant">
+                  <!-- Row 1 -->
+                  <tr class="grievance-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-ref="NS-ND-2026-4812" data-title="Arterial drainage culvert blockage" data-dept="Public Works Department (PWD)" data-status="Overdue" data-priority="Critical" data-location="Ward 14, Vazirabad (Nanded)" data-date="16 Dec 2026" data-officer="R. Kulkarni" data-advisory="AI Advisory Only: Suggests supervisory review for Dy. Executive Engineer, Public Works Department (PWD). No auto-reassignment or auto-closure.">
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded" data-design-text-token="mono-sm">NS-ND-2026-4812</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-label text-label-lg text-light-on-surface min-w-[180px]">
+                      <span data-design-text-token="title-md">Arterial drainage culvert blockage</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Public Works Department (PWD)</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Ward 14, Vazirabad (Nanded)</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                      <span data-design-text-token="body-sm">16 Dec 2026</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">Critical</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">Overdue (+96h)</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="body-sm">R. Kulkarni</span>
+                    </td>
+                    <td class="px-1.5 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-details-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Row 2 -->
+                  <tr class="grievance-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-ref="NS-ND-2026-4795" data-title="Distribution pipeline pressure drop" data-dept="Water Supply &amp; Sanitation" data-status="Escalated" data-priority="Critical" data-location="Zone B, Cidco (Nanded)" data-date="17 Dec 2026" data-officer="M. Jadhav" data-advisory="AI Advisory Only: Lab verification pending; human authorisation required before inter-zone valve rerouting.">
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded" data-design-text-token="mono-sm">NS-ND-2026-4795</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-label text-label-lg text-light-on-surface min-w-[180px]">
+                      <span data-design-text-token="title-md">Distribution pipeline pressure drop</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Water Supply &amp; Sanitation</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Zone B, Cidco (Nanded)</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                      <span data-design-text-token="body-sm">17 Dec 2026</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">Critical</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">Escalated</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="body-sm">M. Jadhav</span>
+                    </td>
+                    <td class="px-1.5 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-details-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Row 3 -->
+                  <tr class="grievance-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-ref="NS-ND-2026-4761" data-title="Land mutation verification delay" data-dept="Revenue &amp; Land Records" data-status="Overdue" data-priority="High" data-location="Tehsil Desk, Degloor" data-date="18 Dec 2026" data-officer="A. Shinde" data-advisory="AI Advisory Only: Tehsil desk queue above threshold. Supervisor may authorise manual desk reallocation.">
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded" data-design-text-token="mono-sm">NS-ND-2026-4761</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-label text-label-lg text-light-on-surface min-w-[180px]">
+                      <span data-design-text-token="title-md">Land mutation verification delay</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Revenue &amp; Land Records</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Tehsil Desk, Degloor</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                      <span data-design-text-token="body-sm">18 Dec 2026</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">High</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">Overdue (+52h)</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="body-sm">A. Shinde</span>
+                    </td>
+                    <td class="px-1.5 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-details-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Row 4 -->
+                  <tr class="grievance-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-ref="NS-ND-2026-4738" data-title="Hospital feeder transformer fault" data-dept="MSEDCL &amp; Street Lighting" data-status="Escalated" data-priority="High" data-location="Civil Hospital Road, Nanded" data-date="19 Dec 2026" data-officer="S. Deshpande" data-advisory="AI Advisory Only: Temporary restoration logged; requires human sign-off after load stability check.">
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded" data-design-text-token="mono-sm">NS-ND-2026-4738</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-label text-label-lg text-light-on-surface min-w-[180px]">
+                      <span data-design-text-token="title-md">Hospital feeder transformer fault</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">MSEDCL &amp; Street Lighting</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Civil Hospital Road, Nanded</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                      <span data-design-text-token="body-sm">19 Dec 2026</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">High</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">Escalated</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="body-sm">S. Deshpande</span>
+                    </td>
+                    <td class="px-1.5 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-details-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Row 5 -->
+                  <tr class="grievance-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-ref="NS-ND-2026-4839" data-title="Solid waste collection route gap" data-dept="Municipal Health &amp; Hygiene" data-status="Pending" data-priority="Medium" data-location="Taroda Naka, Nanded" data-date="21 Dec 2026" data-officer="P. Chavan" data-advisory="AI Advisory Only: Within configurable SLA window. Standard sanitation vehicle dispatch scheduled.">
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded" data-design-text-token="mono-sm">NS-ND-2026-4839</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-label text-label-lg text-light-on-surface min-w-[180px]">
+                      <span data-design-text-token="title-md">Solid waste collection route gap</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Municipal Health &amp; Hygiene</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Taroda Naka, Nanded</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                      <span data-design-text-token="body-sm">21 Dec 2026</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm">Medium</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm">Pending</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="body-sm">P. Chavan</span>
+                    </td>
+                    <td class="px-1.5 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-details-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Row 6 -->
+                  <tr class="grievance-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-ref="NS-ND-2026-4844" data-title="Gram Panchayat solar pump repair" data-dept="Rural Development &amp; Panchayat" data-status="Pending" data-priority="Standard" data-location="Ardhapur Taluka" data-date="22 Dec 2026" data-officer="V. Suryawanshi" data-advisory="AI Advisory Only: Technician visit assigned; within statutory SLA window.">
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded" data-design-text-token="mono-sm">NS-ND-2026-4844</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-label text-label-lg text-light-on-surface min-w-[180px]">
+                      <span data-design-text-token="title-md">Gram Panchayat solar pump repair</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Rural Development &amp; Panchayat</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Ardhapur Taluka</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                      <span data-design-text-token="body-sm">22 Dec 2026</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm">Standard</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm">Pending</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="body-sm">V. Suryawanshi</span>
+                    </td>
+                    <td class="px-1.5 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-details-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Row 7 -->
+                  <tr class="grievance-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-ref="NS-ND-2026-4719" data-title="Approach road pothole resurfacing" data-dept="Public Works Department (PWD)" data-status="Resolved" data-priority="Medium" data-location="Shivaji Nagar, Nanded" data-date="14 Dec 2026" data-officer="R. Kulkarni" data-advisory="AI Advisory Only: Field completion photo verified by human supervisor on 20 Dec 2026.">
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded" data-design-text-token="mono-sm">NS-ND-2026-4719</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-label text-label-lg text-light-on-surface min-w-[180px]">
+                      <span data-design-text-token="title-md">Approach road pothole resurfacing</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Public Works Department (PWD)</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Shivaji Nagar, Nanded</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                      <span data-design-text-token="body-sm">14 Dec 2026</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm">Medium</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Resolved</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="body-sm">R. Kulkarni</span>
+                    </td>
+                    <td class="px-1.5 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-details-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Row 8 -->
+                  <tr class="grievance-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-ref="NS-ND-2026-4702" data-title="Chlorination quality check request" data-dept="Water Supply &amp; Sanitation" data-status="Resolved" data-priority="Standard" data-location="Biloli Taluka" data-date="12 Dec 2026" data-officer="M. Jadhav" data-advisory="AI Advisory Only: Water sample cleared; human closure signed off.">
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded" data-design-text-token="mono-sm">NS-ND-2026-4702</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-label text-label-lg text-light-on-surface min-w-[180px]">
+                      <span data-design-text-token="title-md">Chlorination quality check request</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Water Supply &amp; Sanitation</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Biloli Taluka</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                      <span data-design-text-token="body-sm">12 Dec 2026</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm">Standard</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Resolved</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="body-sm">M. Jadhav</span>
+                    </td>
+                    <td class="px-1.5 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-details-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Row 9 -->
+                  <tr class="grievance-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-ref="NS-ND-2026-4826" data-title="Sub-centre vaccine cold-chain alert" data-dept="Municipal Health &amp; Hygiene" data-status="Pending" data-priority="High" data-location="Mukhed Taluka" data-date="20 Dec 2026" data-officer="P. Chavan" data-advisory="AI Advisory Only: Cold-chain backup generator check scheduled; within configurable SLA window.">
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded" data-design-text-token="mono-sm">NS-ND-2026-4826</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-label text-label-lg text-light-on-surface min-w-[180px]">
+                      <span data-design-text-token="body-sm">Sub-centre vaccine cold-chain alert</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Municipal Health &amp; Hygiene</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Mukhed Taluka</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                      <span data-design-text-token="body-sm">20 Dec 2026</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">High</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm">Pending</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="body-sm">P. Chavan</span>
+                    </td>
+                    <td class="px-1.5 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-details-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Row 10 -->
+                  <tr class="grievance-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-ref="NS-ND-2026-4851" data-title="Streetlight feeder timer fault" data-dept="MSEDCL &amp; Street Lighting" data-status="Pending" data-priority="Medium" data-location="Waghala Ward 6, Nanded" data-date="22 Dec 2026" data-officer="S. Deshpande" data-advisory="AI Advisory Only: Line crew inspection queued; within configurable SLA window.">
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded" data-design-text-token="mono-sm">NS-ND-2026-4851</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-label text-label-lg text-light-on-surface min-w-[180px]">
+                      <span data-design-text-token="body-sm">Streetlight feeder timer fault</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">MSEDCL &amp; Street Lighting</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant">
+                      <span data-design-text-token="body-sm">Waghala Ward 6, Nanded</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                      <span data-design-text-token="body-sm">22 Dec 2026</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm">Medium</span>
+                    </td>
+                    <td class="px-1.5 py-2 whitespace-nowrap">
+                      <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm">Pending</span>
+                    </td>
+                    <td class="px-1.5 py-2 font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                      <span data-design-text-token="body-sm">S. Deshpande</span>
+                    </td>
+                    <td class="px-1.5 py-2 text-right whitespace-nowrap">
+                      <button type="button" class="view-details-btn px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Empty State (hidden unless filters return 0 rows) -->
+          <div id="empty-filter-state" hidden class="p-gutter-xl text-center flex flex-col items-center gap-gutter-sm border-t border-light-outline-variant">
+            <span class="material-symbols-outlined text-light-outline text-headline-lg" aria-hidden="true">manage_search</span>
+            <p class="font-title text-title-md text-light-on-surface">No matching grievances in current demo view</p>
+            <p class="font-body text-body-sm text-light-on-surface-variant">Adjust your search or clear filters to inspect all Nanded District records.</p>
+          </div>
+
+          <!-- Pagination Footer -->
+          <footer class="px-gutter-lg py-gutter-md border-t border-light-outline-variant bg-light-surface-container-low flex flex-col sm:flex-row items-center justify-between gap-gutter-md">
+            <p id="pagination-summary" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">
+              Showing <strong>1–10</strong> of <strong>1,482</strong> records (10 per page • Synthetic Demo)
+            </p>
+            <nav aria-label="Grievance table pagination" class="flex flex-wrap justify-center items-center gap-gutter-xs">
+              <button type="button" disabled class="px-gutter-sm py-gutter-xs rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-outline font-label text-label-sm cursor-not-allowed">
+                Previous
+              </button>
+              <button type="button" aria-current="page" class="px-gutter-sm py-gutter-xs rounded bg-light-primary text-light-on-primary font-label text-label-sm tabular-nums">
+                1
+              </button>
+              <button type="button" class="px-gutter-sm py-gutter-xs rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-label-sm hover:bg-light-surface-container tabular-nums transition-colors duration-state-change">
+                2
+              </button>
+              <button type="button" class="px-gutter-sm py-gutter-xs rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-label-sm hover:bg-light-surface-container tabular-nums transition-colors duration-state-change">
+                3
+              </button>
+              <span class="px-gutter-xs font-label text-label-sm text-light-on-surface-variant">...</span>
+              <button type="button" class="px-gutter-sm py-gutter-xs rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-label-sm hover:bg-light-surface-container tabular-nums transition-colors duration-state-change">
+                149
+              </button>
+              <button type="button" class="px-gutter-sm py-gutter-xs rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                Next
+              </button>
+            </nav>
+          </footer>
+        </section>
+
+        <!-- Supervisory Insights (Compact 3-Card Operational Highlights) -->
+        <section aria-label="Supervisory Insights" class="flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <h2 class="font-headline text-headline-md text-light-on-surface">Supervisory Insights</h2>
+            <span class="font-body text-body-sm text-light-on-surface-variant">Nanded District • Human authorisation required for all escalations or reassignments</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-md items-stretch">
+            <!-- Insight 1: Highest Pending Workload -->
+            <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <h3 class="font-title text-title-md text-light-on-surface">Highest Pending Workload</h3>
+                  <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">stacks</span>
+                </div>
+                <p class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+                  <strong class="text-light-on-surface">Public Works Department (PWD)</strong> holds 71 pending cases within SLA and 23 overdue (78.2% SLA compliance), followed by <strong class="text-light-on-surface">Revenue &amp; Land Records</strong> (48 pending).
+                </p>
+              </div>
+              <div class="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-between">
+                <span class="font-label text-label-sm text-light-on-surface-variant">2 departments above 45 pending</span>
+                <span class="font-label text-label-sm text-light-primary tabular-nums">119 combined</span>
+              </div>
+            </article>
+
+            <!-- Insight 2: Critical Overdue Grievances -->
+            <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <h3 class="font-title text-title-md text-light-on-surface">Critical Overdue Grievances</h3>
+                  <span class="material-symbols-outlined text-light-error text-headline-md" aria-hidden="true">error</span>
+                </div>
+                <p class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+                  Of 58 overdue grievances across Nanded District, <strong class="text-light-error">14 are critical SLA breaches</strong> (+72h), led by <span class="font-mono text-mono-sm text-light-on-surface">NS-ND-2026-4812</span> and <span class="font-mono text-mono-sm text-light-on-surface">NS-ND-2026-4795</span>.
+                </p>
+              </div>
+              <div class="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-between">
+                <span class="font-label text-label-sm text-light-on-surface-variant">Subset of 58 overdue cases</span>
+                <span class="px-gutter-sm py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm tabular-nums">14 Critical</span>
+              </div>
+            </article>
+
+            <!-- Insight 3: Cases Requiring Supervisory Attention -->
+            <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <h3 class="font-title text-title-md text-light-on-surface">Cases Requiring Supervisory Attention</h3>
+                  <span class="material-symbols-outlined text-warning text-headline-md" aria-hidden="true">gavel</span>
+                </div>
+                <p class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+                  4 priority escalations await explicit human sign-off for officer reallocation or statutory extension. No automatic rejection, closure, or reassignment is permitted.
+                </p>
+              </div>
+              <div class="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-between">
+                <span class="font-label text-label-sm text-warning">Human Authorisation Required</span>
+                <span class="px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums">4 Queued</span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Governance & Prototype Disclaimer Footer -->
+        <footer class="pt-gutter-md border-t border-light-outline-variant flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-sm text-light-on-surface-variant">
+          <p class="font-body text-body-sm text-pretty">
+            <strong>Nyay Saathi — HackFusion Prototype.</strong> Synthetic Nanded District demonstration dataset, decoupled from future backend integration with no live government database connection.
+          </p>
+          <p class="font-label text-label-sm text-balance">
+            Human Authorization Required • Auditable Actions Only
+          </p>
+        </footer>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- Case Detail Inspection Modal (Human-Authorised Review Only) -->
+  <div id="detail-modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title" class="fixed inset-0 z-50 flex items-center justify-center p-gutter-md bg-nav-surface/60">
+    <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded shadow-lg max-w-lg w-full p-gutter-lg flex flex-col gap-gutter-md">
+      <div class="flex items-start justify-between gap-gutter-md border-b border-light-outline-variant pb-gutter-sm">
+        <div>
+          <span id="modal-ref" class="font-mono text-mono-sm text-light-on-surface bg-light-surface-container px-gutter-sm py-gutter-xs rounded">NS-ND-2026-4812</span>
+          <h3 id="modal-title" class="font-headline text-headline-md text-light-on-surface mt-2">Case Detail</h3>
+        </div>
+        <button id="close-modal-btn" type="button" aria-label="Close case details" class="p-1 rounded text-light-on-surface-variant hover:bg-light-surface-container">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">close</span>
+        </button>
+      </div>
+
+      <dl class="grid grid-cols-2 gap-gutter-sm text-body-sm">
+        <div>
+          <dt class="font-label text-label-sm text-light-on-surface-variant">Department</dt>
+          <dd id="modal-dept" class="font-body text-body-sm text-light-on-surface"></dd>
+        </div>
+        <div>
+          <dt class="font-label text-label-sm text-light-on-surface-variant">Location</dt>
+          <dd id="modal-location" class="font-body text-body-sm text-light-on-surface"></dd>
+        </div>
+        <div>
+          <dt class="font-label text-label-sm text-light-on-surface-variant">Assigned Officer</dt>
+          <dd id="modal-officer" class="font-body text-body-sm text-light-on-surface"></dd>
+        </div>
+        <div>
+          <dt class="font-label text-label-sm text-light-on-surface-variant">Citizen Identity</dt>
+          <dd class="font-mono text-mono-sm text-light-on-surface-variant">Masked (PII Protected)</dd>
+        </div>
+      </dl>
+
+      <div class="bg-light-surface-container-low border border-light-outline-variant rounded p-gutter-sm">
+        <p id="modal-advisory" class="font-body text-body-sm text-light-on-surface-variant"></p>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-end gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant">
+        <button id="modal-dismiss-btn" type="button" class="px-gutter-md py-gutter-xs rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-label-sm hover:bg-light-surface-container">
+          Close Preview
+        </button>
+        <button id="modal-authorize-btn" type="button" class="px-gutter-md py-gutter-xs rounded bg-light-primary text-light-on-primary font-label text-label-sm hover:opacity-90">
+          Log Supervisory Review (Human)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // Mobile menu toggle
+      var toggle = document.getElementById('mobile-menu-toggle');
+      var links = document.getElementById('sidebar-links');
+      if (toggle && links) {
+        toggle.addEventListener('click', function () {
+          var isHidden = links.classList.contains('hidden');
+          if (isHidden) {
+            links.classList.remove('hidden');
+            links.classList.add('flex');
+            toggle.setAttribute('aria-expanded', 'true');
+          } else {
+            links.classList.add('hidden');
+            links.classList.remove('flex');
+            toggle.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      // Client-side demo table filtering
+      var searchInput = document.getElementById('filter-search');
+      var deptSelect = document.getElementById('filter-department');
+      var statusSelect = document.getElementById('filter-status');
+      var prioritySelect = document.getElementById('filter-priority');
+      var dateSelect = document.getElementById('filter-date');
+      var clearBtn = document.getElementById('clear-filters-btn');
+      var rows = document.querySelectorAll('.grievance-row');
+      var emptyState = document.getElementById('empty-filter-state');
+      var countBadge = document.getElementById('table-count-badge');
+      var paginationSummary = document.getElementById('pagination-summary');
+
+      function applyFilters() {
+        var q = (searchInput.value || '').trim().toLowerCase();
+        var dept = deptSelect.value;
+        var status = statusSelect.value;
+        var priority = prioritySelect.value;
+        var visibleCount = 0;
+
+        rows.forEach(function (row) {
+          var ref = (row.getAttribute('data-ref') || '').toLowerCase();
+          var title = (row.getAttribute('data-title') || '').toLowerCase();
+          var rowDept = row.getAttribute('data-dept') || '';
+          var rowStatus = row.getAttribute('data-status') || '';
+          var rowPriority = row.getAttribute('data-priority') || '';
+
+          var matchesSearch = !q || ref.indexOf(q) !== -1 || title.indexOf(q) !== -1;
+          var matchesDept = !dept || rowDept === dept;
+          var matchesStatus = !status || rowStatus === status;
+          var matchesPriority = !priority || rowPriority === priority;
+
+          if (matchesSearch && matchesDept && matchesStatus && matchesPriority) {
+            row.classList.remove('hidden');
+            visibleCount++;
+          } else {
+            row.classList.add('hidden');
+          }
+        });
+
+        if (emptyState) {
+          emptyState.hidden = visibleCount > 0;
+        }
+        var isFiltered = Boolean(q || dept || status || priority || (dateSelect && dateSelect.value !== '30d'));
+        if (countBadge) {
+          countBadge.textContent = isFiltered
+            ? 'Showing ' + visibleCount + ' matching demo rows'
+            : 'Showing 1–10 of 1,482 records';
+        }
+        if (paginationSummary) {
+          paginationSummary.innerHTML = isFiltered
+            ? 'Showing <strong>' + visibleCount + '</strong> filtered demo rows (Nanded District)'
+            : 'Showing <strong>1–10</strong> of <strong>1,482</strong> records (10 per page • Synthetic Demo)';
+        }
+      }
+
+      [searchInput, deptSelect, statusSelect, prioritySelect, dateSelect].forEach(function (el) {
+        if (el) {
+          el.addEventListener('input', applyFilters);
+          el.addEventListener('change', applyFilters);
+        }
+      });
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+          searchInput.value = '';
+          deptSelect.value = '';
+          statusSelect.value = '';
+          prioritySelect.value = '';
+          dateSelect.value = '30d';
+          applyFilters();
+        });
+      }
+
+      // Case detail modal
+      var modal = document.getElementById('detail-modal');
+      var modalRef = document.getElementById('modal-ref');
+      var modalTitle = document.getElementById('modal-title');
+      var modalDept = document.getElementById('modal-dept');
+      var modalLocation = document.getElementById('modal-location');
+      var modalOfficer = document.getElementById('modal-officer');
+      var modalAdvisory = document.getElementById('modal-advisory');
+      var closeModalBtn = document.getElementById('close-modal-btn');
+      var dismissModalBtn = document.getElementById('modal-dismiss-btn');
+      var authorizeModalBtn = document.getElementById('modal-authorize-btn');
+
+      document.querySelectorAll('.view-details-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var row = btn.closest('.grievance-row');
+          if (!row || !modal) return;
+          modalRef.textContent = row.getAttribute('data-ref') || '';
+          modalTitle.textContent = row.getAttribute('data-title') || '';
+          modalDept.textContent = row.getAttribute('data-dept') || '';
+          modalLocation.textContent = row.getAttribute('data-location') || '';
+          modalOfficer.textContent = row.getAttribute('data-officer') || '';
+          modalAdvisory.textContent = row.getAttribute('data-advisory') || '';
+          authorizeModalBtn.textContent = 'Log Supervisory Review (Human)';
+          modal.hidden = false;
+        });
+      });
+
+      function closeModal() {
+        if (modal) modal.hidden = true;
+      }
+
+      if (closeModalBtn) closeModalBtn.addEventListener('click', closeModal);
+      if (dismissModalBtn) dismissModalBtn.addEventListener('click', closeModal);
+      if (authorizeModalBtn) {
+        authorizeModalBtn.addEventListener('click', function () {
+          authorizeModalBtn.textContent = 'Review Logged (Demo Audit)';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

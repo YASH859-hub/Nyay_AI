@@ -1,0 +1,12 @@
+{
+  "grievance_registered": "शिकायत दर्ज हो गई है।",
+  "grievance_assigned": "शिकायत सौंप दी गई है।",
+  "sla_warning": "समय सीमा निकट है।",
+  "resolution_proposed": "समाधान प्रस्तावित है। कृपया समीक्षा करें।",
+  "grievance_reopened": "शिकायत फिर से खोली गई है।",
+  "citizen_information_requested": "आपकी शिकायत के लिए अतिरिक्त जानकारी आवश्यक है।",
+  "citizen_reminder": "अनुस्मारक: आपकी खुली शिकायत पर उत्तर की आवश्यकता है।",
+  "resolution_confirmation_reminder": "अनुस्मारक: कृपया प्रस्तावित समाधान की पुष्टि या असहमति दर्ज करें।",
+  "citizen_response_received": "नागरिक का उत्तर प्राप्त हो गया है।",
+  "human_intervention_required": "बिना उत्तर वाली शिकायत के लिए तत्काल मानवीय समीक्षा आवश्यक है।"
+}

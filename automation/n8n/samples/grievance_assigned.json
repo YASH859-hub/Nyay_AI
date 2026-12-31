@@ -1,0 +1,10 @@
+{
+  "event_id": "demo-grievance_assigned",
+  "action_key": "action-grievance_assigned",
+  "delivery_id": "email-grievance_assigned",
+  "trace_id": "trace-demo",
+  "alias": "citizen-demo",
+  "locale": "en",
+  "template": "grievance_assigned",
+  "channel": "email"
+}

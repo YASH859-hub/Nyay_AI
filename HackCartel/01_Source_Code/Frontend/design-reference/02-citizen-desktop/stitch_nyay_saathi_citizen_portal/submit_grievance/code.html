@@ -1,0 +1,1387 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Submit Grievance — Nyay Saathi</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'navy': '#0F2547',
+        'teal': '#0F766E',
+        'success': '#15803D',
+        'warning': '#B45309',
+        'saffron': '#FF9933',
+        'india-green': '#138808',
+        'chakra-blue': '#000080',
+        'light-primary': '#00288E',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1E40AF',
+        'light-on-primary-container': '#A8B8FF',
+        'light-secondary': '#4B5E84',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#E2E8F0',
+        'light-on-secondary-container': '#334155',
+        'light-tertiary': '#0F766E',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#115E59',
+        'light-on-tertiary-container': '#CCFBF1',
+        'light-error': '#B91C1C',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEF2F2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#F8FAFC',
+        'light-on-background': '#0F172A',
+        'light-surface': '#F8FAFC',
+        'light-surface-dim': '#E2E8F0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F1F5F9',
+        'light-surface-container': '#E2E8F0',
+        'light-surface-container-high': '#CBD5E1',
+        'light-surface-container-highest': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-surface-variant': '#E2E8F0',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#64748B',
+        'light-outline-variant': '#CBD5E1',
+        'light-inverse-surface': '#1E293B',
+        'light-inverse-on-surface': '#F8FAFC',
+        'light-inverse-primary': '#B8C4FF',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#B8C4FF',
+        'dark-on-primary': '#002584',
+        'dark-primary-container': '#1E40AF',
+        'dark-on-primary-container': '#A8B8FF',
+        'dark-secondary': '#B3C7F1',
+        'dark-on-secondary': '#1C3053',
+        'dark-secondary-container': '#33476B',
+        'dark-on-secondary-container': '#A2B5DF',
+        'dark-tertiary': '#80D5CB',
+        'dark-on-tertiary': '#003733',
+        'dark-tertiary-container': '#00554F',
+        'dark-on-tertiary-container': '#75CAC1',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#12131A',
+        'dark-on-background': '#E3E1EB',
+        'dark-surface': '#12131A',
+        'dark-surface-dim': '#12131A',
+        'dark-surface-bright': '#383940',
+        'dark-surface-container-lowest': '#0D0E14',
+        'dark-surface-container-low': '#1A1B22',
+        'dark-surface-container': '#1E1F26',
+        'dark-surface-container-high': '#282A31',
+        'dark-surface-container-highest': '#33343C',
+        'dark-on-surface': '#E3E1EB',
+        'dark-surface-variant': '#444653',
+        'dark-on-surface-variant': '#C4C5D5',
+        'dark-outline': '#8E909F',
+        'dark-outline-variant': '#444653',
+        'dark-inverse-surface': '#E3E1EB',
+        'dark-inverse-on-surface': '#2F3037',
+        'dark-inverse-primary': '#3755C3',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Jost"', 'sans-serif'],
+        'headline': ['"Jost"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '600' }],
+        'headline-sm': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '22px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Jost:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+
+  <div class="min-h-[1024px] flex flex-col bg-light-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Subtle Indian Tricolour Top Accent Ribbon -->
+    <div class="grid grid-cols-3 h-1 w-full shrink-0" aria-hidden="true">
+      <div class="bg-saffron"></div>
+      <div class="bg-light-surface-container-lowest"></div>
+      <div class="bg-india-green"></div>
+    </div>
+
+    <!-- Official Government Portal Header (Shell Parity with CitizenPortalGov) -->
+    <header class="bg-light-surface-container-lowest border-b border-light-outline-variant">
+      <div class="max-w-[1440px] mx-auto px-gutter-xl py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+
+        <!-- Official Nyay Saathi Identity -->
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-12 h-12 rounded-md bg-navy text-light-on-primary flex items-center justify-center shrink-0 shadow-sm">
+            <span class="material-symbols-outlined text-[28px]" aria-hidden="true">account_balance</span>
+          </div>
+          <div class="flex flex-col">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <span data-design-text-token="headline-md" class="font-headline text-headline-md text-navy">Nyay Saathi</span>
+              <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-primary">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">Citizen Grievance Portal</span>
+              </span>
+              <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary text-light-on-tertiary">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">HackFusion Prototype</span>
+              </span>
+            </div>
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+              HackFusion Prototype · Nanded District Civic Grievance Support
+            </span>
+          </div>
+        </div>
+
+        <!-- Language Switcher + Notifications + Citizen Account -->
+        <div class="flex flex-wrap items-center gap-gutter-md">
+          <div class="inline-flex items-center rounded bg-light-surface-container-low border border-light-outline-variant p-gutter-xs" role="group" aria-label="Language selection">
+            <button type="button" data-lang="en" class="lang-btn px-gutter-sm py-gutter-xs rounded-sm bg-navy text-light-on-primary transition-colors duration-state-change cursor-pointer">
+              <span data-design-text-token="label-md" class="font-label text-label-md">English</span>
+            </button>
+            <button type="button" data-lang="hi" class="lang-btn px-gutter-sm py-gutter-xs rounded-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change cursor-pointer">
+              <span data-design-text-token="label-md" class="font-label text-label-md">हिन्दी</span>
+            </button>
+            <button type="button" data-lang="mr" class="lang-btn px-gutter-sm py-gutter-xs rounded-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change cursor-pointer">
+              <span data-design-text-token="label-md" class="font-label text-label-md">मराठी</span>
+            </button>
+          </div>
+
+          <!-- COMPONENT: button-icon -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications" class="inline-flex items-center justify-center w-10 h-10 rounded bg-light-surface-container-low border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change cursor-pointer">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">notifications</span>
+          </button>
+
+          <div class="flex items-center gap-gutter-sm pl-gutter-sm border-l border-light-outline-variant">
+            <div class="w-10 h-10 rounded-full bg-light-surface-container-low border border-light-outline-variant text-navy flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">person</span>
+            </div>
+            <div class="flex flex-col">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Citizen Portal</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Authenticated Session</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Deep Navy Official Navigation Bar (Submit Grievance Active) -->
+      <nav aria-label="Primary portal navigation" class="bg-navy text-light-on-primary">
+        <div class="max-w-[1440px] mx-auto px-gutter-xl flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-xs">
+            <a href="../citizen-portal-gov/CitizenPortalGov.html" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-md text-light-on-primary-container hover:text-light-on-primary hover:bg-light-primary-container/40 transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">dashboard</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Dashboard</span>
+            </a>
+            <a href="#submit-grievance" aria-current="page" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-md bg-light-primary-container text-light-on-primary border-b-2 border-saffron">
+              <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">edit_document</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Submit Grievance</span>
+            </a>
+            <a href="#track-grievance" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-md text-light-on-primary-container hover:text-light-on-primary hover:bg-light-primary-container/40 transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">track_changes</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Track Grievance</span>
+            </a>
+            <a href="#my-grievances" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-md text-light-on-primary-container hover:text-light-on-primary hover:bg-light-primary-container/40 transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">folder_open</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">My Grievances</span>
+            </a>
+            <a href="#profile" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-md text-light-on-primary-container hover:text-light-on-primary hover:bg-light-primary-container/40 transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">person</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Profile</span>
+            </a>
+            <a href="#help" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-md text-light-on-primary-container hover:text-light-on-primary hover:bg-light-primary-container/40 transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">help_outline</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Help &amp; Helpline</span>
+            </a>
+          </div>
+
+          <div class="hidden lg:flex items-center gap-gutter-xs py-gutter-sm text-light-on-primary-container">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">verified_user</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Civic Helpline: 1905 (24/7 Toll-Free)</span>
+          </div>
+        </div>
+      </nav>
+    </header>
+
+    <!-- Main Submit Grievance Workspace (Wider Desktop Layout) -->
+    <main class="flex-1 w-full max-w-5xl mx-auto px-gutter-md sm:px-gutter-xl py-gutter-lg flex flex-col gap-gutter-lg">
+
+      <!-- Page Header -->
+      <section class="flex flex-col gap-gutter-xs">
+        <h1 id="page-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-navy text-balance">
+          Submit a Public Grievance
+        </h1>
+        <p data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface-variant text-pretty">
+          Complete each step below. You can speak or write in your preferred language, review any AI-suggested draft, and confirm before submitting.
+        </p>
+      </section>
+
+      <!-- 4-Step Sequential Progress Indicator (Larger Step Numbers) -->
+      <nav aria-label="Grievance submission steps" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md shadow-sm">
+        <ol class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-md">
+          <li data-step-indicator="1" class="flex items-center gap-gutter-sm">
+            <span data-step-badge="1" class="w-10 h-10 rounded-full bg-success text-light-on-primary flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">check</span>
+            </span>
+            <div class="flex flex-col min-w-0">
+              <span data-step-title="1" data-design-text-token="label-md" class="font-label text-label-md text-success">Step 1 · Done</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Category &amp; Area</span>
+            </div>
+          </li>
+          <li data-step-indicator="2" class="flex items-center gap-gutter-sm">
+            <span data-step-badge="2" class="w-10 h-10 rounded-full bg-light-primary text-light-on-primary ring-4 ring-light-primary/20 flex items-center justify-center shrink-0">
+              <span data-design-text-token="title-md" class="font-title text-title-md">2</span>
+            </span>
+            <div class="flex flex-col min-w-0">
+              <span data-step-title="2" data-design-text-token="label-md" class="font-label text-label-md text-light-primary">Step 2 · Active</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Details &amp; Evidence</span>
+            </div>
+          </li>
+          <li data-step-indicator="3" class="flex items-center gap-gutter-sm">
+            <span data-step-badge="3" class="w-10 h-10 rounded-full bg-light-surface-container-low border-2 border-light-outline-variant text-light-on-surface-variant flex items-center justify-center shrink-0">
+              <span data-design-text-token="title-md" class="font-title text-title-md">3</span>
+            </span>
+            <div class="flex flex-col min-w-0">
+              <span data-step-title="3" data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Step 3</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">AI Draft Review</span>
+            </div>
+          </li>
+          <li data-step-indicator="4" class="flex items-center gap-gutter-sm">
+            <span data-step-badge="4" class="w-10 h-10 rounded-full bg-light-surface-container-low border-2 border-light-outline-variant text-light-on-surface-variant flex items-center justify-center shrink-0">
+              <span data-design-text-token="title-md" class="font-title text-title-md">4</span>
+            </span>
+            <div class="flex flex-col min-w-0">
+              <span data-step-title="4" data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Step 4</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Review &amp; Confirm</span>
+            </div>
+          </li>
+        </ol>
+      </nav>
+
+      <!-- Validation Alert Banner -->
+      <div id="validation-banner" hidden role="alert" class="bg-light-error-container border border-light-error rounded-md p-gutter-md flex items-start gap-gutter-sm">
+        <span class="material-symbols-outlined text-[20px] text-light-on-error-container shrink-0" aria-hidden="true">error</span>
+        <div class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-error-container">Please complete the required fields</span>
+          <span id="validation-message" data-design-text-token="body-md" class="font-body text-body-md text-light-on-error-container">Complete all required selections before moving to the next step.</span>
+        </div>
+      </div>
+
+      <!-- Single-Column Sequential Form -->
+      <form id="grievance-form" class="flex flex-col gap-gutter-lg" novalidate>
+
+        <!-- STEP 1: Category, Department & Location -->
+        <section data-step-panel="1" hidden class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-lg" aria-labelledby="step1-heading">
+          <header class="flex flex-col gap-gutter-xs pb-gutter-sm border-b border-light-outline-variant">
+            <h2 id="step1-heading" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-navy">
+              Step 1: Category, Department &amp; Location
+            </h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant text-balance">
+              Select the topic, responsible department, and location so your grievance reaches the right office.
+            </p>
+          </header>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="grievance-category" class="font-label text-label-lg text-light-on-surface">
+                Grievance Category <span class="text-light-error" aria-hidden="true">*</span>
+              </label>
+              <select id="grievance-category" required class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-sm text-body-lg text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary">
+                <option value selected>Select category</option>
+                <option value="Water Supply &amp; Sanitation">Water Supply &amp; Sanitation</option>
+                <option value="Roads &amp; Streetlights">Roads &amp; Streetlights</option>
+                <option value="Electricity &amp; Power">Electricity &amp; Power</option>
+                <option value="Public Health &amp; Waste">Public Health &amp; Waste</option>
+                <option value="Revenue &amp; Land Records">Revenue &amp; Land Records</option>
+              </select>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Topic that best describes your issue.</span>
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="grievance-department" class="font-label text-label-lg text-light-on-surface">
+                Government Department <span class="text-light-error" aria-hidden="true">*</span>
+              </label>
+              <select id="grievance-department" required class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-sm text-body-lg text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary">
+                <option value selected>Select department</option>
+                <option value="Water Supply &amp; Sanitation Dept">Water Supply &amp; Sanitation Dept</option>
+                <option value="Public Works Department (PWD)">Public Works Department (PWD)</option>
+                <option value="Municipal Electrical Dept">Municipal Electrical Dept</option>
+                <option value="District Revenue Office">District Revenue Office</option>
+                <option value="Health &amp; Hygiene Cell">Health &amp; Hygiene Cell</option>
+              </select>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Office responsible for resolution.</span>
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="grievance-district" class="font-label text-label-lg text-light-on-surface">
+                District <span class="text-light-error" aria-hidden="true">*</span>
+              </label>
+              <select id="grievance-district" required class="w-full min-h-[48px] rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-sm text-body-md text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary">
+                <option value selected>Select district</option>
+                <option value="Nanded">Nanded</option>
+                <option value="Parbhani">Parbhani</option>
+                <option value="Latur">Latur</option>
+                <option value="Hingoli">Hingoli</option>
+              </select>
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="grievance-taluka" class="font-label text-label-lg text-light-on-surface">
+                Taluka <span class="text-light-error" aria-hidden="true">*</span>
+              </label>
+              <select id="grievance-taluka" required class="w-full min-h-[48px] rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-sm text-body-md text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary">
+                <option value selected>Select taluka</option>
+                <option value="Nanded">Nanded</option>
+                <option value="Kinwat">Kinwat</option>
+                <option value="Bhokar">Bhokar</option>
+                <option value="Mukhed">Mukhed</option>
+                <option value="Deglur">Deglur</option>
+                <option value="Hadgaon">Hadgaon</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="flex justify-end pt-gutter-sm border-t border-light-outline-variant">
+            <!-- COMPONENT: button-primary -->
+            <button id="step1-next-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-sm rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change cursor-pointer">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Continue to Complaint Details</span>
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_forward</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- STEP 2: Complaint Details & Evidence -->
+        <section data-step-panel="2" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-lg" aria-labelledby="step2-heading">
+          <header class="flex flex-col gap-gutter-xs pb-gutter-sm border-b border-light-outline-variant">
+            <h2 id="step2-heading" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-navy">
+              Step 2: Complaint Details &amp; Evidence
+            </h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant text-balance">
+              Provide a short subject, describe your issue by typing or recording your voice, and attach any supporting evidence.
+            </p>
+          </header>
+
+          <!-- Nyay Saathi Voice-First AI Assistant Prompt -->
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-md p-gutter-md rounded-md bg-navy text-light-on-primary">
+            <div class="flex items-start gap-gutter-md">
+              <div class="w-12 h-12 rounded-md bg-teal text-light-on-tertiary flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[26px]" aria-hidden="true">record_voice_over</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <h3 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-light-on-primary">
+                  नमस्कार! मी तुमचा न्याय साथी आहे.
+                </h3>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-primary-container text-pretty">
+                  Tell me your problem in your preferred language.
+                </p>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+              <button id="ai-speak-cta" type="button" class="inline-flex items-center justify-center gap-gutter-xs min-h-[48px] px-gutter-md py-gutter-sm rounded bg-teal text-light-on-tertiary hover:bg-light-tertiary-container transition-colors duration-state-change cursor-pointer">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">mic</span>
+                <span data-design-text-token="label-lg" class="font-label text-label-lg">Speak your complaint</span>
+              </button>
+              <button id="ai-type-cta" type="button" class="inline-flex items-center justify-center gap-gutter-xs min-h-[48px] px-gutter-md py-gutter-sm rounded bg-light-surface-container-lowest text-navy hover:bg-light-surface-container-low transition-colors duration-state-change cursor-pointer">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">edit_note</span>
+                <span data-design-text-token="label-lg" class="font-label text-label-lg">Type your complaint</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Complaint Subject / Title (Mandatory) -->
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <label for="complaint-subject" class="font-label text-label-lg text-light-on-surface">
+                Complaint Subject / Title <span class="text-light-error" aria-hidden="true">*</span>
+              </label>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Required</span>
+            </div>
+            <input id="complaint-subject" type="text" required maxlength="140" placeholder="e.g., Irregular drinking water supply or broken streetlight" class="w-full min-h-[48px] rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-sm text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:outline-none focus:ring-2 focus:ring-light-primary">
+            <span id="subject-error" hidden data-design-text-token="label-sm" class="font-label text-label-sm text-light-error">
+              Please enter a brief subject or title for your complaint.
+            </span>
+          </div>
+
+          <!-- Voice Input & Recording Controls (Prominent Mic, Waveform, Language, Live Preview) -->
+          <div class="flex flex-col gap-gutter-md p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[24px] text-teal shrink-0" aria-hidden="true">mic</span>
+                <div class="flex flex-col">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-navy">Voice Input</span>
+                    <span id="voice-state-badge" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant">
+                      <span id="voice-rec-dot" hidden class="w-2.5 h-2.5 rounded-full bg-light-error" aria-hidden="true"></span>
+                      <span id="voice-state-text" data-design-text-token="label-sm" class="font-label text-label-sm">Idle</span>
+                    </span>
+                  </div>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Speak your complaint in English, हिन्दी, or मराठी</span>
+                </div>
+              </div>
+
+              <!-- Speech Language Selector -->
+              <div class="inline-flex items-center self-start sm:self-auto rounded bg-light-surface-container-lowest border border-light-outline-variant p-gutter-xs" role="group" aria-label="Voice input language">
+                <button type="button" data-voice-lang="en-IN" class="voice-lang-btn min-h-[40px] px-gutter-sm py-gutter-xs rounded-sm bg-navy text-light-on-primary transition-colors duration-state-change cursor-pointer">
+                  <span data-design-text-token="label-md" class="font-label text-label-md">English</span>
+                </button>
+                <button type="button" data-voice-lang="hi-IN" class="voice-lang-btn min-h-[40px] px-gutter-sm py-gutter-xs rounded-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change cursor-pointer">
+                  <span data-design-text-token="label-md" class="font-label text-label-md">हिन्दी</span>
+                </button>
+                <button type="button" data-voice-lang="mr-IN" class="voice-lang-btn min-h-[40px] px-gutter-sm py-gutter-xs rounded-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change cursor-pointer">
+                  <span data-design-text-token="label-md" class="font-label text-label-md">मराठी</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Prominent Microphone Control + Waveform + Timer -->
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-gutter-md p-gutter-md rounded bg-light-surface-container-lowest border border-light-outline-variant">
+              <div class="flex flex-wrap items-center gap-gutter-sm">
+                <button id="voice-input-btn" type="button" class="inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-sm rounded bg-teal text-light-on-tertiary hover:bg-light-tertiary-container transition-colors duration-state-change cursor-pointer">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">mic</span>
+                  <span id="voice-btn-label" data-design-text-token="label-lg" class="font-label text-label-lg">Start Recording</span>
+                </button>
+
+                <button id="voice-pause-btn" type="button" hidden class="inline-flex items-center justify-center gap-gutter-xs min-h-[48px] px-gutter-md py-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant text-navy hover:bg-light-surface-container transition-colors duration-state-change cursor-pointer">
+                  <span id="voice-pause-icon" class="material-symbols-outlined text-[20px]" aria-hidden="true">pause</span>
+                  <span id="voice-pause-label" data-design-text-token="label-md" class="font-label text-label-md">Pause</span>
+                </button>
+
+                <button id="voice-stop-btn" type="button" hidden class="inline-flex items-center justify-center gap-gutter-xs min-h-[48px] px-gutter-md py-gutter-sm rounded bg-light-error text-light-on-error hover:opacity-90 transition-opacity duration-state-change cursor-pointer">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">stop_circle</span>
+                  <span data-design-text-token="label-md" class="font-label text-label-md">Stop</span>
+                </button>
+              </div>
+
+              <!-- Visual Waveform + Timer -->
+              <div class="flex items-center gap-gutter-md">
+                <div id="voice-waveform" class="flex items-center gap-1 h-8 px-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant" aria-hidden="true">
+                  <span class="w-1 h-2 rounded-full bg-light-outline-variant"></span>
+                  <span class="w-1 h-4 rounded-full bg-light-outline-variant"></span>
+                  <span class="w-1 h-6 rounded-full bg-teal"></span>
+                  <span class="w-1 h-3 rounded-full bg-light-outline-variant"></span>
+                  <span class="w-1 h-5 rounded-full bg-teal"></span>
+                  <span class="w-1 h-7 rounded-full bg-teal"></span>
+                  <span class="w-1 h-4 rounded-full bg-light-outline-variant"></span>
+                  <span class="w-1 h-6 rounded-full bg-teal"></span>
+                  <span class="w-1 h-3 rounded-full bg-light-outline-variant"></span>
+                  <span class="w-1 h-5 rounded-full bg-teal"></span>
+                  <span class="w-1 h-2 rounded-full bg-light-outline-variant"></span>
+                </div>
+                <span id="voice-timer" hidden data-design-text-token="mono-md" class="font-mono text-mono-md text-navy">00:00</span>
+                <span id="voice-status" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">
+                  Ready to record in English.
+                </span>
+              </div>
+            </div>
+
+            <!-- Live Transcription Preview -->
+            <div id="voice-transcript-box" class="flex flex-col gap-gutter-xs p-gutter-md rounded bg-light-surface-container-lowest border border-light-outline-variant">
+              <div class="flex items-center justify-between gap-gutter-sm">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-navy">Live Transcription Preview</span>
+                <button id="append-transcript-btn" type="button" hidden class="inline-flex items-center gap-gutter-xs min-h-[40px] px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low border border-light-outline-variant text-light-primary hover:bg-light-surface-container transition-colors duration-state-change cursor-pointer">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+                  <span data-design-text-token="label-md" class="font-label text-label-md">Add to Description</span>
+                </button>
+              </div>
+              <p id="voice-transcript-preview" data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant text-pretty">
+                Spoken words will appear here for review before or after adding to your complaint description.
+              </p>
+            </div>
+          </div>
+
+          <!-- Detailed Complaint Description (Mandatory) -->
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <label for="citizen-complaint-text" class="font-label text-label-lg text-light-on-surface">
+                Detailed Complaint Description <span class="text-light-error" aria-hidden="true">*</span>
+              </label>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Required · Min 20 characters</span>
+            </div>
+
+            <textarea id="citizen-complaint-text" rows="5" required placeholder="Write or review your transcribed complaint details here..." class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest p-gutter-md text-body-lg text-light-on-surface placeholder:text-light-on-surface-variant focus:outline-none focus:ring-2 focus:ring-light-primary"></textarea>
+
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <span id="complaint-error" hidden data-design-text-token="label-sm" class="font-label text-label-sm text-light-error">
+                Please enter at least 20 characters describing your issue.
+              </span>
+              <span id="char-count" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant ml-auto">
+                0 characters
+              </span>
+            </div>
+          </div>
+
+          <!-- Helpful Examples Guidance Box -->
+          <div class="flex flex-col gap-gutter-xs p-gutter-md rounded bg-light-surface-container-low border border-light-outline-variant">
+            <div class="flex items-center gap-gutter-xs text-navy">
+              <span class="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">lightbulb</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-navy">Helpful details to include</span>
+            </div>
+            <ul class="grid grid-cols-1 md:grid-cols-3 gap-gutter-sm text-body-md text-light-on-surface-variant">
+              <li><strong class="font-label text-navy">Where:</strong> Street, ward, landmark, or village name.</li>
+              <li><strong class="font-label text-navy">What:</strong> Exact problem and who is affected.</li>
+              <li><strong class="font-label text-navy">Since when:</strong> Start date or how long it has lasted.</li>
+            </ul>
+          </div>
+
+          <!-- Optional Supporting Photo or Document Upload + Progress + Preview + Privacy Notice -->
+          <div class="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <label for="supporting-file" class="font-label text-label-lg text-light-on-surface">
+                Supporting Photo or Document
+              </label>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Optional</span>
+            </div>
+
+            <label id="upload-dropzone" for="supporting-file" class="flex flex-col sm:flex-row items-center justify-between gap-gutter-md rounded-md border border-dashed border-light-outline bg-light-surface-container-low p-gutter-md hover:border-light-primary transition-colors duration-state-change cursor-pointer">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[24px] text-light-primary shrink-0" aria-hidden="true">upload_file</span>
+                <div class="flex flex-col">
+                  <span id="upload-filename" data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Attach photo, receipt, or PDF</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Supported formats: JPG, PNG, PDF · Max size: 5 MB</span>
+                </div>
+              </div>
+              <span class="px-gutter-md py-gutter-xs rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-primary shrink-0">
+                <span data-design-text-token="label-md" class="font-label text-label-md">Browse file</span>
+              </span>
+              <input id="supporting-file" type="file" accept=".jpg,.jpeg,.png,.pdf" class="sr-only">
+            </label>
+
+            <span id="upload-error" hidden data-design-text-token="label-sm" class="font-label text-label-sm text-light-error">
+              Please choose a JPG, PNG, or PDF file under 5 MB.
+            </span>
+
+            <!-- Upload Progress Indicator -->
+            <div id="upload-progress-wrap" hidden class="flex flex-col gap-gutter-xs p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant">
+              <div class="flex items-center justify-between gap-gutter-sm">
+                <span id="upload-progress-label" data-design-text-token="label-md" class="font-label text-label-md text-navy">Uploading evidence…</span>
+                <span id="upload-progress-pct" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-primary">0%</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-light-surface-container-high overflow-hidden">
+                <div id="upload-progress-bar" class="h-full bg-light-primary transition-all duration-state-change" style="width: 0%;"></div>
+              </div>
+            </div>
+
+            <!-- Uploaded Evidence Preview Card -->
+            <div id="evidence-preview-card" hidden class="flex items-center justify-between gap-gutter-md p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant">
+              <div class="flex items-center gap-gutter-md min-w-0">
+                <div id="evidence-thumb-wrap" class="w-12 h-12 rounded bg-light-surface-container-lowest border border-light-outline-variant flex items-center justify-center shrink-0 overflow-hidden">
+                  <img id="evidence-thumb-img" src alt="Uploaded evidence preview" hidden class="w-full h-full object-cover">
+                  <span id="evidence-thumb-icon" class="material-symbols-outlined text-[24px] text-light-primary" aria-hidden="true">description</span>
+                </div>
+                <div class="flex flex-col min-w-0">
+                  <span id="evidence-preview-name" data-design-text-token="label-lg" class="font-label text-label-lg text-navy truncate">filename.pdf</span>
+                  <div class="flex items-center gap-gutter-sm">
+                    <span id="evidence-preview-size" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">0 KB</span>
+                    <span class="inline-flex items-center gap-gutter-xs text-success">
+                      <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check_circle</span>
+                      <span data-design-text-token="label-sm" class="font-label text-label-sm">Attached</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <button id="remove-evidence-btn" type="button" aria-label="Remove uploaded evidence" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-error hover:bg-light-error-container transition-colors duration-state-change cursor-pointer shrink-0">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">delete</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Remove</span>
+              </button>
+            </div>
+
+            <!-- Short Privacy Notice -->
+            <div class="flex items-start gap-gutter-xs text-light-on-surface-variant pt-gutter-xs">
+              <span class="material-symbols-outlined text-[16px] text-light-primary shrink-0 mt-0.5" aria-hidden="true">lock</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-pretty">
+                Privacy Notice: Uploaded evidence is securely associated only with this grievance and reviewed exclusively by the assigned department officer.
+              </span>
+            </div>
+          </div>
+
+          <!-- Step Navigation -->
+          <div class="flex flex-wrap items-center justify-between gap-gutter-md pt-gutter-sm border-t border-light-outline-variant">
+            <!-- COMPONENT: button-secondary -->
+            <button id="step2-back-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-xs min-h-[48px] px-gutter-md py-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant text-navy hover:bg-light-surface-container transition-colors duration-state-change cursor-pointer">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Back</span>
+            </button>
+
+            <!-- COMPONENT: button-primary -->
+            <button id="step2-next-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-sm rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change cursor-pointer">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Continue to AI Draft Review</span>
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_forward</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- STEP 3: AI-Assisted Draft Review & Editing -->
+        <section data-step-panel="3" hidden class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-lg" aria-labelledby="step3-heading">
+          <header class="flex flex-col gap-gutter-xs pb-gutter-sm border-b border-light-outline-variant">
+            <h2 id="step3-heading" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-navy">
+              Step 3: AI-Assisted Draft Review &amp; Editing
+            </h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+              Optionally use AI to format your complaint into a clear formal draft. AI suggestions are clearly separated from your own text and are never submitted automatically.
+            </p>
+          </header>
+
+          <!-- Citizen's Original Text (Read-Only Reference) -->
+          <div class="flex flex-col gap-gutter-xs p-gutter-md rounded bg-light-surface-container-low border border-light-outline-variant">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-navy">Your Original Complaint Text</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Citizen-Provided</span>
+            </div>
+            <p id="citizen-original-preview" data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface whitespace-pre-line text-pretty">
+              Your complaint text from Step 2 will appear here.
+            </p>
+          </div>
+
+          <!-- Visually Distinct AI-Assisted Draft Container -->
+          <div class="flex flex-col gap-gutter-md p-gutter-md rounded-md bg-light-surface-container-lowest border-2 border-teal">
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <div class="w-8 h-8 rounded bg-light-tertiary text-light-on-tertiary flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">auto_awesome</span>
+                </div>
+                <div class="flex flex-col">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-navy">AI-Suggested Formal Draft</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-teal">AI Assistance · Editable · Requires Your Approval</span>
+                </div>
+              </div>
+
+              <!-- COMPONENT: button-tertiary -->
+              <button id="ai-improve-btn" data-component-id="button-tertiary" data-component-type="button" data-component-variant="tertiary" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-light-tertiary text-light-on-tertiary hover:bg-light-tertiary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-tertiary transition-colors duration-state-change cursor-pointer">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">auto_awesome</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Generate Clarity Draft</span>
+              </button>
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="ai-draft-textarea" class="font-label text-label-md text-navy">
+                Edit AI Draft (Optional)
+              </label>
+              <textarea id="ai-draft-textarea" rows="5" placeholder="Click &#39;Generate Clarity Draft&#39; above to create an editable formal version of your complaint, or leave blank to submit your original text as written." class="w-full rounded border border-light-outline-variant bg-light-surface-container-low p-gutter-md text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:outline-none focus:ring-2 focus:ring-teal"></textarea>
+            </div>
+
+            <label class="inline-flex items-center gap-gutter-sm cursor-pointer">
+              <input id="use-ai-draft" type="checkbox" class="rounded border-light-outline text-teal focus:ring-teal">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Use the edited AI draft above instead of my original text</span>
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-gutter-md pt-gutter-sm border-t border-light-outline-variant">
+            <button id="step3-back-btn" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant text-navy hover:bg-light-surface-container transition-colors duration-state-change cursor-pointer">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Back</span>
+            </button>
+
+            <button id="step3-next-btn" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change cursor-pointer">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Continue to Final Review</span>
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_forward</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- STEP 4: Final Review & Explicit Citizen Confirmation -->
+        <section data-step-panel="4" hidden class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-lg" aria-labelledby="step4-heading">
+          <header class="flex flex-col gap-gutter-xs pb-gutter-sm border-b border-light-outline-variant">
+            <h2 id="step4-heading" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-navy">
+              Step 4: Final Review &amp; Citizen Confirmation
+            </h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+              Verify all details below. Nothing is submitted until you check the confirmation box and press Submit.
+            </p>
+          </header>
+
+          <!-- Structured Summary -->
+          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md bg-light-surface-container-low rounded p-gutter-md border border-light-outline-variant">
+            <div class="flex flex-col gap-gutter-xs">
+              <dt data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Category</dt>
+              <dd id="review-category" data-design-text-token="label-lg" class="font-label text-label-lg text-navy">Not selected</dd>
+            </div>
+            <div class="flex flex-col gap-gutter-xs">
+              <dt data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Department</dt>
+              <dd id="review-department" data-design-text-token="label-lg" class="font-label text-label-lg text-navy">Not selected</dd>
+            </div>
+            <div class="flex flex-col gap-gutter-xs">
+              <dt data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">District &amp; Taluka</dt>
+              <dd id="review-location" data-design-text-token="label-lg" class="font-label text-label-lg text-navy">Not selected</dd>
+            </div>
+            <div class="flex flex-col gap-gutter-xs">
+              <dt data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Supporting Attachment</dt>
+              <dd id="review-attachment" data-design-text-token="label-lg" class="font-label text-label-lg text-navy">None attached</dd>
+            </div>
+            <div class="sm:col-span-2 flex flex-col gap-gutter-xs pt-gutter-sm border-t border-light-outline-variant">
+              <dt data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Complaint Subject</dt>
+              <dd id="review-subject" data-design-text-token="label-lg" class="font-label text-label-lg text-navy">Not provided</dd>
+            </div>
+            <div class="sm:col-span-2 flex flex-col gap-gutter-xs pt-gutter-sm border-t border-light-outline-variant">
+              <div class="flex items-center justify-between gap-gutter-sm">
+                <dt data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Final Complaint Text</dt>
+                <span id="review-text-source" data-design-text-token="label-sm" class="font-label text-label-sm text-light-primary">Citizen Original</span>
+              </div>
+              <dd id="review-complaint-text" data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface whitespace-pre-line text-pretty">Not provided</dd>
+            </div>
+          </dl>
+
+          <!-- Mandatory Explicit Confirmation Checkbox -->
+          <label class="flex items-start gap-gutter-sm p-gutter-md rounded bg-light-surface-container-low border border-light-outline-variant cursor-pointer">
+            <input id="citizen-confirm-checkbox" type="checkbox" class="mt-0.5 rounded border-light-outline text-light-primary focus:ring-light-primary">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface text-pretty">
+              I have reviewed my grievance details above and confirm they are accurate. I understand AI only assists with drafting and never submits without my explicit confirmation.
+            </span>
+          </label>
+
+          <!-- Confirmation Ready Notice (No fabricated live submission) -->
+          <div id="confirm-notice" hidden role="status" class="rounded bg-light-surface-container-low border border-success p-gutter-md flex items-start gap-gutter-sm">
+            <span class="material-symbols-outlined text-[20px] text-success shrink-0" aria-hidden="true">verified_user</span>
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface text-pretty">
+              Your grievance has passed validation and explicit confirmation, and is ready for submission once connected to the live department portal.
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-gutter-md pt-gutter-sm border-t border-light-outline-variant">
+            <button id="step4-back-btn" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant text-navy hover:bg-light-surface-container transition-colors duration-state-change cursor-pointer">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Back</span>
+            </button>
+
+            <!-- COMPONENT: button-primary -->
+            <button id="submit-grievance-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="submit" disabled class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-light-primary text-light-on-primary disabled:bg-light-surface-container-high disabled:text-light-on-surface-variant disabled:opacity-70 disabled:cursor-not-allowed hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change cursor-pointer">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">send</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Confirm &amp; Submit Grievance</span>
+            </button>
+          </div>
+        </section>
+
+      </form>
+
+    </main>
+
+    <!-- Official Portal Footer (Shell Parity with CitizenPortalGov) -->
+    <footer class="bg-light-surface-container-lowest border-t border-light-outline-variant mt-auto">
+      <div class="max-w-[1440px] mx-auto px-gutter-xl py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">
+          Nyay Saathi · HackFusion Prototype · Citizen Grievance Portal (Not an official government portal)
+        </span>
+        <div class="flex items-center gap-gutter-lg">
+          <a href="#accessibility" class="text-light-on-surface-variant hover:text-light-primary">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Accessibility</span>
+          </a>
+          <a href="#charter" class="text-light-on-surface-variant hover:text-light-primary">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Citizen Charter</span>
+          </a>
+          <a href="#privacy" class="text-light-on-surface-variant hover:text-light-primary">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Privacy Policy</span>
+          </a>
+        </div>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      var currentStep = 2;
+
+      var catEl = document.getElementById('grievance-category');
+      var deptEl = document.getElementById('grievance-department');
+      var distEl = document.getElementById('grievance-district');
+      var talukaEl = document.getElementById('grievance-taluka');
+      var subjEl = document.getElementById('complaint-subject');
+      var textEl = document.getElementById('citizen-complaint-text');
+      var charCountEl = document.getElementById('char-count');
+      var aiDraftEl = document.getElementById('ai-draft-textarea');
+      var useAiEl = document.getElementById('use-ai-draft');
+      var fileEl = document.getElementById('supporting-file');
+
+      var valBanner = document.getElementById('validation-banner');
+      var valMsg = document.getElementById('validation-message');
+      var subjErr = document.getElementById('subject-error');
+      var complaintErr = document.getElementById('complaint-error');
+      var origPreview = document.getElementById('citizen-original-preview');
+
+      var revCat = document.getElementById('review-category');
+      var revDept = document.getElementById('review-department');
+      var revLoc = document.getElementById('review-location');
+      var revAttach = document.getElementById('review-attachment');
+      var revSubj = document.getElementById('review-subject');
+      var revText = document.getElementById('review-complaint-text');
+      var revSource = document.getElementById('review-text-source');
+
+      function showStep(step) {
+        currentStep = step;
+        if (valBanner) valBanner.hidden = true;
+
+        for (var i = 1; i <= 4; i++) {
+          var panel = document.querySelector('[data-step-panel="' + i + '"]');
+          if (panel) panel.hidden = i !== step;
+
+          var badge = document.querySelector('[data-step-badge="' + i + '"]');
+          var title = document.querySelector('[data-step-title="' + i + '"]');
+          if (badge && title) {
+            badge.className = 'w-8 h-8 rounded-full flex items-center justify-center shrink-0';
+            if (i < step) {
+              badge.classList.add('bg-success', 'text-light-on-primary');
+              badge.innerHTML = '<span class="material-symbols-outlined text-[18px]" aria-hidden="true">check</span>';
+              title.className = 'font-label text-label-md text-navy';
+            } else if (i === step) {
+              badge.classList.add('bg-light-primary', 'text-light-on-primary');
+              badge.innerHTML = '<span data-design-text-token="label-md" class="font-label text-label-md">' + i + '</span>';
+              title.className = 'font-label text-label-md text-light-primary';
+            } else {
+              badge.classList.add('bg-light-surface-container-high', 'border', 'border-light-outline-variant', 'text-light-on-surface-variant');
+              badge.innerHTML = '<span data-design-text-token="label-md" class="font-label text-label-md">' + i + '</span>';
+              title.className = 'font-label text-label-md text-light-on-surface-variant';
+            }
+          }
+        }
+
+        if (step === 3 && origPreview && textEl) {
+          var subjPrefix = subjEl && subjEl.value.trim() ? ('Subject: ' + subjEl.value.trim() + '\n\n') : '';
+          origPreview.textContent = subjPrefix + (textEl.value.trim() || 'No complaint text entered yet.');
+        }
+        if (step === 4) {
+          syncReview();
+        }
+      }
+
+      function syncReview() {
+        if (revCat && catEl) revCat.textContent = catEl.value || 'Not selected';
+        if (revDept && deptEl) revDept.textContent = deptEl.value || 'Not selected';
+        if (revLoc && distEl && talukaEl) {
+          revLoc.textContent = (distEl.value && talukaEl.value) ? (distEl.value + ' · ' + talukaEl.value) : 'Not selected';
+        }
+        if (revSubj && subjEl) revSubj.textContent = subjEl.value.trim() || 'Not provided';
+        var useAi = useAiEl && useAiEl.checked && aiDraftEl && aiDraftEl.value.trim().length > 0;
+        if (revText && textEl && aiDraftEl) {
+          revText.textContent = useAi ? aiDraftEl.value.trim() : (textEl.value.trim() || 'Not provided');
+        }
+        if (revSource) {
+          revSource.textContent = useAi ? 'Citizen-Edited AI Draft' : 'Citizen Original';
+        }
+      }
+
+      if (textEl && charCountEl) {
+        textEl.addEventListener('input', function () {
+          var len = textEl.value.trim().length;
+          charCountEl.textContent = len + (len === 1 ? ' character' : ' characters');
+          if (len >= 20 && complaintErr) complaintErr.hidden = true;
+        });
+      }
+
+      if (subjEl && subjErr) {
+        subjEl.addEventListener('input', function () {
+          if (subjEl.value.trim().length > 0) subjErr.hidden = true;
+        });
+      }
+
+      var step1Next = document.getElementById('step1-next-btn');
+      if (step1Next) {
+        step1Next.addEventListener('click', function () {
+          if (!catEl.value || !deptEl.value || !distEl.value || !talukaEl.value) {
+            if (valMsg) valMsg.textContent = 'Please select a category, government department, district, and taluka to continue.';
+            if (valBanner) valBanner.hidden = false;
+            return;
+          }
+          showStep(2);
+        });
+      }
+
+      var step2Back = document.getElementById('step2-back-btn');
+      if (step2Back) {
+        step2Back.addEventListener('click', function () {
+          showStep(1);
+        });
+      }
+
+      var step2Next = document.getElementById('step2-next-btn');
+      if (step2Next) {
+        step2Next.addEventListener('click', function () {
+          var subj = (subjEl && subjEl.value.trim()) || '';
+          var raw = (textEl && textEl.value.trim()) || '';
+          var hasError = false;
+
+          if (subj.length < 3) {
+            if (subjErr) subjErr.hidden = false;
+            hasError = true;
+          } else if (subjErr) {
+            subjErr.hidden = true;
+          }
+
+          if (raw.length < 20) {
+            if (complaintErr) complaintErr.hidden = false;
+            hasError = true;
+          } else if (complaintErr) {
+            complaintErr.hidden = true;
+          }
+
+          if (hasError) {
+            if (valMsg) valMsg.textContent = 'Please enter a complaint subject and at least 20 characters in the description.';
+            if (valBanner) valBanner.hidden = false;
+            return;
+          }
+          showStep(3);
+        });
+      }
+
+      var step3Back = document.getElementById('step3-back-btn');
+      if (step3Back) {
+        step3Back.addEventListener('click', function () {
+          showStep(2);
+        });
+      }
+
+      var step3Next = document.getElementById('step3-next-btn');
+      if (step3Next) {
+        step3Next.addEventListener('click', function () {
+          showStep(4);
+        });
+      }
+
+      var step4Back = document.getElementById('step4-back-btn');
+      if (step4Back) {
+        step4Back.addEventListener('click', function () {
+          showStep(3);
+        });
+      }
+
+      // Evidence Upload + Progress + Preview + Remove
+      var uploadErr = document.getElementById('upload-error');
+      var progressWrap = document.getElementById('upload-progress-wrap');
+      var progressBar = document.getElementById('upload-progress-bar');
+      var progressPct = document.getElementById('upload-progress-pct');
+      var previewCard = document.getElementById('evidence-preview-card');
+      var previewName = document.getElementById('evidence-preview-name');
+      var previewSize = document.getElementById('evidence-preview-size');
+      var thumbImg = document.getElementById('evidence-thumb-img');
+      var thumbIcon = document.getElementById('evidence-thumb-icon');
+      var removeBtn = document.getElementById('remove-evidence-btn');
+      var uploadTimer = null;
+
+      function formatBytes(bytes) {
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1048576) return Math.round(bytes / 1024) + ' KB';
+        return (bytes / 1048576).toFixed(1) + ' MB';
+      }
+
+      function clearEvidence() {
+        if (uploadTimer) {
+          clearInterval(uploadTimer);
+          uploadTimer = null;
+        }
+        if (fileEl) fileEl.value = '';
+        if (progressWrap) progressWrap.hidden = true;
+        if (progressBar) progressBar.style.width = '0%';
+        if (progressPct) progressPct.textContent = '0%';
+        if (previewCard) previewCard.hidden = true;
+        if (thumbImg) {
+          thumbImg.src = '';
+          thumbImg.hidden = true;
+        }
+        if (thumbIcon) thumbIcon.hidden = false;
+        var label = document.getElementById('upload-filename');
+        if (label) label.textContent = 'Attach photo, receipt, or PDF';
+        if (revAttach) revAttach.textContent = 'None attached';
+      }
+
+      if (fileEl) {
+        fileEl.addEventListener('change', function () {
+          var file = fileEl.files && fileEl.files[0];
+          if (!file) {
+            clearEvidence();
+            return;
+          }
+          var validTypes = ['image/jpeg', 'image/png', 'application/pdf'];
+          if (validTypes.indexOf(file.type) === -1 || file.size > 5 * 1024 * 1024) {
+            if (uploadErr) uploadErr.hidden = false;
+            clearEvidence();
+            return;
+          }
+          if (uploadErr) uploadErr.hidden = true;
+          if (previewCard) previewCard.hidden = true;
+
+          var label = document.getElementById('upload-filename');
+          if (label) label.textContent = file.name;
+          if (revAttach) revAttach.textContent = file.name;
+          if (previewName) previewName.textContent = file.name;
+          if (previewSize) previewSize.textContent = formatBytes(file.size);
+
+          if (file.type.indexOf('image/') === 0 && thumbImg && thumbIcon) {
+            var reader = new FileReader();
+            reader.onload = function (ev) {
+              thumbImg.src = ev.target.result;
+              thumbImg.hidden = false;
+              thumbIcon.hidden = true;
+            };
+            reader.readAsDataURL(file);
+          } else if (thumbImg && thumbIcon) {
+            thumbImg.hidden = true;
+            thumbIcon.hidden = false;
+          }
+
+          if (progressWrap && progressBar && progressPct) {
+            var pct = 0;
+            progressWrap.hidden = false;
+            progressBar.style.width = '0%';
+            progressPct.textContent = '0%';
+            uploadTimer = setInterval(function () {
+              pct += 25;
+              if (pct >= 100) {
+                pct = 100;
+                clearInterval(uploadTimer);
+                uploadTimer = null;
+                progressBar.style.width = '100%';
+                progressPct.textContent = '100%';
+                setTimeout(function () {
+                  progressWrap.hidden = true;
+                  if (previewCard) previewCard.hidden = false;
+                }, 150);
+              } else {
+                progressBar.style.width = pct + '%';
+                progressPct.textContent = pct + '%';
+              }
+            }, 80);
+          } else if (previewCard) {
+            previewCard.hidden = false;
+          }
+        });
+      }
+
+      if (removeBtn) {
+        removeBtn.addEventListener('click', function () {
+          if (uploadErr) uploadErr.hidden = true;
+          clearEvidence();
+        });
+      }
+
+      // Voice Recording States (idle, recording, paused, stopped) + Transcription Preview
+      var voiceBtn = document.getElementById('voice-input-btn');
+      var voiceBtnLabel = document.getElementById('voice-btn-label');
+      var voicePauseBtn = document.getElementById('voice-pause-btn');
+      var voicePauseIcon = document.getElementById('voice-pause-icon');
+      var voicePauseLabel = document.getElementById('voice-pause-label');
+      var voiceStopBtn = document.getElementById('voice-stop-btn');
+      var voiceRecDot = document.getElementById('voice-rec-dot');
+      var voiceStateBadge = document.getElementById('voice-state-badge');
+      var voiceStateText = document.getElementById('voice-state-text');
+      var voiceTimer = document.getElementById('voice-timer');
+      var voiceStatus = document.getElementById('voice-status');
+      var transcriptPreview = document.getElementById('voice-transcript-preview');
+      var appendTranscriptBtn = document.getElementById('append-transcript-btn');
+      var voiceLangBtns = document.querySelectorAll('.voice-lang-btn');
+
+      var selectedVoiceLang = 'en-IN';
+      var voiceLangNames = { 'en-IN': 'English', 'hi-IN': 'हिन्दी', 'mr-IN': 'मराठी' };
+      var voiceState = 'idle'; // 'idle' | 'recording' | 'paused' | 'stopped'
+      var recSeconds = 0;
+      var recInterval = null;
+      var recognition = null;
+      var capturedTranscript = '';
+
+      function formatTimer(secs) {
+        var m = String(Math.floor(secs / 60)).padStart(2, '0');
+        var s = String(secs % 60).padStart(2, '0');
+        return m + ':' + s;
+      }
+
+      function setVoiceUI(nextState) {
+        voiceState = nextState;
+        if (!voiceStateBadge || !voiceStateText) return;
+
+        voiceStateBadge.className = 'inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full border';
+        if (nextState === 'idle') {
+          voiceStateBadge.classList.add('bg-light-surface-container-lowest', 'border-light-outline-variant', 'text-light-on-surface-variant');
+          voiceStateText.textContent = 'Idle';
+          if (voiceRecDot) voiceRecDot.hidden = true;
+          if (voiceBtn) voiceBtn.hidden = false;
+          if (voiceBtnLabel) voiceBtnLabel.textContent = 'Start Recording';
+          if (voicePauseBtn) voicePauseBtn.hidden = true;
+          if (voiceStopBtn) voiceStopBtn.hidden = true;
+          if (voiceTimer) voiceTimer.hidden = true;
+          if (voiceStatus) voiceStatus.textContent = 'Ready to record in ' + (voiceLangNames[selectedVoiceLang] || 'English') + '.';
+        } else if (nextState === 'recording') {
+          voiceStateBadge.classList.add('bg-light-error-container', 'border-light-error', 'text-light-on-error-container');
+          voiceStateText.textContent = 'Recording';
+          if (voiceRecDot) voiceRecDot.hidden = false;
+          if (voiceBtn) voiceBtn.hidden = true;
+          if (voicePauseBtn) voicePauseBtn.hidden = false;
+          if (voicePauseIcon) voicePauseIcon.textContent = 'pause';
+          if (voicePauseLabel) voicePauseLabel.textContent = 'Pause';
+          if (voiceStopBtn) voiceStopBtn.hidden = false;
+          if (voiceTimer) voiceTimer.hidden = false;
+          if (voiceStatus) voiceStatus.textContent = 'Listening in ' + (voiceLangNames[selectedVoiceLang] || 'English') + '…';
+        } else if (nextState === 'paused') {
+          voiceStateBadge.classList.add('bg-light-surface-container-lowest', 'border-warning', 'text-warning');
+          voiceStateText.textContent = 'Paused';
+          if (voiceRecDot) voiceRecDot.hidden = true;
+          if (voiceBtn) voiceBtn.hidden = true;
+          if (voicePauseBtn) voicePauseBtn.hidden = false;
+          if (voicePauseIcon) voicePauseIcon.textContent = 'play_arrow';
+          if (voicePauseLabel) voicePauseLabel.textContent = 'Resume';
+          if (voiceStopBtn) voiceStopBtn.hidden = false;
+          if (voiceTimer) voiceTimer.hidden = false;
+          if (voiceStatus) voiceStatus.textContent = 'Recording paused. Resume or stop when finished.';
+        } else if (nextState === 'stopped') {
+          voiceStateBadge.classList.add('bg-light-surface-container-lowest', 'border-light-primary', 'text-navy');
+          voiceStateText.textContent = 'Stopped';
+          if (voiceRecDot) voiceRecDot.hidden = true;
+          if (voiceBtn) voiceBtn.hidden = false;
+          if (voiceBtnLabel) voiceBtnLabel.textContent = 'Record Again';
+          if (voicePauseBtn) voicePauseBtn.hidden = true;
+          if (voiceStopBtn) voiceStopBtn.hidden = true;
+          if (voiceTimer) voiceTimer.hidden = false;
+          if (voiceStatus) voiceStatus.textContent = 'Recording stopped. Review the transcription preview or edit below.';
+        }
+      }
+
+      function startTimer() {
+        if (recInterval) clearInterval(recInterval);
+        recInterval = setInterval(function () {
+          recSeconds++;
+          if (voiceTimer) voiceTimer.textContent = formatTimer(recSeconds);
+        }, 1000);
+      }
+
+      function startSpeech() {
+        var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRec) return;
+        try {
+          recognition = new SpeechRec();
+          recognition.lang = selectedVoiceLang;
+          recognition.continuous = true;
+          recognition.interimResults = true;
+          recognition.onresult = function (event) {
+            var interim = '';
+            for (var i = event.resultIndex; i < event.results.length; i++) {
+              if (event.results[i].isFinal) {
+                capturedTranscript = (capturedTranscript ? capturedTranscript + ' ' : '') + event.results[i][0].transcript.trim();
+              } else {
+                interim += event.results[i][0].transcript;
+              }
+            }
+            var display = (capturedTranscript + (interim ? ' ' + interim : '')).trim();
+            if (transcriptPreview && display) {
+              transcriptPreview.textContent = display;
+              transcriptPreview.classList.remove('text-light-on-surface-variant');
+              transcriptPreview.classList.add('text-light-on-surface');
+            }
+            if (appendTranscriptBtn && capturedTranscript) {
+              appendTranscriptBtn.hidden = false;
+            }
+          };
+          recognition.onerror = function () {};
+          recognition.start();
+        } catch (e) {}
+      }
+
+      function stopSpeech() {
+        if (recognition) {
+          try { recognition.stop(); } catch (e) {}
+          recognition = null;
+        }
+      }
+
+      voiceLangBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          selectedVoiceLang = btn.getAttribute('data-voice-lang') || 'en-IN';
+          voiceLangBtns.forEach(function (b) {
+            b.classList.remove('bg-navy', 'text-light-on-primary');
+            b.classList.add('text-light-on-surface-variant');
+          });
+          btn.classList.add('bg-navy', 'text-light-on-primary');
+          btn.classList.remove('text-light-on-surface-variant');
+          if (voiceState === 'idle' && voiceStatus) {
+            voiceStatus.textContent = 'Ready to record in ' + (voiceLangNames[selectedVoiceLang] || 'English') + '.';
+          }
+        });
+      });
+
+      if (voiceBtn) {
+        voiceBtn.addEventListener('click', function () {
+          recSeconds = 0;
+          if (voiceTimer) voiceTimer.textContent = '00:00';
+          setVoiceUI('recording');
+          startTimer();
+          startSpeech();
+        });
+      }
+
+      if (voicePauseBtn) {
+        voicePauseBtn.addEventListener('click', function () {
+          if (voiceState === 'recording') {
+            if (recInterval) {
+              clearInterval(recInterval);
+              recInterval = null;
+            }
+            stopSpeech();
+            setVoiceUI('paused');
+          } else if (voiceState === 'paused') {
+            setVoiceUI('recording');
+            startTimer();
+            startSpeech();
+          }
+        });
+      }
+
+      if (voiceStopBtn) {
+        voiceStopBtn.addEventListener('click', function () {
+          if (recInterval) {
+            clearInterval(recInterval);
+            recInterval = null;
+          }
+          stopSpeech();
+          setVoiceUI('stopped');
+        });
+      }
+
+      if (appendTranscriptBtn) {
+        appendTranscriptBtn.addEventListener('click', function () {
+          if (!textEl || !capturedTranscript.trim()) return;
+          textEl.value = (textEl.value.trim() ? textEl.value.trim() + ' ' : '') + capturedTranscript.trim();
+          textEl.dispatchEvent(new Event('input'));
+          textEl.focus();
+        });
+      }
+
+      var aiSpeakCta = document.getElementById('ai-speak-cta');
+      var aiTypeCta = document.getElementById('ai-type-cta');
+      var voiceInputBtnRef = document.getElementById('voice-input-btn');
+      if (aiSpeakCta && voiceInputBtnRef) {
+        aiSpeakCta.addEventListener('click', function () {
+          voiceInputBtnRef.click();
+          voiceInputBtnRef.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+      if (aiTypeCta && textEl) {
+        aiTypeCta.addEventListener('click', function () {
+          textEl.focus();
+          textEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+
+      var aiImproveBtn = document.getElementById('ai-improve-btn');
+      if (aiImproveBtn) {
+        aiImproveBtn.addEventListener('click', function () {
+          var raw = (textEl && textEl.value.trim()) || '';
+          if (!raw) return;
+          var subjText = (subjEl && subjEl.value.trim()) || (catEl && catEl.value) || 'Public Service';
+          if (aiDraftEl && distEl && talukaEl) {
+            var locPart = (talukaEl.value && distEl.value) ? (' (' + talukaEl.value + ', ' + distEl.value + ')') : '';
+            aiDraftEl.value = 'Subject: ' + subjText + locPart + '\n\nRespected Officer,\n' + raw + '\n\nKindly review this matter and provide an update within the applicable service timeline.';
+            if (useAiEl) useAiEl.checked = true;
+          }
+        });
+      }
+
+      var confirmBox = document.getElementById('citizen-confirm-checkbox');
+      var submitBtn = document.getElementById('submit-grievance-btn');
+      if (confirmBox && submitBtn) {
+        confirmBox.addEventListener('change', function () {
+          submitBtn.disabled = !confirmBox.checked;
+        });
+      }
+
+      var form = document.getElementById('grievance-form');
+      var confirmNotice = document.getElementById('confirm-notice');
+      if (form) {
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (confirmBox && confirmBox.checked && confirmNotice) {
+            confirmNotice.hidden = false;
+          }
+        });
+      }
+
+      var langBtns = document.querySelectorAll('.lang-btn');
+      var pageTitle = document.getElementById('page-title');
+      var titles = {
+        en: 'Submit a Public Grievance',
+        hi: 'सार्वजनिक शिकायत दर्ज करें',
+        mr: 'सार्वजनिक तक्रार नोंदवा'
+      };
+      langBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var lang = btn.getAttribute('data-lang') || 'en';
+          langBtns.forEach(function (b) {
+            b.classList.remove('bg-navy', 'text-light-on-primary');
+            b.classList.add('text-light-on-surface-variant');
+          });
+          btn.classList.add('bg-navy', 'text-light-on-primary');
+          btn.classList.remove('text-light-on-surface-variant');
+          if (pageTitle && titles[lang]) pageTitle.textContent = titles[lang];
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

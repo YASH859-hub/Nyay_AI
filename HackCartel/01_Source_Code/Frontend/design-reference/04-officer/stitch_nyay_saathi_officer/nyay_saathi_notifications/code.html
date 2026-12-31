@@ -1,0 +1,787 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nyay Saathi — Notifications (Nanded District)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#002046',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#1B365D',
+        'on-primary-container': '#D6E3FF',
+        'secondary': '#006A63',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#99EFE5',
+        'on-secondary-container': '#00201D',
+        'tertiary': '#321C00',
+        'on-tertiary': '#FFFFFF',
+        'tertiary-container': '#4F2F00',
+        'on-tertiary-container': '#FFDDB9',
+        'error': '#B91C1C',
+        'on-error': '#FFFFFF',
+        'error-container': '#FFDAD6',
+        'on-error-container': '#410002',
+        'warning': '#9B4500',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFDBCA',
+        'on-warning-container': '#331200',
+        'success': '#006D30',
+        'on-success': '#FFFFFF',
+        'success-container': '#95F8A7',
+        'on-success-container': '#00210A',
+        'surface': '#F8F9FF',
+        'surface-dim': '#CBDBF5',
+        'surface-bright': '#F8F9FF',
+        'surface-container-lowest': '#FFFFFF',
+        'surface-container-low': '#EFF4FF',
+        'surface-container': '#E5EEFF',
+        'surface-container-high': '#DCE9FF',
+        'surface-container-highest': '#D3E4FE',
+        'on-surface': '#0B1C30',
+        'surface-variant': '#E0E2EC',
+        'on-surface-variant': '#44474E',
+        'outline': '#74777F',
+        'outline-variant': '#C4C6CF',
+        'inverse-surface': '#213145',
+        'inverse-on-surface': '#EAF1FF',
+        'inverse-primary': '#AEC7F7',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Libre Franklin"', 'sans-serif'],
+        'headline': ['"Libre Franklin"', 'sans-serif'],
+        'title': ['"Source Sans 3"', 'sans-serif'],
+        'body': ['"Source Sans 3"', 'sans-serif'],
+        'label': ['"Source Sans 3"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-md-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Institutional Header (verbatim shell parity across Officer Portal) -->
+    <header class="sticky top-0 z-30 bg-primary text-on-primary border-b border-primary-container">
+      <div class="max-w-[1440px] mx-auto px-gutter-lg h-16 flex items-center justify-between gap-gutter-md">
+
+        <!-- Left: Nyay Saathi Branding + HackFusion Prototype Badge + Nanded District Indicator -->
+        <div class="flex items-center gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded bg-secondary flex items-center justify-center text-on-secondary shrink-0">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">balance</span>
+            </div>
+            <div class="flex flex-col">
+              <div class="flex items-center gap-gutter-sm">
+                <span data-design-text-token="headline-md" class="font-headline text-headline-md text-on-primary leading-none">Nyay Saathi</span>
+                <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm whitespace-nowrap">
+                  <span data-design-text-token="label-sm">HackFusion Prototype</span>
+                </span>
+              </div>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-primary-container">Officer Portal • District Grievance Management</span>
+            </div>
+          </div>
+
+          <div class="h-6 w-px bg-primary-container hidden lg:block" aria-hidden="true"></div>
+
+          <div class="hidden lg:inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-primary-container text-on-primary-container">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">location_on</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm whitespace-nowrap">Nanded District, Maharashtra</span>
+          </div>
+        </div>
+
+        <!-- Right: Demo Data Badge + Notification Bell + Officer Identity & Profile Menu -->
+        <div class="flex items-center gap-gutter-md">
+          <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="hidden xl:inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm whitespace-nowrap">
+            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">science</span>
+            <span data-design-text-token="label-sm">Demo Data Only</span>
+          </span>
+
+          <!-- Notification Bell -->
+          <div class="relative">
+            <button id="notif-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications, 3 unread alerts" aria-expanded="false" class="relative inline-flex items-center justify-center w-10 h-10 rounded-full bg-primary-container text-on-primary transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary-container">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">notifications</span>
+              <span id="header-notif-count" data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute top-1 right-1 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-error text-on-error font-label text-label-sm tabular-nums">
+                <span data-design-text-token="label-sm">3</span>
+              </span>
+            </button>
+
+            <!-- Notifications Dropdown -->
+            <div id="notif-menu" hidden class="absolute right-0 mt-2 w-80 bg-surface-container-lowest text-on-surface border border-outline-variant rounded-md shadow-lg z-40 p-gutter-md flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between pb-gutter-xs border-b border-outline-variant">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Demo Alerts (3)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">Nanded District</span>
+              </div>
+              <div class="flex flex-col gap-gutter-sm">
+                <div class="p-gutter-sm rounded bg-error-container text-on-error-container">
+                  <p data-design-text-token="label-sm" class="font-label text-label-sm">NS-NND-2026-0412 • Overdue SLA</p>
+                  <p data-design-text-token="body-md" class="font-body text-body-md">Water main leak near Stadium Road requires immediate review.</p>
+                </div>
+                <div class="p-gutter-sm rounded bg-warning-container text-on-warning-container">
+                  <p data-design-text-token="label-sm" class="font-label text-label-sm">NS-NND-2026-0398 • Due Soon</p>
+                  <p data-design-text-token="body-md" class="font-body text-body-md">Road surface repair near Vazirabad Chowk due in 6 hours.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="h-6 w-px bg-primary-container" aria-hidden="true"></div>
+
+          <!-- Officer Profile Menu -->
+          <div class="relative">
+            <button id="profile-btn" type="button" aria-expanded="false" class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded hover:bg-primary-container transition-colors duration-state-change ease-state-change text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-secondary-container">
+              <div class="w-8 h-8 rounded-full bg-secondary text-on-secondary flex items-center justify-center shrink-0">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg">AD</span>
+              </div>
+              <div class="hidden sm:flex flex-col">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-primary leading-tight">A. R. Deshmukh</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-primary-container leading-tight">District Grievance Officer • Civic Works</span>
+              </div>
+              <span class="material-symbols-outlined text-[18px] text-on-primary-container" aria-hidden="true">expand_more</span>
+            </button>
+
+            <div id="profile-menu" hidden class="absolute right-0 mt-2 w-64 bg-surface-container-lowest text-on-surface border border-outline-variant rounded-md shadow-lg z-40 p-gutter-md flex flex-col gap-gutter-sm">
+              <div class="pb-gutter-sm border-b border-outline-variant">
+                <p data-design-text-token="title-md" class="font-title text-title-md text-on-surface">A. R. Deshmukh</p>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">District Grievance Officer</p>
+                <p data-design-text-token="label-sm" class="font-label text-label-sm text-secondary mt-1">Civic Works (Demo)</p>
+              </div>
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+                Prototype profile — no live session or government credentials.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Application Shell: Left Sidebar + Workspace -->
+    <div class="flex-1 flex max-w-[1440px] w-full mx-auto">
+
+      <!-- Left Navigation Sidebar (verbatim shell parity) -->
+      <aside class="w-48 shrink-0 bg-surface-container-lowest border-r border-outline-variant min-h-[1024px] flex flex-col justify-between p-gutter-sm" data-stitch-vh="min-h-[1024px]===min-h-screen">
+        <nav aria-label="Officer Portal Navigation" class="flex flex-col gap-gutter-xs">
+          <a href="../officer-dashboard/OfficerDashboard.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">dashboard</span>
+            <span data-design-text-token="label-lg">Dashboard</span>
+          </a>
+
+          <a href="../grievance-queue/GrievanceQueue.html" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">list_alt</span>
+              <span data-design-text-token="label-lg">Grievance Queue</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">42</span>
+          </a>
+
+          <a href="../assigned-to-me/AssignedToMe.html" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">assignment_ind</span>
+              <span data-design-text-token="label-lg">Assigned to Me</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">14</span>
+          </a>
+
+          <a href="../escalations/Escalations.html" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">priority_high</span>
+              <span data-design-text-token="label-lg">Escalations</span>
+            </span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" class="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-error-container text-on-error-container font-label text-label-sm tabular-nums">
+              <span data-design-text-token="label-sm">5</span>
+            </span>
+          </a>
+
+          <a href="../reports/ReportsAnalytics.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">bar_chart</span>
+            <span data-design-text-token="label-lg">Reports</span>
+          </a>
+
+          <a href="../profile/Profile.html" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">account_circle</span>
+            <span data-design-text-token="label-lg">Profile</span>
+          </a>
+        </nav>
+
+        <!-- Prototype Safety Notice in Sidebar Footer -->
+        <div class="p-gutter-md rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-gutter-xs">
+          <div class="flex items-center gap-gutter-xs text-primary">
+            <span class="material-symbols-outlined text-[16px] text-secondary" aria-hidden="true">verified_user</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Prototype Safety</span>
+          </div>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+            HackFusion Prototype using synthetic demo data for Nanded District. Not connected to any live government system.
+          </p>
+        </div>
+      </aside>
+
+      <!-- Main Workspace -->
+      <main id="notifications" class="flex-1 p-gutter-md flex flex-col gap-gutter-md min-w-0">
+
+        <!-- 1. Page Header -->
+        <section aria-labelledby="page-heading" class="flex flex-wrap items-end justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <h1 id="page-heading" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">
+                Notifications
+              </h1>
+              <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-surface-container border border-outline-variant text-primary font-label text-label-sm whitespace-nowrap">
+                <span class="material-symbols-outlined text-[15px] text-secondary" aria-hidden="true">info</span>
+                <span data-design-text-token="label-sm">Synthetic Demo Data • Prototype</span>
+              </span>
+            </div>
+            <p data-design-text-token="body-lg" class="font-body text-body-lg text-on-surface-variant">
+              Stay informed about assignments, deadlines and grievance updates.
+            </p>
+          </div>
+
+          <button id="mark-all-read-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded border border-outline bg-surface-container-lowest text-primary font-label text-label-lg hover:bg-surface-container-low transition-colors duration-state-change whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">done_all</span>
+            <span data-design-text-token="label-lg">Mark All as Read</span>
+          </button>
+        </section>
+
+        <!-- 2. Summary Cards -->
+        <section aria-label="Notification Summary" class="grid grid-cols-1 md:grid-cols-3 gap-gutter-md items-stretch">
+          <div data-component-id="card-metric" data-component-type="card" data-component-variant="metric" class="h-full bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface-variant">Total Notifications</span>
+              <span id="count-total" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-primary tabular-nums">8</span>
+            </div>
+            <div class="w-10 h-10 rounded bg-surface-container flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">notifications</span>
+            </div>
+          </div>
+
+          <div data-component-id="card-metric" data-component-type="card" data-component-variant="metric" class="h-full bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface-variant">Unread</span>
+              <span id="count-unread" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-secondary tabular-nums">3</span>
+            </div>
+            <div class="w-10 h-10 rounded bg-secondary-container flex items-center justify-center text-on-secondary-container shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">mark_email_unread</span>
+            </div>
+          </div>
+
+          <div data-component-id="card-metric" data-component-type="card" data-component-variant="metric" class="h-full bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface-variant">Read</span>
+              <span id="count-read" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface tabular-nums">5</span>
+            </div>
+            <div class="w-10 h-10 rounded bg-surface-container-low flex items-center justify-center text-on-surface-variant shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">drafts</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Filters -->
+        <section aria-label="Notification Filters" class="bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-xs" role="group" aria-label="Read Status Filter">
+            <button type="button" data-read-filter="all" class="filter-tab px-gutter-md py-gutter-xs rounded bg-primary text-on-primary font-label text-label-lg transition-colors duration-state-change whitespace-nowrap">
+              <span data-design-text-token="label-lg">All</span>
+            </button>
+            <button type="button" data-read-filter="unread" class="filter-tab px-gutter-md py-gutter-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary font-label text-label-lg transition-colors duration-state-change whitespace-nowrap">
+              <span data-design-text-token="label-lg">Unread</span>
+            </button>
+            <button type="button" data-read-filter="read" class="filter-tab px-gutter-md py-gutter-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary font-label text-label-lg transition-colors duration-state-change whitespace-nowrap">
+              <span data-design-text-token="label-lg">Read</span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-gutter-sm">
+            <label for="type-filter" data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface whitespace-nowrap">
+              Notification Type
+            </label>
+            <select id="type-filter" class="px-gutter-sm py-gutter-xs rounded border border-outline bg-surface-container-lowest text-on-surface font-body text-body-md focus:border-primary focus:ring-1 focus:ring-primary">
+              <option value="all" selected>All Types</option>
+              <option value="overdue">Grievance Marked Overdue</option>
+              <option value="escalation">Escalation Received</option>
+              <option value="sla-approaching">SLA Deadline Approaching</option>
+              <option value="assigned">New Grievance Assigned</option>
+              <option value="citizen-update">Citizen Grievance Updated</option>
+              <option value="resolved">Grievance Resolved</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- 4. Notification List -->
+        <section aria-labelledby="list-heading" class="flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between">
+            <h2 id="list-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">
+              Recent Activity &amp; SLA Alerts
+            </h2>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+              Nanded District (Synthetic Demo Data)
+            </span>
+          </div>
+
+          <div id="notification-list" class="flex flex-col gap-gutter-sm">
+
+            <!-- Item 1: Overdue (Unread, Urgent SLA) -->
+            <article data-status="unread" data-type="overdue" class="notif-item bg-surface-container-lowest border border-error/40 rounded-md p-gutter-md flex flex-wrap items-start justify-between gap-gutter-md">
+              <div class="flex items-start gap-gutter-md min-w-0 flex-1">
+                <div class="w-10 h-10 rounded bg-error-container text-on-error-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">error</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-gutter-sm">
+                    <span class="unread-dot w-2 h-2 rounded-full bg-secondary shrink-0" aria-hidden="true"></span>
+                    <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Grievance Marked Overdue</h3>
+                    <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary bg-surface-container px-gutter-sm py-0.5 rounded tabular-nums">NS-NND-2026-0412</span>
+                    <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-error-container text-on-error-container font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Urgent SLA</span>
+                    </span>
+                    <span class="read-badge inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Unread</span>
+                    </span>
+                  </div>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+                    Water main leak near Stadium Road junction exceeded its 72-hour Critical SLA deadline.
+                  </p>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">23 Dec 2026, 10:42 AM</span>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+                <button type="button" class="mark-read-btn inline-flex items-center justify-center px-gutter-sm py-gutter-xs rounded border border-outline bg-surface-container-lowest text-primary font-label text-label-sm hover:bg-surface-container-low whitespace-nowrap">
+                  <span data-design-text-token="label-sm">Mark as Read</span>
+                </button>
+                <a href="../grievance-details/GrievanceDetails.html" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-primary text-on-primary font-label text-label-sm hover:bg-primary-container whitespace-nowrap">
+                  <span data-design-text-token="label-sm">View Grievance</span>
+                </a>
+              </div>
+            </article>
+
+            <!-- Item 2: Escalation Received (Unread, Urgent) -->
+            <article data-status="unread" data-type="escalation" class="notif-item bg-surface-container-lowest border border-error/40 rounded-md p-gutter-md flex flex-wrap items-start justify-between gap-gutter-md">
+              <div class="flex items-start gap-gutter-md min-w-0 flex-1">
+                <div class="w-10 h-10 rounded bg-error-container text-on-error-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">priority_high</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-gutter-sm">
+                    <span class="unread-dot w-2 h-2 rounded-full bg-secondary shrink-0" aria-hidden="true"></span>
+                    <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Escalation Received</h3>
+                    <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary bg-surface-container px-gutter-sm py-0.5 rounded tabular-nums">NS-NND-2026-0405</span>
+                    <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-error-container text-on-error-container font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Escalated</span>
+                    </span>
+                    <span class="read-badge inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Unread</span>
+                    </span>
+                  </div>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+                    Drainage blockage at Vazirabad Main Market escalated to District Level for immediate review.
+                  </p>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">23 Dec 2026, 09:50 AM</span>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+                <button type="button" class="mark-read-btn inline-flex items-center justify-center px-gutter-sm py-gutter-xs rounded border border-outline bg-surface-container-lowest text-primary font-label text-label-sm hover:bg-surface-container-low whitespace-nowrap">
+                  <span data-design-text-token="label-sm">Mark as Read</span>
+                </button>
+                <a href="../grievance-details/GrievanceDetails.html" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-primary text-on-primary font-label text-label-sm hover:bg-primary-container whitespace-nowrap">
+                  <span data-design-text-token="label-sm">View Grievance</span>
+                </a>
+              </div>
+            </article>
+
+            <!-- Item 3: SLA Deadline Approaching (Unread, Warning) -->
+            <article data-status="unread" data-type="sla-approaching" class="notif-item bg-surface-container-lowest border border-warning/40 rounded-md p-gutter-md flex flex-wrap items-start justify-between gap-gutter-md">
+              <div class="flex items-start gap-gutter-md min-w-0 flex-1">
+                <div class="w-10 h-10 rounded bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">schedule</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-gutter-sm">
+                    <span class="unread-dot w-2 h-2 rounded-full bg-secondary shrink-0" aria-hidden="true"></span>
+                    <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">SLA Deadline Approaching</h3>
+                    <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary bg-surface-container px-gutter-sm py-0.5 rounded tabular-nums">NS-NND-2026-0398</span>
+                    <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Due in 6h</span>
+                    </span>
+                    <span class="read-badge inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Unread</span>
+                    </span>
+                  </div>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+                    Road surface repair near Vazirabad Chowk is approaching its departmental SLA deadline.
+                  </p>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">23 Dec 2026, 08:30 AM</span>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+                <button type="button" class="mark-read-btn inline-flex items-center justify-center px-gutter-sm py-gutter-xs rounded border border-outline bg-surface-container-lowest text-primary font-label text-label-sm hover:bg-surface-container-low whitespace-nowrap">
+                  <span data-design-text-token="label-sm">Mark as Read</span>
+                </button>
+                <a href="../grievance-details/GrievanceDetails.html" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-primary text-on-primary font-label text-label-sm hover:bg-primary-container whitespace-nowrap">
+                  <span data-design-text-token="label-sm">View Grievance</span>
+                </a>
+              </div>
+            </article>
+
+            <!-- Item 4: New Grievance Assigned (Read) -->
+            <article data-status="read" data-type="assigned" class="notif-item bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-start justify-between gap-gutter-md">
+              <div class="flex items-start gap-gutter-md min-w-0 flex-1">
+                <div class="w-10 h-10 rounded bg-surface-container text-primary flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">assignment_ind</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-gutter-sm">
+                    <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">New Grievance Assigned</h3>
+                    <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary bg-surface-container px-gutter-sm py-0.5 rounded tabular-nums">NS-NND-2026-0418</span>
+                    <span class="read-badge inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-surface-container-low text-on-surface-variant font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Read</span>
+                    </span>
+                  </div>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+                    Streetlight outage along Shivaji Nagar Main Road assigned to Civic Works Department.
+                  </p>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">22 Dec 2026, 05:15 PM</span>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+                <a href="../grievance-details/GrievanceDetails.html" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded border border-outline bg-surface-container-lowest text-primary font-label text-label-sm hover:bg-surface-container-low whitespace-nowrap">
+                  <span data-design-text-token="label-sm">View Grievance</span>
+                </a>
+              </div>
+            </article>
+
+            <!-- Item 5: Citizen Grievance Updated (Read) -->
+            <article data-status="read" data-type="citizen-update" class="notif-item bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-start justify-between gap-gutter-md">
+              <div class="flex items-start gap-gutter-md min-w-0 flex-1">
+                <div class="w-10 h-10 rounded bg-surface-container text-secondary flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">chat_bubble_outline</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-gutter-sm">
+                    <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Citizen Grievance Updated</h3>
+                    <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary bg-surface-container px-gutter-sm py-0.5 rounded tabular-nums">NS-NND-2026-0410</span>
+                    <span class="read-badge inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-surface-container-low text-on-surface-variant font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Read</span>
+                    </span>
+                  </div>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+                    Citizen added a follow-up landmark note for Taroda Naka waste collection delay.
+                  </p>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">22 Dec 2026, 02:40 PM</span>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+                <a href="../grievance-details/GrievanceDetails.html" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded border border-outline bg-surface-container-lowest text-primary font-label text-label-sm hover:bg-surface-container-low whitespace-nowrap">
+                  <span data-design-text-token="label-sm">View Grievance</span>
+                </a>
+              </div>
+            </article>
+
+            <!-- Item 6: Grievance Resolved (Read) -->
+            <article data-status="read" data-type="resolved" class="notif-item bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-start justify-between gap-gutter-md">
+              <div class="flex items-start gap-gutter-md min-w-0 flex-1">
+                <div class="w-10 h-10 rounded bg-success-container text-on-success-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">task_alt</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-gutter-sm">
+                    <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Grievance Resolved</h3>
+                    <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary bg-surface-container px-gutter-sm py-0.5 rounded tabular-nums">NS-NND-2026-0389</span>
+                    <span class="read-badge inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-surface-container-low text-on-surface-variant font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Read</span>
+                    </span>
+                  </div>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+                    Handpump repair at Cidco Sector 4 marked Resolved by Water Supply field team.
+                  </p>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">21 Dec 2026, 04:10 PM</span>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+                <a href="../grievance-details/GrievanceDetails.html" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded border border-outline bg-surface-container-lowest text-primary font-label text-label-sm hover:bg-surface-container-low whitespace-nowrap">
+                  <span data-design-text-token="label-sm">View Grievance</span>
+                </a>
+              </div>
+            </article>
+
+            <!-- Item 7: New Grievance Assigned (Read) -->
+            <article data-status="read" data-type="assigned" class="notif-item bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-start justify-between gap-gutter-md">
+              <div class="flex items-start gap-gutter-md min-w-0 flex-1">
+                <div class="w-10 h-10 rounded bg-surface-container text-primary flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">assignment_ind</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-gutter-sm">
+                    <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">New Grievance Assigned</h3>
+                    <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary bg-surface-container px-gutter-sm py-0.5 rounded tabular-nums">NS-NND-2026-0401</span>
+                    <span class="read-badge inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-surface-container-low text-on-surface-variant font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Read</span>
+                    </span>
+                  </div>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+                    Open manhole cover near Workshop Corner assigned for urgent safety inspection.
+                  </p>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">21 Dec 2026, 11:20 AM</span>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+                <a href="../grievance-details/GrievanceDetails.html" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded border border-outline bg-surface-container-lowest text-primary font-label text-label-sm hover:bg-surface-container-low whitespace-nowrap">
+                  <span data-design-text-token="label-sm">View Grievance</span>
+                </a>
+              </div>
+            </article>
+
+            <!-- Item 8: Grievance Resolved (Read) -->
+            <article data-status="read" data-type="resolved" class="notif-item bg-surface-container-lowest border border-outline-variant rounded-md p-gutter-md flex flex-wrap items-start justify-between gap-gutter-md">
+              <div class="flex items-start gap-gutter-md min-w-0 flex-1">
+                <div class="w-10 h-10 rounded bg-success-container text-on-success-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">task_alt</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-gutter-sm">
+                    <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Grievance Resolved</h3>
+                    <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary bg-surface-container px-gutter-sm py-0.5 rounded tabular-nums">NS-NND-2026-0382</span>
+                    <span class="read-badge inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-surface-container-low text-on-surface-variant font-label text-label-sm whitespace-nowrap">
+                      <span data-design-text-token="label-sm">Read</span>
+                    </span>
+                  </div>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+                    Fallen tree branch cleared from Degloor Naka approach road; traffic restored.
+                  </p>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">20 Dec 2026, 03:45 PM</span>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+                <a href="../grievance-details/GrievanceDetails.html" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded border border-outline bg-surface-container-lowest text-primary font-label text-label-sm hover:bg-surface-container-low whitespace-nowrap">
+                  <span data-design-text-token="label-sm">View Grievance</span>
+                </a>
+              </div>
+            </article>
+
+          </div>
+        </section>
+
+      </main>
+    </div>
+
+    <!-- Footer (verbatim shell parity) -->
+    <footer class="bg-surface-container-lowest border-t border-outline-variant py-gutter-sm px-gutter-lg">
+      <div class="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-gutter-sm">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+          Nyay Saathi — Officer Portal • Nanded District Scenario
+        </span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+          HackFusion Prototype • Synthetic Demo Data Only • No Real Government Connection or PII
+        </span>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      const notifBtn = document.getElementById('notif-btn');
+      const notifMenu = document.getElementById('notif-menu');
+      const profileBtn = document.getElementById('profile-btn');
+      const profileMenu = document.getElementById('profile-menu');
+
+      if (notifBtn && notifMenu) {
+        notifBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          const isHidden = notifMenu.hasAttribute('hidden');
+          if (profileMenu) profileMenu.setAttribute('hidden', '');
+          if (isHidden) {
+            notifMenu.removeAttribute('hidden');
+            notifBtn.setAttribute('aria-expanded', 'true');
+          } else {
+            notifMenu.setAttribute('hidden', '');
+            notifBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      if (profileBtn && profileMenu) {
+        profileBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          const isHidden = profileMenu.hasAttribute('hidden');
+          if (notifMenu) notifMenu.setAttribute('hidden', '');
+          if (isHidden) {
+            profileMenu.removeAttribute('hidden');
+            profileBtn.setAttribute('aria-expanded', 'true');
+          } else {
+            profileMenu.setAttribute('hidden', '');
+            profileBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      document.addEventListener('click', function () {
+        if (notifMenu) notifMenu.setAttribute('hidden', '');
+        if (profileMenu) profileMenu.setAttribute('hidden', '');
+        if (notifBtn) notifBtn.setAttribute('aria-expanded', 'false');
+        if (profileBtn) profileBtn.setAttribute('aria-expanded', 'false');
+      });
+
+      const filterTabs = Array.from(document.querySelectorAll('.filter-tab'));
+      const typeFilter = document.getElementById('type-filter');
+      const items = Array.from(document.querySelectorAll('.notif-item'));
+      const countTotal = document.getElementById('count-total');
+      const countUnread = document.getElementById('count-unread');
+      const countRead = document.getElementById('count-read');
+      const headerNotifCount = document.getElementById('header-notif-count');
+      const markAllBtn = document.getElementById('mark-all-read-btn');
+
+      let activeReadFilter = 'all';
+
+      function updateCounts() {
+        const unread = items.filter(function (el) { return el.getAttribute('data-status') === 'unread'; }).length;
+        const read = items.length - unread;
+        if (countTotal) countTotal.textContent = String(items.length);
+        if (countUnread) countUnread.textContent = String(unread);
+        if (countRead) countRead.textContent = String(read);
+        if (headerNotifCount) {
+          const span = headerNotifCount.querySelector('span');
+          if (span) span.textContent = String(unread);
+          if (unread === 0) headerNotifCount.setAttribute('hidden', '');
+        }
+      }
+
+      function applyFilters() {
+        const selectedType = typeFilter ? typeFilter.value : 'all';
+        items.forEach(function (el) {
+          const status = el.getAttribute('data-status');
+          const type = el.getAttribute('data-type');
+          const matchesRead = activeReadFilter === 'all' || status === activeReadFilter;
+          const matchesType = selectedType === 'all' || type === selectedType;
+          if (matchesRead && matchesType) {
+            el.removeAttribute('hidden');
+          } else {
+            el.setAttribute('hidden', '');
+          }
+        });
+      }
+
+      function markItemRead(el) {
+        el.setAttribute('data-status', 'read');
+        const dot = el.querySelector('.unread-dot');
+        if (dot) dot.setAttribute('hidden', '');
+        const badge = el.querySelector('.read-badge');
+        if (badge) {
+          badge.className = 'read-badge inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-surface-container-low text-on-surface-variant font-label text-label-sm whitespace-nowrap';
+          const span = badge.querySelector('span');
+          if (span) span.textContent = 'Read';
+        }
+        const btn = el.querySelector('.mark-read-btn');
+        if (btn) btn.setAttribute('hidden', '');
+      }
+
+      filterTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          activeReadFilter = tab.getAttribute('data-read-filter') || 'all';
+          filterTabs.forEach(function (t) {
+            const isSelected = t === tab;
+            t.className = isSelected
+              ? 'filter-tab px-gutter-md py-gutter-xs rounded bg-primary text-on-primary font-label text-label-lg transition-colors duration-state-change whitespace-nowrap'
+              : 'filter-tab px-gutter-md py-gutter-xs rounded bg-surface-container-low text-on-surface-variant hover:text-primary font-label text-label-lg transition-colors duration-state-change whitespace-nowrap';
+          });
+          applyFilters();
+        });
+      });
+
+      if (typeFilter) {
+        typeFilter.addEventListener('change', applyFilters);
+      }
+
+      items.forEach(function (el) {
+        const btn = el.querySelector('.mark-read-btn');
+        if (btn) {
+          btn.addEventListener('click', function () {
+            markItemRead(el);
+            updateCounts();
+            applyFilters();
+          });
+        }
+      });
+
+      if (markAllBtn) {
+        markAllBtn.addEventListener('click', function () {
+          items.forEach(markItemRead);
+          updateCounts();
+          applyFilters();
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

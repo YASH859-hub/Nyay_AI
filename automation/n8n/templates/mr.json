@@ -1,0 +1,12 @@
+{
+  "grievance_registered": "तक्रार नोंदवली आहे.",
+  "grievance_assigned": "तक्रार अधिकाऱ्याकडे सोपवली आहे.",
+  "sla_warning": "मुदत जवळ आली आहे.",
+  "resolution_proposed": "निराकरणाचा प्रस्ताव आहे. कृपया तपासा.",
+  "grievance_reopened": "तक्रार पुन्हा उघडली आहे.",
+  "citizen_information_requested": "आपल्या तक्रारीसाठी अतिरिक्त माहिती आवश्यक आहे.",
+  "citizen_reminder": "स्मरणपत्र: आपल्या तक्रारीवर आपला प्रतिसाद आवश्यक आहे.",
+  "resolution_confirmation_reminder": "स्मरणपत्र: कृपया निराकरणाची पुष्टी किंवा असहमती नोंदवा.",
+  "citizen_response_received": "नागरिकाचा प्रतिसाद प्राप्त झाला आहे.",
+  "human_intervention_required": "प्रतिसाद न मिळालेल्या तक्रारीसाठी तात्काळ मानवी हस्तक्षेप आवश्यक आहे."
+}

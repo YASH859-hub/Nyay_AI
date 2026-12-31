@@ -1,0 +1,12 @@
+{
+  "grievance_registered": "Grievance registered.",
+  "grievance_assigned": "Grievance assigned.",
+  "sla_warning": "SLA deadline is approaching.",
+  "resolution_proposed": "Resolution proposed. Please review.",
+  "grievance_reopened": "Grievance reopened.",
+  "citizen_information_requested": "Additional details requested for your grievance.",
+  "citizen_reminder": "Reminder: your response is needed on an open grievance.",
+  "resolution_confirmation_reminder": "Reminder: please confirm or dispute the proposed resolution.",
+  "citizen_response_received": "Citizen follow-up response received.",
+  "human_intervention_required": "Urgent human review required for an unanswered grievance."
+}

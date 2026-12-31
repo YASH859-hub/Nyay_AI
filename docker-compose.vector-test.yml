@@ -1,0 +1,23 @@
+name: nyay-saathi-vector-test
+
+services:
+  vector-postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: nyay_vector_test
+      POSTGRES_USER: nyay_vector_test
+      POSTGRES_PASSWORD: nyay_local_vector_password
+    ports:
+      - "127.0.0.1:54330:5432"
+    volumes:
+      - nyay_vector_test_data:/var/lib/postgresql/data
+      - ./scripts/sql/test/init_vector_test.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nyay_vector_test -d nyay_vector_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  nyay_vector_test_data:

@@ -1,0 +1,23 @@
+name: nyay-saathi-identity-test
+
+services:
+  identity-postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: nyay_identity_test
+      POSTGRES_USER: nyay_test
+      POSTGRES_PASSWORD: nyay_local_disposable_password
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - nyay_identity_test_data:/var/lib/postgresql/data
+      - ./scripts/sql/test/init_identity_test.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nyay_test -d nyay_identity_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  nyay_identity_test_data:

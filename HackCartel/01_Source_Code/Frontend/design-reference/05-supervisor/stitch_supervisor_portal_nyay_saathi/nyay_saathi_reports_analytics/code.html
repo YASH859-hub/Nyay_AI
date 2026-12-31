@@ -1,0 +1,864 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nyay Saathi — Reports &amp; Analytics (Nanded District)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'nav-surface': '#0B1528',
+        'nav-surface-elevated': '#13203B',
+        'nav-on-surface': '#F8FAFC',
+        'nav-on-surface-muted': '#94A3B8',
+        'nav-border': '#1E2D4A',
+        'nav-active': '#1D4ED8',
+        'on-nav-active': '#FFFFFF',
+        'success': '#0F766E',
+        'on-success': '#FFFFFF',
+        'success-container': '#CCFBF1',
+        'on-success-container': '#115E59',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'light-primary': '#1D4ED8',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#DBEAFE',
+        'light-on-primary-container': '#1E3A8A',
+        'light-secondary': '#006A61',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#CCFBF1',
+        'light-on-secondary-container': '#005049',
+        'light-tertiary': '#7F2500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFDBCF',
+        'light-on-tertiary-container': '#5C1900',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#F4F6FA',
+        'light-on-background': '#0F172A',
+        'light-surface': '#F4F6FA',
+        'light-surface-dim': '#E2E8F0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F8FAFC',
+        'light-surface-container': '#EFF2F7',
+        'light-surface-container-high': '#E2E8F0',
+        'light-surface-container-highest': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-surface-variant': '#E2E8F0',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#64748B',
+        'light-outline-variant': '#CBD5E1',
+        'light-inverse-surface': '#0F172A',
+        'light-inverse-on-surface': '#F8FAFC',
+        'light-inverse-primary': '#93C5FD',
+        'light-shadow': '#0B1528',
+        'light-scrim': '#000000',
+        'dark-primary': '#93C5FD',
+        'dark-on-primary': '#002682',
+        'dark-primary-container': '#1E3A8A',
+        'dark-on-primary-container': '#DBEAFE',
+        'dark-secondary': '#5EEAD4',
+        'dark-on-secondary': '#003732',
+        'dark-secondary-container': '#0F766E',
+        'dark-on-secondary-container': '#CCFBF1',
+        'dark-tertiary': '#FFB59C',
+        'dark-on-tertiary': '#5C1900',
+        'dark-tertiary-container': '#A73400',
+        'dark-on-tertiary-container': '#FFDBCF',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0B1326',
+        'dark-on-background': '#E2E8F0',
+        'dark-surface': '#0B1326',
+        'dark-surface-dim': '#060E20',
+        'dark-surface-bright': '#1E293B',
+        'dark-surface-container-lowest': '#060E20',
+        'dark-surface-container-low': '#131B2E',
+        'dark-surface-container': '#171F33',
+        'dark-surface-container-high': '#222A3D',
+        'dark-surface-container-highest': '#2D3449',
+        'dark-on-surface': '#E2E8F0',
+        'dark-surface-variant': '#334155',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#94A3B8',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#F8FAFC',
+        'dark-inverse-on-surface': '#0F172A',
+        'dark-inverse-primary': '#1D4ED8',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '24px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['34px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.3px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+
+  <div class="min-h-[1024px] flex flex-col lg:flex-row" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Persistent Midnight Navy Sidebar -->
+    <aside id="sidebar-nav" class="bg-nav-surface text-nav-on-surface w-full lg:w-64 lg:min-h-[1024px] shrink-0 border-b lg:border-b-0 lg:border-r border-nav-border flex flex-col justify-between" data-stitch-vh="lg:min-h-[1024px]===lg:min-h-screen">
+      <div>
+        <!-- Brand Header inside Sidebar -->
+        <div class="h-16 px-gutter-lg flex items-center justify-between border-b border-nav-border">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded bg-nav-active flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-on-nav-active text-headline-md" aria-hidden="true">balance</span>
+            </div>
+            <div>
+              <p class="font-headline text-title-md text-nav-on-surface leading-tight">Nyay Saathi</p>
+              <p class="font-label text-label-sm text-nav-on-surface-muted">Supervisor Portal</p>
+            </div>
+          </div>
+          <button id="mobile-menu-toggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded bg-nav-surface-elevated text-nav-on-surface border border-nav-border">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">menu</span>
+          </button>
+        </div>
+
+        <!-- Primary Navigation -->
+        <nav id="sidebar-links" aria-label="Supervisor Navigation" class="hidden lg:flex flex-col gap-gutter-xs p-gutter-md">
+          <a href="#dashboard" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">dashboard</span>
+            <span>Dashboard</span>
+          </a>
+          <a href="#grievance-overview" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">assignment</span>
+            <span>Grievance Overview</span>
+          </a>
+          <a href="#escalation-management" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">priority_high</span>
+              <span>Escalation Management</span>
+            </span>
+            <span class="px-gutter-sm py-0.5 rounded-full bg-light-error text-light-on-error font-label text-label-sm tabular-nums">4</span>
+          </a>
+          <a href="#officer-management" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">badge</span>
+            <span>Officer Management</span>
+          </a>
+          <a href="#reports-analytics" aria-current="page" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-nav-active text-on-nav-active font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">analytics</span>
+            <span>Reports &amp; Analytics</span>
+          </a>
+          <a href="#notifications" class="flex items-center justify-between px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+              <span>Notifications</span>
+            </span>
+            <span class="px-gutter-sm py-0.5 rounded-full bg-nav-surface-elevated text-nav-on-surface font-label text-label-sm tabular-nums">6</span>
+          </a>
+          <a href="#profile" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-nav-on-surface-muted hover:bg-nav-surface-elevated hover:text-nav-on-surface font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">account_circle</span>
+            <span>Profile</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Scope & Audit Assurance Block -->
+      <div class="hidden lg:block p-gutter-md border-t border-nav-border">
+        <div class="rounded bg-nav-surface-elevated border border-nav-border p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center gap-gutter-xs text-nav-on-surface">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">verified_user</span>
+            <span class="font-label text-label-sm">Authorized Scope</span>
+          </div>
+          <p class="font-body text-body-sm text-nav-on-surface-muted">
+            Nanded District only. Citizen PII masked; all actions logged.
+          </p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Operational Workspace -->
+    <div class="flex-1 flex flex-col min-w-0">
+
+      <!-- Top Midnight Navy Command Header -->
+      <header class="bg-nav-surface text-nav-on-surface border-b border-nav-border h-auto min-h-16 px-gutter-lg py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-nav-surface-elevated border border-nav-border font-label text-label-sm text-nav-on-surface">
+            <span class="material-symbols-outlined text-body-md" aria-hidden="true">location_on</span>
+            <span>Nanded District, Maharashtra</span>
+          </span>
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-nav-active text-on-nav-active font-label text-label-sm">
+            <span>HackFusion Prototype</span>
+          </span>
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">
+            <span class="material-symbols-outlined text-body-sm" aria-hidden="true">science</span>
+            <span>Demo Data Only</span>
+          </span>
+        </div>
+
+        <div class="flex items-center gap-gutter-md">
+          <!-- Notifications Icon Button -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications: 6 unread alerts" class="relative inline-flex items-center justify-center w-9 h-9 rounded bg-nav-surface-elevated text-nav-on-surface border border-nav-border hover:bg-nav-active focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+            <span class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-light-error" aria-hidden="true"></span>
+          </button>
+
+          <!-- Supervisor Account & Role -->
+          <div class="flex items-center gap-gutter-sm pl-gutter-md border-l border-nav-border">
+            <div class="w-9 h-9 rounded-full bg-nav-active text-on-nav-active flex items-center justify-center font-label text-label-lg shrink-0">
+              SD
+            </div>
+            <div class="text-left">
+              <p class="font-label text-label-lg text-nav-on-surface leading-tight">S. Deshmukh</p>
+              <p class="font-body text-body-sm text-nav-on-surface-muted leading-tight">District Supervisor • Nanded</p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Reports & Analytics Content Area -->
+      <main id="reports-analytics" class="flex-1 p-gutter-lg flex flex-col gap-section max-w-7xl w-full mx-auto">
+
+        <!-- Page Heading, Prototype Badge & Export Button -->
+        <section class="flex flex-col lg:flex-row lg:items-end justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs max-w-2xl">
+            <h1 class="font-headline text-headline-lg text-light-on-surface text-balance">Reports &amp; Analytics</h1>
+            <p class="font-body text-body-md text-light-on-surface-variant text-pretty">
+              Understand district grievance performance, departmental efficiency and SLA compliance through clear, actionable insights.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-gutter-sm shrink-0">
+            <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface-variant">
+              <span class="material-symbols-outlined text-body-md text-light-secondary" aria-hidden="true">database</span>
+              <span>Synthetic Demo Data • Prototype</span>
+            </span>
+            <button id="export-prototype-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-sm hover:opacity-90 transition-opacity duration-state-change">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">ios_share</span>
+              <span>Export Report (Prototype)</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Prototype Export Notice (Hidden until clicked) -->
+        <div id="export-notice" hidden role="status" class="bg-warning-container text-on-warning-container border border-light-outline-variant rounded p-gutter-md flex items-start justify-between gap-gutter-md">
+          <div class="flex items-start gap-gutter-sm">
+            <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">info</span>
+            <div class="flex flex-col gap-gutter-xs">
+              <p class="font-label text-label-lg">Prototype Export Preview Only</p>
+              <p class="font-body text-body-sm text-pretty">
+                No real report file has been generated or transmitted to an external government system. In production, exports are restricted to authorised Nanded District supervisory accounts with masked citizen PII.
+              </p>
+            </div>
+          </div>
+          <button id="dismiss-export-btn" type="button" aria-label="Dismiss prototype export notice" class="p-1 rounded hover:bg-light-surface-container-lowest/40">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <!-- 4 Compact KPI Summary Cards -->
+        <section aria-label="District Performance KPIs" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md items-stretch">
+          <!-- Card 1: Total Grievances -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Total Grievances</h2>
+              <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">inbox</span>
+            </header>
+            <p class="font-display text-display-md text-light-on-surface tabular-nums" data-design-text-token="display-md">1,482</p>
+            <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">6 authorised Nanded departments</p>
+          </article>
+
+          <!-- Card 2: Resolution Rate -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Resolution Rate</h2>
+              <span class="material-symbols-outlined text-success text-headline-md" aria-hidden="true">task_alt</span>
+            </header>
+            <p class="font-display text-display-md text-success tabular-nums" data-design-text-token="display-md">79.5%</p>
+            <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">1,178 resolved of 1,482 total</p>
+          </article>
+
+          <!-- Card 3: Pending Grievances -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">Pending Grievances</h2>
+              <span class="material-symbols-outlined text-warning text-headline-md" aria-hidden="true">pending_actions</span>
+            </header>
+            <p class="font-display text-display-md text-warning tabular-nums" data-design-text-token="display-md">246</p>
+            <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Within SLA (excludes 58 overdue)</p>
+          </article>
+
+          <!-- Card 4: SLA Compliance -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-label text-label-lg text-light-on-surface-variant" data-design-text-token="label-lg">SLA Compliance</h2>
+              <span class="material-symbols-outlined text-light-secondary text-headline-md" aria-hidden="true">verified</span>
+            </header>
+            <p class="font-display text-display-md text-light-secondary tabular-nums" data-design-text-token="display-md">87.4%</p>
+            <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Configurable SLA rule (Demo)</p>
+          </article>
+        </section>
+
+        <!-- Compact Filter Section -->
+        <section aria-label="Filter Analytics" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">tune</span>
+              <h2 class="font-headline text-headline-md text-light-on-surface">Filter Reports</h2>
+            </div>
+            <button id="clear-filters-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-light-surface-container text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-high transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">restart_alt</span>
+              <span>Clear Filters</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-md">
+            <!-- Date Range -->
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="filter-date" class="font-label text-label-sm text-light-on-surface-variant">Date Range</label>
+              <select id="filter-date" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                <option value="6m">Last 6 Months (Jul–Dec 2026)</option>
+                <option value="30d">Last 30 Days (Demo)</option>
+                <option value="q4">Q4 2026 (Oct–Dec)</option>
+              </select>
+            </div>
+
+            <!-- Department -->
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="filter-department" class="font-label text-label-sm text-light-on-surface-variant">Department</label>
+              <select id="filter-department" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                <option value="all">All Authorised Departments</option>
+                <option value="Water Supply &amp; Sanitation">Water Supply &amp; Sanitation</option>
+                <option value="Public Works Department (PWD)">Public Works Department (PWD)</option>
+                <option value="Revenue &amp; Land Records">Revenue &amp; Land Records</option>
+                <option value="Municipal Health &amp; Hygiene">Municipal Health &amp; Hygiene</option>
+                <option value="MSEDCL &amp; Street Lighting">MSEDCL &amp; Street Lighting</option>
+                <option value="Rural Development &amp; Panchayat">Rural Development &amp; Panchayat</option>
+              </select>
+            </div>
+
+            <!-- Grievance Status -->
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="filter-status" class="font-label text-label-sm text-light-on-surface-variant">Grievance Status</label>
+              <select id="filter-status" class="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+                <option value="all">All Statuses</option>
+                <option value="Good">SLA Good (85%+)</option>
+                <option value="Needs Attention">Needs Attention (80–84.9%)</option>
+                <option value="Critical">Critical (&lt;80%)</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- Main Analytics: ONLY Two Primary Charts -->
+        <section aria-label="Primary District Analytics" class="grid grid-cols-1 lg:grid-cols-2 gap-gutter-md items-stretch">
+          <!-- Chart A: Grievance Status Distribution (Donut Chart) -->
+          <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md h-full">
+            <header class="flex flex-col gap-gutter-xs">
+              <h2 class="font-headline text-headline-md text-light-on-surface">Grievance Status Distribution</h2>
+              <p class="font-body text-body-sm text-light-on-surface-variant">
+                Mutually exclusive breakdown of 1,482 authorised Nanded District grievances
+              </p>
+            </header>
+
+            <div class="flex flex-col sm:flex-row items-center gap-gutter-lg py-gutter-sm">
+              <!-- Donut SVG (Circumference = 2 * pi * 60 = 377) -->
+              <div class="relative w-44 h-44 shrink-0 flex items-center justify-center">
+                <svg viewBox="0 0 160 160" class="w-44 h-44 -rotate-90" role="img" aria-label="Donut chart: Resolved 79.5%, Pending Within SLA 16.6%, Overdue 3.9%">
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="#EFF2F7" stroke-width="20"></circle>
+                  <!-- Resolved: 79.5% of 377 = 299.7 -->
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="#0F766E" stroke-width="20" stroke-dasharray="299.7 377" stroke-dashoffset="0"></circle>
+                  <!-- Pending Within SLA: 16.6% of 377 = 62.6 -->
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="#1D4ED8" stroke-width="20" stroke-dasharray="62.6 377" stroke-dashoffset="-299.7"></circle>
+                  <!-- Overdue: 3.9% of 377 = 14.7 -->
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="#BA1A1A" stroke-width="20" stroke-dasharray="14.7 377" stroke-dashoffset="-362.3"></circle>
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <span class="font-display text-headline-lg text-light-on-surface tabular-nums">1,482</span>
+                  <span class="font-label text-label-sm text-light-on-surface-variant">Total</span>
+                </div>
+              </div>
+
+              <!-- Exact Numbers and Percentages Beside Chart -->
+              <div class="flex-1 w-full flex flex-col gap-gutter-sm">
+                <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span class="w-3 h-3 rounded-full bg-success shrink-0" aria-hidden="true"></span>
+                    <span class="font-label text-label-lg text-light-on-surface">Resolved</span>
+                  </div>
+                  <div class="text-right font-mono text-mono-sm tabular-nums">
+                    <span class="text-light-on-surface font-semibold">1,178</span>
+                    <span class="text-light-on-surface-variant"> (79.5%)</span>
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span class="w-3 h-3 rounded-full bg-light-primary shrink-0" aria-hidden="true"></span>
+                    <span class="font-label text-label-lg text-light-on-surface">Pending Within SLA</span>
+                  </div>
+                  <div class="text-right font-mono text-mono-sm tabular-nums">
+                    <span class="text-light-on-surface font-semibold">246</span>
+                    <span class="text-light-on-surface-variant"> (16.6%)</span>
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span class="w-3 h-3 rounded-full bg-light-error shrink-0" aria-hidden="true"></span>
+                    <span class="font-label text-label-lg text-light-on-surface">Overdue</span>
+                  </div>
+                  <div class="text-right font-mono text-mono-sm tabular-nums">
+                    <span class="text-light-error font-semibold">58</span>
+                    <span class="text-light-on-surface-variant"> (3.9%)</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Chart B: Monthly Resolution Trend (6-Month Chart) -->
+          <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md h-full">
+            <header class="flex flex-wrap items-start justify-between gap-gutter-sm">
+              <div class="flex flex-col gap-gutter-xs">
+                <h2 class="font-headline text-headline-md text-light-on-surface">Monthly Resolution Trend</h2>
+                <p class="font-body text-body-sm text-light-on-surface-variant">
+                  Six-month comparison of grievances submitted vs. resolved (Jul–Dec 2026)
+                </p>
+              </div>
+              <div class="flex items-center gap-gutter-md">
+                <span class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-light-on-surface-variant">
+                  <span class="w-3 h-3 rounded-sm bg-light-primary" aria-hidden="true"></span>
+                  <span>Submitted</span>
+                </span>
+                <span class="inline-flex items-center gap-gutter-xs font-label text-label-sm text-light-on-surface-variant">
+                  <span class="w-3 h-3 rounded-sm bg-success" aria-hidden="true"></span>
+                  <span>Resolved</span>
+                </span>
+              </div>
+            </header>
+
+            <!-- 6-Month Grouped Bar Chart SVG -->
+            <div class="w-full pt-gutter-xs">
+              <svg viewBox="0 0 520 205" class="w-full h-auto" role="img" aria-label="Six-month bar chart showing Grievances Submitted and Grievances Resolved from July to December 2026">
+                <!-- Horizontal Grid Lines -->
+                <line x1="36" y1="20" x2="508" y2="20" stroke="#CBD5E1" stroke-dasharray="3 3" stroke-width="1"></line>
+                <line x1="36" y1="65" x2="508" y2="65" stroke="#CBD5E1" stroke-dasharray="3 3" stroke-width="1"></line>
+                <line x1="36" y1="110" x2="508" y2="110" stroke="#CBD5E1" stroke-dasharray="3 3" stroke-width="1"></line>
+                <line x1="36" y1="155" x2="508" y2="155" stroke="#CBD5E1" stroke-width="1"></line>
+
+                <!-- Y-Axis Labels (0 to 300) -->
+                <text x="28" y="24" text-anchor="end" fill="#475569" font-size="11" font-family="Spline Sans Mono, monospace">300</text>
+                <text x="28" y="69" text-anchor="end" fill="#475569" font-size="11" font-family="Spline Sans Mono, monospace">200</text>
+                <text x="28" y="114" text-anchor="end" fill="#475569" font-size="11" font-family="Spline Sans Mono, monospace">100</text>
+                <text x="28" y="159" text-anchor="end" fill="#475569" font-size="11" font-family="Spline Sans Mono, monospace">0</text>
+
+                <!-- Jul: Sub 218 (h=98, y=57), Res 176 (h=79, y=76) -->
+                <rect x="52" y="57" width="22" height="98" rx="3" fill="#1D4ED8"></rect>
+                <rect x="78" y="76" width="22" height="79" rx="3" fill="#0F766E"></rect>
+                <text x="63" y="51" text-anchor="middle" fill="#0F172A" font-size="10" font-family="Spline Sans Mono, monospace">218</text>
+                <text x="89" y="70" text-anchor="middle" fill="#0F766E" font-size="10" font-family="Spline Sans Mono, monospace">176</text>
+                <text x="76" y="176" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter, sans-serif">Jul</text>
+
+                <!-- Aug: Sub 234 (h=105, y=50), Res 189 (h=85, y=70) -->
+                <rect x="130" y="50" width="22" height="105" rx="3" fill="#1D4ED8"></rect>
+                <rect x="156" y="70" width="22" height="85" rx="3" fill="#0F766E"></rect>
+                <text x="141" y="44" text-anchor="middle" fill="#0F172A" font-size="10" font-family="Spline Sans Mono, monospace">234</text>
+                <text x="167" y="64" text-anchor="middle" fill="#0F766E" font-size="10" font-family="Spline Sans Mono, monospace">189</text>
+                <text x="154" y="176" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter, sans-serif">Aug</text>
+
+                <!-- Sep: Sub 246 (h=111, y=44), Res 196 (h=88, y=67) -->
+                <rect x="208" y="44" width="22" height="111" rx="3" fill="#1D4ED8"></rect>
+                <rect x="234" y="67" width="22" height="88" rx="3" fill="#0F766E"></rect>
+                <text x="219" y="38" text-anchor="middle" fill="#0F172A" font-size="10" font-family="Spline Sans Mono, monospace">246</text>
+                <text x="245" y="61" text-anchor="middle" fill="#0F766E" font-size="10" font-family="Spline Sans Mono, monospace">196</text>
+                <text x="232" y="176" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter, sans-serif">Sep</text>
+
+                <!-- Oct: Sub 262 (h=118, y=37), Res 205 (h=92, y=63) -->
+                <rect x="286" y="37" width="22" height="118" rx="3" fill="#1D4ED8"></rect>
+                <rect x="312" y="63" width="22" height="92" rx="3" fill="#0F766E"></rect>
+                <text x="297" y="31" text-anchor="middle" fill="#0F172A" font-size="10" font-family="Spline Sans Mono, monospace">262</text>
+                <text x="323" y="57" text-anchor="middle" fill="#0F766E" font-size="10" font-family="Spline Sans Mono, monospace">205</text>
+                <text x="310" y="176" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter, sans-serif">Oct</text>
+
+                <!-- Nov: Sub 254 (h=114, y=41), Res 204 (h=92, y=63) -->
+                <rect x="364" y="41" width="22" height="114" rx="3" fill="#1D4ED8"></rect>
+                <rect x="390" y="63" width="22" height="92" rx="3" fill="#0F766E"></rect>
+                <text x="375" y="35" text-anchor="middle" fill="#0F172A" font-size="10" font-family="Spline Sans Mono, monospace">254</text>
+                <text x="401" y="57" text-anchor="middle" fill="#0F766E" font-size="10" font-family="Spline Sans Mono, monospace">204</text>
+                <text x="388" y="176" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter, sans-serif">Nov</text>
+
+                <!-- Dec: Sub 268 (h=121, y=34), Res 208 (h=94, y=61) -->
+                <rect x="442" y="34" width="22" height="121" rx="3" fill="#1D4ED8"></rect>
+                <rect x="468" y="61" width="22" height="94" rx="3" fill="#0F766E"></rect>
+                <text x="453" y="28" text-anchor="middle" fill="#0F172A" font-size="10" font-family="Spline Sans Mono, monospace">268</text>
+                <text x="479" y="55" text-anchor="middle" fill="#0F766E" font-size="10" font-family="Spline Sans Mono, monospace">208</text>
+                <text x="466" y="176" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter, sans-serif">Dec</text>
+              </svg>
+            </div>
+          </article>
+        </section>
+
+        <!-- Department Performance Comparison Table -->
+        <section aria-label="Department Performance Comparison" class="bg-light-surface-container-lowest border border-light-outline-variant rounded shadow-sm overflow-hidden">
+          <header class="px-gutter-lg py-gutter-md border-b border-light-outline-variant flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div>
+              <h2 class="font-headline text-headline-md text-light-on-surface">Department Performance</h2>
+              <p class="font-body text-body-sm text-light-on-surface-variant">
+                Six authorised Nanded District departments • Totals reconcile to 1,482 grievances
+              </p>
+            </div>
+            <span id="dept-count-badge" class="px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm tabular-nums">
+              Showing 6 of 6 departments
+            </span>
+          </header>
+
+          <div class="w-full overflow-x-auto">
+            <!-- COMPONENT: table-standard -->
+            <div data-component-id="table-standard" data-component-type="table" data-component-variant="standard">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-light-surface-container-low border-b border-light-outline-variant">
+                  <tr>
+                    <th scope="col" class="px-gutter-md py-gutter-sm font-label text-label-sm text-light-on-surface-variant uppercase">
+                      <span data-design-text-token="label-sm">Department</span>
+                    </th>
+                    <th scope="col" class="px-gutter-md py-gutter-sm font-label text-label-sm text-light-on-surface-variant uppercase text-right">
+                      <span data-design-text-token="label-sm">Total Assigned</span>
+                    </th>
+                    <th scope="col" class="px-gutter-md py-gutter-sm font-label text-label-sm text-light-on-surface-variant uppercase text-right">
+                      <span data-design-text-token="label-sm">Resolved</span>
+                    </th>
+                    <th scope="col" class="px-gutter-md py-gutter-sm font-label text-label-sm text-light-on-surface-variant uppercase text-right">
+                      <span data-design-text-token="label-sm">Pending</span>
+                    </th>
+                    <th scope="col" class="px-gutter-md py-gutter-sm font-label text-label-sm text-light-on-surface-variant uppercase text-right">
+                      <span data-design-text-token="label-sm">Overdue</span>
+                    </th>
+                    <th scope="col" class="px-gutter-md py-gutter-sm font-label text-label-sm text-light-on-surface-variant uppercase text-right">
+                      <span data-design-text-token="label-sm">SLA Compliance</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-light-outline-variant">
+                  <tr class="dept-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-dept="Water Supply &amp; Sanitation" data-sla="Needs Attention">
+                    <td class="px-gutter-md py-gutter-sm font-label text-label-lg text-light-on-surface">
+                      <span data-design-text-token="label-lg">Water Supply &amp; Sanitation</span>
+                    </td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">342</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-success tabular-nums text-right">268</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">58</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-error tabular-nums text-right">16</td>
+                    <td class="px-gutter-md py-gutter-sm text-right whitespace-nowrap">
+                      <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums">
+                        84.8% • Needs Attention
+                      </span>
+                    </td>
+                  </tr>
+
+                  <tr class="dept-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-dept="Public Works Department (PWD)" data-sla="Critical">
+                    <td class="px-gutter-md py-gutter-sm font-label text-label-lg text-light-on-surface">
+                      <span data-design-text-token="label-lg">Public Works Department (PWD)</span>
+                    </td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">318</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-success tabular-nums text-right">236</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">64</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-error tabular-nums text-right">18</td>
+                    <td class="px-gutter-md py-gutter-sm text-right whitespace-nowrap">
+                      <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm tabular-nums">
+                        78.2% • Critical
+                      </span>
+                    </td>
+                  </tr>
+
+                  <tr class="dept-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-dept="Revenue &amp; Land Records" data-sla="Needs Attention">
+                    <td class="px-gutter-md py-gutter-sm font-label text-label-lg text-light-on-surface">
+                      <span data-design-text-token="label-lg">Revenue &amp; Land Records</span>
+                    </td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">264</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-success tabular-nums text-right">208</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">44</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-warning tabular-nums text-right">12</td>
+                    <td class="px-gutter-md py-gutter-sm text-right whitespace-nowrap">
+                      <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums">
+                        83.5% • Needs Attention
+                      </span>
+                    </td>
+                  </tr>
+
+                  <tr class="dept-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-dept="Municipal Health &amp; Hygiene" data-sla="Good">
+                    <td class="px-gutter-md py-gutter-sm font-label text-label-lg text-light-on-surface">
+                      <span data-design-text-token="label-lg">Municipal Health &amp; Hygiene</span>
+                    </td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">214</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-success tabular-nums text-right">179</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">30</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant tabular-nums text-right">5</td>
+                    <td class="px-gutter-md py-gutter-sm text-right whitespace-nowrap">
+                      <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm tabular-nums">
+                        91.2% • Good
+                      </span>
+                    </td>
+                  </tr>
+
+                  <tr class="dept-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-dept="MSEDCL &amp; Street Lighting" data-sla="Good">
+                    <td class="px-gutter-md py-gutter-sm font-label text-label-lg text-light-on-surface">
+                      <span data-design-text-token="label-lg">MSEDCL &amp; Street Lighting</span>
+                    </td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">192</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-success tabular-nums text-right">156</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">31</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant tabular-nums text-right">5</td>
+                    <td class="px-gutter-md py-gutter-sm text-right whitespace-nowrap">
+                      <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm tabular-nums">
+                        89.4% • Good
+                      </span>
+                    </td>
+                  </tr>
+
+                  <tr class="dept-row hover:bg-light-surface-container-low transition-colors duration-state-change" data-dept="Rural Development &amp; Panchayat" data-sla="Good">
+                    <td class="px-gutter-md py-gutter-sm font-label text-label-lg text-light-on-surface">
+                      <span data-design-text-token="label-lg">Rural Development &amp; Panchayat</span>
+                    </td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">152</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-success tabular-nums text-right">131</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface tabular-nums text-right">19</td>
+                    <td class="px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant tabular-nums text-right">2</td>
+                    <td class="px-gutter-md py-gutter-sm text-right whitespace-nowrap">
+                      <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm tabular-nums">
+                        94.6% • Good
+                      </span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="empty-filter-state" hidden class="p-gutter-xl text-center flex flex-col items-center gap-gutter-sm border-t border-light-outline-variant">
+            <span class="material-symbols-outlined text-light-outline text-headline-lg" aria-hidden="true">analytics</span>
+            <p class="font-title text-title-md text-light-on-surface">No matching departments in current filter</p>
+            <p class="font-body text-body-sm text-light-on-surface-variant">Clear filters to view all six authorised Nanded District departments.</p>
+          </div>
+        </section>
+
+        <!-- Key Supervisory Insights: Only 3 Insight Cards -->
+        <section aria-label="Key Supervisory Insights" class="flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <h2 class="font-headline text-headline-md text-light-on-surface">Key Supervisory Insights</h2>
+            <span class="font-label text-label-sm text-light-on-surface-variant">Advisory insights only • Human authorisation required for action</span>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-gutter-md items-stretch">
+            <!-- Insight 1: Highest Pending Workload -->
+            <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">AI Advisory Only</span>
+                  <span class="material-symbols-outlined text-warning text-headline-md" aria-hidden="true">trending_up</span>
+                </div>
+                <h3 class="font-title text-title-md text-light-on-surface">Highest Pending Workload</h3>
+                <p class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+                  Public Works Department (PWD) (64 pending) and Water Supply &amp; Sanitation (58 pending) account for nearly half of Nanded District&#39;s 246 pending grievances.
+                </p>
+              </div>
+              <p class="font-label text-label-sm text-light-primary">Suggestion: Review division workload balance</p>
+            </article>
+
+            <!-- Insight 2: Critical SLA Concerns -->
+            <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">Human Sign-Off Required</span>
+                  <span class="material-symbols-outlined text-light-error text-headline-md" aria-hidden="true">report</span>
+                </div>
+                <h3 class="font-title text-title-md text-light-on-surface">Critical SLA Concerns</h3>
+                <p class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+                  Out of 58 overdue cases district-wide, 14 are critical SLA breaches (+72h), led by PWD (18 overdue) and Water Supply &amp; Sanitation (16 overdue).
+                </p>
+              </div>
+              <p class="font-label text-label-sm text-light-error">No automatic reassignment or closure</p>
+            </article>
+
+            <!-- Insight 3: Departments Requiring Attention -->
+            <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-sm h-full">
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-sm">
+                  <span class="px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">AI Advisory Only</span>
+                  <span class="material-symbols-outlined text-light-secondary text-headline-md" aria-hidden="true">domain_verification</span>
+                </div>
+                <h3 class="font-title text-title-md text-light-on-surface">Departments Requiring Attention</h3>
+                <p class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+                  PWD (78.2% SLA) and Revenue &amp; Land Records (83.5% SLA) are below the 85% district benchmark, while Rural Development leads at 94.6%.
+                </p>
+              </div>
+              <p class="font-label text-label-sm text-light-primary">Suggestion: Prioritise weekly SLA review</p>
+            </article>
+          </div>
+        </section>
+
+        <!-- Governance & Prototype Disclaimer Footer -->
+        <footer class="pt-gutter-md border-t border-light-outline-variant flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-sm text-light-on-surface-variant">
+          <p class="font-body text-body-sm text-pretty">
+            <strong>HackFusion Prototype • Synthetic Demonstration Data Only.</strong>
+          </p>
+          <p class="font-label text-label-sm text-balance">
+            Authorised District Scope • No Live Government Database Connection
+          </p>
+        </footer>
+
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var menuToggle = document.getElementById('mobile-menu-toggle');
+      var sidebarLinks = document.getElementById('sidebar-links');
+
+      if (menuToggle && sidebarLinks) {
+        menuToggle.addEventListener('click', function () {
+          var isHidden = sidebarLinks.classList.contains('hidden');
+          if (isHidden) {
+            sidebarLinks.classList.remove('hidden');
+            sidebarLinks.classList.add('flex');
+            menuToggle.setAttribute('aria-expanded', 'true');
+          } else {
+            sidebarLinks.classList.add('hidden');
+            sidebarLinks.classList.remove('flex');
+            menuToggle.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      var exportBtn = document.getElementById('export-prototype-btn');
+      var exportNotice = document.getElementById('export-notice');
+      var dismissExportBtn = document.getElementById('dismiss-export-btn');
+
+      if (exportBtn && exportNotice) {
+        exportBtn.addEventListener('click', function () {
+          exportNotice.hidden = false;
+        });
+      }
+      if (dismissExportBtn && exportNotice) {
+        dismissExportBtn.addEventListener('click', function () {
+          exportNotice.hidden = true;
+        });
+      }
+
+      var deptSelect = document.getElementById('filter-department');
+      var statusSelect = document.getElementById('filter-status');
+      var dateSelect = document.getElementById('filter-date');
+      var clearBtn = document.getElementById('clear-filters-btn');
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.dept-row'));
+      var countBadge = document.getElementById('dept-count-badge');
+      var emptyState = document.getElementById('empty-filter-state');
+
+      function applyFilters() {
+        var dept = deptSelect.value;
+        var sla = statusSelect.value;
+        var visible = 0;
+
+        rows.forEach(function (row) {
+          var rowDept = row.getAttribute('data-dept') || '';
+          var rowSla = row.getAttribute('data-sla') || '';
+          var matchesDept = dept === 'all' || rowDept === dept;
+          var matchesSla = sla === 'all' || rowSla === sla;
+
+          if (matchesDept && matchesSla) {
+            row.hidden = false;
+            visible += 1;
+          } else {
+            row.hidden = true;
+          }
+        });
+
+        countBadge.textContent = 'Showing ' + visible + ' of 6 departments';
+        emptyState.hidden = visible > 0;
+      }
+
+      if (deptSelect) { deptSelect.addEventListener('change', applyFilters); }
+      if (statusSelect) { statusSelect.addEventListener('change', applyFilters); }
+      if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+          dateSelect.value = '6m';
+          deptSelect.value = 'all';
+          statusSelect.value = 'all';
+          applyFilters();
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

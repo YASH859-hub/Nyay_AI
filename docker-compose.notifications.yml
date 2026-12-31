@@ -1,0 +1,237 @@
+name: nyay-saathi-notifications-local
+
+# Isolated disposable local integration stack connecting:
+#   - postgres-tls-init (generates disposable self-signed TLS cert/key in an isolated volume)
+#   - postgres (disposable pgvector/pg17 with TLS enabled, loopback-only host port)
+#   - db-init (single-session psql driver with advisory lock, fresh bootstrap + Migrations 004-010,
+#              and read-only contract verification on restarts — never overwrites existing records)
+#   - backend (http://backend:8000 inside Compose network)
+#   - notification-dispatcher (polling outbox -> n8n)
+#   - sla-monitor (deterministic SLA evaluation -> transactional outbox)
+#   - notification-simulator (http://notification-simulator:8000 inside Compose network)
+#   - n8n (http://n8n:5678 inside Compose network, preserves local workflow volume)
+#
+# Supply disposable secrets via environment variables or a dedicated Compose .env
+# outside Git. Host backend/.env is never mounted and env-file autoloading is disabled
+# inside containers (NYAY_IGNORE_ENV_FILE=true).
+
+services:
+  postgres-tls-init:
+    image: alpine/openssl:3.3.3
+    restart: "no"
+    volumes:
+      - nyay_notifications_pg_tls:/certs
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        if [ ! -s /certs/server.crt ] || [ ! -s /certs/server.key ]; then
+          openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+            -keyout /certs/server.key.tmp \
+            -out /certs/server.crt.tmp \
+            -subj "/CN=postgres" \
+            -addext "subjectAltName=DNS:postgres,DNS:localhost,IP:127.0.0.1"
+          mv /certs/server.key.tmp /certs/server.key
+          mv /certs/server.crt.tmp /certs/server.crt
+        fi
+        chown 999:999 /certs /certs/server.crt /certs/server.key
+        chmod 700 /certs
+        chmod 644 /certs/server.crt
+        chmod 600 /certs/server.key
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    depends_on:
+      postgres-tls-init:
+        condition: service_completed_successfully
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/postgresql/certs/server.crt
+      - -c
+      - ssl_key_file=/etc/postgresql/certs/server.key
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nyay_grievance_test}
+      POSTGRES_USER: ${POSTGRES_USER:-nyay_grievance_test}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nyay_local_disposable_password}
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-54333}:5432"
+    volumes:
+      - nyay_notifications_pg_data:/var/lib/postgresql/data
+      - nyay_notifications_pg_tls:/etc/postgresql/certs:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER:-nyay_grievance_test} -d ${POSTGRES_DB:-nyay_grievance_test}",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  db-init:
+    image: pgvector/pgvector:pg17
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGUSER: ${POSTGRES_USER:-nyay_grievance_test}
+      PGDATABASE: ${POSTGRES_DB:-nyay_grievance_test}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-nyay_local_disposable_password}
+      PGSSLMODE: require
+    volumes:
+      - ./scripts/sql:/sql:ro
+    entrypoint:
+      - psql
+      - -h
+      - postgres
+      - -p
+      - "5432"
+      - -X
+      - -w
+      - -v
+      - ON_ERROR_STOP=1
+      - -f
+      - /sql/test/init_notifications_local.psql
+
+  backend:
+    image: python:3.12-slim
+    working_dir: /workspace
+    volumes:
+      - ./backend/__init__.py:/workspace/backend/__init__.py:ro
+      - ./backend/app:/workspace/backend/app:ro
+      - ./backend/requirements.txt:/workspace/backend/requirements.txt:ro
+      - ./data:/workspace/data:ro
+    command:
+      - sh
+      - -c
+      - pip install --no-cache-dir -r /workspace/backend/requirements.txt && python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      APP_ENV: development
+      PYTHONDONTWRITEBYTECODE: "1"
+      NYAY_IGNORE_ENV_FILE: "true"
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_grievance_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}?sslmode=require
+      TEST_DISPOSABLE_MUTATION: "true"
+      TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
+      NOTIFICATIONS_ENABLED: "true"
+      NOTIFICATION_DISPATCHER_ENABLED: "true"
+      SLA_MONITOR_ENABLED: "true"
+      N8N_BASE_URL: http://n8n:5678
+      N8N_EVENT_SECRET: ${N8N_EVENT_SECRET:?set disposable N8N_EVENT_SECRET}
+      N8N_CALLBACK_SECRET: ${N8N_CALLBACK_SECRET:?set distinct N8N_CALLBACK_SECRET}
+      N8N_WEBHOOK_HEADER_NAME: ${N8N_WEBHOOK_HEADER_NAME:-X-Nyay-Webhook-Key}
+      N8N_WEBHOOK_HEADER_VALUE: ${N8N_WEBHOOK_HEADER_VALUE:?set N8N_WEBHOOK_HEADER_VALUE}
+    ports:
+      - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+
+  notification-dispatcher:
+    image: python:3.12-slim
+    working_dir: /workspace
+    volumes:
+      - ./backend/__init__.py:/workspace/backend/__init__.py:ro
+      - ./backend/app:/workspace/backend/app:ro
+      - ./backend/tests:/workspace/backend/tests:ro
+      - ./backend/requirements.txt:/workspace/backend/requirements.txt:ro
+      - ./scripts:/workspace/scripts:ro
+      - ./data:/workspace/data:ro
+    command:
+      - sh
+      - -c
+      - pip install --no-cache-dir -r /workspace/backend/requirements.txt && python -m scripts.run_notification_dispatcher --worker --poll-interval 5
+    environment:
+      APP_ENV: development
+      PYTHONDONTWRITEBYTECODE: "1"
+      NYAY_IGNORE_ENV_FILE: "true"
+      NYAY_NOTIFICATION_COMPOSE_LOCAL: "true"
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_grievance_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}?sslmode=require
+      TEST_DISPOSABLE_MUTATION: "true"
+      TEST_DATABASE_MARKER: "nyay_grievance_test_v1"
+      NOTIFICATIONS_ENABLED: "true"
+      NOTIFICATION_DISPATCHER_ENABLED: "true"
+      N8N_BASE_URL: http://n8n:5678
+      N8N_EVENT_SECRET: ${N8N_EVENT_SECRET:?set disposable N8N_EVENT_SECRET}
+      N8N_CALLBACK_SECRET: ${N8N_CALLBACK_SECRET:?set distinct N8N_CALLBACK_SECRET}
+      N8N_WEBHOOK_HEADER_NAME: ${N8N_WEBHOOK_HEADER_NAME:-X-Nyay-Webhook-Key}
+      N8N_WEBHOOK_HEADER_VALUE: ${N8N_WEBHOOK_HEADER_VALUE:?set N8N_WEBHOOK_HEADER_VALUE}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+      n8n:
+        condition: service_started
+
+  sla-monitor:
+    image: python:3.12-slim
+    working_dir: /workspace
+    volumes:
+      - ./backend/__init__.py:/workspace/backend/__init__.py:ro
+      - ./backend/app:/workspace/backend/app:ro
+      - ./backend/requirements.txt:/workspace/backend/requirements.txt:ro
+      - ./scripts:/workspace/scripts:ro
+      - ./data:/workspace/data:ro
+    command:
+      - sh
+      - -c
+      - pip install --no-cache-dir -r /workspace/backend/requirements.txt && python -m scripts.run_sla_monitor --worker --interval 60
+    environment:
+      APP_ENV: development
+      PYTHONDONTWRITEBYTECODE: "1"
+      NYAY_IGNORE_ENV_FILE: "true"
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nyay_grievance_test}:${POSTGRES_PASSWORD:-nyay_local_disposable_password}@postgres:5432/${POSTGRES_DB:-nyay_grievance_test}?sslmode=require
+      NOTIFICATIONS_ENABLED: "true"
+      SLA_MONITOR_ENABLED: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+
+  notification-simulator:
+    image: python:3.12-slim
+    working_dir: /workspace
+    volumes:
+      - ./backend/__init__.py:/workspace/backend/__init__.py:ro
+      - ./backend/app:/workspace/backend/app:ro
+      - ./backend/requirements.txt:/workspace/backend/requirements.txt:ro
+      - ./automation/n8n/templates:/workspace/automation/n8n/templates:ro
+      - nyay_simulator_sqlite:/workspace/work
+    command:
+      - sh
+      - -c
+      - pip install --no-cache-dir -r /workspace/backend/requirements.txt && python -m uvicorn backend.app.automation.mock_api:app --host 0.0.0.0 --port 8000
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      NYAY_IGNORE_ENV_FILE: "true"
+      N8N_EVENT_SECRET: ${N8N_EVENT_SECRET:?set disposable N8N_EVENT_SECRET}
+      N8N_CALLBACK_SECRET: ${N8N_CALLBACK_SECRET:?set distinct N8N_CALLBACK_SECRET}
+      N8N_SIMULATOR_DB: /workspace/work/notification-simulator.sqlite
+      SIMULATE_SMS_FAILURE: ${SIMULATE_SMS_FAILURE:-0}
+
+  n8n:
+    image: n8nio/n8n:1.90.2
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set persistent N8N_ENCRYPTION_KEY}
+      WEBHOOK_URL: http://n8n:5678/
+      EXECUTIONS_DATA_SAVE_ON_ERROR: none
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+    ports:
+      - "127.0.0.1:${N8N_HOST_PORT:-5678}:5678"
+    volumes:
+      - nyay_n8n_data:/home/node/.n8n
+
+volumes:
+  nyay_notifications_pg_data:
+  nyay_notifications_pg_tls:
+  nyay_simulator_sqlite:
+  nyay_n8n_data:
+    external: false

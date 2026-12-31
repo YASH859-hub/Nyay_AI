@@ -1,0 +1,397 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nyay Saathi – Unified Grievance Portal</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0F2744',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#EBF1FF',
+        'on-primary-container': '#0F2744',
+        'citizen': '#0F766E',
+        'on-citizen': '#FFFFFF',
+        'citizen-container': '#E6F7F5',
+        'on-citizen-container': '#003733',
+        'citizen-terracotta': '#B44B27',
+        'on-citizen-terracotta': '#FFFFFF',
+        'citizen-ivory': '#FAF6F0',
+        'citizen-ivory-card': '#FFFDF9',
+        'citizen-charcoal': '#1F2421',
+        'citizen-charcoal-muted': '#4A524D',
+        'citizen-green': '#2E6F40',
+        'on-citizen-green': '#FFFFFF',
+        'citizen-green-soft': '#E8F3EC',
+        'on-citizen-green-soft': '#1B4326',
+        'officer': '#1D4ED8',
+        'on-officer': '#FFFFFF',
+        'officer-container': '#EBF0FF',
+        'on-officer-container': '#002682',
+        'supervisor': '#6D28D9',
+        'on-supervisor': '#FFFFFF',
+        'supervisor-container': '#F3EAFF',
+        'on-supervisor-container': '#250059',
+        'saffron-accent': '#EA580C',
+        'surface': '#F8FAFC',
+        'on-surface': '#0F172A',
+        'surface-container-lowest': '#FFFFFF',
+        'surface-container-low': '#F1F5F9',
+        'surface-container': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#64748B',
+        'outline-variant': '#CBD5E1',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Text"', 'sans-serif'],
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['38px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+
+  <div class="min-h-[1024px] flex flex-col relative overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Compact Dark Navy Government-Style Navbar -->
+    <header class="bg-primary text-on-primary border-b border-on-primary/10 relative z-20 shrink-0">
+      <div class="max-w-[1280px] mx-auto px-gutter-xl h-14 flex items-center justify-between gap-gutter-lg">
+        <!-- Brand: Nyay Saathi Shield Logo & Title -->
+        <a href="Landing.html" class="flex items-center gap-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-on-primary rounded-sm">
+          <div class="w-9 h-9 rounded-md bg-on-primary/10 border border-on-primary/20 flex items-center justify-center shrink-0">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 2L4 5.5V11.5C4 16.5 7.4 21.1 12 22.5C16.6 21.1 20 16.5 20 11.5V5.5L12 2Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"></path>
+              <path d="M12 7V15M8.5 10.5H15.5M9.5 15H14.5" stroke="#EA580C" stroke-width="1.75" stroke-linecap="round"></path>
+            </svg>
+          </div>
+          <div class="flex flex-col">
+            <span class="font-headline text-title-md text-on-primary leading-tight" data-design-text-token="title-md" data-i18n="brandTitle">Nyay Saathi</span>
+            <span class="font-body text-body-sm text-on-primary/80" data-design-text-token="body-sm" data-i18n="brandSub">Public Grievance Redressal Portal</span>
+          </div>
+        </a>
+
+        <!-- Primary Navigation -->
+        <nav aria-label="Primary Navigation" class="hidden md:flex items-center gap-gutter-xl">
+          <a href="Landing.html" class="font-label text-label-lg text-on-primary border-b-2 border-saffron-accent py-1 transition-colors duration-state-change" data-design-text-token="label-lg" data-i18n="navHome">Home</a>
+          <a href="#about" class="font-label text-label-lg text-on-primary/80 hover:text-on-primary py-1 transition-colors duration-state-change" data-design-text-token="label-lg" data-i18n="navAbout">About</a>
+          <a href="#how-it-works" class="font-label text-label-lg text-on-primary/80 hover:text-on-primary py-1 transition-colors duration-state-change" data-design-text-token="label-lg" data-i18n="navHow">How It Works</a>
+          <a href="#contact" class="font-label text-label-lg text-on-primary/80 hover:text-on-primary py-1 transition-colors duration-state-change" data-design-text-token="label-lg" data-i18n="navContact">Contact</a>
+        </nav>
+
+        <!-- Language Selector -->
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[18px] text-on-primary/80" aria-hidden="true">translate</span>
+          <label for="lang-select" class="sr-only">Language</label>
+          <select id="lang-select" class="bg-on-primary/10 text-on-primary border border-on-primary/25 rounded-sm px-2.5 py-1 font-label text-label-md focus:outline-none focus:ring-2 focus:ring-on-primary/50 cursor-pointer">
+            <option value="en" class="text-on-surface bg-surface-container-lowest">English</option>
+            <option value="hi" class="text-on-surface bg-surface-container-lowest">हिन्दी (Hindi)</option>
+            <option value="mr" class="text-on-surface bg-surface-container-lowest">मराठी (Marathi)</option>
+          </select>
+        </div>
+      </div>
+    </header>
+
+    <!-- Vertically & Horizontally Centered Single-Viewport Hero + Portal Entry Composition -->
+    <main class="relative flex-1 flex items-center justify-center overflow-hidden">
+      <!-- Nanded District Collector Office Background Image (Predominantly Right-Aligned) -->
+      <div class="absolute inset-0 z-0 pointer-events-none">
+        <img src="images/image_1.png" alt="Nanded District Collector Office building with Marathi signboard and Indian National Flag" class="w-full h-full object-cover object-[85%_center]">
+        <!-- Balanced white/blue directional overlay keeping left side clean for text and right side clear for the building & flag -->
+        <div class="absolute inset-0 bg-gradient-to-r from-surface/95 via-surface/85 to-primary/10"></div>
+        <div class="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-surface/90 via-surface/60 to-transparent"></div>
+      </div>
+
+      <!-- Centered Foreground Content Container -->
+      <div class="relative z-10 max-w-[1200px] w-full mx-auto px-gutter-xl py-gutter-md flex flex-col gap-gutter-lg">
+
+        <!-- Upper Hero Split: Left Copy + Benefit Indicators | Right Open Window for Nanded Building & Flag -->
+        <div class="grid grid-cols-12 items-center gap-gutter-lg">
+          <div class="col-span-12 lg:col-span-7 flex flex-col gap-3">
+            <div class="inline-flex items-center gap-2 self-start px-3 py-1 rounded-full bg-primary-container border border-outline-variant text-on-primary-container">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">account_balance</span>
+              <span class="font-label text-label-md" data-design-text-token="label-md" data-i18n="heroBadge">District Public Grievance Redressal System</span>
+            </div>
+
+            <h1 class="font-headline text-display-lg text-primary text-balance" data-design-text-token="display-lg" data-i18n="heroTitle">
+              Nyay Saathi – Unified Grievance Portal
+            </h1>
+
+            <p class="font-body text-body-lg text-on-surface max-w-xl text-pretty" data-design-text-token="body-lg" data-i18n="heroDesc">
+              A single, accountable digital platform connecting citizens with district administration for transparent, time-bound, and verifiable resolution of public grievances.
+            </p>
+
+            <!-- Three Benefit Indicators -->
+            <div class="flex flex-wrap items-center gap-3 pt-1">
+              <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container-lowest/95 border border-outline-variant shadow-sm">
+                <span class="material-symbols-outlined text-[18px] text-citizen" aria-hidden="true">edit_document</span>
+                <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md" data-i18n="benefit1">Register Grievances</span>
+              </div>
+              <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container-lowest/95 border border-outline-variant shadow-sm">
+                <span class="material-symbols-outlined text-[18px] text-officer" aria-hidden="true">manage_search</span>
+                <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md" data-i18n="benefit2">Track Status</span>
+              </div>
+              <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container-lowest/95 border border-outline-variant shadow-sm">
+                <span class="material-symbols-outlined text-[18px] text-supervisor" aria-hidden="true">verified_user</span>
+                <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md" data-i18n="benefit3">Transparent Resolution</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right column intentionally open so Nanded Collectorate architecture, Marathi signboard, and Indian Flag remain unobstructed -->
+          <div class="hidden lg:block lg:col-span-5" aria-hidden="true"></div>
+        </div>
+
+        <!-- Prominent Three Role-Coded Portal Cards -->
+        <section aria-label="Portal Access" class="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
+
+          <!-- Citizen Portal Card (Teal/Green) -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-surface-container-lowest border border-outline-variant rounded-xl p-gutter-md shadow-md flex flex-col justify-between gap-3 hover:border-citizen transition-colors duration-state-change">
+            <div class="flex flex-col gap-2">
+              <header class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-lg bg-citizen-container text-on-citizen-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">person</span>
+                </div>
+                <div>
+                  <h2 class="font-headline text-title-lg text-on-surface" data-design-text-token="title-lg" data-i18n="citizenTitle">Citizen Portal</h2>
+                  <p class="font-body text-body-sm text-citizen" data-design-text-token="body-sm" data-i18n="citizenTag">Public Applicants &amp; Residents</p>
+                </div>
+              </header>
+              <p class="font-body text-body-md text-on-surface-variant text-pretty" data-design-text-token="body-md" data-i18n="citizenDesc">
+                Submit new grievances, attach supporting documents, and track live status updates from filing to closure.
+              </p>
+            </div>
+            <footer>
+              <a href="../citizen-login/CitizenLogin.html" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-citizen text-on-citizen font-label text-label-lg hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-citizen transition-opacity duration-state-change">
+                <span data-design-text-token="label-lg" data-i18n="citizenBtn">Citizen Login</span>
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
+              </a>
+            </footer>
+          </article>
+
+          <!-- Officer Portal Card (Blue) -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-surface-container-lowest border border-outline-variant rounded-xl p-gutter-md shadow-md flex flex-col justify-between gap-3 hover:border-officer transition-colors duration-state-change">
+            <div class="flex flex-col gap-2">
+              <header class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-lg bg-officer-container text-on-officer-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">badge</span>
+                </div>
+                <div>
+                  <h2 class="font-headline text-title-lg text-on-surface" data-design-text-token="title-lg" data-i18n="officerTitle">Officer Portal</h2>
+                  <p class="font-body text-body-sm text-officer" data-design-text-token="body-sm" data-i18n="officerTag">Departmental Nodal Officers</p>
+                </div>
+              </header>
+              <p class="font-body text-body-md text-on-surface-variant text-pretty" data-design-text-token="body-md" data-i18n="officerDesc">
+                Inspect assigned district complaints, record field verification remarks, and issue official redressal orders.
+              </p>
+            </div>
+            <footer>
+              <a href="../officer-login/OfficerLogin.html" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-officer text-on-officer font-label text-label-lg hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-officer transition-opacity duration-state-change">
+                <span data-design-text-token="label-lg" data-i18n="officerBtn">Officer Login</span>
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
+              </a>
+            </footer>
+          </article>
+
+          <!-- Supervisor Portal Card (Purple) -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-surface-container-lowest border border-outline-variant rounded-xl p-gutter-md shadow-md flex flex-col justify-between gap-3 hover:border-supervisor transition-colors duration-state-change">
+            <div class="flex flex-col gap-2">
+              <header class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-lg bg-supervisor-container text-on-supervisor-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">assured_workload</span>
+                </div>
+                <div>
+                  <h2 class="font-headline text-title-lg text-on-surface" data-design-text-token="title-lg" data-i18n="supervisorTitle">Supervisor Portal</h2>
+                  <p class="font-body text-body-sm text-supervisor" data-design-text-token="body-sm" data-i18n="supervisorTag">District Oversight &amp; Escalation</p>
+                </div>
+              </header>
+              <p class="font-body text-body-md text-on-surface-variant text-pretty" data-design-text-token="body-md" data-i18n="supervisorDesc">
+                Review escalated cases, monitor department resolution timelines, and oversee district-level compliance.
+              </p>
+            </div>
+            <footer>
+              <a href="../supervisor-login/SupervisorLogin.html" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-supervisor text-on-supervisor font-label text-label-lg hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-supervisor transition-opacity duration-state-change">
+                <span data-design-text-token="label-lg" data-i18n="supervisorBtn">Supervisor Login</span>
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
+              </a>
+            </footer>
+          </article>
+
+        </section>
+
+      </div>
+    </main>
+
+  </div>
+
+  <script>
+    (function () {
+      const translations = {
+        en: {
+          brandTitle: 'Nyay Saathi',
+          brandSub: 'Public Grievance Redressal Portal',
+          navHome: 'Home',
+          navAbout: 'About',
+          navHow: 'How It Works',
+          navContact: 'Contact',
+          heroBadge: 'District Public Grievance Redressal System',
+          heroTitle: 'Nyay Saathi – Unified Grievance Portal',
+          heroDesc: 'A single, accountable digital platform connecting citizens with district administration for transparent, time-bound, and verifiable resolution of public grievances.',
+          benefit1: 'Register Grievances',
+          benefit2: 'Track Status',
+          benefit3: 'Transparent Resolution',
+          citizenTitle: 'Citizen Portal',
+          citizenTag: 'Public Applicants & Residents',
+          citizenDesc: 'Submit new grievances, attach supporting documents, and track live status updates from filing to closure.',
+          citizenBtn: 'Citizen Login',
+          officerTitle: 'Officer Portal',
+          officerTag: 'Departmental Nodal Officers',
+          officerDesc: 'Inspect assigned district complaints, record field verification remarks, and issue official redressal orders.',
+          officerBtn: 'Officer Login',
+          supervisorTitle: 'Supervisor Portal',
+          supervisorTag: 'District Oversight & Escalation',
+          supervisorDesc: 'Review escalated cases, monitor department resolution timelines, and oversee district-level compliance.',
+          supervisorBtn: 'Supervisor Login'
+        },
+        hi: {
+          brandTitle: 'न्याय साथी',
+          brandSub: 'जन शिकायत निवारण पोर्टल',
+          navHome: 'मुख्य पृष्ठ',
+          navAbout: 'परिचय',
+          navHow: 'कार्यप्रणाली',
+          navContact: 'संपर्क',
+          heroBadge: 'जिला जन शिकायत निवारण प्रणाली',
+          heroTitle: 'न्याय साथी – एकीकृत शिकायत पोर्टल',
+          heroDesc: 'पारदर्शी, समयबद्ध और सत्यापित जन शिकायत निवारण के लिए नागरिकों और जिला प्रशासन को जोड़ने वाला एकीकृत डिजिटल मंच।',
+          benefit1: 'शिकायत दर्ज करें',
+          benefit2: 'स्थिति ट्रैक करें',
+          benefit3: 'पारदर्शी समाधान',
+          citizenTitle: 'नागरिक पोर्टल',
+          citizenTag: 'नागरिक एवं आवेदक',
+          citizenDesc: 'नई शिकायतें दर्ज करें, सहायक दस्तावेज़ संलग्न करें और समाधान की लाइव स्थिति देखें।',
+          citizenBtn: 'नागरिक लॉगिन',
+          officerTitle: 'अधिकारी पोर्टल',
+          officerTag: 'विभागीय नोडल अधिकारी',
+          officerDesc: 'आवंटित शिकायतों की समीक्षा करें, जांच टिप्पणी दर्ज करें और आधिकारिक निवारण आदेश जारी करें।',
+          officerBtn: 'अधिकारी लॉगिन',
+          supervisorTitle: 'पर्यवेक्षक पोर्टल',
+          supervisorTag: 'जिला निगरानी एवं एस्केलेशन',
+          supervisorDesc: 'उच्च स्तरीय मामलों की समीक्षा करें और विभागों की समयबद्ध निवारण प्रगति की निगरानी करें।',
+          supervisorBtn: 'पर्यवेक्षक लॉगिन'
+        },
+        mr: {
+          brandTitle: 'न्याय साथी',
+          brandSub: 'सार्वजनिक तक्रार निवारण पोर्टल',
+          navHome: 'मुख्यपृष्ठ',
+          navAbout: 'माहिती',
+          navHow: 'कार्यपद्धती',
+          navContact: 'संपर्क',
+          heroBadge: 'जिल्हा सार्वजनिक तक्रार निवारण प्रणाली',
+          heroTitle: 'न्याय साथी – एकात्मिक तक्रार पोर्टल',
+          heroDesc: 'पारदर्शक, वेळेत आणि जबाबदार तक्रार निवारणासाठी नागरिक आणि जिल्हा प्रशासनाला जोडणारे एकसंध डिजिटल व्यासपीठ.',
+          benefit1: 'तक्रार नोंदवा',
+          benefit2: 'स्थिती तपासा',
+          benefit3: 'पारदर्शक निवारण',
+          citizenTitle: 'नागरिक पोर्टल',
+          citizenTag: 'नागरिक व अर्जदार',
+          citizenDesc: 'नवीन तक्रारी नोंदवा, आवश्यक कागदपत्रे जोडा आणि तक्रारीची सद्यस्थिती पहा.',
+          citizenBtn: 'नागरिक लॉगिन',
+          officerTitle: 'अधिकारी पोर्टल',
+          officerTag: 'विभागीय नोडल अधिकारी',
+          officerDesc: 'नेमलेल्या तक्रारींची तपासणी करा, अभिप्राय नोंदवा आणि अधिकृत निवारण आदेश जारी करा.',
+          officerBtn: 'अधिकारी लॉगिन',
+          supervisorTitle: 'पर्यवेक्षक पोर्टल',
+          supervisorTag: 'जिल्हा देखरेख व नियंत्रण',
+          supervisorDesc: 'प्रलंबित व वरिष्ठ स्तरावरील प्रकरणांचा आढावा घ्या आणि वेळेत निवारणावर लक्ष ठेवा.',
+          supervisorBtn: 'पर्यवेक्षक लॉगिन'
+        }
+      };
+
+      const select = document.getElementById('lang-select');
+      if (select) {
+        select.addEventListener('change', function (e) {
+          const lang = translations[e.target.value] || translations.en;
+          document.querySelectorAll('[data-i18n]').forEach(function (el) {
+            const key = el.getAttribute('data-i18n');
+            if (lang[key]) el.textContent = lang[key];
+          });
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
