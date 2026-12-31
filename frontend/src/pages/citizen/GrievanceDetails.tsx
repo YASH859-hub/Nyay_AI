@@ -471,6 +471,15 @@ export default function GrievanceDetails() {
                   showVoiceSelector
                   language={resolutionSpeechText?.playback_language}
                   preferredLanguage={detail.original_language}
+                  speechSource={
+                    !detail.is_sensitive && !detail.identity_hiding
+                      ? {
+                          kind: "resolution_summary",
+                          grievanceId: detail.grievance_id,
+                          language: detail.original_language,
+                        }
+                      : undefined
+                  }
                   text={
                     resolutionSpeechText?.playback_text ??
                     detail.resolution.public_resolution_summary
@@ -536,6 +545,11 @@ export default function GrievanceDetails() {
                   <SpeakButton
                     compact
                     preferredLanguage={voiceDetectedLanguage ?? detail.original_language}
+                    speechSource={{
+                      kind: "ui_message",
+                      messageKey: "resolution_decision_prompt",
+                      language: voiceDetectedLanguage ?? detail.original_language,
+                    }}
                     text="Say whether you accept the resolution, want to dispute it, or want to reopen the grievance. Nothing is submitted until you confirm."
                   />
                 </div>

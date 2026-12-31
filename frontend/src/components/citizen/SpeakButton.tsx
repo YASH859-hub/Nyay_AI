@@ -1,7 +1,13 @@
-import { useEffect, useId, useState } from "react";
-import { RotateCcw, Square, Volume2 } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { LoaderCircle, RotateCcw, Square, Volume2 } from "lucide-react";
+import { citizenApi, type CitizenSpeechSource } from "../../api/citizen";
 import { useLanguage } from "../../i18n/LanguageContext";
 import type { Language } from "../../i18n/translations";
+import {
+  isAbortError,
+  playBase64Audio,
+  type ActiveAudioHandle,
+} from "../../utils/serverSpeechPlayback";
 import {
   getSpeechCapability,
   resolveTextSpeechLanguage,
@@ -16,6 +22,8 @@ type SpeakButtonProps = {
   language?: Language;
   /** Preferred language of the citizen or grievance (e.g. `detail.original_language` or detected STT language). */
   preferredLanguage?: Language;
+  /** Optional allowlisted server-side TTS source used when exact Indian browser voices are unavailable. */
+  speechSource?: CitizenSpeechSource;
   label?: string;
   compact?: boolean;
   showVoiceSelector?: boolean;
@@ -83,6 +91,7 @@ export default function SpeakButton({
   text,
   language: explicitLanguage,
   preferredLanguage,
+  speechSource,
   label,
   compact = false,
   showVoiceSelector = false,
@@ -99,10 +108,23 @@ export default function SpeakButton({
   const uiCopy = LABELS[effectivePreferred];
   const selectId = useId();
   const [speaking, setSpeaking] = useState(false);
+  const [loadingAudio, setLoadingAudio] = useState(false);
   const [hasPlayed, setHasPlayed] = useState(false);
   const [notice, setNotice] = useState("");
+  const [serverVoiceLabel, setServerVoiceLabel] = useState("");
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>("");
   const [capability, setCapability] = useState(() => getSpeechCapability(playbackLang));
+  const abortRef = useRef<AbortController | null>(null);
+  const serverAudioRef = useRef<ActiveAudioHandle | null>(null);
+
+  const stopAllPlayback = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    serverAudioRef.current?.stop();
+    serverAudioRef.current = null;
+    stopSpeaking();
+    setLoadingAudio(false);
+  };
 
   useEffect(() => {
     const refresh = () => {
@@ -110,19 +132,30 @@ export default function SpeakButton({
     };
     refresh();
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      return;
+      return () => {
+        abortRef.current?.abort();
+        abortRef.current = null;
+        serverAudioRef.current?.stop();
+        serverAudioRef.current = null;
+      };
     }
     const synth = window.speechSynthesis;
     synth.addEventListener?.("voiceschanged", refresh);
     return () => {
       synth.removeEventListener?.("voiceschanged", refresh);
+      abortRef.current?.abort();
+      abortRef.current = null;
+      serverAudioRef.current?.stop();
+      serverAudioRef.current = null;
       stopSpeaking();
     };
   }, [playbackLang, selectedVoiceURI]);
 
   if (!text.trim()) return null;
 
-  const playbackUnavailable = !capability.supported || !capability.hasAnyLanguageVoice;
+  const canUseServerTts = Boolean(speechSource);
+  const playbackUnavailable =
+    !canUseServerTts && (!capability.supported || !capability.hasAnyLanguageVoice);
 
   const translationNotice = resolved.translationMissing
     ? uiCopy.translationMissing(LANG_DISPLAY_NAME[effectivePreferred])
@@ -133,21 +166,17 @@ export default function SpeakButton({
       ? uiCopy.autoMatchedVoice(capability.voiceName, capability.matchedLang)
       : uiCopy.autoVoice(requestedLocale);
 
-  function handleToggle() {
-    if (speaking) {
-      stopSpeaking();
-      setSpeaking(false);
-      return;
-    }
+  const activeNeutralVoiceLabel =
+    serverVoiceLabel ||
+    (capability.voiceName && capability.matchedLang
+      ? `${capability.voiceName} (${capability.matchedLang})`
+      : "");
 
-    if (playbackUnavailable) {
-      return;
-    }
-
-    setNotice("");
+  function playWithBrowserVoice(): boolean {
     const started = speakText(text, playbackLang, {
       preferredVoiceURI: selectedVoiceURI || null,
       onStart: () => {
+        setServerVoiceLabel("");
         setSpeaking(true);
         setHasPlayed(true);
       },
@@ -166,16 +195,95 @@ export default function SpeakButton({
     if (!started) {
       setSpeaking(false);
     }
+    return started;
   }
 
-  const buttonText = speaking
-    ? uiCopy.stop
-    : hasPlayed
-      ? uiCopy.replay
-      : label ?? uiCopy.listen;
+  async function handleToggle() {
+    if (speaking || loadingAudio) {
+      stopAllPlayback();
+      setSpeaking(false);
+      return;
+    }
+
+    if (playbackUnavailable) {
+      return;
+    }
+
+    setNotice("");
+    const currentCap = getSpeechCapability(playbackLang, selectedVoiceURI || null);
+    setCapability(currentCap);
+
+    // 1. Always prefer an exact installed Indian browser voice or explicit user selection.
+    if (currentCap.hasExactVoice || (selectedVoiceURI && currentCap.hasAnyLanguageVoice)) {
+      playWithBrowserVoice();
+      return;
+    }
+
+    // 2. Otherwise use approved server-side TTS for the same language when authorized source is supplied.
+    if (speechSource) {
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setLoadingAudio(true);
+      try {
+        const res = await citizenApi.synthesizeSpeech(speechSource, controller.signal);
+        if (controller.signal.aborted) {
+          return;
+        }
+        const data = res.data;
+        if (data.available && data.audio_base64 && data.content_type) {
+          setLoadingAudio(false);
+          const handle = playBase64Audio(data.audio_base64, data.content_type, {
+            onStart: () => {
+              setServerVoiceLabel(`Sarvam (${data.locale})`);
+              setSpeaking(true);
+              setHasPlayed(true);
+            },
+            onEnd: () => {
+              serverAudioRef.current = null;
+              setSpeaking(false);
+            },
+            onError: () => {
+              serverAudioRef.current = null;
+              setSpeaking(false);
+              setNotice(uiCopy.failed);
+            },
+          });
+          serverAudioRef.current = handle;
+          return;
+        }
+      } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) {
+          return;
+        }
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setLoadingAudio(false);
+        }
+      }
+
+      // Safe fallback to same-language regional browser voice only (never cross-language).
+      if (currentCap.hasAnyLanguageVoice) {
+        playWithBrowserVoice();
+      } else {
+        setNotice(uiCopy.unavailableLabel(requestedLocale));
+      }
+      return;
+    }
+
+    // 3. No server source supplied -> same-language browser voice fallback only.
+    playWithBrowserVoice();
+  }
+
+  const buttonText =
+    speaking || loadingAudio
+      ? uiCopy.stop
+      : hasPlayed
+        ? uiCopy.replay
+        : label ?? uiCopy.listen;
 
   const buttonAriaLabel =
-    playbackUnavailable && !speaking
+    playbackUnavailable && !speaking && !loadingAudio
       ? `${buttonText} — ${uiCopy.unavailableLabel(requestedLocale)}`
       : buttonText;
 
@@ -191,16 +299,14 @@ export default function SpeakButton({
       <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
         <button
           type="button"
-          onClick={handleToggle}
-          disabled={playbackUnavailable && !speaking}
+          onClick={() => void handleToggle()}
+          disabled={playbackUnavailable && !speaking && !loadingAudio}
           aria-label={buttonAriaLabel}
-          aria-pressed={speaking}
+          aria-pressed={speaking || loadingAudio}
           title={
-            playbackUnavailable && !speaking
+            playbackUnavailable && !speaking && !loadingAudio
               ? uiCopy.unavailableLabel(requestedLocale)
-              : capability.voiceName && capability.matchedLang
-                ? `${capability.voiceName} (${capability.matchedLang})`
-                : undefined
+              : activeNeutralVoiceLabel || undefined
           }
           style={{
             display: "inline-flex",
@@ -208,20 +314,31 @@ export default function SpeakButton({
             gap: 5,
             padding: compact ? "3px 8px" : "5px 10px",
             borderRadius: 8,
-            border: playbackUnavailable && !speaking ? "1px solid #e2e8f0" : "1px solid #bfdbfe",
+            border:
+              playbackUnavailable && !speaking && !loadingAudio
+                ? "1px solid #e2e8f0"
+                : "1px solid #bfdbfe",
             background:
-              playbackUnavailable && !speaking
+              playbackUnavailable && !speaking && !loadingAudio
                 ? "#f8fafc"
-                : speaking
+                : speaking || loadingAudio
                   ? "#dbeafe"
                   : "#fff",
-            color: playbackUnavailable && !speaking ? "#64748b" : "#1e40af",
-            cursor: playbackUnavailable && !speaking ? "not-allowed" : "pointer",
+            color:
+              playbackUnavailable && !speaking && !loadingAudio
+                ? "#64748b"
+                : "#1e40af",
+            cursor:
+              playbackUnavailable && !speaking && !loadingAudio
+                ? "not-allowed"
+                : "pointer",
             fontSize: compact ? "0.74rem" : "0.82rem",
             fontWeight: 600,
           }}
         >
-          {speaking ? (
+          {loadingAudio ? (
+            <LoaderCircle size={compact ? 11 : 13} aria-hidden="true" />
+          ) : speaking ? (
             <Square size={compact ? 11 : 13} aria-hidden="true" />
           ) : hasPlayed ? (
             <RotateCcw size={compact ? 11 : 13} aria-hidden="true" />
@@ -230,7 +347,7 @@ export default function SpeakButton({
           )}
           <span>{buttonText}</span>
         </button>
-        {!showVoiceSelector && capability.voiceName && capability.matchedLang && (
+        {!showVoiceSelector && activeNeutralVoiceLabel && (
           <span
             style={{
               fontSize: compact ? "0.69rem" : "0.73rem",
@@ -238,7 +355,7 @@ export default function SpeakButton({
               lineHeight: 1.25,
             }}
           >
-            {capability.voiceName} ({capability.matchedLang})
+            {activeNeutralVoiceLabel}
           </span>
         )}
         {showVoiceSelector && capability.availableVoices.length > 0 && (

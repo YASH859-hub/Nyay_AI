@@ -146,6 +146,10 @@ class Settings(BaseSettings):
     gemini_timeout_seconds: float = Field(default=20.0, gt=0.0, le=120.0)
     gemini_thinking_budget: int | None = Field(default=0, ge=0, le=24576)
     sarvam_api_key: SecretStr | None = Field(default=None, repr=False)
+    sarvam_tts_enabled: bool = False
+    sarvam_tts_model: str = "bulbul:v3"
+    sarvam_tts_timeout_seconds: float = Field(default=12.0, gt=0.0, le=30.0)
+    sarvam_tts_max_retries: int = Field(default=1, ge=0, le=2)
     embedding_provider: Literal["local", "huggingface", "disabled"] = "local"
     embedding_model_version: str = Field(
         default="d128750597153bb5987e10b1c3493a34e5a4502a"

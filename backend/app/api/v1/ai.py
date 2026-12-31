@@ -25,9 +25,17 @@ from ...intelligence.orchestration import (
 from ...intelligence.orchestration.redaction import redact_text
 from ...intelligence.speech.input_handler import prepare_input
 from ...intelligence.speech.resolution_translation import (
+    detect_summary_language,
     translate_resolution_for_playback,
 )
 from ...intelligence.speech.sarvam_client import MAX_BYTES as SPEECH_MAX_BYTES
+from ...intelligence.speech.sarvam_tts import (
+    LANGUAGE_TO_LOCALE as TTS_LANGUAGE_TO_LOCALE,
+    SAFE_UI_MESSAGES,
+    TTSUnavailable,
+    synthesize_speech,
+    text_matches_tts_language,
+)
 from ...intelligence.speech.title_generator import generate_title_from_transcript
 from ...repositories import (
     CategoryRepository,
@@ -44,6 +52,8 @@ from ...schemas.ai import (
     AIIntakeAnalyzeRequest,
     AIIntakeConfirmRequest,
     AIOrchestrationResponse,
+    AISpeechSynthesizeRequest,
+    AISpeechSynthesizeResponse,
     AISpeechTranscribeResponse,
     CitizenAIIntakeResponse,
     CitizenAIResolutionGuidanceResponse,
@@ -150,6 +160,13 @@ _ALLOWED_WAV_MIMES = frozenset({"audio/wav", "audio/x-wav"})
 def get_speech_httpx_client() -> Iterator[httpx.Client]:
     """Provide a bounded, disposable HTTP client for Sarvam speech transcription."""
     with httpx.Client(timeout=15.0) as client:
+        yield client
+
+
+def get_tts_httpx_client() -> Iterator[httpx.Client]:
+    """Provide a bounded, disposable HTTP client for Sarvam TTS synthesis."""
+    settings = get_settings()
+    with httpx.Client(timeout=settings.sarvam_tts_timeout_seconds) as client:
         yield client
 
 
@@ -416,4 +433,174 @@ def get_citizen_resolution_guidance(
     return service.get_citizen_resolution_guidance(
         current_user,
         grievance_id=grievance_id,
+    )
+
+
+@router.post(
+    "/speech/synthesize",
+    response_model=AISpeechSynthesizeResponse,
+    responses={
+        401: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        404: {"model": ApiErrorResponse},
+        422: {"model": ApiErrorResponse},
+    },
+    summary="Synthesize authorized citizen-visible text via Sarvam TTS without storing audio or sending sensitive content",
+    operation_id="synthesizeCitizenSpeech",
+)
+async def synthesize_citizen_speech(
+    payload: AISpeechSynthesizeRequest,
+    response: Response,
+    _: Annotated[None, Depends(reject_detail_query)],
+    current_user: Annotated[AuthenticatedUserContext, Depends(require_citizen_released)],
+    session: Annotated[Session, Depends(get_reference_db)],
+    client: Annotated[httpx.Client, Depends(get_tts_httpx_client)],
+    llm_client: Annotated[StructuredLLMClient | None, Depends(get_resolution_translation_llm_client)],
+) -> AISpeechSynthesizeResponse:
+    set_private_cache_headers(response)
+    if current_user.platform_role != PlatformRole.CITIZEN:
+        session.close()
+        from ...core.exceptions import AuthorizationError
+
+        raise AuthorizationError("Only active citizens can synthesize citizen speech playback.")
+
+    settings = get_settings()
+    translated = False
+
+    if payload.kind == "ui_message":
+        session.close()
+        assert payload.message_key is not None and payload.language is not None
+        target_lang = payload.language.value
+        playback_lang = target_lang
+        safe_text = SAFE_UI_MESSAGES[payload.message_key][target_lang]
+    else:
+        assert payload.grievance_id is not None
+        grievance_repo = GrievanceRepository(session)
+        grievance = grievance_repo.get_for_citizen_by_id(current_user.user_id, payload.grievance_id)
+        if grievance is None:
+            session.close()
+            raise ResourceNotFoundError("Grievance was not found.")
+
+        is_sensitive = bool(grievance.is_sensitive or grievance.identity_hiding)
+        grievance_lang = str(grievance.original_language)
+        if grievance_lang not in TTS_LANGUAGE_TO_LOCALE:
+            grievance_lang = "en"
+        requested_lang = payload.language.value if payload.language is not None else grievance_lang
+
+        if is_sensitive:
+            session.close()
+            return AISpeechSynthesizeResponse(
+                available=False,
+                provider="none",
+                language=PreferredLanguage(requested_lang),
+                locale=TTS_LANGUAGE_TO_LOCALE[requested_lang],
+                original_text_preserved=True,
+                fallback_reason="sensitive_grievance_excluded",
+            )
+
+        if payload.kind == "grievance_title":
+            raw_title = redact_text(str(grievance.title)).strip()
+            session.close()
+            detected_lang = detect_summary_language(raw_title, requested_lang)
+            if detected_lang != requested_lang or not text_matches_tts_language(raw_title, requested_lang):
+                return AISpeechSynthesizeResponse(
+                    available=False,
+                    provider="none",
+                    language=PreferredLanguage(detected_lang),
+                    locale=TTS_LANGUAGE_TO_LOCALE[detected_lang],
+                    original_text_preserved=True,
+                    fallback_reason="language_script_mismatch",
+                )
+            playback_lang = requested_lang
+            safe_text = raw_title
+        else:
+            feedback_repo = GrievanceFeedbackRepository(session)
+            latest_res = feedback_repo.get_latest_resolution_projection(payload.grievance_id)
+            if latest_res is None:
+                session.close()
+                raise ResourceNotFoundError("No officer resolution is available for this grievance.")
+            stored_summary = latest_res.public_resolution_summary
+            session.close()
+
+            translation = translate_resolution_for_playback(
+                summary=stored_summary,
+                target_language=requested_lang,
+                is_sensitive=False,
+                llm_provider=settings.llm_provider,
+                llm_client=llm_client,
+            )
+            if translation.playback_language != requested_lang:
+                return AISpeechSynthesizeResponse(
+                    available=False,
+                    provider="none",
+                    language=PreferredLanguage(translation.playback_language),
+                    locale=TTS_LANGUAGE_TO_LOCALE[translation.playback_language],
+                    translated=False,
+                    original_text_preserved=True,
+                    fallback_reason=translation.fallback_reason or "translation_unavailable",
+                )
+            playback_lang = translation.playback_language
+            translated = translation.translated
+            safe_text = redact_text(translation.playback_text).strip()
+
+    playback_locale = TTS_LANGUAGE_TO_LOCALE[playback_lang]
+    if not settings.sarvam_tts_enabled:
+        return AISpeechSynthesizeResponse(
+            available=False,
+            provider="none",
+            language=PreferredLanguage(playback_lang),
+            locale=playback_locale,
+            translated=translated,
+            original_text_preserved=True,
+            fallback_reason="tts_disabled",
+        )
+
+    raw_key = settings.sarvam_api_key.get_secret_value() if settings.sarvam_api_key is not None else ""
+    api_key = raw_key.strip() or None
+    if not api_key:
+        return AISpeechSynthesizeResponse(
+            available=False,
+            provider="none",
+            language=PreferredLanguage(playback_lang),
+            locale=playback_locale,
+            translated=translated,
+            original_text_preserved=True,
+            fallback_reason="provider_not_configured",
+        )
+
+    try:
+        audio = await anyio.to_thread.run_sync(
+            lambda: synthesize_speech(
+                text=safe_text,
+                language=playback_lang,
+                api_key=api_key,
+                client=client,
+                model=settings.sarvam_tts_model,
+                timeout_seconds=settings.sarvam_tts_timeout_seconds,
+                max_retries=settings.sarvam_tts_max_retries,
+            )
+        )
+    except TTSUnavailable as exc:
+        return AISpeechSynthesizeResponse(
+            available=False,
+            provider="none",
+            language=PreferredLanguage(playback_lang),
+            locale=playback_locale,
+            translated=translated,
+            original_text_preserved=True,
+            fallback_reason=exc.reason,
+        )
+
+    return AISpeechSynthesizeResponse(
+        available=True,
+        provider="sarvam",
+        language=PreferredLanguage(audio.language),
+        locale=audio.locale,
+        audio_base64=audio.audio_base64,
+        content_type=audio.content_type,
+        model=audio.model,
+        speaker=audio.speaker,
+        translated=translated,
+        original_text_preserved=True,
+        fallback_reason=None,
     )

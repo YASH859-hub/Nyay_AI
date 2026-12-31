@@ -217,6 +217,40 @@ export type CitizenAIResolutionGuidance = {
   advisory_note: string;
 };
 
+export type CitizenSpeechSource =
+  | {
+      kind: "ui_message";
+      messageKey:
+        | "saathi_welcome"
+        | "voice_intake_hint"
+        | "resolution_decision_prompt";
+      language: Language;
+    }
+  | {
+      kind: "grievance_title";
+      grievanceId: string;
+      language?: Language;
+    }
+  | {
+      kind: "resolution_summary";
+      grievanceId: string;
+      language?: Language;
+    };
+
+export type CitizenSpeechSynthesizeResponse = {
+  available: boolean;
+  provider: "sarvam" | "none";
+  language: Language;
+  locale: "mr-IN" | "hi-IN" | "en-IN";
+  audio_base64?: string | null;
+  content_type?: string | null;
+  model?: string | null;
+  speaker?: string | null;
+  translated: boolean;
+  original_text_preserved: true;
+  fallback_reason?: string | null;
+};
+
 export type CitizenResolutionSpeechText = {
   grievance_id: string;
   resolution_id: string;
@@ -307,6 +341,25 @@ export const citizenApi = {
       `/ai/grievances/${encodeURIComponent(id)}/resolution-speech-text`,
       { timeout: 35_000 },
     ),
+  synthesizeSpeech: (source: CitizenSpeechSource, signal?: AbortSignal) => {
+    const payload =
+      source.kind === "ui_message"
+        ? {
+            kind: "ui_message" as const,
+            message_key: source.messageKey,
+            language: source.language,
+          }
+        : {
+            kind: source.kind,
+            grievance_id: source.grievanceId,
+            ...(source.language ? { language: source.language } : {}),
+          };
+    return api.post<CitizenSpeechSynthesizeResponse>(
+      "/ai/speech/synthesize",
+      payload,
+      { timeout: 25_000, signal },
+    );
+  },
   getTimeline: (id: string, params?: { page?: number; page_size?: number }) =>
     api.get<PaginatedResponse<CitizenTimelineEvent>>(
       `/grievances/${encodeURIComponent(id)}/timeline`,

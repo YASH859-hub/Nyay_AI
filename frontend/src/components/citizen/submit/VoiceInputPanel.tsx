@@ -252,6 +252,11 @@ export default function VoiceInputPanel({
         <SpeakButton
           compact
           language={language}
+          speechSource={{
+            kind: "ui_message",
+            messageKey: "voice_intake_hint",
+            language,
+          }}
           text={t("submitVoiceHint")}
         />
       </div>
