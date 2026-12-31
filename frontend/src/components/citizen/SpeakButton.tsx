@@ -8,7 +8,6 @@ import {
   speakText,
   stopSpeaking,
   toSpeechLocale,
-  type VoiceMatch,
 } from "../../utils/speechSynthesis";
 
 type SpeakButtonProps = {
@@ -28,13 +27,11 @@ const LABELS: Record<
     listen: string;
     stop: string;
     replay: string;
-    unsupported: string;
-    noVoice: (locale: string) => string;
-    exactUnavailable: (locale: string) => string;
+    unavailableLabel: (locale: string) => string;
     failed: string;
     voiceLabel: string;
     autoVoice: (locale: string) => string;
-    nonIndianFallback: (voiceName: string, matchedLang: string, requestedLocale: string) => string;
+    autoMatchedVoice: (voiceName: string, matchedLang: string) => string;
     translationMissing: (preferredLabel: string) => string;
   }
 > = {
@@ -42,33 +39,23 @@ const LABELS: Record<
     listen: "Listen",
     stop: "Stop",
     replay: "Replay",
-    unsupported: "Voice playback is not supported in this browser. Read the text shown on screen.",
-    noVoice: (locale) =>
-      `No ${locale} voice is installed in this browser. Read the text shown on screen.`,
-    exactUnavailable: (locale) =>
-      `Exact Indian voice (${locale}) is not installed on this device. No other accent was substituted automatically. Read the text on screen or pick an installed voice manually.`,
+    unavailableLabel: (locale) => `Playback unavailable (no ${locale} language voice installed)`,
     failed: "Could not play audio. Try again or read the text shown on screen.",
     voiceLabel: "Voice",
-    autoVoice: (locale) => `Auto (exact ${locale} only)`,
-    nonIndianFallback: (voiceName, matchedLang, requestedLocale) =>
-      `Using selected browser voice "${voiceName}" (${matchedLang}); not an Indian (${requestedLocale}) voice.`,
+    autoVoice: (locale) => `Auto (prefer ${locale})`,
+    autoMatchedVoice: (voiceName, matchedLang) => `Auto: ${voiceName} (${matchedLang})`,
     translationMissing: (preferredLabel) =>
-      `No ${preferredLabel} translation is available for this text. Original English text is kept on screen and spoken in en-IN only if installed.`,
+      `No ${preferredLabel} translation is available for this text. Original English text is kept on screen.`,
   },
   hi: {
     listen: "सुनें",
     stop: "रोकें",
     replay: "फिर से सुनें",
-    unsupported: "इस ब्राउज़र में वॉइस प्लेबैक उपलब्ध नहीं है। कृपया स्क्रीन पर लिखा पाठ पढ़ें।",
-    noVoice: (locale) =>
-      `आपके ब्राउज़र में ${locale} आवाज़ उपलब्ध नहीं है। कृपया स्क्रीन पर लिखा पाठ पढ़ें।`,
-    exactUnavailable: (locale) =>
-      `इस डिवाइस पर सटीक भारतीय आवाज़ (${locale}) उपलब्ध नहीं है। कोई अन्य उच्चारण स्वतः उपयोग नहीं किया गया। कृपया स्क्रीन पर लिखा पाठ पढ़ें या उपलब्ध आवाज़ चुनें।`,
+    unavailableLabel: (locale) => `ऑडियो उपलब्ध नहीं (${locale} भाषा की आवाज़ इंस्टॉल नहीं है)`,
     failed: "ऑडियो चलाया नहीं जा सका। कृपया फिर कोशिश करें या पाठ पढ़ें।",
     voiceLabel: "आवाज़",
-    autoVoice: (locale) => `स्वतः (केवल सटीक ${locale})`,
-    nonIndianFallback: (voiceName, matchedLang, requestedLocale) =>
-      `चयनित ब्राउज़र आवाज़ "${voiceName}" (${matchedLang}) का उपयोग किया जा रहा है; यह भारतीय (${requestedLocale}) आवाज़ नहीं है।`,
+    autoVoice: (locale) => `स्वतः (प्राथमिकता ${locale})`,
+    autoMatchedVoice: (voiceName, matchedLang) => `स्वतः: ${voiceName} (${matchedLang})`,
     translationMissing: (preferredLabel) =>
       `इस पाठ का ${preferredLabel} अनुवाद उपलब्ध नहीं है। मूल अंग्रेज़ी पाठ स्क्रीन पर रखा गया है।`,
   },
@@ -76,16 +63,11 @@ const LABELS: Record<
     listen: "ऐका",
     stop: "थांबवा",
     replay: "पुन्हा ऐका",
-    unsupported: "या ब्राउझरमध्ये आवाज प्लेबॅक उपलब्ध नाही. कृपया स्क्रीनवरील मजकूर वाचा.",
-    noVoice: (locale) =>
-      `तुमच्या ब्राउझरमध्ये ${locale} आवाज उपलब्ध नाही. कृपया स्क्रीनवरील मजकूर वाचा.`,
-    exactUnavailable: (locale) =>
-      `या डिव्हाइसवर अचूक भारतीय आवाज (${locale}) उपलब्ध नाही. दुसरा कोणताही उच्चार आपोआप वापरला गेला नाही. कृपया स्क्रीनवरील मजकूर वाचा किंवा उपलब्ध आवाज निवडा.`,
+    unavailableLabel: (locale) => `आवाज उपलब्ध नाही (${locale} भाषेचा आवाज उपलब्ध नाही)`,
     failed: "आवाज वाजवता आला नाही. कृपया पुन्हा प्रयत्न करा किंवा मजकूर वाचा.",
     voiceLabel: "आवाज",
-    autoVoice: (locale) => `आपोआप (फक्त अचूक ${locale})`,
-    nonIndianFallback: (voiceName, matchedLang, requestedLocale) =>
-      `निवडलेला ब्राउझर आवाज "${voiceName}" (${matchedLang}) वापरला जात आहे; हा भारतीय (${requestedLocale}) आवाज नाही.`,
+    autoVoice: (locale) => `आपोआप (प्राधान्य ${locale})`,
+    autoMatchedVoice: (voiceName, matchedLang) => `आपोआप: ${voiceName} (${matchedLang})`,
     translationMissing: (preferredLabel) =>
       `या मजकुराचे ${preferredLabel} भाषांतर उपलब्ध नाही. मूळ इंग्रजी मजकूर स्क्रीनवर ठेवला आहे.`,
   },
@@ -140,9 +122,16 @@ export default function SpeakButton({
 
   if (!text.trim()) return null;
 
+  const playbackUnavailable = !capability.supported || !capability.hasAnyLanguageVoice;
+
   const translationNotice = resolved.translationMissing
     ? uiCopy.translationMissing(LANG_DISPLAY_NAME[effectivePreferred])
     : "";
+
+  const autoVoiceOptionLabel =
+    capability.voiceName && capability.matchedLang
+      ? uiCopy.autoMatchedVoice(capability.voiceName, capability.matchedLang)
+      : uiCopy.autoVoice(requestedLocale);
 
   function handleToggle() {
     if (speaking) {
@@ -151,36 +140,26 @@ export default function SpeakButton({
       return;
     }
 
+    if (playbackUnavailable) {
+      return;
+    }
+
     setNotice("");
     const started = speakText(text, playbackLang, {
       preferredVoiceURI: selectedVoiceURI || null,
-      allowNonIndianFallback: false,
-      onStart: (match: VoiceMatch) => {
+      onStart: () => {
         setSpeaking(true);
         setHasPlayed(true);
-        if (
-          match.matchKind === "same_language_other_region" &&
-          match.voice &&
-          match.matchedLang
-        ) {
-          setNotice(
-            uiCopy.nonIndianFallback(match.voice.name, match.matchedLang, requestedLocale),
-          );
-        }
       },
       onEnd: () => {
         setSpeaking(false);
       },
       onError: (reason) => {
         setSpeaking(false);
-        if (reason === "browser_unsupported") {
-          setNotice(uiCopy.unsupported);
-        } else if (reason === "exact_indian_voice_unavailable") {
-          setNotice(uiCopy.exactUnavailable(requestedLocale));
-        } else if (reason === "voice_unavailable_for_language") {
-          setNotice(uiCopy.noVoice(requestedLocale));
-        } else {
+        if (reason === "playback_failed") {
           setNotice(uiCopy.failed);
+        } else {
+          setCapability(getSpeechCapability(playbackLang, selectedVoiceURI || null));
         }
       },
     });
@@ -195,6 +174,11 @@ export default function SpeakButton({
       ? uiCopy.replay
       : label ?? uiCopy.listen;
 
+  const buttonAriaLabel =
+    playbackUnavailable && !speaking
+      ? `${buttonText} — ${uiCopy.unavailableLabel(requestedLocale)}`
+      : buttonText;
+
   return (
     <span
       style={{
@@ -208,18 +192,31 @@ export default function SpeakButton({
         <button
           type="button"
           onClick={handleToggle}
-          aria-label={buttonText}
+          disabled={playbackUnavailable && !speaking}
+          aria-label={buttonAriaLabel}
           aria-pressed={speaking}
+          title={
+            playbackUnavailable && !speaking
+              ? uiCopy.unavailableLabel(requestedLocale)
+              : capability.voiceName && capability.matchedLang
+                ? `${capability.voiceName} (${capability.matchedLang})`
+                : undefined
+          }
           style={{
             display: "inline-flex",
             alignItems: "center",
             gap: 5,
             padding: compact ? "3px 8px" : "5px 10px",
             borderRadius: 8,
-            border: "1px solid #bfdbfe",
-            background: speaking ? "#dbeafe" : "#fff",
-            color: "#1e40af",
-            cursor: "pointer",
+            border: playbackUnavailable && !speaking ? "1px solid #e2e8f0" : "1px solid #bfdbfe",
+            background:
+              playbackUnavailable && !speaking
+                ? "#f8fafc"
+                : speaking
+                  ? "#dbeafe"
+                  : "#fff",
+            color: playbackUnavailable && !speaking ? "#64748b" : "#1e40af",
+            cursor: playbackUnavailable && !speaking ? "not-allowed" : "pointer",
             fontSize: compact ? "0.74rem" : "0.82rem",
             fontWeight: 600,
           }}
@@ -246,7 +243,7 @@ export default function SpeakButton({
               value={selectedVoiceURI}
               onChange={(event) => setSelectedVoiceURI(event.target.value)}
             >
-              <option value="">{uiCopy.autoVoice(requestedLocale)}</option>
+              <option value="">{autoVoiceOptionLabel}</option>
               {capability.availableVoices.map((voice) => (
                 <option key={voice.voiceURI || voice.name} value={voice.voiceURI || voice.name}>
                   {voice.name} ({voice.lang})
@@ -262,7 +259,7 @@ export default function SpeakButton({
         </small>
       )}
       {notice && (
-        <small role="status" style={{ color: "#92400e", fontSize: "0.76rem", lineHeight: 1.35 }}>
+        <small role="status" style={{ color: "#475569", fontSize: "0.75rem", lineHeight: 1.35 }}>
           {notice}
         </small>
       )}

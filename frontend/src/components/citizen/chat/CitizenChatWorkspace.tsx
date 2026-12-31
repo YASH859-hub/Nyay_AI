@@ -51,6 +51,7 @@ type Message = {
   id: number;
   sender: "assistant" | "citizen";
   text: string;
+  language?: "en" | "hi" | "mr";
 };
 
 const IDLE_WAVEFORM = new Array<number>(18).fill(0.14);
@@ -269,12 +270,20 @@ export default function CitizenChatWorkspace() {
     };
   }, []);
 
-  const addAssistantMessage = useCallback((text: string) => {
-    setMessages((current) => [
-      ...current,
-      { id: Date.now() + Math.floor(Math.random() * 1000), sender: "assistant", text },
-    ]);
-  }, []);
+  const addAssistantMessage = useCallback(
+    (text: string, messageLanguage?: "en" | "hi" | "mr") => {
+      setMessages((current) => [
+        ...current,
+        {
+          id: Date.now() + Math.floor(Math.random() * 1000),
+          sender: "assistant",
+          text,
+          language: messageLanguage,
+        },
+      ]);
+    },
+    [],
+  );
 
   const loadMyGrievances = useCallback(async () => {
     setGrievancesLoading(true);
@@ -425,6 +434,13 @@ export default function CitizenChatWorkspace() {
               setInput((prev) =>
                 prev.trim() ? `${prev.trim()} ${transcript}` : transcript,
               );
+              const detectedLangCode = data.language?.toLowerCase().startsWith("mr")
+                ? "mr"
+                : data.language?.toLowerCase().startsWith("hi")
+                  ? "hi"
+                  : data.language?.toLowerCase().startsWith("en")
+                    ? "en"
+                    : undefined;
               const langNote = data.language
                 ? ` Detected language: ${data.language}${
                     typeof data.language_probability === "number"
@@ -438,7 +454,7 @@ export default function CitizenChatWorkspace() {
                 result.stopReason === "max_duration"
                   ? " (30s segment captured — tap mic again to add more, or press Send.)"
                   : " Please review/edit the text below and press Send.";
-              addAssistantMessage(`Voice captured.${langNote}${suffix}`);
+              addAssistantMessage(`Voice captured.${langNote}${suffix}`, detectedLangCode ?? language);
             })
             .catch(() => {
               setError("Voice transcription failed. Please retry or type your complaint.");
@@ -775,7 +791,11 @@ export default function CitizenChatWorkspace() {
                   <div>{message.text}</div>
                   {message.sender === "assistant" && (
                     <div style={{ marginTop: 6 }}>
-                      <SpeakButton compact language={language} text={message.text} />
+                      <SpeakButton
+                        compact
+                        preferredLanguage={message.language ?? language}
+                        text={message.text}
+                      />
                     </div>
                   )}
                 </div>

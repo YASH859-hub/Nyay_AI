@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   findBestVoice,
+  getSpeechCapability,
   listVoicesForLanguage,
   matchBestVoice,
   resolveTextSpeechLanguage,
@@ -122,21 +123,28 @@ test("toSpeechLocale and matchBestVoice prefer exact Indian locales and never mi
   assert.equal(mrMatch.matchKind, "none");
   assert.equal(findBestVoice(fakeVoices, "mr"), null);
 
-  // Strict default: when only non-Indian English is present, auto-match MUST NOT silently use en-US
+  // Same-language fallback is allowed by default when exact Indian locale is missing,
+  // while never mislabeling the voice as Indian.
   const nonIndianOnly = [
     { name: "English US", lang: "en-US", voiceURI: "en-us", localService: true },
   ] as SpeechSynthesisVoice[];
-  const enStrict = matchBestVoice(nonIndianOnly, "en");
-  assert.equal(enStrict.voice, null);
-  assert.equal(enStrict.matchKind, "none");
-
-  // Only when explicitly opting into non-Indian fallback (or explicit voiceURI) is en-US returned
-  const enFallback = matchBestVoice(nonIndianOnly, "en", null, {
-    allowNonIndianFallback: true,
-  });
+  const enFallback = matchBestVoice(nonIndianOnly, "en");
   assert.equal(enFallback.voice?.name, "English US");
   assert.equal(enFallback.matchKind, "same_language_other_region");
   assert.equal(enFallback.matchedLang, "en-US");
+
+  // Strict opt-out remains available if explicitly requested.
+  const enStrict = matchBestVoice(nonIndianOnly, "en", null, {
+    allowNonIndianFallback: false,
+  });
+  assert.equal(enStrict.voice, null);
+  assert.equal(enStrict.matchKind, "none");
+
+  // Never fall back across languages (e.g. en-US must never be used for hi or mr).
+  assert.equal(matchBestVoice(nonIndianOnly, "hi").voice, null);
+  assert.equal(matchBestVoice(nonIndianOnly, "hi").matchKind, "none");
+  assert.equal(matchBestVoice(nonIndianOnly, "mr").voice, null);
+  assert.equal(matchBestVoice(nonIndianOnly, "mr").matchKind, "none");
 
   // Explicit preferred voice URI respected only within same language
   assert.equal(
@@ -164,7 +172,7 @@ test("toSpeechLocale and matchBestVoice prefer exact Indian locales and never mi
   assert.equal(matchBestVoice([], "mr").matchKind, "none");
 });
 
-test("matchBestVoice supports exact Marathi (mr-IN) when installed", () => {
+test("matchBestVoice supports exact Marathi (mr-IN) and refuses cross-language fallback", () => {
   const withMarathi = [
     { name: "Marathi India", lang: "mr-IN", voiceURI: "mr-in", localService: true },
   ] as SpeechSynthesisVoice[];
@@ -172,6 +180,10 @@ test("matchBestVoice supports exact Marathi (mr-IN) when installed", () => {
   assert.equal(match.voice?.name, "Marathi India");
   assert.equal(match.matchKind, "exact_indian");
   assert.equal(match.matchedLang, "mr-IN");
+
+  // Marathi-only device must not fall back to Marathi for Hindi or English
+  assert.equal(matchBestVoice(withMarathi, "hi").voice, null);
+  assert.equal(matchBestVoice(withMarathi, "en").voice, null);
 });
 
 test("resolveTextSpeechLanguage follows grievance/detected language and flags missing translations", () => {
@@ -219,7 +231,7 @@ test("resolveTextSpeechLanguage follows grievance/detected language and flags mi
   assert.equal(enOnEn.translationMissing, false);
 });
 
-test("Saathi welcome SpeakButton path refuses Microsoft David (en-US) when en-IN is missing", () => {
+test("Saathi welcome SpeakButton allows same-language en-US fallback, prefers en-IN, and never falls back across languages", () => {
   const saathiWelcome =
     "Hello! I am Saathi. Describe or speak your problem — I will automatically fill your grievance title, category, and location so you can simply review and confirm.";
 
@@ -241,6 +253,7 @@ test("Saathi welcome SpeakButton path refuses Microsoft David (en-US) when en-IN
   }
 
   const spokenUtterances: FakeUtterance[] = [];
+  const startMatches: Array<{ matchKind: string; matchedLang: string | null }> = [];
   let voices: SpeechSynthesisVoice[] = [
     {
       name: "Microsoft David - English (United States)",
@@ -268,16 +281,56 @@ test("Saathi welcome SpeakButton path refuses Microsoft David (en-US) when en-IN
   };
 
   try {
-    // 1. Only Microsoft David (en-US) installed -> MUST refuse playback
+    // 1. Only Microsoft David (en-US) installed -> allows same-language fallback without mislabeling as Indian
+    const fallbackCap = getSpeechCapability("en");
+    assert.equal(fallbackCap.hasExactVoice, false);
+    assert.equal(fallbackCap.hasAnyLanguageVoice, true);
+    assert.equal(fallbackCap.matchKind, "same_language_other_region");
+    assert.equal(fallbackCap.voiceName, "Microsoft David - English (United States)");
+    assert.equal(fallbackCap.matchedLang, "en-US");
+
     const errors: string[] = [];
     const started = speakText(saathiWelcome, "en", {
+      onStart: (m) => startMatches.push({ matchKind: m.matchKind, matchedLang: m.matchedLang }),
       onError: (reason) => errors.push(reason),
     });
-    assert.equal(started, false);
-    assert.equal(spokenUtterances.length, 0);
-    assert.deepEqual(errors, ["exact_indian_voice_unavailable"]);
+    assert.equal(started, true);
+    assert.equal(spokenUtterances.length, 1);
+    assert.deepEqual(errors, []);
+    assert.equal(spokenUtterances[0].voice?.lang, "en-US");
+    assert.equal(spokenUtterances[0].lang, "en-US");
+    assert.deepEqual(startMatches, [
+      { matchKind: "same_language_other_region", matchedLang: "en-US" },
+    ]);
 
-    // 2. When exact en-IN voice IS installed -> speaks with exact en-IN voice
+    // 2. With only English installed, Marathi and Hindi playback remain unavailable (no cross-language fallback)
+    const mrCap = getSpeechCapability("mr");
+    assert.equal(mrCap.hasExactVoice, false);
+    assert.equal(mrCap.hasAnyLanguageVoice, false);
+    assert.equal(mrCap.voiceName, null);
+    assert.equal(mrCap.fallbackReason, "voice_unavailable_for_language");
+
+    const mrErrors: string[] = [];
+    assert.equal(
+      speakText("पाण्याची पाइपलाइन फुटली आहे.", "mr", {
+        onError: (reason) => mrErrors.push(reason),
+      }),
+      false,
+    );
+    assert.equal(spokenUtterances.length, 1);
+    assert.deepEqual(mrErrors, ["voice_unavailable_for_language"]);
+
+    const hiErrors: string[] = [];
+    assert.equal(
+      speakText("सड़क की मरम्मत पूरी हो गई है।", "hi", {
+        onError: (reason) => hiErrors.push(reason),
+      }),
+      false,
+    );
+    assert.equal(spokenUtterances.length, 1);
+    assert.deepEqual(hiErrors, ["voice_unavailable_for_language"]);
+
+    // 3. When exact en-IN voice IS installed -> prefers exact en-IN voice
     voices = [
       ...voices,
       {
@@ -287,15 +340,20 @@ test("Saathi welcome SpeakButton path refuses Microsoft David (en-US) when en-IN
         localService: true,
       } as SpeechSynthesisVoice,
     ];
+    const indianCap = getSpeechCapability("en");
+    assert.equal(indianCap.hasExactVoice, true);
+    assert.equal(indianCap.voiceName, "Microsoft Heera - English (India)");
+    assert.equal(indianCap.matchedLang, "en-IN");
+
     const okErrors: string[] = [];
     const startedWithIndian = speakText(saathiWelcome, "en", {
       onError: (reason) => okErrors.push(reason),
     });
     assert.equal(startedWithIndian, true);
-    assert.equal(spokenUtterances.length, 1);
+    assert.equal(spokenUtterances.length, 2);
     assert.deepEqual(okErrors, []);
-    assert.equal(spokenUtterances[0].voice?.lang, "en-IN");
-    assert.equal(spokenUtterances[0].lang, "en-IN");
+    assert.equal(spokenUtterances[1].voice?.lang, "en-IN");
+    assert.equal(spokenUtterances[1].lang, "en-IN");
   } finally {
     (globalThis as { window?: unknown }).window = origWindow;
     (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance =

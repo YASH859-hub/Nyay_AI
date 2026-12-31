@@ -171,20 +171,8 @@ export default function TrackGrievance() {
             <div className="citizen-shell-actions" style={{ alignItems: "center", flexWrap: "wrap", gap: 10 }}>
               <SpeakButton
                 showVoiceSelector
-                language={language}
-                text={[
-                  `${t("reference")}: ${detail.tracking_number}.`,
-                  `${t("currentStatus")}: ${statusText(detail.status)}${detail.is_overdue ? " (Overdue)" : ""}.`,
-                  `${t("department")}: ${detail.department_name}.`,
-                  `${t("priority")}: ${detail.priority}.`,
-                  `${t("location")}: ${detail.location_description || detail.taluka_name}.`,
-                  `${t("lastUpdated")}: ${formatDate(detail.updated_at)}.`,
-                  timeline.length > 0
-                    ? `${t("timelineTitle")}: ${statusText(timeline[timeline.length - 1].new_status)} (${actorText(timeline[timeline.length - 1].actor_type)}).`
-                    : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
+                preferredLanguage={detail.original_language}
+                text={detail.title}
               />
               <Link
                 to={`/citizen/grievance/${detail.grievance_id}`}

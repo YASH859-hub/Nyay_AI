@@ -326,7 +326,8 @@ export default function VoiceInputPanel({
             </span>
             <SpeakButton
               compact
-              language={toLanguageCode(detectedLanguage) ?? language}
+              showVoiceSelector
+              preferredLanguage={toLanguageCode(detectedLanguage) ?? language}
               text={draftTranscript}
             />
           </div>
