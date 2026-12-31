@@ -155,9 +155,12 @@ export function listVoicesForLanguage(
 
 export type MatchVoiceOptions = {
   /**
-   * When false (default), auto-selection returns ONLY an exact Indian voice
-   * (`en-IN`, `hi-IN`, or `mr-IN`) and never silently substitutes another accent.
-   * An explicit `preferredVoiceURI` chosen by the user is still honored.
+   * When true (default), auto-selection prefers an exact Indian voice
+   * (`en-IN`, `hi-IN`, or `mr-IN`) and falls back to another regional voice
+   * of the same base language (e.g. `en-US` for English) if unavailable.
+   * Never falls back across languages.
+   * An explicit `preferredVoiceURI` chosen by the user is honored only within
+   * the same base language.
    */
   allowNonIndianFallback?: boolean;
 };
@@ -170,7 +173,7 @@ export function matchBestVoice(
 ): VoiceMatch {
   const target = toSpeechLocale(language).toLowerCase();
   const candidates = listVoicesForLanguage(voices, language);
-  const allowNonIndianFallback = options.allowNonIndianFallback ?? false;
+  const allowNonIndianFallback = options.allowNonIndianFallback ?? true;
 
   if (preferredVoiceURI) {
     const explicit = candidates.find(
@@ -219,6 +222,7 @@ export function findBestVoice(
 export function getSpeechCapability(
   language: Language,
   preferredVoiceURI?: string | null,
+  options: MatchVoiceOptions = {},
 ): SpeechCapability {
   const requestedLocale = toSpeechLocale(language);
   const synth = getSynth();
@@ -238,9 +242,7 @@ export function getSpeechCapability(
 
   const voices = synth.getVoices();
   const availableVoices = listVoicesForLanguage(voices, language);
-  const match = matchBestVoice(voices, language, preferredVoiceURI, {
-    allowNonIndianFallback: false,
-  });
+  const match = matchBestVoice(voices, language, preferredVoiceURI, options);
 
   if (!match.voice) {
     return {
@@ -312,11 +314,11 @@ export function speakText(
   const voices = synth.getVoices();
   const available = listVoicesForLanguage(voices, language);
   const match = matchBestVoice(voices, language, callbacks.preferredVoiceURI, {
-    allowNonIndianFallback: callbacks.allowNonIndianFallback ?? false,
+    allowNonIndianFallback: callbacks.allowNonIndianFallback ?? true,
   });
 
   if (!match.voice) {
-    // Never silently substitute another accent or switch to English.
+    // Never fall back across languages.
     callbacks.onError?.(
       available.length > 0
         ? "exact_indian_voice_unavailable"

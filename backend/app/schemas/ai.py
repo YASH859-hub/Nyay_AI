@@ -274,3 +274,20 @@ class CitizenAIResolutionGuidanceResponse(BaseModel):
     department_name: str = Field(min_length=1)
     expected_sla_days: StrictInt
     advisory_note: str = Field(min_length=1)
+
+
+class CitizenResolutionSpeechTextResponse(BaseModel):
+    """Playback-only resolution summary matching the citizen's language without mutating stored text."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    grievance_id: UUID
+    resolution_id: UUID
+    original_language: PreferredLanguage
+    playback_language: PreferredLanguage
+    playback_text: str = Field(min_length=1, max_length=2400, repr=False)
+    translated: StrictBool = False
+    translation_available: StrictBool = False
+    translation_provider: str = "none"
+    original_text_preserved: Literal[True] = True
+    fallback_reason: str | None = None

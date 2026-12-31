@@ -11,12 +11,14 @@ import {
 } from "lucide-react";
 import type { CitizenAIResolutionGuidance } from "../../api/citizen";
 import { useLanguage } from "../../i18n/LanguageContext";
+import type { Language } from "../../i18n/translations";
 import SpeakButton from "./SpeakButton";
 
 type Props = {
   guidance: CitizenAIResolutionGuidance | null;
   loading: boolean;
   error?: string;
+  grievanceLanguage?: Language;
   onRefresh?: () => void;
 };
 
@@ -37,9 +39,11 @@ export default function AIResolutionGuidanceCard({
   guidance,
   loading,
   error,
+  grievanceLanguage,
   onRefresh,
 }: Props) {
   const { language } = useLanguage();
+  const preferredLang = grievanceLanguage ?? language;
   if (loading) {
     return (
       <div
@@ -132,7 +136,7 @@ export default function AIResolutionGuidanceCard({
         <div style={{ marginTop: 10 }}>
           <SpeakButton
             compact
-            language={language}
+            preferredLanguage={preferredLang}
             text={`${guidance.advisory_note} Official SLA target: ${guidance.expected_sla_days} day(s). Department: ${guidance.department_name}.`}
           />
         </div>
@@ -179,7 +183,7 @@ export default function AIResolutionGuidanceCard({
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <SpeakButton
             compact
-            language={language}
+            preferredLanguage={preferredLang}
             text={[
               guidance.problem_assessment || "",
               guidance.suggested_resolution || "",

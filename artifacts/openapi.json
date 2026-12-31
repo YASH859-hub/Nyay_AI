@@ -6559,6 +6559,75 @@
         "title": "CitizenResolutionCycleItem",
         "type": "object"
       },
+      "CitizenResolutionSpeechTextResponse": {
+        "additionalProperties": false,
+        "description": "Playback-only resolution summary matching the citizen's language without mutating stored text.",
+        "properties": {
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason"
+          },
+          "grievance_id": {
+            "format": "uuid",
+            "title": "Grievance Id",
+            "type": "string"
+          },
+          "original_language": {
+            "$ref": "#/components/schemas/PreferredLanguage"
+          },
+          "original_text_preserved": {
+            "const": true,
+            "default": true,
+            "title": "Original Text Preserved",
+            "type": "boolean"
+          },
+          "playback_language": {
+            "$ref": "#/components/schemas/PreferredLanguage"
+          },
+          "playback_text": {
+            "maxLength": 2400,
+            "minLength": 1,
+            "title": "Playback Text",
+            "type": "string"
+          },
+          "resolution_id": {
+            "format": "uuid",
+            "title": "Resolution Id",
+            "type": "string"
+          },
+          "translated": {
+            "default": false,
+            "title": "Translated",
+            "type": "boolean"
+          },
+          "translation_available": {
+            "default": false,
+            "title": "Translation Available",
+            "type": "boolean"
+          },
+          "translation_provider": {
+            "default": "none",
+            "title": "Translation Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grievance_id",
+          "resolution_id",
+          "original_language",
+          "playback_language",
+          "playback_text"
+        ],
+        "title": "CitizenResolutionSpeechTextResponse",
+        "type": "object"
+      },
       "CitizenTimelineEvent": {
         "additionalProperties": false,
         "description": "Citizen-visible lifecycle timeline item without internal or staff PII.",
@@ -15448,6 +15517,84 @@
           }
         ],
         "summary": "Get citizen-safe advisory AI expected resolution steps for an owned grievance",
+        "tags": [
+          "AI Orchestration"
+        ]
+      }
+    },
+    "/api/v1/ai/grievances/{grievance_id}/resolution-speech-text": {
+      "get": {
+        "operationId": "getCitizenResolutionSpeechText",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grievance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grievance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitizenResolutionSpeechTextResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get playback-only officer resolution text in the citizen's complaint language (preserves stored text)",
         "tags": [
           "AI Orchestration"
         ]

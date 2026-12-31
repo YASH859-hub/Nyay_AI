@@ -12,10 +12,12 @@ import {
   citizenApi,
   type CitizenAIResolutionGuidance,
   type CitizenGrievanceDetail,
+  type CitizenResolutionSpeechText,
   type CitizenTimelineEvent,
   type GrievanceStatus,
 } from "../../api/citizen";
 import { useLanguage } from "../../i18n/LanguageContext";
+import type { Language } from "../../i18n/translations";
 import {
   appendSpokenReason,
   isReasonLongEnough,
@@ -57,7 +59,37 @@ export default function GrievanceDetails() {
   const [voiceFeedback, setVoiceFeedback] = useState("");
   const [voiceIsError, setVoiceIsError] = useState(false);
   const [voiceTargetMode, setVoiceTargetMode] = useState<"decision" | "reason">("decision");
+  const [voiceDetectedLanguage, setVoiceDetectedLanguage] = useState<Language | null>(null);
+  const [resolutionSpeechText, setResolutionSpeechText] = useState<CitizenResolutionSpeechText | null>(null);
+  const [resolutionSpeechLoading, setResolutionSpeechLoading] = useState(false);
   const notFoundText = t("grievanceNotFound");
+
+  useEffect(() => {
+    let active = true;
+    const loadSpeechText = async () => {
+      const resolutionId = detail?.resolution?.resolution_id;
+      if (!detail?.grievance_id || !resolutionId) {
+        setResolutionSpeechText(null);
+        setResolutionSpeechLoading(false);
+        return;
+      }
+      setResolutionSpeechLoading(true);
+      try {
+        const res = await citizenApi.getResolutionSpeechText(detail.grievance_id);
+        if (active && res.data.resolution_id === resolutionId) {
+          setResolutionSpeechText(res.data);
+        }
+      } catch {
+        if (active) setResolutionSpeechText(null);
+      } finally {
+        if (active) setResolutionSpeechLoading(false);
+      }
+    };
+    void Promise.resolve().then(loadSpeechText);
+    return () => {
+      active = false;
+    };
+  }, [detail?.grievance_id, detail?.resolution?.resolution_id]);
 
   useEffect(() => {
     return () => {
@@ -186,9 +218,16 @@ export default function GrievanceDetails() {
       const resp = await citizenApi.transcribeSpeech(formData, "auto", voiceConsent);
       const data = resp.data as {
         complaint_text?: string | null;
+        language?: string | null;
         fallback?: string | null;
         uncertainty?: string | null;
       };
+      if (data.language) {
+        const lowerLang = data.language.toLowerCase();
+        if (lowerLang.startsWith("mr")) setVoiceDetectedLanguage("mr");
+        else if (lowerLang.startsWith("hi")) setVoiceDetectedLanguage("hi");
+        else if (lowerLang.startsWith("en")) setVoiceDetectedLanguage("en");
+      }
       const spoken = data.complaint_text?.trim() || "";
       if (!spoken) {
         setVoiceIsError(true);
@@ -430,13 +469,34 @@ export default function GrievanceDetails() {
                 <h2 className="citizen-section-title" style={{ margin: 0 }}>{t("resolution")}</h2>
                 <SpeakButton
                   showVoiceSelector
-                  language={language}
-                  text={`${t("resolution")}. ${detail.resolution.public_resolution_summary}. ${t("resolvedWithinSla")}: ${detail.resolution.resolved_within_sla ? t("yesLabel") : t("noLabel")}.`}
+                  language={resolutionSpeechText?.playback_language}
+                  preferredLanguage={detail.original_language}
+                  text={
+                    resolutionSpeechText?.playback_text ??
+                    detail.resolution.public_resolution_summary
+                  }
                 />
               </div>
               <p style={{ margin: 0, lineHeight: 1.65 }}>
                 {detail.resolution.public_resolution_summary}
               </p>
+              {resolutionSpeechLoading && (
+                <small style={{ display: "block", marginTop: 6, color: "#475569", fontSize: "0.75rem" }}>
+                  Preparing voice playback in the complaint language...
+                </small>
+              )}
+              {resolutionSpeechText?.translated && (
+                <small role="status" style={{ display: "block", marginTop: 6, color: "#1e40af", fontSize: "0.75rem" }}>
+                  Voice playback translated to {resolutionSpeechText.playback_language} via local model ({resolutionSpeechText.translation_provider}). Official officer text above is preserved unchanged.
+                </small>
+              )}
+              {resolutionSpeechText &&
+                !resolutionSpeechText.translated &&
+                resolutionSpeechText.fallback_reason && (
+                  <small role="status" style={{ display: "block", marginTop: 6, color: "#92400e", fontSize: "0.75rem" }}>
+                    No approved {resolutionSpeechText.original_language} translation is available right now ({resolutionSpeechText.fallback_reason}). Original officer resolution is preserved above.
+                  </small>
+                )}
               <div className="citizen-resolution-meta">
                 <span>{formatDate(detail.resolution.resolved_at)}</span>
                 <span>
@@ -451,6 +511,7 @@ export default function GrievanceDetails() {
             guidance={aiGuidance}
             loading={aiLoading}
             error={aiError}
+            grievanceLanguage={detail.original_language}
             onRefresh={() => setAiNonce((n) => n + 1)}
           />
 
@@ -474,7 +535,7 @@ export default function GrievanceDetails() {
                   </strong>
                   <SpeakButton
                     compact
-                    language={language}
+                    preferredLanguage={voiceDetectedLanguage ?? detail.original_language}
                     text="Say whether you accept the resolution, want to dispute it, or want to reopen the grievance. Nothing is submitted until you confirm."
                   />
                 </div>
