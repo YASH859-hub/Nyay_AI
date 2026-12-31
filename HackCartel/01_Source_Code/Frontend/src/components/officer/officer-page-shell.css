@@ -1,0 +1,503 @@
+﻿.officer-shell {
+  --navy: #002046;
+  --teal: #006a63;
+  display: flex;
+  min-height: 100vh;
+  background: #f5f7fb;
+  color: #142942;
+  font-family: "Segoe UI", Arial, sans-serif;
+}
+
+.officer-sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 20;
+  display: flex;
+  width: 220px;
+  flex-direction: column;
+  padding: 20px 12px 14px;
+  background: #fff;
+  border-right: 1px solid #dce3ed;
+}
+
+.officer-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 5px 19px;
+}
+
+.officer-brand-mark {
+  display: flex;
+  width: 39px;
+  height: 39px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--navy);
+  color: white;
+}
+
+.officer-brand-name {
+  color: var(--navy);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: .3px;
+}
+
+.officer-brand-caption {
+  margin-top: 4px;
+  color: #68778b;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.officer-sidebar-divider {
+  height: 1px;
+  background: #e5eaf0;
+}
+
+.officer-nav-label {
+  margin: 23px 9px 10px;
+  color: #8190a2;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 1px;
+}
+
+.officer-navigation {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.officer-nav-link {
+  display: flex;
+  min-height: 41px;
+  align-items: center;
+  gap: 11px;
+  padding: 0 11px;
+  border-radius: 6px;
+  color: #53647a;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: .18s ease;
+}
+
+.officer-nav-link:hover {
+  background: #f2f5f9;
+  color: var(--navy);
+}
+
+.officer-nav-link.active {
+  background: #eaf1fa;
+  color: var(--navy);
+  font-weight: 750;
+  box-shadow: inset 3px 0 var(--teal);
+}
+
+.officer-nav-link.active > svg:first-child {
+  color: var(--teal);
+}
+
+.officer-nav-badge {
+  display: inline-flex;
+  min-width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #b42318;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.officer-nav-chevron {
+  margin-left: auto;
+}
+
+.officer-nav-link.disabled {
+  color: #8b96a5;
+  cursor: default;
+}
+
+.officer-nav-soon {
+  margin-left: auto;
+  color: #8994a2;
+  font-size: 9px;
+}
+
+.officer-sidebar-bottom {
+  margin-top: auto;
+}
+
+.officer-access-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 10px;
+  border: 1px solid #dce4ed;
+  border-radius: 7px;
+  background: #f7f9fc;
+  color: var(--teal);
+}
+
+.officer-access-card > div,
+.officer-profile-info {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.officer-access-card strong,
+.officer-profile-info strong {
+  color: var(--navy);
+  font-size: 10px;
+}
+
+.officer-access-card span,
+.officer-profile-info span {
+  color: #68778b;
+  font-size: 10px;
+}
+
+.officer-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 13px 4px;
+  border-top: 1px solid #e5eaf0;
+}
+
+.officer-avatar {
+  display: flex;
+  width: 35px;
+  height: 35px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #eaf1fa;
+  color: var(--navy);
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.officer-profile-info strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.officer-signout {
+  display: flex;
+  width: 100%;
+  min-height: 37px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #a33a35;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.officer-signout:hover {
+  background: #fff1f0;
+}
+
+.officer-main {
+  display: flex;
+  min-width: 0;
+  min-height: 100vh;
+  flex: 1;
+  flex-direction: column;
+  margin-left: 220px;
+}
+
+.officer-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 0 25px;
+  background: var(--navy);
+  border-bottom: 1px solid #183b60;
+}
+
+.officer-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.officer-topbar-separator {
+  color: #8ca2ba;
+}
+
+.officer-secure-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #dce8f4;
+  font-size: 10px;
+}
+
+.officer-secure-indicator span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #49c58a;
+}
+
+.officer-main-content {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+}
+
+/* ===== FINAL GLOBAL OFFICER HEADER ===== */
+
+.officer-shell {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+  background: #f5f7fb;
+}
+
+.officer-global-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(260px, 1fr) auto;
+  min-height: 64px;
+  align-items: center;
+  gap: 22px;
+  padding: 0 25px;
+  background: #002046;
+  border-bottom: 1px solid #183b60;
+  color: #fff;
+}
+
+.officer-header-brand {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+}
+
+.officer-header-brand-mark {
+  display: flex;
+  width: 39px;
+  height: 39px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: #006a63;
+  color: #fff;
+}
+
+.officer-header-brand-title {
+  color: #fff;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -.3px;
+}
+
+.officer-header-brand-subtitle {
+  margin-top: 3px;
+  color: #d5e1ef;
+  font-size: 10px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.officer-header-context {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #e5edf7;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.officer-header-context svg {
+  color: #8fc8c0;
+}
+
+.officer-header-context-divider {
+  color: #829bb7;
+}
+
+.officer-header-identity {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 205px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 0.15s ease;
+}
+
+.officer-header-identity:hover {
+  background: rgb(255 255 255 / 8%);
+}
+
+.officer-header-identity:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.officer-header-avatar {
+  display: flex;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #006a63;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.officer-header-identity-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.officer-header-identity-copy strong {
+  overflow: hidden;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.officer-header-identity-copy span {
+  color: #d5e1ef;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.officer-layout {
+  display: flex;
+  min-height: calc(100vh - 64px);
+  flex: 1;
+}
+
+.officer-layout .officer-sidebar {
+  position: sticky;
+  top: 64px;
+  inset: auto;
+  width: 220px;
+  min-width: 220px;
+  height: calc(100vh - 64px);
+  padding: 15px 12px;
+}
+
+.officer-layout .officer-main {
+  min-width: 0;
+  min-height: calc(100vh - 64px);
+  flex: 1;
+  margin-left: 0;
+}
+
+.officer-layout .officer-main-content {
+  width: 100%;
+}
+
+@media (max-width: 1050px) {
+  .officer-global-header {
+    grid-template-columns: 1fr auto;
+  }
+
+  .officer-header-context {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .officer-global-header {
+    min-height: 60px;
+    padding: 0 13px;
+  }
+
+  .officer-header-brand-subtitle {
+    white-space: normal;
+    font-size: 9px;
+  }
+
+  .officer-header-identity-copy span {
+    display: none;
+  }
+
+  .officer-header-identity {
+    min-width: auto;
+  }
+
+  .officer-layout .officer-sidebar {
+    width: 180px;
+    min-width: 180px;
+  }
+}
+
+/* Remove unnecessary header context */
+.officer-header-context {
+  display: none !important;
+}
+
+.officer-global-header {
+  grid-template-columns: 1fr auto auto !important;
+}
+
+.officer-global-header .language-select {
+  color: #d5e1ef;
+}
+
+.officer-global-header .language-select select {
+  color: #fff;
+}
+
+.officer-global-header .language-select option {
+  color: #142942;
+}
+
+.officer-shell-error {
+  margin: 0 0 16px;
+  padding: 11px 14px;
+  border: 1px solid #f2caca;
+  border-radius: 8px;
+  background: #fff1f1;
+  color: #9b2525;
+  font-size: 13px;
+}
+

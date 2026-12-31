@@ -1,0 +1,711 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nyay Saathi — More (Nanded District)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#002046',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1B365D',
+        'light-on-primary-container': '#FFFFFF',
+        'light-secondary': '#006A63',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#99EFE5',
+        'light-on-secondary-container': '#003733',
+        'light-tertiary': '#321C00',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#4F2F00',
+        'light-on-tertiary-container': '#FFEEDE',
+        'light-error': '#B91C1C',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000B',
+        'light-warning': '#9B4500',
+        'light-on-warning': '#FFFFFF',
+        'light-warning-container': '#FFDBCA',
+        'light-on-warning-container': '#331200',
+        'light-success': '#006D30',
+        'light-on-success': '#FFFFFF',
+        'light-success-container': '#95F8A7',
+        'light-on-success-container': '#00210A',
+        'light-background': '#F8F9FF',
+        'light-on-background': '#0D1C2E',
+        'light-surface': '#F8F9FF',
+        'light-surface-dim': '#CCDBF3',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#EFF4FF',
+        'light-surface-container': '#E6EEFF',
+        'light-surface-container-high': '#DCE9FF',
+        'light-surface-container-highest': '#D5E3FC',
+        'light-on-surface': '#0D1C2E',
+        'light-surface-variant': '#E0E2EC',
+        'light-on-surface-variant': '#44474E',
+        'light-outline': '#74777F',
+        'light-outline-variant': '#C4C6CF',
+        'light-inverse-surface': '#233144',
+        'light-inverse-on-surface': '#EAF1FF',
+        'light-inverse-primary': '#AEC7F7',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Atkinson Hyperlegible Next"', 'sans-serif'],
+        'title': ['"Open Sans"', 'sans-serif'],
+        'body': ['"Open Sans"', 'sans-serif'],
+        'label': ['"Open Sans"', 'sans-serif'],
+        'mono': ['"Sometype Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['26px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '700' }],
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Sometype+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body text-body-md antialiased overflow-x-hidden">
+  <div class="min-h-[884px] w-full max-w-[430px] mx-auto bg-light-surface flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Branding & Compact Mobile Header (Shell parity) -->
+    <header class="sticky top-0 z-30 bg-light-primary text-light-on-primary border-b border-light-primary-container">
+      <div class="px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm min-w-0">
+          <!-- Hamburger Menu -->
+          <button id="menu-toggle-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open navigation menu" aria-expanded="false" class="min-h-[48px] min-w-[48px] -ml-gutter-sm rounded-md text-light-on-primary inline-flex items-center justify-center hover:bg-light-primary-container transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-on-primary">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">menu</span>
+          </button>
+
+          <!-- Nyay Saathi Emblem + Brand -->
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <div class="w-9 h-9 rounded-md bg-light-primary-container border border-light-secondary-container flex items-center justify-center shrink-0" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 3L4 6.5V11.5C4 16.55 7.41 21.26 12 22.5C16.59 21.26 20 16.55 20 11.5V6.5L12 3Z" stroke="#99EFE5" stroke-width="1.8" stroke-linejoin="round"></path>
+                <path d="M8.5 12L10.8 14.3L15.5 9.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-gutter-xs flex-wrap">
+                <span data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-primary leading-tight">Nyay Saathi</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-xs py-gutter-xs rounded-sm bg-light-secondary text-light-on-secondary" data-i18n="portalLabel">Citizen Portal</span>
+              </div>
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-inverse-primary">Nanded District, Maharashtra</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Notification Indicator -->
+        <button id="notif-btn" type="button" aria-label="Notifications, 3 unread updates" class="relative min-h-[48px] min-w-[48px] -mr-gutter-xs rounded-md text-light-on-primary inline-flex items-center justify-center hover:bg-light-primary-container transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-on-primary">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+          <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute top-2 right-2 inline-flex items-center justify-center min-w-[20px] h-[20px] px-1 rounded-full bg-light-error text-light-on-error">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm tabular-nums">3</span>
+          </span>
+        </button>
+      </div>
+
+      <!-- Compact Utility Bar: HackFusion Prototype Badge + Language Selector -->
+      <div class="px-page-margin py-gutter-sm bg-light-primary-container flex items-center justify-between gap-gutter-sm border-t border-light-primary">
+        <span data-component-id="badge-prototype" data-component-type="badge" data-component-variant="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-secondary-container text-light-on-secondary-container">
+          <span class="material-symbols-outlined text-title-sm" aria-hidden="true">verified_user</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">HackFusion Prototype</span>
+        </span>
+
+        <div class="flex items-center gap-gutter-xs">
+          <label for="language-select" class="sr-only">Select Language</label>
+          <span class="material-symbols-outlined text-title-md text-light-inverse-primary" aria-hidden="true">translate</span>
+          <select id="language-select" aria-label="Select Language" class="min-h-[36px] py-1 pl-gutter-sm pr-gutter-xl rounded-sm bg-light-primary text-light-on-primary border border-light-inverse-primary font-label text-label-sm focus:outline-none focus:ring-2 focus:ring-light-secondary-container">
+            <option value="en" selected>English</option>
+            <option value="mr">मराठी (Marathi)</option>
+            <option value="hi">हिंदी (Hindi)</option>
+          </select>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Single-Column Content -->
+    <main class="flex-1 px-page-margin py-gutter-xl pb-[112px] flex flex-col gap-section">
+
+      <!-- 1. Page Header -->
+      <section aria-labelledby="page-title" class="flex flex-col gap-gutter-xs">
+        <h1 id="page-title" data-component-id="typography-display" data-component-type="typography" data-component-variant="headline" data-design-text-token="headline-lg" data-i18n="pageTitle" class="font-headline text-headline-lg text-light-on-surface text-balance">More</h1>
+        <p data-component-id="typography-body" data-component-type="typography" data-component-variant="body" data-design-text-token="body-md" data-i18n="pageSubtitle" class="font-body text-body-md text-light-on-surface-variant text-pretty">Access help, information and additional services.</p>
+      </section>
+
+      <!-- 2. Help & Support -->
+      <section aria-labelledby="help-heading" class="flex flex-col gap-gutter-sm">
+        <h2 id="help-heading" data-design-text-token="headline-sm" data-i18n="helpHeading" class="font-headline text-headline-sm text-light-on-surface">Help &amp; Support</h2>
+
+        <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md divide-y divide-light-outline-variant overflow-hidden">
+          <button type="button" data-topic="faq" class="more-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">quiz</span>
+              <span data-design-text-token="body-md" data-i18n="rowFaq" class="font-body text-body-md text-light-on-surface">Frequently Asked Questions</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+
+          <button type="button" data-topic="contactSupport" class="more-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">support_agent</span>
+              <span data-design-text-token="body-md" data-i18n="rowContact" class="font-body text-body-md text-light-on-surface">Contact Support</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+
+          <button type="button" data-topic="helpline" class="more-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-secondary shrink-0" aria-hidden="true">call</span>
+              <span data-design-text-token="body-md" data-i18n="rowHelpline" class="font-body text-body-md text-light-on-surface">Citizen Helpline</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+
+          <button type="button" data-topic="howToSubmit" class="more-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">edit_document</span>
+              <span data-design-text-token="body-md" data-i18n="rowHowSubmit" class="font-body text-body-md text-light-on-surface">How to Submit a Grievance</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+
+          <button type="button" data-topic="howToTrack" class="more-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">track_changes</span>
+              <span data-design-text-token="body-md" data-i18n="rowHowTrack" class="font-body text-body-md text-light-on-surface">How to Track a Grievance</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 3. Language & Accessibility -->
+      <section aria-labelledby="lang-a11y-heading" class="flex flex-col gap-gutter-sm">
+        <h2 id="lang-a11y-heading" data-design-text-token="headline-sm" data-i18n="langA11yHeading" class="font-headline text-headline-sm text-light-on-surface">Language &amp; Accessibility</h2>
+
+        <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md divide-y divide-light-outline-variant overflow-hidden">
+          <button type="button" data-shortcut="language" class="shortcut-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-secondary shrink-0" aria-hidden="true">translate</span>
+              <span class="flex flex-col min-w-0">
+                <span data-design-text-token="body-md" data-i18n="rowLanguage" class="font-body text-body-md text-light-on-surface">Language Preferences</span>
+                <span id="current-lang-label" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">English / हिंदी / मराठी</span>
+              </span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+
+          <button type="button" data-shortcut="textSize" class="shortcut-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">format_size</span>
+              <span class="flex flex-col min-w-0">
+                <span data-design-text-token="body-md" data-i18n="rowTextSize" class="font-body text-body-md text-light-on-surface">Text Size Settings</span>
+                <span id="current-size-label" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Standard (Prototype)</span>
+              </span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+
+          <button type="button" data-shortcut="voiceAssist" class="shortcut-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">record_voice_over</span>
+              <span class="flex flex-col min-w-0">
+                <span data-design-text-token="body-md" data-i18n="rowVoice" class="font-body text-body-md text-light-on-surface">Voice Assistance Settings</span>
+                <span id="current-voice-label" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Assistive mode (Off)</span>
+              </span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 4. Application Information -->
+      <section aria-labelledby="app-info-heading" class="flex flex-col gap-gutter-sm">
+        <h2 id="app-info-heading" data-design-text-token="headline-sm" data-i18n="appInfoHeading" class="font-headline text-headline-sm text-light-on-surface">Application Information</h2>
+
+        <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md divide-y divide-light-outline-variant overflow-hidden">
+          <button type="button" data-topic="about" class="more-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">info</span>
+              <span data-design-text-token="body-md" data-i18n="rowAbout" class="font-body text-body-md text-light-on-surface">About Nyay Saathi</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+
+          <button type="button" data-topic="howItWorks" class="more-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">account_tree</span>
+              <span data-design-text-token="body-md" data-i18n="rowHowWorks" class="font-body text-body-md text-light-on-surface">How It Works</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+
+          <button type="button" data-topic="privacy" class="more-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">shield</span>
+              <span data-design-text-token="body-md" data-i18n="rowPrivacy" class="font-body text-body-md text-light-on-surface">Privacy &amp; Data Protection</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+
+          <button type="button" data-topic="accessibilityInfo" class="more-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">accessibility_new</span>
+              <span data-design-text-token="body-md" data-i18n="rowA11yInfo" class="font-body text-body-md text-light-on-surface">Accessibility Information</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+
+          <button type="button" data-topic="terms" class="more-row w-full min-h-[52px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md min-w-0">
+              <span class="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">gavel</span>
+              <span data-design-text-token="body-md" data-i18n="rowTerms" class="font-body text-body-md text-light-on-surface">Terms &amp; Conditions</span>
+            </span>
+            <span class="material-symbols-outlined text-title-lg text-light-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 5. Support & Prototype Information -->
+      <section aria-labelledby="support-notice-heading" class="bg-light-surface-container-low border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-title-lg text-light-primary" aria-hidden="true">verified_user</span>
+          <h2 id="support-notice-heading" data-design-text-token="title-lg" data-i18n="supportNoticeHeading" class="font-headline text-title-lg text-light-on-surface">Prototype Support Information</h2>
+        </div>
+        <p data-design-text-token="body-sm" data-i18n="supportPlaceholder" class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+          Support details will be available in the official release.
+        </p>
+        <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">
+          HackFusion Prototype • Synthetic Demo Data Only • No official government connection or endorsement.
+        </p>
+      </section>
+
+    </main>
+
+    <!-- Fixed Bottom Mobile Navigation (More active) -->
+    <nav aria-label="Primary mobile navigation" class="fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest border-t border-light-outline-variant">
+      <div class="max-w-[430px] mx-auto grid grid-cols-5 items-stretch">
+        <a href="../citizen-dashboard/CitizenDashboard.html" class="min-h-[60px] py-gutter-xs px-1 flex flex-col items-center justify-center gap-gutter-xs text-light-on-surface-variant hover:text-light-primary">
+          <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">home</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-center leading-tight" data-i18n="navHome">Home</span>
+        </a>
+        <a href="../my-grievances/MyGrievances.html" class="min-h-[60px] py-gutter-xs px-1 flex flex-col items-center justify-center gap-gutter-xs text-light-on-surface-variant hover:text-light-primary min-w-0">
+          <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">list_alt</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-center leading-tight min-w-0" data-i18n="navGrievances">My Grievances</span>
+        </a>
+        <a href="../track-grievance/TrackGrievance.html" class="min-h-[60px] py-gutter-xs px-1 flex flex-col items-center justify-center gap-gutter-xs text-light-on-surface-variant hover:text-light-primary">
+          <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">track_changes</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-center leading-tight" data-i18n="navTrack">Track</span>
+        </a>
+        <a href="../citizen-profile/CitizenProfile.html" class="min-h-[60px] py-gutter-xs px-1 flex flex-col items-center justify-center gap-gutter-xs text-light-on-surface-variant hover:text-light-primary">
+          <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">person</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-center leading-tight" data-i18n="navProfile">Profile</span>
+        </a>
+        <a href="#more" aria-current="page" class="min-h-[60px] py-gutter-xs px-1 flex flex-col items-center justify-center gap-gutter-xs text-light-primary">
+          <span class="material-symbols-outlined text-headline-sm" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">more_horiz</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-center leading-tight" data-i18n="navMore">More</span>
+        </a>
+      </div>
+    </nav>
+
+    <!-- Slide-over Hamburger Navigation Drawer (Hidden by default) -->
+    <div id="nav-drawer" hidden class="fixed inset-0 z-40 bg-light-scrim/40 flex">
+      <div class="w-[290px] max-w-[85vw] bg-light-surface-container-lowest h-full p-gutter-xl flex flex-col justify-between border-r border-light-outline-variant">
+        <div class="flex flex-col gap-gutter-lg">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="title-lg" class="font-headline text-title-lg text-light-primary">Nyay Saathi Menu</span>
+            <button id="drawer-close-btn" type="button" aria-label="Close navigation menu" class="min-h-[48px] min-w-[48px] rounded-md text-light-on-surface inline-flex items-center justify-center hover:bg-light-surface-container-low">
+              <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">close</span>
+            </button>
+          </div>
+          <ul class="flex flex-col gap-gutter-xs">
+            <li><a href="../citizen-dashboard/CitizenDashboard.html" class="min-h-[48px] px-gutter-md rounded-md flex items-center gap-gutter-sm text-light-on-surface font-label text-label-lg hover:bg-light-surface-container-low"><span class="material-symbols-outlined" aria-hidden="true">home</span>Dashboard</a></li>
+            <li><a href="../my-grievances/MyGrievances.html" class="min-h-[48px] px-gutter-md rounded-md flex items-center gap-gutter-sm text-light-on-surface font-label text-label-lg hover:bg-light-surface-container-low"><span class="material-symbols-outlined" aria-hidden="true">list_alt</span>My Grievances</a></li>
+            <li><a href="../track-grievance/TrackGrievance.html" class="min-h-[48px] px-gutter-md rounded-md flex items-center gap-gutter-sm text-light-on-surface font-label text-label-lg hover:bg-light-surface-container-low"><span class="material-symbols-outlined" aria-hidden="true">manage_search</span>Track Status</a></li>
+            <li><a href="../citizen-profile/CitizenProfile.html" class="min-h-[48px] px-gutter-md rounded-md flex items-center gap-gutter-sm text-light-on-surface font-label text-label-lg hover:bg-light-surface-container-low"><span class="material-symbols-outlined" aria-hidden="true">person</span>My Profile</a></li>
+            <li><a href="#more" class="min-h-[48px] px-gutter-md rounded-md flex items-center gap-gutter-sm bg-light-surface-container-low text-light-primary font-label text-label-lg"><span class="material-symbols-outlined" aria-hidden="true">more_horiz</span>More</a></li>
+          </ul>
+        </div>
+        <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">HackFusion Prototype • Synthetic Demo Data Only</p>
+      </div>
+      <div id="drawer-backdrop" class="flex-1"></div>
+    </div>
+
+    <!-- Prototype Info & Settings Sheet Modal (Hidden by default) -->
+    <div id="info-modal" hidden class="fixed inset-0 z-50 bg-light-scrim/50 flex items-end justify-center p-gutter-md">
+      <div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="w-full max-w-[400px] bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-xl flex flex-col gap-gutter-md">
+        <div class="flex items-start justify-between gap-gutter-sm">
+          <h2 id="modal-title" data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">Information</h2>
+          <button id="modal-close-btn" type="button" aria-label="Close dialog" class="min-h-[48px] min-w-[48px] -mt-2 -mr-2 rounded-md text-light-on-surface inline-flex items-center justify-center hover:bg-light-surface-container-low">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <p id="modal-body" data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant text-pretty"></p>
+
+        <!-- Dynamic Shortcut Controls (shown only for Language / Text Size / Voice shortcuts) -->
+        <div id="modal-controls" hidden class="flex flex-col gap-gutter-sm"></div>
+
+        <div id="modal-profile-link-wrap" hidden>
+          <a href="../citizen-profile/CitizenProfile.html" class="w-full min-h-[48px] px-gutter-lg rounded-md bg-light-surface-container-low border border-light-primary text-light-primary font-label text-label-lg inline-flex items-center justify-center gap-gutter-xs hover:bg-light-surface-container transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">tune</span>
+            <span data-design-text-token="label-lg">Open Full Settings in Profile</span>
+          </a>
+        </div>
+
+        <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">HackFusion Prototype • Synthetic Demo Data Only</p>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      // Isolated mock content for future API / CMS replacement
+      var DEMO_MORE_CONTENT = {
+        faq: {
+          title: 'Frequently Asked Questions',
+          body: 'Common questions cover grievance submission, synthetic reference ID tracking (e.g. NS-NDD-2026-0418), and department routing in Nanded District. This is a HackFusion prototype demonstration.'
+        },
+        contactSupport: {
+          title: 'Contact Support',
+          body: 'Support details will be available in the official release. No real government helpline or email address is connected in this prototype.'
+        },
+        helpline: {
+          title: 'Citizen Helpline',
+          body: 'Support details will be available in the official release. This prototype does not connect to an active telephone or official district helpline.'
+        },
+        howToSubmit: {
+          title: 'How to Submit a Grievance',
+          body: 'In the full portal, citizens choose a category, describe their issue (or use assistive voice/text drafting), add locality details in Nanded District, and receive a reference ID.'
+        },
+        howToTrack: {
+          title: 'How to Track a Grievance',
+          body: 'Open the Track tab and enter your synthetic reference ID (such as NS-NDD-2026-0418) or select an item from My Grievances to view its 5-stage progress timeline.'
+        },
+        about: {
+          title: 'About Nyay Saathi',
+          body: 'Nyay Saathi is a HackFusion Prototype demonstrating a mobile-first citizen grievance assistance portal for Nanded District, Maharashtra. It is not an official government system.'
+        },
+        howItWorks: {
+          title: 'How It Works',
+          body: 'Submitted grievances move through Submitted, Under Review, Assigned to Department, In Progress, and Resolved stages. AI tools remain strictly assistive and never make final decisions.'
+        },
+        privacy: {
+          title: 'Privacy & Data Protection',
+          body: 'Only necessary citizen information is shown in this prototype. No Aadhaar numbers, unmasked phone numbers, or real citizen records are stored or transmitted.'
+        },
+        accessibilityInfo: {
+          title: 'Accessibility Information',
+          body: 'Designed with readable Atkinson Hyperlegible Next and Open Sans typography, 48px minimum touch targets, high-contrast light surfaces, and multi-language readiness.'
+        },
+        terms: {
+          title: 'Terms & Conditions',
+          body: 'This application is a HackFusion hackathon prototype using synthetic demonstration data only. No real government service or legal commitment is implied.'
+        }
+      };
+
+      var I18N = {
+        en: {
+          portalLabel: 'Citizen Portal',
+          pageTitle: 'More',
+          pageSubtitle: 'Access help, information and additional services.',
+          helpHeading: 'Help & Support',
+          rowFaq: 'Frequently Asked Questions',
+          rowContact: 'Contact Support',
+          rowHelpline: 'Citizen Helpline',
+          rowHowSubmit: 'How to Submit a Grievance',
+          rowHowTrack: 'How to Track a Grievance',
+          langA11yHeading: 'Language & Accessibility',
+          rowLanguage: 'Language Preferences',
+          rowTextSize: 'Text Size Settings',
+          rowVoice: 'Voice Assistance Settings',
+          appInfoHeading: 'Application Information',
+          rowAbout: 'About Nyay Saathi',
+          rowHowWorks: 'How It Works',
+          rowPrivacy: 'Privacy & Data Protection',
+          rowA11yInfo: 'Accessibility Information',
+          rowTerms: 'Terms & Conditions',
+          supportNoticeHeading: 'Prototype Support Information',
+          supportPlaceholder: 'Support details will be available in the official release.',
+          navHome: 'Home',
+          navGrievances: 'My Grievances',
+          navTrack: 'Track',
+          navProfile: 'Profile',
+          navMore: 'More'
+        },
+        mr: {
+          portalLabel: 'नागरिक पोर्टल',
+          pageTitle: 'अधिक',
+          pageSubtitle: 'मदत, माहिती आणि अतिरिक्त सेवा पहा.',
+          helpHeading: 'मदत आणि सहाय्य',
+          rowFaq: 'वारंवार विचारले जाणारे प्रश्न',
+          rowContact: 'सहाय्याशी संपर्क साधा',
+          rowHelpline: 'नागरिक हेल्पलाइन',
+          rowHowSubmit: 'तक्रार कशी नोंदवावी',
+          rowHowTrack: 'तक्रार कशी ट्रॅक करावी',
+          langA11yHeading: 'भाषा आणि सुलभता',
+          rowLanguage: 'भाषा प्राधान्ये',
+          rowTextSize: 'मजकूर आकार सेटिंग्ज',
+          rowVoice: 'आवाज सहाय्य सेटिंग्ज',
+          appInfoHeading: 'अॅप माहिती',
+          rowAbout: 'न्याय साथीबद्दल',
+          rowHowWorks: 'हे कसे कार्य करते',
+          rowPrivacy: 'गोपनीयता आणि डेटा संरक्षण',
+          rowA11yInfo: 'सुलभता माहिती',
+          rowTerms: 'नियम आणि अटी',
+          supportNoticeHeading: 'प्रोटोटाइप सहाय्य माहिती',
+          supportPlaceholder: 'अधिकृत प्रकाशनामध्ये सहाय्य तपशील उपलब्ध असतील.',
+          navHome: 'मुख्यपृष्ठ',
+          navGrievances: 'तक्रारी',
+          navTrack: 'ट्रॅक',
+          navProfile: 'प्रोफाइल',
+          navMore: 'अधिक'
+        },
+        hi: {
+          portalLabel: 'नागरिक पोर्टल',
+          pageTitle: 'अधिक',
+          pageSubtitle: 'सहायता, जानकारी और अतिरिक्त सेवाओं तक पहुंचें।',
+          helpHeading: 'सहायता और समर्थन',
+          rowFaq: 'अक्सर पूछे जाने वाले प्रश्न',
+          rowContact: 'सहायता से संपर्क करें',
+          rowHelpline: 'नागरिक हेल्पलाइन',
+          rowHowSubmit: 'शिकायत कैसे दर्ज करें',
+          rowHowTrack: 'शिकायत कैसे ट्रैक करें',
+          langA11yHeading: 'भाषा और सुगम्यता',
+          rowLanguage: 'भाषा प्राथमिकताएं',
+          rowTextSize: 'टेक्स्ट आकार सेटिंग्स',
+          rowVoice: 'आवाज़ सहायता सेटिंग्स',
+          appInfoHeading: 'ऐप जानकारी',
+          rowAbout: 'न्याय साथी के बारे में',
+          rowHowWorks: 'यह कैसे काम करता है',
+          rowPrivacy: 'गोपनीयता और डेटा सुरक्षा',
+          rowA11yInfo: 'सुगम्यता जानकारी',
+          rowTerms: 'नियम और शर्तें',
+          supportNoticeHeading: 'प्रोटोटाइप सहायता जानकारी',
+          supportPlaceholder: 'आधिकारिक रिलीज़ में सहायता विवरण उपलब्ध होंगे।',
+          navHome: 'होम',
+          navGrievances: 'शिकायतें',
+          navTrack: 'ट्रैक',
+          navProfile: 'प्रोफ़ाइल',
+          navMore: 'अधिक'
+        }
+      };
+
+      var currentLang = 'en';
+      var currentTextSize = 'Standard';
+      var voiceAssistOn = false;
+
+      function applyLanguage(lang) {
+        currentLang = lang;
+        var dict = I18N[lang] || I18N.en;
+        var nodes = document.querySelectorAll('[data-i18n]');
+        for (var i = 0; i < nodes.length; i++) {
+          var key = nodes[i].getAttribute('data-i18n');
+          if (dict[key]) nodes[i].textContent = dict[key];
+        }
+        document.getElementById('language-select').value = lang;
+      }
+
+      document.getElementById('language-select').addEventListener('change', function (e) {
+        applyLanguage(e.target.value);
+      });
+
+      // Modal helpers
+      var modal = document.getElementById('info-modal');
+      var modalTitle = document.getElementById('modal-title');
+      var modalBody = document.getElementById('modal-body');
+      var modalControls = document.getElementById('modal-controls');
+      var modalProfileLinkWrap = document.getElementById('modal-profile-link-wrap');
+
+      function closeModal() {
+        modal.hidden = true;
+      }
+
+      function openInfoModal(topicKey) {
+        var item = DEMO_MORE_CONTENT[topicKey];
+        if (!item) return;
+        modalTitle.textContent = item.title;
+        modalBody.textContent = item.body;
+        modalControls.hidden = true;
+        modalControls.innerHTML = '';
+        modalProfileLinkWrap.hidden = true;
+        modal.hidden = false;
+      }
+
+      function openShortcutModal(kind) {
+        modalControls.innerHTML = '';
+        modalControls.hidden = false;
+        modalProfileLinkWrap.hidden = false;
+
+        if (kind === 'language') {
+          modalTitle.textContent = 'Language Preferences';
+          modalBody.textContent = 'Prepared for full application-wide localisation across navigation, buttons, statuses, and messages.';
+          var langGrid = document.createElement('div');
+          langGrid.className = 'grid grid-cols-3 gap-gutter-sm';
+          var langs = [
+            { code: 'en', label: 'English' },
+            { code: 'hi', label: 'हिंदी' },
+            { code: 'mr', label: 'मराठी' }
+          ];
+          langs.forEach(function (l) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = l.label;
+            btn.className = l.code === currentLang
+              ? 'min-h-[48px] px-gutter-sm rounded-md bg-light-primary text-light-on-primary font-label text-label-md'
+              : 'min-h-[48px] px-gutter-sm rounded-md bg-light-surface-container-low text-light-on-surface border border-light-outline-variant font-label text-label-md';
+            btn.addEventListener('click', function () {
+              applyLanguage(l.code);
+              openShortcutModal('language');
+            });
+            langGrid.appendChild(btn);
+          });
+          modalControls.appendChild(langGrid);
+        } else if (kind === 'textSize') {
+          modalTitle.textContent = 'Text Size Settings';
+          modalBody.textContent = 'Select a preferred reading size for this prototype session.';
+          var sizeGrid = document.createElement('div');
+          sizeGrid.className = 'grid grid-cols-3 gap-gutter-sm';
+          ['Compact', 'Standard', 'Large'].forEach(function (sz) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = sz;
+            btn.className = sz === currentTextSize
+              ? 'min-h-[48px] px-gutter-sm rounded-md bg-light-primary text-light-on-primary font-label text-label-sm'
+              : 'min-h-[48px] px-gutter-sm rounded-md bg-light-surface-container-low text-light-on-surface border border-light-outline-variant font-label text-label-sm';
+            btn.addEventListener('click', function () {
+              currentTextSize = sz;
+              document.getElementById('current-size-label').textContent = sz + ' (Prototype)';
+              openShortcutModal('textSize');
+            });
+            sizeGrid.appendChild(btn);
+          });
+          modalControls.appendChild(sizeGrid);
+        } else if (kind === 'voiceAssist') {
+          modalTitle.textContent = 'Voice Assistance Settings';
+          modalBody.textContent = 'Voice assistance helps citizens draft complaints by speaking. It never submits grievances automatically.';
+          var toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = voiceAssistOn
+            ? 'w-full min-h-[48px] px-gutter-lg rounded-md bg-light-secondary text-light-on-secondary font-label text-label-lg'
+            : 'w-full min-h-[48px] px-gutter-lg rounded-md bg-light-surface-container-low border border-light-outline-variant text-light-on-surface font-label text-label-lg';
+          toggleBtn.textContent = voiceAssistOn ? 'Voice Assistance: On (Demo)' : 'Voice Assistance: Off (Demo)';
+          toggleBtn.addEventListener('click', function () {
+            voiceAssistOn = !voiceAssistOn;
+            document.getElementById('current-voice-label').textContent = voiceAssistOn ? 'Assistive mode (On)' : 'Assistive mode (Off)';
+            openShortcutModal('voiceAssist');
+          });
+          modalControls.appendChild(toggleBtn);
+        }
+
+        modal.hidden = false;
+      }
+
+      var topicRows = document.querySelectorAll('.more-row');
+      for (var r = 0; r < topicRows.length; r++) {
+        topicRows[r].addEventListener('click', function () {
+          openInfoModal(this.getAttribute('data-topic'));
+        });
+      }
+
+      var shortcutRows = document.querySelectorAll('.shortcut-row');
+      for (var s = 0; s < shortcutRows.length; s++) {
+        shortcutRows[s].addEventListener('click', function () {
+          openShortcutModal(this.getAttribute('data-shortcut'));
+        });
+      }
+
+      document.getElementById('modal-close-btn').addEventListener('click', closeModal);
+      document.getElementById('notif-btn').addEventListener('click', function () {
+        modalTitle.textContent = 'Notifications (Demo)';
+        modalBody.textContent = '3 synthetic updates for Nanded District grievances are simulated in this HackFusion prototype.';
+        modalControls.hidden = true;
+        modalProfileLinkWrap.hidden = true;
+        modal.hidden = false;
+      });
+
+      // Hamburger drawer
+      var menuBtn = document.getElementById('menu-toggle-btn');
+      var navDrawer = document.getElementById('nav-drawer');
+      document.getElementById('drawer-close-btn').addEventListener('click', function () {
+        navDrawer.hidden = true;
+        menuBtn.setAttribute('aria-expanded', 'false');
+      });
+      document.getElementById('drawer-backdrop').addEventListener('click', function () {
+        navDrawer.hidden = true;
+        menuBtn.setAttribute('aria-expanded', 'false');
+      });
+      menuBtn.addEventListener('click', function () {
+        navDrawer.hidden = false;
+        menuBtn.setAttribute('aria-expanded', 'true');
+      });
+    })();
+  </script>
+
+
+</body></html>
