@@ -3,6 +3,7 @@ import { ArrowRight, CheckCircle2, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import CitizenPageShell from "../../components/CitizenPageShell";
 import PriorityBadge from "../../components/citizen/PriorityBadge";
+import SpeakButton from "../../components/citizen/SpeakButton";
 import StateNotice from "../../components/citizen/StateNotice";
 import StatusBadge from "../../components/citizen/StatusBadge";
 import {
@@ -167,7 +168,23 @@ export default function TrackGrievance() {
               </div>
               <div><small>{t("lastUpdated")}</small><strong>{formatDate(detail.updated_at)}</strong></div>
             </div>
-            <div className="citizen-shell-actions">
+            <div className="citizen-shell-actions" style={{ alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <SpeakButton
+                language={language}
+                text={[
+                  `${t("reference")}: ${detail.tracking_number}.`,
+                  `${t("currentStatus")}: ${statusText(detail.status)}${detail.is_overdue ? " (Overdue)" : ""}.`,
+                  `${t("department")}: ${detail.department_name}.`,
+                  `${t("priority")}: ${detail.priority}.`,
+                  `${t("location")}: ${detail.location_description || detail.taluka_name}.`,
+                  `${t("lastUpdated")}: ${formatDate(detail.updated_at)}.`,
+                  timeline.length > 0
+                    ? `${t("timelineTitle")}: ${statusText(timeline[timeline.length - 1].new_status)} (${actorText(timeline[timeline.length - 1].actor_type)}).`
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              />
               <Link
                 to={`/citizen/grievance/${detail.grievance_id}`}
                 className="citizen-page__button"

@@ -28,6 +28,7 @@ import type {
 } from "../../../api/citizen";
 import { useLanguage } from "../../../i18n/LanguageContext";
 import { getLocalizedCategoryLabel } from "../../../i18n/masterLabels";
+import SpeakButton from "../SpeakButton";
 import {
   CHAT_VOICE_MAX_SECONDS,
   ChatAutoVoiceRecorder,
@@ -398,6 +399,10 @@ export default function CitizenChatWorkspace() {
             .then((response) => {
               const data = response.data as {
                 complaint_text: string | null;
+                suggested_title?: string | null;
+                language?: string | null;
+                language_probability?: number | null;
+                language_fallback_used?: boolean;
                 fallback?: string | null;
                 uncertainty?: string | null;
               };
@@ -420,11 +425,20 @@ export default function CitizenChatWorkspace() {
               setInput((prev) =>
                 prev.trim() ? `${prev.trim()} ${transcript}` : transcript,
               );
+              const langNote = data.language
+                ? ` Detected language: ${data.language}${
+                    typeof data.language_probability === "number"
+                      ? ` (${Math.round(data.language_probability * 100)}%)`
+                      : ""
+                  }.`
+                : data.language_fallback_used
+                  ? " Language could not be confidently detected; your preferred language is preserved."
+                  : "";
               const suffix =
                 result.stopReason === "max_duration"
                   ? " (30s segment captured — tap mic again to add more, or press Send.)"
                   : " Please review/edit the text below and press Send.";
-              addAssistantMessage(`Voice captured.${suffix}`);
+              addAssistantMessage(`Voice captured.${langNote}${suffix}`);
             })
             .catch(() => {
               setError("Voice transcription failed. Please retry or type your complaint.");
@@ -757,7 +771,14 @@ export default function CitizenChatWorkspace() {
                 {message.sender === "assistant" && (
                   <span className="saathi-avatar">S</span>
                 )}
-                <div className="saathi-bubble">{message.text}</div>
+                <div className="saathi-bubble">
+                  <div>{message.text}</div>
+                  {message.sender === "assistant" && (
+                    <div style={{ marginTop: 6 }}>
+                      <SpeakButton compact language={language} text={message.text} />
+                    </div>
+                  )}
+                </div>
               </div>
             ))}
           </div>

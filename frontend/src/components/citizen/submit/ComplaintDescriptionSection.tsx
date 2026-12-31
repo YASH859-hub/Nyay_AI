@@ -2,7 +2,7 @@ import { FileText, Trash2 } from "lucide-react";
 import { useLanguage } from "../../../i18n/LanguageContext";
 import type { Language } from "../../../i18n/translations";
 import FormField from "../FormField";
-import VoiceInputPanel from "./VoiceInputPanel";
+import VoiceInputPanel, { type VoiceTranscriptMeta } from "./VoiceInputPanel";
 import {
   DESCRIPTION_MAX_LENGTH,
   TITLE_MAX_LENGTH,
@@ -37,11 +37,14 @@ export default function ComplaintDescriptionSection({
         ? t("languageMarathi")
         : t("languageEnglish");
 
-  function handleAcceptTranscript(transcript: string) {
+  function handleAcceptTranscript(transcript: string, meta?: VoiceTranscriptMeta) {
     const next = description.trim()
       ? `${description.trim()}\n${transcript}`
       : transcript;
     onDescriptionChange(next.slice(0, DESCRIPTION_MAX_LENGTH));
+    if (!title.trim() && meta?.suggestedTitle?.trim()) {
+      onTitleChange(meta.suggestedTitle.trim().slice(0, TITLE_MAX_LENGTH));
+    }
   }
 
   return (
