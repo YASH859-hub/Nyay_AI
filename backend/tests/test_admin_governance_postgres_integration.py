@@ -778,10 +778,10 @@ def test_pg23_to_pg27_profile_deactivation_and_e03_orphan_prevention():
             gid = _create_grievance_via_service(s, citizen_id, category_id=std_cat, title="Burst pipe with E03 tasks")
             coord = DepartmentCoordinationService(s)
             deadline = datetime.now(timezone.utc) + timedelta(days=3)
+            admin_actor = _ctx(admin_id, platform_role=PlatformRole.ADMIN, display_name="District Admin")
 
-            off_task_ctx = _ctx(off_task_id, platform_role=PlatformRole.STAFF, memberships=((dept1, DepartmentRole.OFFICER),))
             t_ready = coord.create_task(
-                off_task_ctx,
+                admin_actor,
                 gid,
                 DepartmentTaskCreateRequest(
                     task_key="PG24-VALVE-SHUTOFF",
@@ -793,7 +793,7 @@ def test_pg23_to_pg27_profile_deactivation_and_e03_orphan_prevention():
                 ),
             )
             t_blocked = coord.create_task(
-                _ctx(off_dept2_id, platform_role=PlatformRole.STAFF, memberships=((dept2, DepartmentRole.OFFICER),)),
+                admin_actor,
                 gid,
                 DepartmentTaskCreateRequest(
                     task_key="PG26-ROAD-RESTORE",
@@ -805,12 +805,11 @@ def test_pg23_to_pg27_profile_deactivation_and_e03_orphan_prevention():
                 ),
             )
             coord.add_dependency(
-                _ctx(off_dept2_id, platform_role=PlatformRole.STAFF, memberships=((dept2, DepartmentRole.OFFICER),)),
+                admin_actor,
                 t_blocked.id,
                 TaskDependencyAddRequest(prerequisite_task_id=t_ready.id),
             )
 
-        admin_actor = _ctx(admin_id, platform_role=PlatformRole.ADMIN, display_name="District Admin")
         with _admin_client(SessionLocal, admin_actor, notifications_enabled=False) as (client, _):
             # PG-23: Deactivate multi-department staff with zero responsibilities succeeds cleanly (Migration 004 trigger safe!)
             r_deact = client.patch(
