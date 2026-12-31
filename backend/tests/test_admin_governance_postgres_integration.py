@@ -261,13 +261,13 @@ def _create_grievance_via_service(
 def _lookup_standard_and_sensitive_categories(session: Session) -> tuple[tuple[str, str], tuple[str, str]]:
     std = session.execute(
         text(
-            "SELECT category_id, responsible_department_id FROM app.grievance_categories "
+            "SELECT category_id, responsible_department_id FROM app.grievance_category_master "
             "WHERE sensitive IS FALSE AND identity_hiding IS FALSE ORDER BY category_id LIMIT 1"
         )
     ).one()
     sens = session.execute(
         text(
-            "SELECT category_id, responsible_department_id FROM app.grievance_categories "
+            "SELECT category_id, responsible_department_id FROM app.grievance_category_master "
             "WHERE sensitive IS TRUE OR identity_hiding IS TRUE ORDER BY category_id LIMIT 1"
         )
     ).one()
