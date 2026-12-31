@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -30,6 +32,63 @@ from ..schemas.hotspots import (
 from ..schemas.identity import DepartmentRole, PlatformRole
 from .authorization import AuthorizationError, AuthorizationService
 from .exceptions import GrievanceUnavailableError, ServiceValidationError
+
+
+_EXTRA_NANDED_LOCALITIES: tuple[str, ...] = (
+    "Shivaji Nagar",
+    "Vishnupuri",
+    "Vazirabad",
+    "Wazirabad",
+    "CIDCO",
+    "Taroda",
+    "Bhagya Nagar",
+    "Workshop Corner",
+    "New Mondha",
+    "Old Mondha",
+    "Itwara",
+    "Railway Station Road",
+    "Hadgaon Bus Stand",
+)
+
+_LOCALITY_PREPOSITION_RE = re.compile(
+    r"\b(?:near|in|at|around|opposite|beside)\s+([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,2})"
+)
+_LOCALITY_STOPWORDS = frozenset(
+    {"nanded", "maharashtra", "road", "main", "street", "lane", "area", "district", "morning", "evening"}
+)
+
+
+def _infer_locality_from_text(
+    location_description: str | None,
+    title: str | None,
+    description: str | None,
+    known_localities: tuple[str, ...],
+) -> str | None:
+    """Resolve canonical locality from location_description, falling back to title/description."""
+    raw_loc = (location_description or "").strip()
+    haystack_parts = [p for p in (raw_loc, title or "", description or "") if p.strip()]
+    if not haystack_parts:
+        return None
+
+    # 1. Check canonical known localities (longest first so "Shivaji Nagar" beats shorter tokens)
+    for part in haystack_parts:
+        lower_part = part.casefold()
+        for loc in known_localities:
+            if re.search(rf"\b{re.escape(loc.casefold())}\b", lower_part):
+                return loc
+
+    # 2. Keep explicit location_description if provided
+    if raw_loc:
+        return raw_loc
+
+    # 3. Extract capitalized place phrase after near/in/at from title/description
+    for part in (title or "", description or ""):
+        for match in _LOCALITY_PREPOSITION_RE.finditer(part):
+            candidate = match.group(1).strip()
+            tokens = [t.casefold() for t in candidate.split()]
+            if tokens and not all(t in _LOCALITY_STOPWORDS for t in tokens):
+                return candidate
+    return None
 
 
 class HotspotAnalyticsService:
@@ -160,7 +219,34 @@ class HotspotAnalyticsService:
                 Grievance.submitted_at.desc(), Grievance.id.asc()
             ).limit(bounded_limit)
 
+            # Load known canonical localities from historical archive for text fallback
+            hist_loc_rows = (
+                self._session.execute(
+                    select(HistoricalGrievance.broad_location_locality)
+                    .where(HistoricalGrievance.broad_location_locality.is_not(None))
+                    .distinct()
+                )
+                .scalars()
+                .all()
+            )
+            known_localities = tuple(
+                sorted(
+                    {
+                        *(str(loc).strip() for loc in hist_loc_rows if str(loc).strip()),
+                        *_EXTRA_NANDED_LOCALITIES,
+                    },
+                    key=len,
+                    reverse=True,
+                )
+            )
+
             for grv, cat, latest_resolved_at in self._session.execute(op_stmt).all():
+                resolved_locality = _infer_locality_from_text(
+                    grv.location_description,
+                    grv.title,
+                    grv.description,
+                    known_localities,
+                )
                 records.append(
                     {
                         "id": str(grv.id),
@@ -168,7 +254,7 @@ class HotspotAnalyticsService:
                         "category_id": grv.category_id,
                         "department_id": grv.department_id,
                         "taluka_name": grv.taluka_name,
-                        "location_description": grv.location_description,
+                        "location_description": resolved_locality,
                         "submitted_at": grv.submitted_at,
                         "status": grv.status,
                         "resolved_at": (
