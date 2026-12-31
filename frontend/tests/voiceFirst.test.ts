@@ -4,6 +4,8 @@ import {
   findBestVoice,
   listVoicesForLanguage,
   matchBestVoice,
+  resolveTextSpeechLanguage,
+  speakText,
   toSpeechLocale,
 } from "../src/utils/speechSynthesis.js";
 import {
@@ -120,11 +122,18 @@ test("toSpeechLocale and matchBestVoice prefer exact Indian locales and never mi
   assert.equal(mrMatch.matchKind, "none");
   assert.equal(findBestVoice(fakeVoices, "mr"), null);
 
-  // When only non-Indian English is present, matchKind must NOT claim Indian
+  // Strict default: when only non-Indian English is present, auto-match MUST NOT silently use en-US
   const nonIndianOnly = [
     { name: "English US", lang: "en-US", voiceURI: "en-us", localService: true },
   ] as SpeechSynthesisVoice[];
-  const enFallback = matchBestVoice(nonIndianOnly, "en");
+  const enStrict = matchBestVoice(nonIndianOnly, "en");
+  assert.equal(enStrict.voice, null);
+  assert.equal(enStrict.matchKind, "none");
+
+  // Only when explicitly opting into non-Indian fallback (or explicit voiceURI) is en-US returned
+  const enFallback = matchBestVoice(nonIndianOnly, "en", null, {
+    allowNonIndianFallback: true,
+  });
   assert.equal(enFallback.voice?.name, "English US");
   assert.equal(enFallback.matchKind, "same_language_other_region");
   assert.equal(enFallback.matchedLang, "en-US");
@@ -163,6 +172,135 @@ test("matchBestVoice supports exact Marathi (mr-IN) when installed", () => {
   assert.equal(match.voice?.name, "Marathi India");
   assert.equal(match.matchKind, "exact_indian");
   assert.equal(match.matchedLang, "mr-IN");
+});
+
+test("resolveTextSpeechLanguage follows grievance/detected language and flags missing translations", () => {
+  // Marathi Devanagari stays Marathi
+  const mrRes = resolveTextSpeechLanguage("पाण्याची पाइपलाइन फुटली आहे.", "mr");
+  assert.equal(mrRes.contentLanguage, "mr");
+  assert.equal(mrRes.translationMissing, false);
+
+  // Hindi Devanagari stays Hindi
+  const hiRes = resolveTextSpeechLanguage("सड़क की मरम्मत पूरी हो गई है।", "hi");
+  assert.equal(hiRes.contentLanguage, "hi");
+  assert.equal(hiRes.translationMissing, false);
+
+  // Devanagari text on English UI still detects Marathi vs Hindi heuristically
+  assert.equal(
+    resolveTextSpeechLanguage("पाण्याची पाइपलाइन फुटली आहे.", "en").contentLanguage,
+    "mr",
+  );
+  assert.equal(
+    resolveTextSpeechLanguage("सड़क की मरम्मत पूरी हो गई है।", "en").contentLanguage,
+    "hi",
+  );
+
+  // English officer resolution on a Marathi/Hindi grievance stays English and flags missing translation
+  const enOnMr = resolveTextSpeechLanguage(
+    "Replaced the burst water pipeline section and restored supply.",
+    "mr",
+  );
+  assert.equal(enOnMr.contentLanguage, "en");
+  assert.equal(enOnMr.translationMissing, true);
+
+  const enOnHi = resolveTextSpeechLanguage(
+    "Replaced the burst water pipeline section and restored supply.",
+    "hi",
+  );
+  assert.equal(enOnHi.contentLanguage, "en");
+  assert.equal(enOnHi.translationMissing, true);
+
+  // English on English grievance stays English with no missing-translation notice
+  const enOnEn = resolveTextSpeechLanguage(
+    "Replaced the burst water pipeline section and restored supply.",
+    "en",
+  );
+  assert.equal(enOnEn.contentLanguage, "en");
+  assert.equal(enOnEn.translationMissing, false);
+});
+
+test("Saathi welcome SpeakButton path refuses Microsoft David (en-US) when en-IN is missing", () => {
+  const saathiWelcome =
+    "Hello! I am Saathi. Describe or speak your problem — I will automatically fill your grievance title, category, and location so you can simply review and confirm.";
+
+  const origWindow = (globalThis as { window?: unknown }).window;
+  const origUtterance = (globalThis as { SpeechSynthesisUtterance?: unknown })
+    .SpeechSynthesisUtterance;
+
+  class FakeUtterance {
+    text: string;
+    lang = "";
+    rate = 1;
+    voice: SpeechSynthesisVoice | null = null;
+    onstart: (() => void) | null = null;
+    onend: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(text: string) {
+      this.text = text;
+    }
+  }
+
+  const spokenUtterances: FakeUtterance[] = [];
+  let voices: SpeechSynthesisVoice[] = [
+    {
+      name: "Microsoft David - English (United States)",
+      lang: "en-US",
+      voiceURI: "Microsoft David - English (United States)",
+      localService: true,
+    } as SpeechSynthesisVoice,
+  ];
+
+  (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance =
+    FakeUtterance;
+  (globalThis as { window?: unknown }).window = {
+    speechSynthesis: {
+      speaking: false,
+      pending: false,
+      cancel() {},
+      getVoices() {
+        return voices;
+      },
+      speak(u: FakeUtterance) {
+        spokenUtterances.push(u);
+        u.onstart?.();
+      },
+    },
+  };
+
+  try {
+    // 1. Only Microsoft David (en-US) installed -> MUST refuse playback
+    const errors: string[] = [];
+    const started = speakText(saathiWelcome, "en", {
+      onError: (reason) => errors.push(reason),
+    });
+    assert.equal(started, false);
+    assert.equal(spokenUtterances.length, 0);
+    assert.deepEqual(errors, ["exact_indian_voice_unavailable"]);
+
+    // 2. When exact en-IN voice IS installed -> speaks with exact en-IN voice
+    voices = [
+      ...voices,
+      {
+        name: "Microsoft Heera - English (India)",
+        lang: "en-IN",
+        voiceURI: "Microsoft Heera - English (India)",
+        localService: true,
+      } as SpeechSynthesisVoice,
+    ];
+    const okErrors: string[] = [];
+    const startedWithIndian = speakText(saathiWelcome, "en", {
+      onError: (reason) => okErrors.push(reason),
+    });
+    assert.equal(startedWithIndian, true);
+    assert.equal(spokenUtterances.length, 1);
+    assert.deepEqual(okErrors, []);
+    assert.equal(spokenUtterances[0].voice?.lang, "en-IN");
+    assert.equal(spokenUtterances[0].lang, "en-IN");
+  } finally {
+    (globalThis as { window?: unknown }).window = origWindow;
+    (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance =
+      origUtterance;
+  }
 });
 
 test("appendSpokenReason and isReasonLongEnough support multi-segment voice reasons without weakening min length", () => {

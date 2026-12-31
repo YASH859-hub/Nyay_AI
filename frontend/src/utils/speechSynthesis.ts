@@ -10,6 +10,17 @@ export type VoiceMatch = {
   matchedLang: string | null;
 };
 
+export type TextSpeechLanguageResolution = {
+  contentLanguage: Language;
+  preferredLanguage: Language;
+  translationMissing: boolean;
+  source:
+    | "devanagari_preferred"
+    | "devanagari_heuristic"
+    | "latin_english"
+    | "preferred_fallback";
+};
+
 export type SpeechCapability = {
   supported: boolean;
   hasExactVoice: boolean;
@@ -23,8 +34,30 @@ export type SpeechCapability = {
     | "none"
     | "browser_unsupported"
     | "voice_unavailable_for_language"
+    | "exact_indian_voice_unavailable"
     | "using_non_indian_fallback_voice";
 };
+
+const DEVANAGARI_RE = /[\u0900-\u097F]/g;
+const LATIN_LETTER_RE = /[A-Za-z]/g;
+const MARATHI_MARKERS = [
+  "\u0933", // ळ
+  "आहे",
+  "आहेत",
+  "नाही",
+  "तक्रार",
+  "पाणी",
+  "कृपया",
+  "दुरुस्ती",
+  "सुटली",
+  "मान्य",
+  "तुमच्या",
+  "तुमची",
+  "पुन्हा",
+  "ऐका",
+  "थांबवा",
+  "पाइपलाइन",
+];
 
 export function toSpeechLocale(language: Language): SpeechLocale {
   if (language === "mr") return "mr-IN";
@@ -36,6 +69,54 @@ function normalizeLangTag(lang: string): string {
   return lang.trim().replace(/_/g, "-").toLowerCase();
 }
 
+/**
+ * Determine the actual language of text passed to TTS without inventing translations.
+ * - Devanagari text preserves a citizen's Marathi/Hindi preference (or uses Marathi cues).
+ * - Latin-only English text stays `"en"` and sets `translationMissing: true` when the
+ *   preferred/grievance language is Hindi or Marathi so English is never fed to hi-IN/mr-IN TTS.
+ */
+export function resolveTextSpeechLanguage(
+  text: string,
+  preferredLanguage: Language,
+): TextSpeechLanguageResolution {
+  const devanagariCount = (text.match(DEVANAGARI_RE) ?? []).length;
+  const latinCount = (text.match(LATIN_LETTER_RE) ?? []).length;
+
+  if (devanagariCount > 0 && devanagariCount >= latinCount * 0.25) {
+    if (preferredLanguage === "mr" || preferredLanguage === "hi") {
+      return {
+        contentLanguage: preferredLanguage,
+        preferredLanguage,
+        translationMissing: false,
+        source: "devanagari_preferred",
+      };
+    }
+    const looksMarathi = MARATHI_MARKERS.some((marker) => text.includes(marker));
+    return {
+      contentLanguage: looksMarathi ? "mr" : "hi",
+      preferredLanguage,
+      translationMissing: false,
+      source: "devanagari_heuristic",
+    };
+  }
+
+  if (latinCount > 0 && devanagariCount === 0) {
+    return {
+      contentLanguage: "en",
+      preferredLanguage,
+      translationMissing: preferredLanguage === "mr" || preferredLanguage === "hi",
+      source: "latin_english",
+    };
+  }
+
+  return {
+    contentLanguage: preferredLanguage,
+    preferredLanguage,
+    translationMissing: false,
+    source: "preferred_fallback",
+  };
+}
+
 function getSynth(): SpeechSynthesis | null {
   if (typeof window === "undefined") return null;
   if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
@@ -45,7 +126,7 @@ function getSynth(): SpeechSynthesis | null {
 }
 
 /**
- * List browser voices compatible with the citizen's language, sorted with
+ * List browser voices compatible with the requested language, sorted with
  * exact Indian locale voices (`en-IN`, `hi-IN`, `mr-IN`) first, then local
  * service voices, then other regional variants of the same base language.
  */
@@ -72,19 +153,24 @@ export function listVoicesForLanguage(
   });
 }
 
-/**
- * Strictly match a browser voice for the citizen's preferred Indian locale.
- * Prefers exact `en-IN` / `hi-IN` / `mr-IN` voices over other accents of the
- * same base language, and reports `matchKind` honestly so callers never
- * mislabel a non-Indian voice as Indian.
- */
+export type MatchVoiceOptions = {
+  /**
+   * When false (default), auto-selection returns ONLY an exact Indian voice
+   * (`en-IN`, `hi-IN`, or `mr-IN`) and never silently substitutes another accent.
+   * An explicit `preferredVoiceURI` chosen by the user is still honored.
+   */
+  allowNonIndianFallback?: boolean;
+};
+
 export function matchBestVoice(
   voices: readonly SpeechSynthesisVoice[],
   language: Language,
   preferredVoiceURI?: string | null,
+  options: MatchVoiceOptions = {},
 ): VoiceMatch {
   const target = toSpeechLocale(language).toLowerCase();
   const candidates = listVoicesForLanguage(voices, language);
+  const allowNonIndianFallback = options.allowNonIndianFallback ?? false;
 
   if (preferredVoiceURI) {
     const explicit = candidates.find(
@@ -101,26 +187,33 @@ export function matchBestVoice(
     }
   }
 
-  const best = candidates[0] ?? null;
-  if (!best) {
-    return { voice: null, matchKind: "none", matchedLang: null };
+  const exact = candidates.find((v) => normalizeLangTag(v.lang) === target) ?? null;
+  if (exact) {
+    return {
+      voice: exact,
+      matchKind: "exact_indian",
+      matchedLang: exact.lang,
+    };
   }
 
-  const normalized = normalizeLangTag(best.lang);
-  return {
-    voice: best,
-    matchKind:
-      normalized === target ? "exact_indian" : "same_language_other_region",
-    matchedLang: best.lang,
-  };
+  if (allowNonIndianFallback && candidates[0]) {
+    return {
+      voice: candidates[0],
+      matchKind: "same_language_other_region",
+      matchedLang: candidates[0].lang,
+    };
+  }
+
+  return { voice: null, matchKind: "none", matchedLang: null };
 }
 
 export function findBestVoice(
   voices: readonly SpeechSynthesisVoice[],
   language: Language,
   preferredVoiceURI?: string | null,
+  options: MatchVoiceOptions = {},
 ): SpeechSynthesisVoice | null {
-  return matchBestVoice(voices, language, preferredVoiceURI).voice;
+  return matchBestVoice(voices, language, preferredVoiceURI, options).voice;
 }
 
 export function getSpeechCapability(
@@ -145,19 +238,24 @@ export function getSpeechCapability(
 
   const voices = synth.getVoices();
   const availableVoices = listVoicesForLanguage(voices, language);
-  const match = matchBestVoice(voices, language, preferredVoiceURI);
+  const match = matchBestVoice(voices, language, preferredVoiceURI, {
+    allowNonIndianFallback: false,
+  });
 
   if (!match.voice) {
     return {
       supported: true,
       hasExactVoice: false,
-      hasAnyLanguageVoice: false,
+      hasAnyLanguageVoice: availableVoices.length > 0,
       matchKind: "none",
       voiceName: null,
       matchedLang: null,
       requestedLocale,
       availableVoices,
-      fallbackReason: "voice_unavailable_for_language",
+      fallbackReason:
+        availableVoices.length > 0
+          ? "exact_indian_voice_unavailable"
+          : "voice_unavailable_for_language",
     };
   }
 
@@ -177,12 +275,14 @@ export function getSpeechCapability(
 
 export type SpeakCallbacks = {
   preferredVoiceURI?: string | null;
+  allowNonIndianFallback?: boolean;
   onStart?: (match: VoiceMatch) => void;
   onEnd?: () => void;
   onError?: (
     reason:
       | "browser_unsupported"
       | "voice_unavailable_for_language"
+      | "exact_indian_voice_unavailable"
       | "playback_failed",
   ) => void;
 };
@@ -210,11 +310,18 @@ export function speakText(
 
   synth.cancel();
   const voices = synth.getVoices();
-  const match = matchBestVoice(voices, language, callbacks.preferredVoiceURI);
+  const available = listVoicesForLanguage(voices, language);
+  const match = matchBestVoice(voices, language, callbacks.preferredVoiceURI, {
+    allowNonIndianFallback: callbacks.allowNonIndianFallback ?? false,
+  });
 
   if (!match.voice) {
-    // Refuse to claim playback works when no voice for this language is installed.
-    callbacks.onError?.("voice_unavailable_for_language");
+    // Never silently substitute another accent or switch to English.
+    callbacks.onError?.(
+      available.length > 0
+        ? "exact_indian_voice_unavailable"
+        : "voice_unavailable_for_language",
+    );
     return false;
   }
 
