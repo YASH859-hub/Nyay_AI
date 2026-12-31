@@ -8,6 +8,18 @@ import {
 import { staffApi, type StaffAICopilotResponse, type StaffGrievanceDetail } from "../../api/staff";
 import "./update-grievance.css";
 
+function extractErrorMessage(e: unknown, fallback: string): string {
+  if (axios.isAxiosError(e)) {
+    const data = e.response?.data as
+      | { error?: { message?: string; code?: string }; detail?: string }
+      | undefined;
+    if (data?.error?.message) return data.error.message;
+    if (typeof data?.detail === "string" && data.detail.trim()) return data.detail;
+  }
+  if (e instanceof Error && e.message) return e.message;
+  return fallback;
+}
+
 export default function UpdateGrievance() {
   const { id = "" } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -38,39 +50,41 @@ export default function UpdateGrievance() {
     }
   }
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
     if (!id) return;
-    setLoading(true);
-    setError("");
+    if (!background) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const response = await staffApi.getStaffGrievance(id);
       setRecord(response.data);
     } catch {
-      setError("Unable to load grievance. Check your access and try again.");
+      if (!background) {
+        setError("Unable to load grievance. Check your access and try again.");
+      }
     } finally {
-      setLoading(false);
+      if (!background) setLoading(false);
     }
   }, [id]);
 
-  useEffect(() => { void Promise.resolve().then(load); }, [load]);
+  useEffect(() => { void Promise.resolve().then(() => load(false)); }, [load]);
 
   async function startWork() {
     if (!record?.allowed_actions.includes("START_WORK")) return;
     if (!window.confirm("Start work on this grievance?")) return;
     setBusy(true);
     setError("");
+    setSuccess("");
     try {
       await staffApi.startWork(id, { expected_version: record.version }, crypto.randomUUID());
-      setSuccess("Work started successfully.");
-      await load();
+      setSuccess("Work started successfully. Status is now IN PROGRESS — After-repair photo upload is unlocked.");
+      await load(true);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) {
-      const status = axios.isAxiosError(e) ? e.response?.status : undefined;
-      if (status === 409) {
-        setError("Version conflict detected. Refresh the grievance and retry.");
-      } else {
-        setError((e as Error).message || "Unable to start work.");
-      }
-      await load();
+      setError(extractErrorMessage(e, "Unable to start work."));
+      await load(true);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } finally { setBusy(false); }
   }
 
@@ -78,29 +92,25 @@ export default function UpdateGrievance() {
     if (!record || !files.length || record.is_sensitive || record.identity_hiding) return;
     setBusy(true);
     setError("");
+    setSuccess("");
     try {
+      const added: string[] = [];
       for (const file of files) {
         const form = new FormData();
         form.append("file", file);
         const response = await staffApi.uploadResolutionEvidence(
           id, form, record.version, crypto.randomUUID(), file.name
         );
-        setUploadedAttachmentIds((current) => [
-          ...current,
-          response.data.attachment_id,
-        ]);
+        added.push(response.data.attachment_id);
       }
+      setUploadedAttachmentIds((current) => [...current, ...added]);
       setFiles([]);
-      setSuccess("Evidence uploaded successfully.");
-      await load();
+      setSuccess(`Uploaded ${added.length} After-repair photo(s) successfully.`);
+      await load(true);
     } catch (e) {
-      const status = axios.isAxiosError(e) ? e.response?.status : undefined;
-      if (status === 409) {
-        setError("Evidence upload conflict detected. Refresh the grievance and retry.");
-      } else {
-        setError((e as Error).message || "Evidence upload failed.");
-      }
-      await load();
+      setError(extractErrorMessage(e, "Evidence upload failed."));
+      await load(true);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } finally { setBusy(false); }
   }
 
@@ -108,11 +118,13 @@ export default function UpdateGrievance() {
     if (!record?.allowed_actions.includes("RESOLVE")) return;
     if (summary.trim().length < 20) {
       setError("Resolution summary must contain at least 20 characters.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
     if (!window.confirm("Confirm grievance resolution?")) return;
     setBusy(true);
     setError("");
+    setSuccess("");
     try {
       const attachmentIds = [...uploadedAttachmentIds];
       // Auto-upload any newly selected After-repair photos so officers never accidentally
@@ -135,16 +147,13 @@ export default function UpdateGrievance() {
         internal_resolution_notes: notes.trim() || null,
         resolution_attachment_ids: attachmentIds
       }, crypto.randomUUID());
-      setSuccess("Resolution submitted successfully.");
-      await load();
+      setSuccess("Resolution submitted successfully! Status is now RESOLVED and sent to the citizen for confirmation.");
+      await load(true);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) {
-      const status = axios.isAxiosError(e) ? e.response?.status : undefined;
-      if (status === 409) {
-        setError("Version conflict detected. Refresh the grievance and retry.");
-      } else {
-        setError((e as Error).message || "Resolution submission failed.");
-      }
-      await load();
+      setError(extractErrorMessage(e, "Resolution submission failed."));
+      await load(true);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } finally { setBusy(false); }
   }
 
