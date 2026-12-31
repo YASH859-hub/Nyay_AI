@@ -17,6 +17,11 @@ NotificationTemplate = Literal[
     "sla_warning",
     "resolution_proposed",
     "grievance_reopened",
+    "citizen_information_requested",
+    "citizen_reminder",
+    "resolution_confirmation_reminder",
+    "citizen_response_received",
+    "human_intervention_required",
 ]
 NotificationEventType = Literal[
     "GRIEVANCE_REGISTERED",
@@ -24,6 +29,11 @@ NotificationEventType = Literal[
     "SLA_WARNING",
     "RESOLUTION_PROPOSED",
     "GRIEVANCE_REOPENED",
+    "CITIZEN_INFORMATION_REQUESTED",
+    "CITIZEN_REMINDER",
+    "RESOLUTION_CONFIRMATION_REMINDER",
+    "CITIZEN_RESPONSE_RECEIVED",
+    "HUMAN_INTERVENTION_REQUIRED",
 ]
 NotificationDeliveryStatus = Literal[
     "PENDING",

@@ -42,16 +42,26 @@ export default function VoiceInputPanel({
     setError("");
     try {
       const formData = new FormData();
-      formData.append("audio", wavBlob, "complaint.wav");
+      formData.append("file", wavBlob, "complaint.wav");
       const response = await citizenApi.transcribeSpeech(
         formData,
         language,
         consent,
       );
-      const data = response.data as { complaint_text?: string | null };
+      const data = response.data as {
+        complaint_text?: string | null;
+        fallback?: string | null;
+        uncertainty?: string | null;
+      };
       const text = data.complaint_text?.trim() || "";
       if (!text) {
-        setError("No speech could be transcribed. Please try again or type your complaint.");
+        if (data.fallback === "text_or_retry" || data.uncertainty === "unavailable") {
+          setError(
+            "Speech transcription service is currently unavailable. Please type your complaint or retry shortly.",
+          );
+        } else {
+          setError("No speech could be transcribed. Please try again or type your complaint.");
+        }
         return;
       }
       setDraftTranscript(text);

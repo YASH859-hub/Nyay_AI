@@ -14,6 +14,7 @@ from ..models.grievance_workflow import (
 )
 from ..repositories.category import CategoryRepository
 from ..repositories.department import DepartmentRepository
+from ..repositories.department_coordination import DepartmentTaskRepository
 from ..repositories.grievance import (
     GrievanceProjectionRow,
     GrievanceRepository,
@@ -143,6 +144,7 @@ class GrievanceWorkflowService:
         feedback_repository: GrievanceFeedbackRepository | None = None,
         notification_outbox: NotificationOutboxService | None = None,
         escalation_repository: GrievanceEscalationRepository | None = None,
+        department_task_repository: DepartmentTaskRepository | None = None,
     ) -> None:
         self._workflow = workflow_repository
         self._grievances = grievance_repository
@@ -152,6 +154,7 @@ class GrievanceWorkflowService:
         self._feedback = feedback_repository
         self._notifications = notification_outbox
         self._escalations = escalation_repository
+        self._department_tasks = department_task_repository
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -1295,6 +1298,14 @@ class GrievanceWorkflowService:
                 raise InvalidStatusTransitionError(
                     f"Cannot resolve grievance in status {previous_status.value}."
                 )
+
+            if (
+                self._department_tasks is not None
+                and self._department_tasks.tables_present()
+            ):
+                gate = self._department_tasks.evaluate_closure_gate(grievance.id)
+                if not gate.can_close:
+                    raise InvalidStatusTransitionError(gate.reason)
 
             next_status = resolve_next_status(WorkflowAction.RESOLVE, previous_status)
             next_cycle = self._workflow.get_next_resolution_cycle(grievance.id)

@@ -1389,3 +1389,79 @@ def test_scheduled_monitor_continues_after_redacted_live_resolver_failure() -> N
     assert len(coordinator.transition_ports[next_id].transitions) == 1
     assert "private identity" not in repr(summary)
     assert "credential payload" not in repr(summary)
+
+
+def test_transition_key_length_bound_determinism_and_uniqueness_for_microseconds() -> None:
+    from datetime import UTC
+    from backend.app.intelligence.prediction.escalation import _make_transition_key
+
+    gid_a = UUID("ffffffff-ffff-ffff-ffff-ffffffffffff")
+    gid_b = UUID("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee")
+    t1 = datetime(2026, 12, 31, 23, 59, 59, 123456, tzinfo=UTC)
+    t2 = datetime(2026, 12, 31, 23, 59, 59, 123457, tzinfo=UTC)
+
+    keys: set[str] = set()
+    for gid in (gid_a, gid_b):
+        for deadline in (t1, t2):
+            for stage in EscalationStage:
+                key = _make_transition_key(
+                    grievance_id=gid,
+                    original_deadline=deadline,
+                    from_stage=stage,
+                    dispute_event_id=None,
+                )
+                assert key.startswith("e07:")
+                assert key == key.strip()
+                assert 1 <= len(key) <= 100
+                # Deterministic on repeated calls
+                assert key == _make_transition_key(
+                    grievance_id=gid,
+                    original_deadline=deadline,
+                    from_stage=stage,
+                    dispute_event_id=None,
+                )
+                assert key not in keys
+                keys.add(key)
+
+    # HUMAN_INTERVENTION with microsecond UTC timestamp previously exceeded 100 chars (101)
+    hi_key = _make_transition_key(
+        grievance_id=gid_a,
+        original_deadline=t1,
+        from_stage=EscalationStage.HUMAN_INTERVENTION,
+        dispute_event_id=None,
+    )
+    assert hi_key.startswith("e07:")
+    assert len(hi_key) == 68  # "e07:" + 64-char SHA-256 hex digest
+
+    # Existing readable format preserved for keys already <= 100 chars
+    duty_key = _make_transition_key(
+        grievance_id=gid_a,
+        original_deadline=t1,
+        from_stage=EscalationStage.DUTY_OFFICER,
+        dispute_event_id=None,
+    )
+    assert duty_key == f"e07:{gid_a}:deadline:{t1.isoformat()}:DUTY_OFFICER"
+    assert len(duty_key) == 95
+
+
+def test_orchestrator_duplicate_prevention_with_microsecond_deadline() -> None:
+    micro_deadline = SLA_DUE_AT.replace(microsecond=999999)
+    orchestrator, _, _, transition_port, _ = _orchestrator(
+        status=GrievanceStatus.ASSIGNED,
+        policy_input=_policy_input(
+            original_deadline=SLA_DUE_AT,
+            effective_deadline=micro_deadline,
+        ),
+        now=micro_deadline + timedelta(hours=25),
+    )
+
+    first = orchestrator.evaluate(GRIEVANCE_ID)
+    second = orchestrator.evaluate(GRIEVANCE_ID)
+
+    assert first.status == EscalationRunStatus.TRANSITION_RECORDED
+    assert second.status == EscalationRunStatus.NO_TRANSITION
+    assert len(transition_port.transitions) == 1
+    assert transition_port.transitions[0].transition_key == (
+        f"e07:{GRIEVANCE_ID}:deadline:{SLA_DUE_AT.isoformat()}:DUTY_OFFICER"
+    )
+    assert len(transition_port.transitions[0].transition_key) <= 100

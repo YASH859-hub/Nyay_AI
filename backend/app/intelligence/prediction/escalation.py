@@ -3,6 +3,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
+from hashlib import sha256
 from typing import Protocol
 from uuid import UUID
 
@@ -1058,6 +1059,9 @@ class ScheduledEscalationMonitor:
         )
 
 
+_MAX_TRANSITION_KEY_LENGTH = 100
+
+
 def _make_transition_key(
     *,
     grievance_id: UUID,
@@ -1066,11 +1070,16 @@ def _make_transition_key(
     dispute_event_id: UUID | None,
 ) -> str:
     if dispute_event_id is not None:
-        return f"e07:{grievance_id}:dispute:{dispute_event_id}"
-    return (
-        f"e07:{grievance_id}:deadline:{utc(original_deadline).isoformat()}:"
-        f"{from_stage.value}"
-    )
+        key = f"e07:{grievance_id}:dispute:{dispute_event_id}"
+    else:
+        key = (
+            f"e07:{grievance_id}:deadline:{utc(original_deadline).isoformat()}:"
+            f"{from_stage.value}"
+        )
+    if len(key) <= _MAX_TRANSITION_KEY_LENGTH:
+        return key
+    digest = sha256(key.encode("utf-8")).hexdigest()
+    return f"e07:{digest}"
 
 
 def _stage_level(stage: EscalationStage | None) -> int:

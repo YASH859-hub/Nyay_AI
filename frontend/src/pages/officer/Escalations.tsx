@@ -185,7 +185,7 @@ export default function Escalations() {
   }, []);
 
   useEffect(() => {
-    void loadQueue();
+    void Promise.resolve().then(loadQueue);
   }, [loadQueue]);
 
   const categories = useMemo(

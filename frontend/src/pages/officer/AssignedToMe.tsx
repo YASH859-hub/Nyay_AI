@@ -266,7 +266,7 @@ export default function AssignedToMe() {
   }, [page, status, priority, categoryId]);
 
   useEffect(() => {
-    void loadAssigned();
+    void Promise.resolve().then(loadAssigned);
   }, [loadAssigned]);
 
   const categories = useMemo(() => {

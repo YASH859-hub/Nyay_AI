@@ -1,6 +1,6 @@
 -- ============================================================
 -- NYAY SAATHI
--- E07 — GUARDED ROLLBACK FOR MIGRATION 019
+-- E07 — GUARDED ROLLBACK FOR MIGRATION 020
 --
 -- Disposable databases only. Requires explicit opt-in and refuses
 -- to drop either escalation table if it contains any rows.

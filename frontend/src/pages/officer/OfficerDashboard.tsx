@@ -18,55 +18,59 @@ import type {
   StaffGrievanceQueueItem,
 } from "../../api/staff";
 import { useAuth } from "../../auth/AuthContext";
+import { useLanguage } from "../../i18n/LanguageContext";
+import type { Language, TranslationKey } from "../../i18n/translations";
 import "./officer-dashboard.css";
 
-type QueueResponse = {
-  items: StaffGrievanceQueueItem[];
-  total_items: number;
-  total_pages: number;
+const statusLabels: Record<GrievanceStatus, TranslationKey> = {
+  SUBMITTED: "statusSubmitted",
+  ASSIGNED: "statusAssigned",
+  IN_PROGRESS: "statusInProgress",
+  RESOLVED: "statusResolved",
+  CLOSED: "statusClosed",
+  REOPENED: "statusReopened",
 };
 
-const statusLabels: Record<GrievanceStatus, string> = {
-  SUBMITTED: "Submitted",
-  ASSIGNED: "Assigned",
-  IN_PROGRESS: "In progress",
-  RESOLVED: "Resolved",
-  CLOSED: "Closed",
-  REOPENED: "Reopened",
-};
-
-function formatDate(value: string) {
+function formatDate(value: string, language: Language) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
 
-  return new Intl.DateTimeFormat("en-IN", {
+  return new Intl.DateTimeFormat(language === "hi" ? "hi-IN" : language === "mr" ? "mr-IN" : "en-IN", {
     day: "2-digit",
     month: "short",
     year: "numeric",
   }).format(date);
 }
 
-function formatRemaining(seconds: number) {
-  if (seconds <= 0) return "Overdue";
+function formatRemaining(seconds: number, t: (key: TranslationKey) => string) {
+  if (seconds <= 0) return t("overdue");
 
   const hours = Math.floor(seconds / 3600);
   const days = Math.floor(hours / 24);
 
-  if (days > 0) return `${days}d ${hours % 24}h`;
-  if (hours > 0) return `${hours}h remaining`;
+  if (days > 0) {
+    return t("daysHoursRemaining")
+      .replace("{days}", String(days))
+      .replace("{hours}", String(hours % 24));
+  }
+  if (hours > 0) return t("hoursRemaining").replace("{hours}", String(hours));
 
-  return `${Math.max(1, Math.floor(seconds / 60))}m remaining`;
+  return t("minutesRemaining").replace(
+    "{minutes}",
+    String(Math.max(1, Math.floor(seconds / 60))),
+  );
 }
 
-function getGreeting() {
+function getGreeting(t: (key: TranslationKey) => string) {
   const hour = new Date().getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
+  if (hour < 12) return t("goodMorning");
+  if (hour < 17) return t("goodAfternoon");
+  return t("goodEvening");
 }
 
 export default function OfficerDashboard() {
   const { user } = useAuth();
+  const { language, t } = useLanguage();
 
   const [items, setItems] = useState<StaffGrievanceQueueItem[]>([]);
   const [totalItems, setTotalItems] = useState(0);
@@ -85,41 +89,47 @@ export default function OfficerDashboard() {
         page: 1,
         page_size: 100,
       });
-      const firstData = firstResponse.data as QueueResponse;
-      let allItems = [...(firstData.items ?? [])];
-      const totalPages = Math.max(1, firstData.total_pages ?? 1);
-
-      if (totalPages > 1) {
-        const remaining = await Promise.all(
-          Array.from({ length: totalPages - 1 }, (_, index) =>
-            staffApi.getAssignedToMe({
-              page: index + 2,
-              page_size: 100,
-            }),
-          ),
-        );
-        allItems = [
-          ...allItems,
-          ...remaining.flatMap((response) =>
-            (response.data as QueueResponse).items ?? [],
-          ),
-        ];
+      const firstData = firstResponse.data;
+      const allItems = [...firstData.items];
+      for (let page = 2; page <= firstData.total_pages; page += 1) {
+        const response = await staffApi.getAssignedToMe({
+          page,
+          page_size: 100,
+        });
+        if (
+          response.data.page !== page ||
+          response.data.page_size !== 100 ||
+          response.data.total_items !== firstData.total_items ||
+          response.data.total_pages !== firstData.total_pages
+        ) {
+          setItems([]);
+          setTotalItems(0);
+          setError(t("incompleteAssignedRecordsError"));
+          return;
+        }
+        allItems.push(...response.data.items);
       }
 
+      if (allItems.length !== firstData.total_items) {
+        setItems([]);
+        setTotalItems(0);
+        setError(t("incompleteAssignedRecordsError"));
+        return;
+      }
       setItems(allItems);
-      setTotalItems(firstData.total_items ?? allItems.length);
+      setTotalItems(firstData.total_items);
     } catch {
-      setError(
-        "Unable to load assigned grievances. Please check your connection and try again."
-      );
+      setItems([]);
+      setTotalItems(0);
+      setError(t("assignedQueueLoadError"));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
-    void loadDashboard();
+    void Promise.resolve().then(() => loadDashboard());
   }, [loadDashboard]);
 
   const metrics = useMemo(() => {
@@ -168,7 +178,7 @@ export default function OfficerDashboard() {
     [items]
   );
 
-  const officerName = user?.display_name?.trim() || "Officer";
+  const officerName = user?.display_name?.trim() || t("departmentOfficer");
 
   const firstName = officerName.split(" ")[0];
 
@@ -179,14 +189,14 @@ export default function OfficerDashboard() {
     <main className="officer-dashboard">
       <section className="od-welcome">
         <div className="od-welcome-copy">
-          <div className="officer-eyebrow">OFFICER WORKSPACE</div>
-          <h1>{getGreeting()}, {firstName}</h1>
+          <div className="officer-eyebrow">{t("workspaceLabel")}</div>
+          <h1>{getGreeting(t)}, {firstName}</h1>
           <p>
-            Here is your assigned grievance overview and current workload.
+            {t("officerDashboardIntro")}
           </p>
           <div className="od-welcome-meta">
-            <span><ShieldCheck size={14} /> Secure officer workspace</span>
-            <span><Activity size={14} /> Live grievance records</span>
+            <span><ShieldCheck size={14} /> {t("secureOfficerWorkspace")}</span>
+            <span><Activity size={14} /> {t("liveGrievanceRecords")}</span>
           </div>
         </div>
 
@@ -197,7 +207,7 @@ export default function OfficerDashboard() {
           disabled={loading || refreshing}
         >
           <RefreshCw size={15} className={refreshing ? "is-spinning" : ""} />
-          {refreshing ? "Refreshing..." : "Refresh data"}
+          {refreshing ? t("refreshingData") : t("refreshData")}
         </button>
       </section>
 
@@ -206,15 +216,15 @@ export default function OfficerDashboard() {
           <AlertCircle size={18} />
           <span>{error}</span>
           <button type="button" onClick={() => void loadDashboard()}>
-            Retry
+            {t("retry")}
           </button>
         </div>
       )}
 
-      <section className="officer-metric-grid" aria-label="Grievance overview">
+      <section className="officer-metric-grid" aria-label={t("grievanceOverview")}>
         <article className="officer-metric-card od-metric od-metric-navy">
           <div className="officer-metric-top">
-            <span>Total assigned</span>
+            <span>{t("totalAssigned")}</span>
             <span className="officer-metric-icon navy">
               <BriefcaseBusiness size={19} />
             </span>
@@ -222,12 +232,12 @@ export default function OfficerDashboard() {
           <div className="officer-metric-value">
             {loading ? "—" : totalItems}
           </div>
-          <div className="officer-metric-foot">Assigned to your account</div>
+          <div className="officer-metric-foot">{t("assignedToAccount")}</div>
         </article>
 
         <article className="officer-metric-card od-metric od-metric-amber">
           <div className="officer-metric-top">
-            <span>Pending review</span>
+            <span>{t("pendingReview")}</span>
             <span className="officer-metric-icon amber">
               <FileText size={19} />
             </span>
@@ -235,12 +245,12 @@ export default function OfficerDashboard() {
           <div className="officer-metric-value">
             {loading ? "—" : metrics.pending}
           </div>
-          <div className="officer-metric-foot">Awaiting your action · Loaded list</div>
+          <div className="officer-metric-foot">{t("awaitingActionLoadedList")}</div>
         </article>
 
         <article className="officer-metric-card od-metric od-metric-teal">
           <div className="officer-metric-top">
-            <span>In progress</span>
+            <span>{t("inProgress")}</span>
             <span className="officer-metric-icon teal">
               <Clock3 size={19} />
             </span>
@@ -248,12 +258,12 @@ export default function OfficerDashboard() {
           <div className="officer-metric-value">
             {loading ? "—" : metrics.inProgress}
           </div>
-          <div className="officer-metric-foot">Active cases · Loaded list</div>
+          <div className="officer-metric-foot">{t("activeCasesLoadedList")}</div>
         </article>
 
         <article className="officer-metric-card od-metric od-metric-green">
           <div className="officer-metric-top">
-            <span>Resolved</span>
+            <span>{t("resolved")}</span>
             <span className="officer-metric-icon green">
               <CheckCircle2 size={19} />
             </span>
@@ -261,7 +271,7 @@ export default function OfficerDashboard() {
           <div className="officer-metric-value">
             {loading ? "—" : metrics.resolved}
           </div>
-          <div className="officer-metric-foot">Resolved or closed · Loaded list</div>
+          <div className="officer-metric-foot">{t("resolvedClosedLoadedList")}</div>
         </article>
       </section>
 
@@ -269,29 +279,28 @@ export default function OfficerDashboard() {
         <section className="officer-panel officer-queue-panel od-queue-panel">
           <div className="officer-panel-heading od-panel-heading">
             <div>
-              <div className="od-section-kicker">YOUR WORKLOAD</div>
-              <h2>Assigned grievances</h2>
-              <p>Cases currently assigned to your officer account.</p>
+              <div className="od-section-kicker">{t("yourWorkload")}</div>
+              <h2>{t("assignedGrievances")}</h2>
+              <p>{t("assignedAccountCases")}</p>
             </div>
             <div className="od-record-badge">
-              {loading ? "Loading..." : `${items.length} loaded`}
+              {loading ? t("loading") : `${items.length} ${t("loaded")}`}
             </div>
           </div>
 
           {loading ? (
             <div className="officer-table-loading">
               <span className="officer-loader" />
-              Loading assigned grievances...
+              {t("loadingAssignedGrievances")}
             </div>
           ) : !error && visibleItems.length === 0 ? (
             <div className="officer-empty-state od-empty-state">
               <div className="officer-empty-icon">
                 <CheckCircle2 size={24} />
               </div>
-              <h3>No assigned grievances</h3>
+              <h3>{t("noAssignedGrievances")}</h3>
               <p>
-                Your assigned grievance workload will appear here when cases
-                are assigned to your account.
+                {t("assignedWorkloadEmpty")}
               </p>
             </div>
           ) : (
@@ -299,11 +308,11 @@ export default function OfficerDashboard() {
               <table className="officer-table od-table">
                 <thead>
                   <tr>
-                    <th>Reference ID</th>
-                    <th>Grievance</th>
-                    <th>Priority</th>
-                    <th>Status</th>
-                    <th>SLA deadline</th>
+                    <th>{t("referenceId")}</th>
+                    <th>{t("grievance")}</th>
+                    <th>{t("priority")}</th>
+                    <th>{t("status")}</th>
+                    <th>{t("slaDeadline")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -317,8 +326,8 @@ export default function OfficerDashboard() {
                       <td>
                         <div className="officer-complaint-title">
                           {item.content_redacted
-                            ? "Restricted grievance"
-                            : item.title || "Untitled grievance"}
+                            ? t("restrictedGrievance")
+                            : item.title || t("untitledGrievance")}
                         </div>
                         <div className="officer-complaint-location">
                           {item.taluka_name}
@@ -335,7 +344,7 @@ export default function OfficerDashboard() {
                         <span
                           className={`officer-status status-${item.status.toLowerCase()}`}
                         >
-                          {statusLabels[item.status]}
+                          {t(statusLabels[item.status])}
                         </span>
                       </td>
                       <td>
@@ -344,10 +353,10 @@ export default function OfficerDashboard() {
                             item.is_overdue ? "sla-overdue" : ""
                           }`}
                         >
-                          {formatRemaining(item.remaining_seconds)}
+                          {formatRemaining(item.remaining_seconds, t)}
                         </span>
                         <div className="od-date-subtext">
-                          Due {formatDate(item.sla_due_at)}
+                          {t("dueDateLabel")} {formatDate(item.sla_due_at, language)}
                         </div>
                       </td>
                     </tr>
@@ -359,14 +368,14 @@ export default function OfficerDashboard() {
 
           {!loading && totalItems > items.length && (
             <div className="officer-table-note">
-              Showing {items.length} of {totalItems} assigned grievances.
+              {t("showingAssignedOf").replace("{loaded}", String(items.length)).replace("{total}", String(totalItems))}
             </div>
           )}
 
           {!loading && !error && (
             <div className="od-queue-footer">
-              <span>Prioritised by SLA urgency</span>
-              <span>Maximum 50 records displayed</span>
+              <span>{t("prioritizedSlaUrgency")}</span>
+              <span>{t("maxRecordsDisplayed")}</span>
             </div>
           )}
         </section>
@@ -375,15 +384,15 @@ export default function OfficerDashboard() {
           <section className="officer-panel officer-sla-panel od-sla-panel">
             <div className="officer-panel-heading od-panel-heading">
               <div>
-                <div className="od-section-kicker">SERVICE LEVEL</div>
-                <h2>SLA overview</h2>
-                <p>Based on loaded grievances</p>
+                <div className="od-section-kicker">{t("serviceLevel")}</div>
+                <h2>{t("slaOverview")}</h2>
+                <p>{t("basedOnLoadedGrievances")}</p>
               </div>
               <Clock3 size={19} className="officer-heading-icon" />
             </div>
 
             <div className="od-sla-total">
-              <span>Monitored cases</span>
+              <span>{t("monitoredCases")}</span>
               <strong>{loading ? "—" : items.length}</strong>
             </div>
 
@@ -394,15 +403,15 @@ export default function OfficerDashboard() {
             </div>
 
             <div className="od-sla-legend">
-              <div><i className="od-dot dot-within" /><span>Within SLA</span></div>
+              <div><i className="od-dot dot-within" /><span>{t("withinSla")}</span></div>
               <strong>{loading ? "—" : metrics.withinSla}</strong>
             </div>
             <div className="od-sla-legend">
-              <div><i className="od-dot dot-soon" /><span>Due soon</span></div>
+              <div><i className="od-dot dot-soon" /><span>{t("dueSoon")}</span></div>
               <strong>{loading ? "—" : metrics.dueSoon}</strong>
             </div>
             <div className="od-sla-legend">
-              <div><i className="od-dot dot-overdue" /><span>Overdue</span></div>
+              <div><i className="od-dot dot-overdue" /><span>{t("overdue")}</span></div>
               <strong className="od-overdue-number">{loading ? "—" : metrics.overdue}</strong>
             </div>
           </section>
@@ -410,19 +419,19 @@ export default function OfficerDashboard() {
           <section className="officer-panel officer-alert-panel od-alert-panel">
             <div className="officer-panel-heading od-panel-heading">
               <div>
-                <div className="od-section-kicker">PRIORITY MONITOR</div>
-                <h2>Attention required</h2>
-                <p>Cases approaching or past SLA</p>
+                <div className="od-section-kicker">{t("priorityMonitor")}</div>
+                <h2>{t("attentionRequired")}</h2>
+                <p>{t("approachingOrPastSla")}</p>
               </div>
               <CircleAlert size={19} className="officer-heading-icon" />
             </div>
 
             {loading ? (
-              <div className="officer-aside-loading">Loading cases...</div>
+              <div className="officer-aside-loading">{t("loadingCases")}</div>
             ) : urgentItems.length === 0 ? (
               <div className="officer-no-alerts">
                 <ShieldCheck size={19} />
-                <span>No immediate SLA alerts in the loaded list.</span>
+                <span>{t("noImmediateSlaAlerts")}</span>
               </div>
             ) : (
               <div className="officer-alert-list">
@@ -437,14 +446,14 @@ export default function OfficerDashboard() {
                       <span>{item.tracking_number}</span>
                       <strong>
                         {item.is_overdue
-                          ? "Overdue"
-                          : formatRemaining(item.remaining_seconds)}
+                          ? t("overdue")
+                          : formatRemaining(item.remaining_seconds, t)}
                       </strong>
                     </div>
                     <p>
                       {item.content_redacted
-                        ? "Restricted grievance"
-                        : item.title || "Untitled grievance"}
+                        ? t("restrictedGrievance")
+                        : item.title || t("untitledGrievance")}
                     </p>
                   </article>
                 ))}
@@ -457,9 +466,9 @@ export default function OfficerDashboard() {
               <CalendarClock size={19} />
             </div>
             <div>
-              <strong>Review approaching deadlines</strong>
+              <strong>{t("reviewApproachingDeadlines")}</strong>
               <p>
-                Prioritise cases with the shortest remaining SLA time.
+                {t("prioritizeShortestSla")}
               </p>
             </div>
             <ArrowUpRight size={16} className="od-note-arrow" />
@@ -468,10 +477,8 @@ export default function OfficerDashboard() {
       </div>
 
       <footer className="officer-dashboard-footer od-dashboard-footer">
-        <span>Nyay Saathi · Officer Portal</span>
-        <span>
-          Operational metrics are calculated from the loaded grievance records.
-        </span>
+        <span>Nyay Saathi · {t("officerPortal")}</span>
+        <span>{t("operationalMetricsLoaded")}</span>
       </footer>
     </main>
   );

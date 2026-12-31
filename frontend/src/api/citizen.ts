@@ -165,9 +165,68 @@ export type EvidenceAccessResponse = {
   expires_in_seconds: number;
 };
 
+export type ResolutionStepItem = {
+  step_number: number;
+  title: string;
+  detail: string;
+  responsible_party: string;
+};
+
+export type CitizenAgentStepSummary = {
+  agent_id: "A01" | "A02" | "A03" | "A04" | "A05" | "A06";
+  label: string;
+  status: string;
+  summary: string;
+};
+
+export type CitizenAIPredictionSummary = {
+  official_sla_days: number;
+  predicted_resolution_days: number | null;
+  deadline_risk: "none" | "warning" | "overdue" | null;
+  risk_level: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
+  on_time_probability_pct: number | null;
+  historical_sample_size: number;
+  recommended_queue_lane: string;
+  escalation_recommended: boolean;
+  prediction_available: boolean;
+  prediction_reason: string | null;
+};
+
+export type CitizenAIResolutionGuidance = {
+  grievance_id: string;
+  tracking_number: string;
+  status: string;
+  guidance_available: boolean;
+  is_sensitive: boolean;
+  is_advisory_only: true;
+  requires_officer_verification: true;
+  suggested_resolution: string | null;
+  problem_assessment: string | null;
+  resolution_steps: ResolutionStepItem[];
+  citizen_next_steps: string[];
+  preventive_measures: string[];
+  estimated_timeline_note: string | null;
+  synthesis_mode: "LLM_GROUNDED" | "DETERMINISTIC_PLAYBOOK";
+  prediction: CitizenAIPredictionSummary | null;
+  historical_precedents_used: number;
+  is_recurring_area_issue: boolean;
+  related_active_cases_count: number;
+  agent_pipeline: CitizenAgentStepSummary[];
+  department_name: string;
+  expected_sla_days: number;
+  advisory_note: string;
+};
+
 export const citizenApi = {
-  transcribeSpeech: (formData: FormData, locale: Language, consent: boolean) => {
-    formData.set("locale", locale === "en" ? "en-IN" : `${locale}-IN`);
+  transcribeSpeech: (
+    formData: FormData,
+    locale: Language | "auto",
+    consent: boolean,
+  ) => {
+    formData.set(
+      "locale",
+      locale === "auto" ? "auto" : locale === "en" ? "en-IN" : `${locale}-IN`,
+    );
     formData.set("consent", String(consent));
     return api.post("/ai/speech/transcribe", formData, {
       headers: { "Content-Type": undefined },
@@ -181,6 +240,7 @@ export const citizenApi = {
     title?: string;
     category_id_hint?: string;
     taluka_hint?: string;
+    suggested_device_taluka?: string;
     location_description?: string;
   }) => api.post("/ai/intake/analyze", payload),
 
@@ -208,10 +268,8 @@ export const citizenApi = {
   ),
   getCategory: (categoryId: string) =>
     api.get<CategoryDetail>(`/categories/${encodeURIComponent(categoryId)}`),
-  getTalukas: () => api.get<PaginatedResponse<TalukaSummary>>(
-    "/talukas",
-    { params: { page_size: 100 } },
-  ),
+  getTalukas: (params?: { page?: number; page_size?: number }) =>
+    api.get<PaginatedResponse<TalukaSummary>>("/talukas", { params }),
 
   getMyGrievances: (params?: {
     page?: number;
@@ -223,10 +281,17 @@ export const citizenApi = {
     { params },
   ),
   getGrievance: (id: string) =>
-    api.get<CitizenGrievanceDetail>(`/grievances/${id}`),
+    api.get<CitizenGrievanceDetail>(
+      `/grievances/${encodeURIComponent(id)}`,
+    ),
+  getResolutionGuidance: (id: string) =>
+    api.get<CitizenAIResolutionGuidance>(
+      `/ai/grievances/${encodeURIComponent(id)}/resolution-guidance`,
+      { timeout: 35_000 },
+    ),
   getTimeline: (id: string, params?: { page?: number; page_size?: number }) =>
     api.get<PaginatedResponse<CitizenTimelineEvent>>(
-      `/grievances/${id}/timeline`,
+      `/grievances/${encodeURIComponent(id)}/timeline`,
       { params },
     ),
   trackGrievance: (trackingNumber: string) =>
@@ -242,6 +307,8 @@ export const citizenApi = {
       taluka_name: string;
       original_language: Language;
       location_description?: string | null;
+      policy_revision?: string;
+      answers?: Record<string, unknown>;
     },
     idempotencyKey?: string,
   ) =>
@@ -259,7 +326,7 @@ export const citizenApi = {
     },
     idempotencyKey: string,
   ) =>
-    api.post(`/grievances/${id}/confirm-resolution`, payload, {
+    api.post(`/grievances/${encodeURIComponent(id)}/confirm-resolution`, payload, {
       headers: { "Idempotency-Key": idempotencyKey },
     }),
   dispute: (
@@ -271,7 +338,7 @@ export const citizenApi = {
     },
     idempotencyKey: string,
   ) =>
-    api.post(`/grievances/${id}/dispute`, payload, {
+    api.post(`/grievances/${encodeURIComponent(id)}/dispute`, payload, {
       headers: { "Idempotency-Key": idempotencyKey },
     }),
   reopen: (
@@ -283,7 +350,7 @@ export const citizenApi = {
     },
     idempotencyKey: string,
   ) =>
-    api.post(`/grievances/${id}/reopen`, payload, {
+    api.post(`/grievances/${encodeURIComponent(id)}/reopen`, payload, {
       headers: { "Idempotency-Key": idempotencyKey },
     }),
 
@@ -329,6 +396,159 @@ export const citizenApi = {
       `/attachments/${encodeURIComponent(attachmentId)}/access`,
       { params: { variant } },
     ),
+  // E01 — Live Policy and Dynamic Intake
+  getActivePolicy: () =>
+    api.get<ActivePolicyResponse>("/policies/active"),
+
+  getPolicyIntakeSchema: (categoryId: string, talukaName: string) =>
+    api.get<PolicyIntakeSchemaResponse>("/policies/intake-schema", {
+      params: { category_id: categoryId, taluka_name: talukaName },
+    }),
+
+  evaluatePolicy: (payload: {
+    category_id: string;
+    taluka_name: string;
+    answers: Record<string, unknown>;
+  }) => api.post<PolicyEvaluateResponse>("/policies/evaluate", payload),
+
+  getGrievancePolicy: (grievanceId: string) =>
+    api.get(`/grievances/${encodeURIComponent(grievanceId)}/policy`),
+
+  patchGrievanceAnswers: (
+    grievanceId: string,
+    payload: {
+      policy_revision?: string;
+      expected_version: number;
+      answers: Record<string, unknown>;
+    },
+  ) =>
+    api.patch<GrievanceAnswersPatchResponse>(
+      `/grievances/${encodeURIComponent(grievanceId)}/answers`,
+      payload,
+    ),
 };
 
+type PageLoader<T> = (
+  params: { page: number; page_size: number },
+) => Promise<{ data: PaginatedResponse<T> }>;
 
+async function fetchAllPages<T>(
+  loadPage: PageLoader<T>,
+): Promise<{ items: T[]; total_items: number }> {
+  const pageSize = 100;
+  const firstPage = await loadPage({ page: 1, page_size: pageSize });
+  const { total_items: totalItems, total_pages: totalPages } = firstPage.data;
+
+  if (
+    firstPage.data.page !== 1 ||
+    firstPage.data.page_size !== pageSize ||
+    !Number.isSafeInteger(totalItems) ||
+    totalItems < 0 ||
+    !Number.isSafeInteger(totalPages) ||
+    totalPages < 0 ||
+    !Array.isArray(firstPage.data.items)
+  ) {
+    throw new Error("The backend returned invalid pagination metadata.");
+  }
+
+  const items = [...firstPage.data.items];
+
+  for (let page = 2; page <= totalPages; page += 1) {
+    const response = await loadPage({ page, page_size: pageSize });
+    if (
+      response.data.page !== page ||
+      response.data.page_size !== pageSize ||
+      response.data.total_items !== totalItems ||
+      response.data.total_pages !== totalPages ||
+      !Array.isArray(response.data.items)
+    ) {
+      throw new Error("Pagination metadata changed while loading records.");
+    }
+    items.push(...response.data.items);
+  }
+
+  if (items.length !== totalItems) {
+    throw new Error("The backend returned an incomplete paginated result.");
+  }
+
+  return { items, total_items: totalItems };
+}
+
+export function getAllMyGrievances() {
+  return fetchAllPages(({ page, page_size }) =>
+    citizenApi.getMyGrievances({ page, page_size }),
+  );
+}
+
+export function getAllTalukas() {
+  return fetchAllPages(({ page, page_size }) =>
+    citizenApi.getTalukas({ page, page_size }),
+  );
+}
+
+
+export type DynamicFieldType = "text" | "integer" | "boolean" | "enum";
+
+export type DynamicFieldDefinition = {
+  field_id: string;
+  prompt: string;
+  type: DynamicFieldType;
+  required: boolean;
+  minimum?: number | null;
+  maximum?: number | null;
+  options?: string[];
+};
+
+export type ActivePolicyResponse = {
+  policy_version: string;
+  policy_revision: string;
+  activated_at: string;
+  category_count: number;
+  department_count: number;
+  field_count: number;
+};
+
+export type PolicyIntakeSchemaResponse = {
+  policy_version: string;
+  policy_revision: string;
+  category_id: string;
+  taluka_name: string;
+  department_id: string;
+  department_name: string;
+  sla_days: number;
+  human_review_required: boolean;
+  requires_citizen_confirmation: boolean;
+  fields: DynamicFieldDefinition[];
+};
+
+export type FieldValidationIssue = {
+  field_id: string;
+  code: string;
+  message: string;
+};
+
+export type PolicyEvaluateResponse = {
+  policy_version: string;
+  policy_revision: string;
+  category_id: string;
+  taluka_name: string;
+  department_id: string;
+  department_name: string;
+  sla_days: number;
+  requires_follow_up: boolean;
+  missing_fields: string[];
+  invalid_fields: FieldValidationIssue[];
+  human_review_required: boolean;
+  requires_citizen_confirmation: boolean;
+};
+
+export type GrievanceAnswersPatchResponse = {
+  grievance_id: string;
+  policy_version: string;
+  policy_revision: string;
+  grievance_version: number;
+  submitted_answers: Record<string, unknown>;
+  missing_fields: string[];
+  invalid_fields: FieldValidationIssue[];
+  requires_follow_up: boolean;
+};

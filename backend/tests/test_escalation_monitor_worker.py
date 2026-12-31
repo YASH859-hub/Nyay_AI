@@ -394,7 +394,7 @@ class _UnavailableE07PolicySource:
         raise EscalationPolicyUnavailableError("synthetic unavailable E01 policy")
 
 
-def test_worker_schema_guard_fails_without_migration_019_tables():
+def test_worker_schema_guard_fails_without_migration_020_tables():
     session = _FakeSession()
     session.result = _FakeResult(
         row=SimpleNamespace(state_present=True, history_present=False)

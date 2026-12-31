@@ -726,6 +726,58 @@ def test_fix08_strict_project_allowlist_and_mocked_destructive_cleanup_guards(
     assert "my_tok" not in sanitized
 
 
+def _expected_compose_build_contexts(repo_root: Path) -> set[str]:
+    """Return strictly accepted host paths for backend.build.context (POSIX or exact wslpath -w)."""
+    expected = {str(repo_root)}
+    wslpath_bin = shutil.which("wslpath")
+    if wslpath_bin is not None:
+        proc = subprocess.run(
+            [wslpath_bin, "-w", str(repo_root)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        translated = proc.stdout.strip()
+        if proc.returncode == 0 and translated:
+            expected.add(translated)
+    return expected
+
+
+def test_expected_compose_build_contexts_accepts_posix_and_exact_wslpath(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = Path("/home/example/repo")
+    wsl_path = r"\\wsl.localhost\SomeDistro\home\example\repo"
+
+    def _fake_run(cmd, **_kwargs):
+        assert cmd == ["/usr/bin/wslpath", "-w", str(repo)]
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"{wsl_path}\n", stderr="")
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/wslpath" if name == "wslpath" else None)
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    accepted = _expected_compose_build_contexts(repo)
+    assert accepted == {str(repo), wsl_path}
+    assert r"\\wsl.localhost\OtherDistro\home\example\repo" not in accepted
+
+
+def test_build_isolated_subprocess_env_preserves_disposable_run_id_override() -> None:
+    run_token = generate_run_token()
+    env = build_isolated_subprocess_env(
+        {
+            "PATH": "/usr/bin",
+            "DOCKER_HOST": "tcp://remote.example:2375",
+            "COMPOSE_FILE": "/evil/compose.yml",
+            "NYAY_DISPOSABLE_RUN_ID": "stale-inherited-run-id",
+        },
+        {"NYAY_DISPOSABLE_RUN_ID": run_token},
+    )
+    assert env["NYAY_DISPOSABLE_RUN_ID"] == run_token
+    for stripped in STRIPPED_DOCKER_OVERRIDE_ENVS:
+        assert stripped not in env
+
+
 def test_compose_renders_cleanly_when_docker_cli_available() -> None:
     docker_bin = shutil.which("docker")
     if docker_bin is None:
@@ -742,6 +794,7 @@ def test_compose_renders_cleanly_when_docker_cli_available() -> None:
             "N8N_ENCRYPTION_KEY": "offline-test-n8n-enc-key-04",
         },
     )
+    assert env["NYAY_DISPOSABLE_RUN_ID"] == run_token
     proc = subprocess.run(
         [
             docker_bin,
@@ -784,7 +837,7 @@ def test_compose_renders_cleanly_when_docker_cli_available() -> None:
     assert db_init["labels"][DISPOSABLE_RUN_LABEL_KEY] == run_token
     assert "ssl=on" in rendered["services"]["postgres"]["command"]
     backend = rendered["services"]["backend"]
-    assert backend["build"]["context"] == str(_REPO_ROOT)
+    assert backend["build"]["context"] in _expected_compose_build_contexts(_REPO_ROOT)
     assert backend["build"]["dockerfile"] == "backend/Dockerfile"
     assert backend["image"] == f"nyay-p64-backend:{run_token}"
     assert backend["working_dir"] == "/workspace"

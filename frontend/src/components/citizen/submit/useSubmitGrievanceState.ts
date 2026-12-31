@@ -5,6 +5,11 @@ import {
 } from "../../../api/citizen";
 import { useLanguage } from "../../../i18n/LanguageContext";
 import {
+  getCitizenPermissionsSnapshot,
+  requestCitizenDevicePermissions,
+  subscribeCitizenPermissions,
+} from "../../../utils/citizenPermissions";
+import {
   DESCRIPTION_MAX_LENGTH,
   DESCRIPTION_MIN_LENGTH,
   TITLE_MAX_LENGTH,
@@ -15,7 +20,149 @@ import {
   type SubmitValidationErrors,
 } from "./submitTypes";
 
+export type AnalyzeIntakeOutcome = {
+  ok: boolean;
+  title?: string;
+  categoryId?: string;
+  categoryName?: string;
+  subcategory?: string;
+  departmentName?: string;
+  talukaName?: string;
+  locationDescription?: string;
+  slaDays?: number;
+  priority?: string;
+  clarificationQuestions: string[];
+  errorMessage?: string;
+};
+
+function deriveConciseTitle(rawText: string): string {
+  const cleaned = rawText.replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  const firstClause = cleaned.split(/[.!?\n]/, 1)[0]?.trim() || cleaned;
+  const candidate = firstClause.length >= TITLE_MIN_LENGTH ? firstClause : cleaned;
+  const truncated =
+    candidate.length > 90
+      ? `${candidate.slice(0, 87).replace(/\s+\S*$/, "").trim()}...`
+      : candidate;
+  return truncated.charAt(0).toUpperCase() + truncated.slice(1);
+}
+
+function matchOfficialTaluka(
+  candidate: string | null | undefined,
+  talukaOptions: string[],
+): string {
+  const trimmed = candidate?.trim();
+  if (!trimmed) return "";
+  const lower = trimmed.toLowerCase();
+  const exact = talukaOptions.find((t) => t.toLowerCase() === lower);
+  if (exact) return exact;
+  return trimmed;
+}
+
+function detectTalukaMentionFromText(
+  rawText: string,
+  talukaOptions: string[],
+): string {
+  const lower = rawText.toLowerCase();
+  for (const taluka of talukaOptions) {
+    const escaped = taluka.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i");
+    if (regex.test(lower)) {
+      return taluka;
+    }
+  }
+  return "";
+}
+
+const CATEGORY_KEYWORD_RULES: ReadonlyArray<{ id: string; terms: readonly string[]; weight?: number }> = [
+  { id: "C017", weight: 5, terms: ["domestic violence", "harassment", "dowry", "women safety", "assault", "abuse", "घरगुती हिंसाचार", "घरेलू हिंसा", "छळ"] },
+  { id: "C018", weight: 5, terms: ["child labour", "child abuse", "child marriage", "child safety", "बालमजुरी", "बाल सुरक्षा"] },
+  { id: "C026", weight: 5, terms: ["bribe", "corruption", "kickback", "demanding money", "लाच", "भ्रष्टाचार", "रिश्वत"] },
+  { id: "C003", weight: 4, terms: ["pipeline", "water leak", "pipe burst", "burst pipe", "water pipe", "leaking pipe", "pipe leakage", "shrinkage", "पाइपलाइन", "पाणी गळती", "पाईप फुटली", "पाइप लीक"] },
+  { id: "C005", weight: 4, terms: ["contaminated water", "dirty water", "muddy water", "water quality", "foul smell water", "दूषित पाणी", "गंदा पानी"] },
+  { id: "C004", weight: 3, terms: ["no water", "water supply", "drinking water", "water shortage", "irregular water", "low pressure", "पाणीपुरवठा", "पाणी नाही", "पीण्याचे पाणी", "पानी नहीं", "पानी की सप्लाई"] },
+  { id: "C008", weight: 4, terms: ["blocked drain", "drainage", "gutter", "sewage", "manhole", "nalla", "clogged drain", "नाला", "गटार", "ड्रेनेज", "नाली बंद"] },
+  { id: "C001", weight: 3, terms: ["pothole", "road damage", "broken road", "damaged road", "road repair", "road", "खड्डे", "रस्ता खराब", "सड़क", "गड्ढे"] },
+  { id: "C002", weight: 4, terms: ["footpath", "sidewalk", "pavement", "पदमार्ग", "फुटपाथ"] },
+  { id: "C007", weight: 4, terms: ["open dumping", "dumping ground", "illegal dumping", "कचरा ढीग"] },
+  { id: "C006", weight: 3, terms: ["garbage", "waste collection", "trash", "rubbish", "dustbin", "कचरा", "कूड़ा"] },
+  { id: "C009", weight: 4, terms: ["streetlight", "street light", "lamp post", "pole light", "पथदिवे", "स्ट्रीट लाइट"] },
+  { id: "C010", weight: 3, terms: ["electricity", "power cut", "power outage", "transformer", "voltage", "electric wire", "वीज", "बिजली", "ट्रान्सफॉर्मर"] },
+  { id: "C011", weight: 3, terms: ["hospital", "phc", "health centre", "clinic", "doctor", "medicine", "आरोग्य केंद्र", "रुग्णालय", "अस्पताल"] },
+  { id: "C012", weight: 3, terms: ["public toilet", "sanitation hazard", "unsanitary", "स्वच्छतागृह", "शौचालय"] },
+  { id: "C014", weight: 4, terms: ["7/12", "satbara", "land record", "mutation", "ferfar", "सातबारा", "फेरफार", "भूमि अभिलेख"] },
+  { id: "C013", weight: 3, terms: ["certificate", "caste certificate", "income certificate", "domicile", "revenue", "दाखला", "प्रमाणपत्र"] },
+  { id: "C015", weight: 3, terms: ["gram panchayat", "sarpanch", "gram sevak", "ग्रामपंचायत"] },
+  { id: "C016", weight: 3, terms: ["park", "garden", "playground", "उद्यान", "बगीचा"] },
+  { id: "C019", weight: 3, terms: ["pension", "welfare", "scholarship", "scheme", "अनुदान", "योजना", "पेन्शन"] },
+  { id: "C020", weight: 3, terms: ["school", "teacher", "classroom", "education", "शाळा", "विद्यालय", "स्कूल"] },
+  { id: "C021", weight: 3, terms: ["bus stop", "bus stand", "msrtc", "st bus", "transport", "बस स्थानक", "बस स्टॉप"] },
+  { id: "C023", weight: 4, terms: ["irrigation", "canal", "सिंचन", "कालवा", "नहर"] },
+  { id: "C022", weight: 3, terms: ["agriculture", "crop", "farmer", "fertilizer", "seeds", "शेती", "शेतकरी", "कृषी", "फसल"] },
+  { id: "C024", weight: 4, terms: ["veterinary", "cattle", "livestock", "animal", "पशुवैद्यकीय", "जनावर"] },
+  { id: "C025", weight: 4, terms: ["ration", "pds", "fair price shop", "रेशन", "राशन"] },
+  { id: "C027", weight: 4, terms: ["flood", "waterlogging", "storm", "fallen tree", "disaster", "पूर", "वादळ", "बाढ़"] },
+  { id: "C028", weight: 4, terms: ["wrong department", "wrongly routed", "misrouted", "चुकीचा विभाग"] },
+  { id: "C029", weight: 3, terms: ["repeated", "unresolved", "multiple times", "reopened", "वारंवार", "बार-बार"] },
+];
+
+function inferCategoryIdFromText(
+  rawText: string,
+  categories: CategorySummary[],
+  aiCategoryNameHint?: string,
+): string {
+  if (categories.length === 0) return "";
+  const validIds = new Set(categories.map((c) => c.category_id));
+
+  if (aiCategoryNameHint?.trim()) {
+    const hint = aiCategoryNameHint.trim().toLowerCase();
+    const direct = categories.find(
+      (c) =>
+        c.category_id.toLowerCase() === hint ||
+        c.category.toLowerCase() === hint ||
+        c.subcategory.toLowerCase() === hint ||
+        `${c.category} ${c.subcategory}`.toLowerCase().includes(hint),
+    );
+    if (direct) return direct.category_id;
+  }
+
+  const lower = rawText.toLowerCase();
+  let bestId = "";
+  let bestScore = 0;
+
+  for (const rule of CATEGORY_KEYWORD_RULES) {
+    if (!validIds.has(rule.id)) continue;
+    let score = 0;
+    const baseWeight = rule.weight ?? 2;
+    for (const term of rule.terms) {
+      if (lower.includes(term)) {
+        score += term.includes(" ") ? baseWeight * 2 : baseWeight;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = rule.id;
+    }
+  }
+  if (bestId) return bestId;
+
+  const tokens = lower.split(/[^\p{L}\p{M}0-9]+/u).filter((w) => w.length >= 4);
+  for (const cat of categories) {
+    const hay = `${cat.category} ${cat.subcategory}`.toLowerCase();
+    let score = 0;
+    for (const tok of tokens) {
+      if (hay.includes(tok)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = cat.category_id;
+    }
+  }
+  return bestScore > 0 ? bestId : "";
+}
+
 function createInitialState(language: "en" | "hi" | "mr"): SubmitFormState {
+  const cached = getCitizenPermissionsSnapshot().cachedLocation;
   return {
     title: "",
     description: "",
@@ -23,13 +170,16 @@ function createInitialState(language: "en" | "hi" | "mr"): SubmitFormState {
     aiDraft: null,
     evidence: [],
     location: {
-      status: "idle",
-      district: "Nanded",
-      talukaName: "",
-      locality: "",
-      locationDescription: "",
+      status: cached?.talukaName ? "resolved" : "idle",
+      district: cached?.district || "Nanded",
+      talukaName: cached?.talukaName || "",
+      locality: cached?.locality || "",
+      locationDescription: cached?.locality || "",
       confirmed: false,
       isPreviewOnly: false,
+      message: cached?.talukaName
+        ? `Auto-detected Nanded taluka: ${cached.talukaName}. Please review and confirm.`
+        : undefined,
     },
     confirmed: false,
     idempotencyKey: crypto.randomUUID(),
@@ -50,6 +200,10 @@ export function useSubmitGrievanceState() {
   const [submitError, setSubmitError] = useState("");
   const [errors, setErrors] = useState<SubmitValidationErrors>({});
   const [submitting, setSubmitting] = useState(false);
+  const [policyContext, setPolicyContext] = useState<{
+    revision: string;
+    answers: Record<string, unknown>;
+  } | null>(null);
   const urlsRef = useRef<string[]>([]);
 
   useEffect(() => {
@@ -93,15 +247,57 @@ export function useSubmitGrievanceState() {
     setAiError("");
   }
 
-  async function analyzeWithAi() {
+  useEffect(() => {
+    const unsubscribe = subscribeCitizenPermissions((snapshot) => {
+      const cached = snapshot.cachedLocation;
+      if (!cached?.talukaName) return;
+      setState((prev) => {
+        if (prev.location.talukaName) return prev;
+        return {
+          ...prev,
+          location: {
+            ...prev.location,
+            status: "resolved",
+            district: cached.district || prev.location.district,
+            talukaName: cached.talukaName,
+            locality: cached.locality || prev.location.locality,
+            locationDescription:
+              prev.location.locationDescription || cached.locality || "",
+            confirmed: false,
+            isPreviewOnly: false,
+            message: `Auto-detected Nanded taluka: ${cached.talukaName}. Please review and confirm.`,
+          },
+        };
+      });
+    });
+    return unsubscribe;
+  }, []);
+
+  async function analyzeWithAi(overrideText?: string): Promise<AnalyzeIntakeOutcome> {
+    const rawText = (overrideText ?? state.description).trim();
+    if (rawText.length < 5) {
+      const msg = t("submitValDesc");
+      setAiError(msg);
+      return { ok: false, clarificationQuestions: [], errorMessage: msg };
+    }
+
     setAnalyzing(true);
     setAiError("");
+
+    const permissionsSnapshot = getCitizenPermissionsSnapshot();
+    const cachedDeviceTaluka = permissionsSnapshot.cachedLocation?.talukaName || undefined;
+    const explicitTalukaHint =
+      state.location.status === "manual" && state.location.talukaName
+        ? state.location.talukaName
+        : undefined;
+
     try {
       const response = await citizenApi.analyzeIntake({
-        raw_text: state.description.trim(),
+        raw_text: rawText,
         locale: language,
-        title: state.title.trim() || undefined,
-        taluka_hint: state.location.talukaName || undefined,
+        title: state.title.trim().length >= TITLE_MIN_LENGTH ? state.title.trim() : undefined,
+        taluka_hint: explicitTalukaHint,
+        suggested_device_taluka: cachedDeviceTaluka,
         location_description: state.location.locationDescription.trim() || undefined,
       });
       const data = response.data as {
@@ -110,39 +306,254 @@ export function useSubmitGrievanceState() {
           title?: string | null;
           category_id?: string | null;
           category_name?: string | null;
+          taluka_name?: string | null;
+          location_description_redacted?: string | null;
           department_id?: string | null;
           department_name?: string | null;
+          priority?: string | null;
           sla_days?: number | null;
           clarification_questions?: string[];
         } | null;
+        clarification?: {
+          clarification_questions?: string[];
+          draft_preview?: {
+            title?: string | null;
+            category_id?: string | null;
+            category_name?: string | null;
+            taluka_name?: string | null;
+            location_description_redacted?: string | null;
+            department_id?: string | null;
+            department_name?: string | null;
+            priority?: string | null;
+            sla_days?: number | null;
+          };
+        } | null;
       };
-      const draft = data.draft;
-      if (!draft?.category_id) {
-        setAiError(
-          draft?.clarification_questions?.[0] ||
-            t("submitValCategory"),
+
+      const draft = data.draft ?? data.clarification?.draft_preview ?? null;
+      const clarificationQuestions = [
+        ...(data.draft?.clarification_questions ?? []),
+        ...(data.clarification?.clarification_questions ?? []),
+      ].filter((q, idx, arr) => Boolean(q?.trim()) && arr.indexOf(q) === idx);
+
+      const resolvedTitle =
+        (draft?.title && draft.title.trim().length >= TITLE_MIN_LENGTH
+          ? draft.title.trim()
+          : "") ||
+        state.title.trim() ||
+        deriveConciseTitle(rawText);
+
+      const resolvedTaluka =
+        matchOfficialTaluka(draft?.taluka_name, talukaOptions) ||
+        state.location.talukaName ||
+        cachedDeviceTaluka ||
+        detectTalukaMentionFromText(rawText, talukaOptions);
+
+      const resolvedLocationDesc =
+        draft?.location_description_redacted?.trim() ||
+        state.location.locationDescription.trim() ||
+        permissionsSnapshot.cachedLocation?.locality ||
+        "";
+
+      let resolvedCategoryId = draft?.category_id || "";
+      let resolvedCategoryName = draft?.category_name || "";
+      let resolvedSubcategory = "";
+      let resolvedDepartmentId = draft?.department_id || "";
+      let resolvedDepartmentName = draft?.department_name || "";
+      let resolvedSlaDays = draft?.sla_days ?? undefined;
+
+      if (!resolvedCategoryId || !categories.some((c) => c.category_id === resolvedCategoryId)) {
+        const inferredId = inferCategoryIdFromText(
+          rawText,
+          categories,
+          resolvedCategoryId || resolvedCategoryName || undefined,
         );
-        return;
+        if (inferredId) {
+          resolvedCategoryId = inferredId;
+        }
       }
 
-      const matched = categories.find((c) => c.category_id === draft.category_id);
+      if (resolvedCategoryId) {
+        const matched = categories.find((c) => c.category_id === resolvedCategoryId);
+        if (matched) {
+          resolvedCategoryName = resolvedCategoryName || matched.category;
+          resolvedSubcategory = matched.subcategory;
+        }
+        if (!resolvedDepartmentName || !resolvedSubcategory) {
+          try {
+            const detailRes = await citizenApi.getCategory(resolvedCategoryId);
+            const detail = detailRes.data;
+            resolvedCategoryId = detail.category_id;
+            resolvedCategoryName = resolvedCategoryName || detail.category;
+            resolvedSubcategory = resolvedSubcategory || detail.subcategory;
+            resolvedDepartmentId = resolvedDepartmentId || detail.responsible_department_id;
+            resolvedDepartmentName = resolvedDepartmentName || detail.responsible_department;
+            resolvedSlaDays = resolvedSlaDays ?? detail.sla_days;
+          } catch {
+            // Keep AI draft values when category detail fetch fails.
+          }
+        }
+      }
+
       setState((prev) => ({
         ...prev,
-        aiDraft: {
-          threadId: data.thread_id,
-          suggestedTitle: draft.title || undefined,
-          categoryId: draft.category_id!,
-          category: draft.category_name || matched?.category || draft.category_id!,
-          subcategory: matched?.subcategory || t("notAvailable"),
-          departmentId: draft.department_id || "",
-          departmentName: draft.department_name || t("notAvailable"),
-          slaDays: draft.sla_days ?? undefined,
-          clarificationHint: draft.clarification_questions?.join(" ") || undefined,
+        description: rawText,
+        title: prev.title.trim().length >= TITLE_MIN_LENGTH ? prev.title : resolvedTitle,
+        aiDraft: resolvedCategoryId
+          ? {
+              threadId: data.thread_id,
+              suggestedTitle: resolvedTitle || undefined,
+              categoryId: resolvedCategoryId,
+              category: resolvedCategoryName || resolvedCategoryId,
+              subcategory: resolvedSubcategory || t("notAvailable"),
+              departmentId: resolvedDepartmentId,
+              departmentName: resolvedDepartmentName || t("notAvailable"),
+              slaDays: resolvedSlaDays,
+              clarificationHint: clarificationQuestions.join(" ") || undefined,
+            }
+          : prev.aiDraft,
+        location: {
+          ...prev.location,
+          talukaName: resolvedTaluka || prev.location.talukaName,
+          locationDescription:
+            resolvedLocationDesc || prev.location.locationDescription,
+          status:
+            resolvedTaluka && prev.location.status === "idle"
+              ? "resolved"
+              : prev.location.status,
+          message:
+            resolvedTaluka && !prev.location.message
+              ? `Suggested Nanded taluka: ${resolvedTaluka}. Please review and confirm.`
+              : prev.location.message,
         },
       }));
-      setErrors((prev) => ({ ...prev, category: undefined }));
+
+      if (!resolvedCategoryId) {
+        const nonTitleHint = clarificationQuestions.find(
+          (q) => !q.toLowerCase().includes("title"),
+        );
+        const msg =
+          nonTitleHint ||
+          "Could not automatically classify a category from that message. Please select the matching category below.";
+        setAiError(msg);
+        return {
+          ok: true,
+          title: resolvedTitle,
+          talukaName: resolvedTaluka || undefined,
+          locationDescription: resolvedLocationDesc || undefined,
+          clarificationQuestions,
+          errorMessage: msg,
+        };
+      }
+
+      setErrors((prev) => ({
+        ...prev,
+        title: undefined,
+        category: undefined,
+      }));
+      return {
+        ok: true,
+        title: resolvedTitle,
+        categoryId: resolvedCategoryId,
+        categoryName: resolvedCategoryName || resolvedCategoryId,
+        subcategory: resolvedSubcategory || undefined,
+        departmentName: resolvedDepartmentName || undefined,
+        talukaName: resolvedTaluka || undefined,
+        locationDescription: resolvedLocationDesc || undefined,
+        slaDays: resolvedSlaDays,
+        priority: draft?.priority || undefined,
+        clarificationQuestions,
+      };
     } catch {
-      setAiError("Live AI intake is currently unavailable. Please select a real category below.");
+      const fallbackTitle = state.title.trim() || deriveConciseTitle(rawText);
+      const fallbackTaluka =
+        state.location.talukaName ||
+        cachedDeviceTaluka ||
+        detectTalukaMentionFromText(rawText, talukaOptions);
+      const fallbackCategoryId = inferCategoryIdFromText(rawText, categories);
+
+      let fbCategoryName = "";
+      let fbSubcategory = "";
+      let fbDeptId = "";
+      let fbDeptName = "";
+      let fbSlaDays: number | undefined;
+
+      if (fallbackCategoryId) {
+        const matched = categories.find((c) => c.category_id === fallbackCategoryId);
+        if (matched) {
+          fbCategoryName = matched.category;
+          fbSubcategory = matched.subcategory;
+        }
+        try {
+          const detailRes = await citizenApi.getCategory(fallbackCategoryId);
+          fbCategoryName = detailRes.data.category;
+          fbSubcategory = detailRes.data.subcategory;
+          fbDeptId = detailRes.data.responsible_department_id;
+          fbDeptName = detailRes.data.responsible_department;
+          fbSlaDays = detailRes.data.sla_days;
+        } catch {
+          // Keep matched catalog summary if detail fetch fails.
+        }
+      }
+
+      setState((prev) => ({
+        ...prev,
+        description: rawText,
+        title: prev.title.trim().length >= TITLE_MIN_LENGTH ? prev.title : fallbackTitle,
+        aiDraft: fallbackCategoryId
+          ? {
+              suggestedTitle: fallbackTitle || undefined,
+              categoryId: fallbackCategoryId,
+              category: fbCategoryName || fallbackCategoryId,
+              subcategory: fbSubcategory || t("notAvailable"),
+              departmentId: fbDeptId,
+              departmentName: fbDeptName || t("notAvailable"),
+              slaDays: fbSlaDays,
+            }
+          : prev.aiDraft,
+        location: {
+          ...prev.location,
+          talukaName: fallbackTaluka || prev.location.talukaName,
+          status:
+            fallbackTaluka && prev.location.status === "idle"
+              ? "resolved"
+              : prev.location.status,
+          message:
+            fallbackTaluka && !prev.location.message
+              ? `Suggested Nanded taluka: ${fallbackTaluka}. Please review and confirm.`
+              : prev.location.message,
+        },
+      }));
+
+      if (fallbackCategoryId) {
+        setErrors((prev) => ({
+          ...prev,
+          title: undefined,
+          category: undefined,
+        }));
+        return {
+          ok: true,
+          title: fallbackTitle,
+          categoryId: fallbackCategoryId,
+          categoryName: fbCategoryName || fallbackCategoryId,
+          subcategory: fbSubcategory || undefined,
+          departmentName: fbDeptName || undefined,
+          talukaName: fallbackTaluka || undefined,
+          slaDays: fbSlaDays,
+          clarificationQuestions: [],
+        };
+      }
+
+      const msg =
+        "Live AI intake is currently unavailable. Please review and pick a category below.";
+      setAiError(msg);
+      return {
+        ok: false,
+        title: fallbackTitle,
+        talukaName: fallbackTaluka || undefined,
+        clarificationQuestions: [],
+        errorMessage: msg,
+      };
     } finally {
       setAnalyzing(false);
     }
@@ -231,81 +642,42 @@ export function useSubmitGrievanceState() {
       location: { ...prev.location, status: "locating", message: undefined },
     }));
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        void citizenApi
-          .resolveLocation({
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracy_meters:
-              Number.isFinite(position.coords.accuracy) && position.coords.accuracy > 0
-                ? position.coords.accuracy
-                : null,
-            locale: language,
-            purpose: "grievance_intake",
-          })
-          .then((response) => {
-            const res = response.data;
-            if (res.taluka_valid && res.location.taluka_name) {
-              setState((prev) => ({
-                ...prev,
-                location: {
-                  ...prev.location,
-                  status: "resolved",
-                  talukaName: res.location.taluka_name || "",
-                  locality: res.location.locality || "",
-                  confirmed: false,
-                  isPreviewOnly: false,
-                  message: `Detected Nanded taluka: ${res.location.taluka_name}. Please confirm below.`,
-                },
-              }));
-              setErrors((prev) => ({ ...prev, location: undefined }));
-              return;
-            }
-            setState((prev) => ({
-              ...prev,
-              location: {
-                ...prev.location,
-                status: "unavailable",
-                isPreviewOnly: false,
-                message:
-                  res.resolution_status === "OUTSIDE_SERVICE_AREA"
-                    ? "Detected location is outside Nanded District service area. Please choose a valid Nanded taluka manually."
-                    : res.resolution_status === "LOW_ACCURACY"
-                      ? "GPS accuracy is too low to confirm your taluka. Please retry or select manually."
-                      : "Could not match a unique Nanded taluka automatically. Please select manually.",
-              },
-            }));
-          })
-          .catch(() => {
-            setState((prev) => ({
-              ...prev,
-              location: {
-                ...prev.location,
-                status: "unavailable",
-                isPreviewOnly: false,
-                message:
-                  "Location resolution service is currently unavailable. Please select your Nanded taluka manually.",
-              },
-            }));
-          });
-      },
-      (geoError) => {
+    void requestCitizenDevicePermissions(language, { force: true }).then((snapshot) => {
+      if (snapshot.cachedLocation?.talukaName) {
         setState((prev) => ({
           ...prev,
           location: {
             ...prev.location,
-            status:
-              geoError.code === geoError.PERMISSION_DENIED
-                ? "permission_denied"
-                : "unavailable",
+            status: "resolved",
+            district: snapshot.cachedLocation!.district || "Nanded",
+            talukaName: snapshot.cachedLocation!.talukaName,
+            locality: snapshot.cachedLocation!.locality || "",
+            locationDescription:
+              prev.location.locationDescription ||
+              snapshot.cachedLocation!.locality ||
+              "",
+            confirmed: false,
             isPreviewOnly: false,
-            message: undefined,
+            message: `Detected Nanded taluka: ${snapshot.cachedLocation!.talukaName}. Please confirm below.`,
           },
         }));
-      },
-      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 0 },
-    );
+        setErrors((prev) => ({ ...prev, location: undefined }));
+        return;
+      }
+
+      setState((prev) => ({
+        ...prev,
+        location: {
+          ...prev.location,
+          status:
+            snapshot.locationStatus === "denied"
+              ? "permission_denied"
+              : "unavailable",
+          isPreviewOnly: false,
+          message: snapshot.locationMessage,
+        },
+      }));
+    });
   }
 
   function setTalukaName(talukaName: string) {
@@ -392,6 +764,10 @@ export function useSubmitGrievanceState() {
           taluka_name: state.location.talukaName,
           original_language: language,
           location_description: state.location.locationDescription.trim() || null,
+          ...(policyContext ? {
+            policy_revision: policyContext.revision,
+            answers: policyContext.answers,
+          } : {}),
         },
         state.idempotencyKey,
       );
@@ -443,6 +819,7 @@ export function useSubmitGrievanceState() {
     urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     urlsRef.current = [];
     setState(createInitialState(language));
+    setPolicyContext(null);
     setErrors({});
     setAiError("");
     setSubmitError("");
@@ -453,6 +830,8 @@ export function useSubmitGrievanceState() {
   return {
     step,
     setStep,
+    setPolicyContext: (revision: string, answers: Record<string, unknown>) =>
+      setPolicyContext({ revision, answers }),
     state: { ...state, language },
     talukaOptions,
     categories,

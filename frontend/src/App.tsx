@@ -34,6 +34,36 @@ import ReportsAnalytics from "./pages/officer/ReportsAnalytics";
 import MyProfile from "./pages/officer/MyProfile";
 import Notifications from "./pages/officer/Notifications";
 import OfficerPageShell from "./components/officer/OfficerPageShell";
+import SupervisorProtectedRoute from "./auth/SupervisorProtectedRoute";
+import SupervisorPageShell from "./components/supervisor/SupervisorPageShell";
+import SupervisorDashboard from "./pages/supervisor/SupervisorDashboard";
+import DepartmentOverview from "./pages/supervisor/DepartmentOverview";
+import GrievanceMonitoring from "./pages/supervisor/GrievanceMonitoring";
+import OfficerManagement from "./pages/supervisor/OfficerManagement";
+import AssignmentReassignment from "./pages/supervisor/AssignmentReassignment";
+import EscalationManagement from "./pages/supervisor/EscalationManagement";
+import SupervisorReports from "./pages/supervisor/SupervisorReports";
+import SupervisorNotifications from "./pages/supervisor/SupervisorNotifications";
+import SupervisorProfile from "./pages/supervisor/SupervisorProfile";
+import AdminProtectedRoute from "./auth/AdminProtectedRoute";
+import AdminPageShell from "./components/admin/AdminPageShell";
+import AdminDashboard from "./pages/admin/AdminDashboard";
+import AdminStaffManagement from "./pages/admin/AdminStaffManagement";
+import AdminAssignments from "./pages/admin/AdminAssignments";
+import AdminGrievances from "./pages/admin/AdminGrievances";
+import AdminGrievanceDetail from "./pages/admin/AdminGrievanceDetail";
+import AdminDepartments from "./pages/admin/AdminDepartments";
+import AdminEscalations from "./pages/admin/AdminEscalations";
+import AdminTasks from "./pages/admin/AdminTasks";
+import AdminFollowups from "./pages/admin/AdminFollowups";
+import AdminEvidence from "./pages/admin/AdminEvidence";
+import AdminAIMonitoring from "./pages/admin/AdminAIMonitoring";
+import AdminHotspots from "./pages/admin/AdminHotspots";
+import AdminPolicies from "./pages/admin/AdminPolicies";
+import AdminAnalytics from "./pages/admin/AdminAnalytics";
+import AdminAuditLogs from "./pages/admin/AdminAuditLogs";
+import AdminNotifications from "./pages/admin/AdminNotifications";
+import AdminProfile from "./pages/admin/AdminProfile";
 
 function Landing() {
   const { t } = useLanguage();
@@ -53,6 +83,7 @@ function Landing() {
           <a href="#home" onClick={() => setMenuOpen(false)}>{t("home")}</a>
           <a href="#about" onClick={() => setMenuOpen(false)}>{t("about")}</a>
           <a href="#how" onClick={() => setMenuOpen(false)}>{t("howItWorks")}</a>
+          <Link to="/administration" onClick={() => setMenuOpen(false)}>{t("administration")}</Link>
           <a href="#contact" onClick={() => setMenuOpen(false)}>{t("contact")}</a>
           <LanguageSwitcher />
         </nav>
@@ -178,6 +209,16 @@ function Login({ role }: { role: keyof typeof loginConfig }) {
       if (role === "officer") {
         await refreshUser();
         navigate("/officer/dashboard", { replace: true });
+        return;
+      }
+      if (role === "supervisor") {
+        await refreshUser();
+        navigate("/supervisor/dashboard", { replace: true });
+        return;
+      }
+      if (role === "admin") {
+        await refreshUser();
+        navigate("/admin/dashboard", { replace: true });
         return;
       }
       setAuthSuccess(t("authSuccess"));
@@ -325,7 +366,41 @@ function App() {
           <Route path="/officer/grievances/:id/update" element={<OfficerPageShell><UpdateGrievance /></OfficerPageShell>} />
         </Route>
         <Route path="/login/supervisor" element={<Login role="supervisor" />} />
+        <Route element={<SupervisorProtectedRoute />}>
+          <Route element={<SupervisorPageShell />}>
+            <Route path="/supervisor/dashboard" element={<SupervisorDashboard />} />
+            <Route path="/supervisor/department" element={<DepartmentOverview />} />
+            <Route path="/supervisor/grievances" element={<GrievanceMonitoring />} />
+            <Route path="/supervisor/officers" element={<OfficerManagement />} />
+            <Route path="/supervisor/assignments" element={<AssignmentReassignment />} />
+            <Route path="/supervisor/escalations" element={<EscalationManagement />} />
+            <Route path="/supervisor/reports" element={<SupervisorReports />} />
+            <Route path="/supervisor/notifications" element={<SupervisorNotifications />} />
+            <Route path="/supervisor/profile" element={<SupervisorProfile />} />
+          </Route>
+        </Route>
         <Route path="/login/admin" element={<Login role="admin" />} />
+        <Route element={<AdminProtectedRoute />}>
+          <Route element={<AdminPageShell />}>
+            <Route path="/admin/dashboard" element={<AdminDashboard />} />
+            <Route path="/admin/grievances" element={<AdminGrievances />} />
+            <Route path="/admin/grievances/:grievanceId" element={<AdminGrievanceDetail />} />
+            <Route path="/admin/staff" element={<AdminStaffManagement />} />
+            <Route path="/admin/departments" element={<AdminDepartments />} />
+            <Route path="/admin/assignments" element={<AdminAssignments />} />
+            <Route path="/admin/escalations" element={<AdminEscalations />} />
+            <Route path="/admin/tasks" element={<AdminTasks />} />
+            <Route path="/admin/followups" element={<AdminFollowups />} />
+            <Route path="/admin/evidence" element={<AdminEvidence />} />
+            <Route path="/admin/ai-monitoring" element={<AdminAIMonitoring />} />
+            <Route path="/admin/hotspots" element={<AdminHotspots />} />
+            <Route path="/admin/policies" element={<AdminPolicies />} />
+            <Route path="/admin/analytics" element={<AdminAnalytics />} />
+            <Route path="/admin/audit-logs" element={<AdminAuditLogs />} />
+            <Route path="/admin/notifications" element={<AdminNotifications />} />
+            <Route path="/admin/profile" element={<AdminProfile />} />
+          </Route>
+        </Route>
         <Route path="*" element={<Landing />} />
       </Routes>
     </BrowserRouter>

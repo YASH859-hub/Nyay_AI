@@ -420,3 +420,267 @@ def test_openapi_artifact_includes_staff_notification_routes():
     }
     assert expected_paths.issubset(set(live["paths"].keys()))
     assert expected_paths.issubset(set(artifact["paths"].keys()))
+
+
+def test_e03_loop_escalation_copy_and_pre_014_and_supervisor_sql_scoping():
+    """Verify loop alerts use accurate escalation copy, pre-014 inbox stays safe, and supervisor scoping compiles."""
+    from sqlalchemy.dialects import postgresql
+    from backend.app.repositories.staff_notification import StaffNotificationRepository
+    from backend.app.services.staff_notification import _build_safe_copy
+
+    # 1. Accurate wording for e03:loop: alerts (both standard and sensitive-masked)
+    now = datetime.now(timezone.utc)
+    std_row = StaffNotificationRow(
+        id=uuid4(),
+        event_type="SLA_WARNING",
+        grievance_id=uuid4(),
+        grievance_reference="NS-2026-000888",
+        department_id="D002",
+        taluka_name="Nanded",
+        priority="HIGH",
+        is_sensitive_masked=False,
+        created_at=now,
+        read_at=None,
+        action_key="e03:loop:task-1:1",
+    )
+    title, msg = _build_safe_copy(std_row)
+    assert title == "Hand-off loop escalation — supervisor intervention required"
+    assert "transfer-locked" in msg.lower()
+    assert "supervisor intervention" in msg.lower()
+    assert "SLA" not in title
+
+    sens_row = StaffNotificationRow(
+        id=uuid4(),
+        event_type="SLA_WARNING",
+        grievance_id=uuid4(),
+        grievance_reference="NS-2026-000889",
+        department_id="D002",
+        taluka_name="Kinwat",
+        priority="HIGH",
+        is_sensitive_masked=True,
+        created_at=now,
+        read_at=None,
+        action_key="e03:loop:task-2:1",
+    )
+    s_title, s_msg = _build_safe_copy(sens_row)
+    assert s_title == "Hand-off loop escalation — supervisor intervention required"
+    assert "Kinwat" not in s_msg
+    assert "Protected grievance" in s_msg
+
+    # 2. Pre-Migration-014 safety & post-Migration-014 supervisor-only EXISTS filter
+    class _RecSession:
+        def __init__(self) -> None:
+            self.sqls: list[str] = []
+
+        def execute(self, stmt):
+            self.sqls.append(str(stmt.compile(dialect=postgresql.dialect())))
+
+            class _Res:
+                def scalar_one(self):
+                    return 0
+
+                def all(self):
+                    return []
+
+            return _Res()
+
+    uid = uuid4()
+    # Pre-014: _e03_tables_present() returns False -> SQL must NOT reference grievance_department_tasks
+    sess_pre = _RecSession()
+    repo_pre = StaffNotificationRepository(sess_pre)  # type: ignore[arg-type]
+    repo_pre.list_notifications(
+        user_id=uid,
+        department_ids=("D002",),
+        supervisor_department_ids=("D020",),
+        page=1,
+        page_size=20,
+    )
+    assert all("grievance_department_tasks" not in q for q in sess_pre.sqls)
+
+    # Post-014: non-supervisor excludes e03:loop: without EXISTS; supervisor includes EXISTS with owner check
+    sess_off = _RecSession()
+    repo_off = StaffNotificationRepository(sess_off)  # type: ignore[arg-type]
+    repo_off._e03_tables_present = lambda: True  # type: ignore[method-assign]
+    repo_off.list_notifications(
+        user_id=uid,
+        department_ids=("D002",),
+        supervisor_department_ids=(),
+        page=1,
+        page_size=20,
+    )
+    assert any("action_key" in q for q in sess_off.sqls)
+    assert all("grievance_department_tasks" not in q for q in sess_off.sqls)
+
+    sess_sup = _RecSession()
+    repo_sup = StaffNotificationRepository(sess_sup)  # type: ignore[arg-type]
+    repo_sup._e03_tables_present = lambda: True  # type: ignore[method-assign]
+    repo_sup.list_notifications(
+        user_id=uid,
+        department_ids=("D020",),
+        supervisor_department_ids=("D020",),
+        page=1,
+        page_size=20,
+    )
+    assert any(
+        "grievance_department_tasks" in q
+        and "responsible_owner_user_id" in q
+        and "transfers_locked" in q
+        and "transfer_leg_sequence" in q
+        and "replace(" in q.lower()
+        for q in sess_sup.sqls
+    )
+
+
+def test_e07_pre_migration_and_post_migration_sql_scoping_preserves_e03():
+    """Verify _e07_tables_present() guards E07 SQL pre-migration while preserving E03 loop scoping."""
+    from sqlalchemy.dialects import postgresql
+    from backend.app.repositories.staff_notification import StaffNotificationRepository
+
+    class _RecSession:
+        def __init__(self) -> None:
+            self.sqls: list[str] = []
+            self.commits = 0
+
+        def execute(self, stmt):
+            self.sqls.append(str(stmt.compile(dialect=postgresql.dialect())))
+
+            class _Res:
+                def scalar_one(self):
+                    return 0
+
+                def scalar_one_or_none(self):
+                    return uuid4()
+
+                def all(self):
+                    return []
+
+                def scalars(self):
+                    class _S:
+                        def all(self):
+                            return []
+
+                    return _S()
+
+            return _Res()
+
+        def commit(self) -> None:
+            self.commits += 1
+
+    uid = uuid4()
+    nid = uuid4()
+
+    # 1. Pre-E07 + pre-E03: neither optional table referenced; e03:loop: still excluded
+    sess_pre_both = _RecSession()
+    repo_pre_both = StaffNotificationRepository(sess_pre_both)  # type: ignore[arg-type]
+    repo_pre_both._e07_tables_present = lambda: False  # type: ignore[method-assign]
+    repo_pre_both._e03_tables_present = lambda: False  # type: ignore[method-assign]
+    repo_pre_both.list_notifications(
+        user_id=uid,
+        department_ids=("D002",),
+        supervisor_department_ids=("D020",),
+        page=1,
+        page_size=20,
+    )
+    repo_pre_both.mark_read(
+        notification_id=nid,
+        user_id=uid,
+        department_ids=("D002",),
+        supervisor_department_ids=("D020",),
+    )
+    repo_pre_both.mark_all_read(
+        user_id=uid,
+        department_ids=("D002",),
+        supervisor_department_ids=("D020",),
+    )
+    assert sess_pre_both.sqls
+    assert all("grievance_escalation_history" not in q for q in sess_pre_both.sqls)
+    assert all("grievance_department_tasks" not in q for q in sess_pre_both.sqls)
+    assert all(
+        "action_key" in q
+        for q in sess_pre_both.sqls
+        if q.lstrip().startswith("SELECT") and "app.notification_outbox" in q
+    )
+
+    # 2. Pre-E07 + post-E03: E07 omitted, E03 supervisor EXISTS preserved
+    sess_pre_e07_post_e03 = _RecSession()
+    repo_pre_e07_post_e03 = StaffNotificationRepository(sess_pre_e07_post_e03)  # type: ignore[arg-type]
+    repo_pre_e07_post_e03._e07_tables_present = lambda: False  # type: ignore[method-assign]
+    repo_pre_e07_post_e03._e03_tables_present = lambda: True  # type: ignore[method-assign]
+    repo_pre_e07_post_e03.list_notifications(
+        user_id=uid,
+        department_ids=("D020",),
+        supervisor_department_ids=("D020",),
+        page=1,
+        page_size=20,
+    )
+    assert all("grievance_escalation_history" not in q for q in sess_pre_e07_post_e03.sqls)
+    assert any(
+        "grievance_department_tasks" in q
+        and "ESCALATED_LOOP_BLOCKED" not in q
+        and "transfers_locked" in q
+        for q in sess_pre_e07_post_e03.sqls
+    )
+
+    # 3. Post-E07 + post-E03: both E07 history scoping and E03 loop scoping present
+    sess_post_both = _RecSession()
+    repo_post_both = StaffNotificationRepository(sess_post_both)  # type: ignore[arg-type]
+    repo_post_both._e07_tables_present = lambda: True  # type: ignore[method-assign]
+    repo_post_both._e03_tables_present = lambda: True  # type: ignore[method-assign]
+    repo_post_both.list_notifications(
+        user_id=uid,
+        department_ids=("D020",),
+        supervisor_department_ids=("D020",),
+        page=1,
+        page_size=20,
+    )
+    assert any(
+        "grievance_escalation_history" in q
+        and "manual_assignment_required" in q
+        and "target_user_id" in q
+        for q in sess_post_both.sqls
+    )
+    assert any(
+        "grievance_department_tasks" in q and "transfers_locked" in q
+        for q in sess_post_both.sqls
+    )
+    # E07-reserved action_key prefix must be excluded from generic visibility in both modes
+    assert any(
+        "action_key NOT LIKE" in q
+        for q in sess_pre_both.sqls
+        if q.lstrip().startswith("SELECT") and "app.notification_outbox" in q
+    )
+
+
+def test_settings_preserve_e03_e05_and_e07_defaults_and_validation():
+    """FIX-03 regression test: E03, E05, and E07 settings coexist without duplicate declarations."""
+    import pytest
+    from pydantic import ValidationError
+    from backend.app.core.config import Settings
+
+    s = Settings(_env_file=None)
+    # E03
+    assert s.e03_escalation_department_id == "D020"
+    # E05
+    assert s.e05_followup_enabled is True
+    assert s.e05_reminders_enabled is True
+    assert s.e05_first_reminder_hours == 24
+    assert s.e05_second_reminder_hours == 48
+    assert s.e05_final_reminder_hours == 72
+    assert s.e05_max_reminders == 3
+    assert s.e05_monitor_batch_size == 50
+    assert s.e05_human_review_after_hours == 96
+    # E07 (safe default: disabled)
+    assert s.escalation_monitor_enabled is False
+    assert s.escalation_monitor_batch_size == 50
+    assert s.escalation_monitor_poll_interval_seconds == 60.0
+    # Feature flags remain independent
+    s_e07 = Settings(_env_file=None, escalation_monitor_enabled=True)
+    assert s_e07.escalation_monitor_enabled is True
+    assert s_e07.notifications_enabled is False
+    assert s_e07.notification_dispatcher_enabled is False
+    assert s_e07.sla_monitor_enabled is False
+    # Validation bounds enforced
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, escalation_monitor_batch_size=0)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, escalation_monitor_poll_interval_seconds=0.5)

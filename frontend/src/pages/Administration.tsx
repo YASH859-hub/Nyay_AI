@@ -12,41 +12,55 @@ export default function Administration() {
       <PublicHeader variant="landing" />
 
       <section className="administration-hero">
-        <span className="section-kicker">NYAY SAATHI | {t("administration")}</span>
-        <h1>{t("administration")}</h1>
-        <p>{t("governmentPlatform")}</p>
-        <div className="administration-grid">
-          <PortalCard
-            role="officer"
-            title={t("officerPortal")}
-            tag={t("officerTag")}
-            description={t("officerLandingDescription")}
-            loginLabel={t("officerLogin")}
-            path="/login/officer"
-            icon={<FileText size={22} />}
-          />
-          <PortalCard
-            role="supervisor"
-            title={t("supervisorPortal")}
-            tag={t("supervisorTag")}
-            description={t("supervisorLandingDescription")}
-            loginLabel={t("supervisorLogin")}
-            path="/login/supervisor"
-            icon={<Users size={22} />}
-          />
-          <PortalCard
-            role="admin"
-            title={t("adminPortal")}
-            tag={t("adminTag")}
-            description={t("adminLandingDescription")}
-            loginLabel={t("adminLogin")}
-            path="/login/admin"
-            icon={<LockKeyhole size={22} />}
-          />
+        <div className="administration-hero__inner">
+          <div className="administration-heading">
+            <span className="administration-kicker"><ShieldCheck size={16} />{t("governmentPlatform")}</span>
+            <h1>{t("administration")}</h1>
+            <p>{t("publicLandingDescription")}</p>
+          </div>
+
+          <div className="administration-portals-heading">
+            <div>
+              <span className="section-kicker">{t("choosePortal")}</span>
+              <p>{t("chooseDescription")}</p>
+            </div>
+            <span className="administration-access-note"><ShieldCheck size={16} />{t("protected")}</span>
+          </div>
+
+          <div className="administration-grid">
+            <PortalCard
+              role="officer"
+              title={t("officerPortal")}
+              tag={t("officerTag")}
+              description={t("officerLandingDescription")}
+              loginLabel={t("officerLogin")}
+              path="/login/officer"
+              icon={<FileText size={22} />}
+            />
+            <PortalCard
+              role="supervisor"
+              title={t("supervisorPortal")}
+              tag={t("supervisorTag")}
+              description={t("supervisorLandingDescription")}
+              loginLabel={t("supervisorLogin")}
+              path="/login/supervisor"
+              icon={<Users size={22} />}
+            />
+            <PortalCard
+              role="admin"
+              title={t("adminPortal")}
+              tag={t("adminTag")}
+              description={t("adminLandingDescription")}
+              loginLabel={t("adminLogin")}
+              path="/login/admin"
+              icon={<LockKeyhole size={22} />}
+            />
+          </div>
+
+          <Link to="/" className="administration-back">
+            <ArrowLeft size={16} />{t("backHome")}
+          </Link>
         </div>
-        <Link to="/" className="administration-back">
-          <ArrowLeft size={16} />{t("backHome")}
-        </Link>
       </section>
 
       <footer className="site-footer">

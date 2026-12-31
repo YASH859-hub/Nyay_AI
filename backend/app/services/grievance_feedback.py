@@ -11,6 +11,7 @@ from ..models.grievance_feedback import (
     GrievanceFeedbackRequest,
     GrievanceReopening,
 )
+from ..repositories.department_coordination import DepartmentTaskRepository
 from ..repositories.grievance import GrievanceRepository
 from ..repositories.grievance_escalation import GrievanceEscalationRepository
 from ..repositories.grievance_feedback import GrievanceFeedbackRepository
@@ -89,12 +90,14 @@ class GrievanceFeedbackService:
         clock: Clock = utc_now,
         notification_outbox: NotificationOutboxService | None = None,
         escalation_repository: GrievanceEscalationRepository | None = None,
+        department_task_repository: DepartmentTaskRepository | None = None,
     ) -> None:
         self._feedback = feedback_repository
         self._grievances = grievance_repository
         self._clock = clock
         self._notifications = notification_outbox
         self._escalations = escalation_repository
+        self._department_tasks = department_task_repository
 
     def _resolve_e07_state(
         self,
@@ -352,6 +355,14 @@ class GrievanceFeedbackService:
                 raise DuplicateDecisionError(
                     "A citizen feedback decision has already been recorded for this resolution."
                 )
+
+            if (
+                self._department_tasks is not None
+                and self._department_tasks.tables_present()
+            ):
+                gate = self._department_tasks.evaluate_closure_gate(grievance.id)
+                if not gate.can_close:
+                    raise InvalidStatusTransitionError(gate.reason)
 
             new_version = grievance.version + 1
             feedback = GrievanceFeedback(

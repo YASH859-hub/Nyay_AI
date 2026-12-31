@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
 from ...repositories import (
+    DepartmentTaskRepository,
     GrievanceEscalationRepository,
     GrievanceFeedbackRepository,
     GrievanceRepository,
@@ -54,6 +55,7 @@ def _build_feedback_service(session: Session) -> GrievanceFeedbackService:
         GrievanceRepository(session),
         notification_outbox=NotificationOutboxService(session),
         escalation_repository=escalation_repository,
+        department_task_repository=DepartmentTaskRepository(session),
     )
 
 

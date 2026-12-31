@@ -24,7 +24,7 @@ _ADVISORY_LOCK_KEY = 731946020217
 
 
 class EscalationSchemaMissingError(RuntimeError):
-    """Raised when migration 019's runtime tables are missing."""
+    """Raised when migration 020's runtime tables are missing."""
 
 
 def require_escalation_tables(connection: Connection) -> None:
@@ -47,9 +47,9 @@ def require_escalation_tables(connection: Connection) -> None:
     ]
     if missing:
         raise EscalationSchemaMissingError(
-            "E07 requires migration 019 tables; missing: "
+            "E07 requires migration 020 tables; missing: "
             + ", ".join(missing)
-            + ". Apply migration 019 before starting this worker."
+            + ". Apply migration 020 before starting this worker."
         )
 
 

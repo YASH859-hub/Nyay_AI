@@ -6,7 +6,7 @@ import PriorityBadge from "../../components/citizen/PriorityBadge";
 import StateNotice from "../../components/citizen/StateNotice";
 import StatusBadge from "../../components/citizen/StatusBadge";
 import {
-  citizenApi,
+  getAllMyGrievances,
   type CitizenGrievanceSummary,
 } from "../../api/citizen";
 import { useLanguage } from "../../i18n/LanguageContext";
@@ -15,6 +15,12 @@ type StatusFilter = "ALL" | "SUBMITTED" | "IN_PROGRESS" | "RESOLVED" | "OVERDUE"
 type SortOrder = "LATEST" | "OLDEST" | "PRIORITY";
 
 const priorityOrder = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+const PAGE_SIZE = 20;
+
+function timestamp(value: string) {
+  const parsed = new Date(value).getTime();
+  return Number.isFinite(parsed) ? parsed : 0;
+}
 
 export default function MyGrievances() {
   const { language, t } = useLanguage();
@@ -24,14 +30,15 @@ export default function MyGrievances() {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [sortOrder, setSortOrder] = useState<SortOrder>("LATEST");
+  const [currentPage, setCurrentPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
   const loadError = t("grievancesError");
 
   useEffect(() => {
     let active = true;
-    citizenApi.getMyGrievances({ page: 1, page_size: 100 })
-      .then((response) => {
-        if (active) setGrievances(response.data.items);
+    getAllMyGrievances()
+      .then(({ items }) => {
+        if (active) setGrievances(items);
       })
       .catch(() => {
         if (active) setError(loadError);
@@ -45,10 +52,12 @@ export default function MyGrievances() {
   }, [attempt, loadError]);
 
   const formatDate = (value: string) =>
-    new Intl.DateTimeFormat(
-      language === "hi" ? "hi-IN" : language === "mr" ? "mr-IN" : "en-IN",
-      { day: "2-digit", month: "short", year: "numeric" },
-    ).format(new Date(value));
+    Number.isFinite(new Date(value).getTime())
+      ? new Intl.DateTimeFormat(
+          language === "hi" ? "hi-IN" : language === "mr" ? "mr-IN" : "en-IN",
+          { day: "2-digit", month: "short", year: "numeric" },
+        ).format(new Date(value))
+      : t("notAvailable");
 
   const hasActiveFilters = query.trim().length > 0 || statusFilter !== "ALL" || sortOrder !== "LATEST";
 
@@ -56,6 +65,7 @@ export default function MyGrievances() {
     setQuery("");
     setStatusFilter("ALL");
     setSortOrder("LATEST");
+    setCurrentPage(1);
   }
 
   const filtered = useMemo(() => {
@@ -64,7 +74,7 @@ export default function MyGrievances() {
       const matchesQuery =
         !normalizedQuery ||
         [item.tracking_number, item.title, item.category, item.subcategory, item.department_name]
-          .some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
+          .some((value) => value?.toLocaleLowerCase().includes(normalizedQuery));
       const matchesStatus =
         statusFilter === "ALL" ||
         (statusFilter === "SUBMITTED" &&
@@ -79,14 +89,30 @@ export default function MyGrievances() {
 
     return [...result].sort((a, b) => {
       if (sortOrder === "OLDEST") {
-        return new Date(a.submitted_at).getTime() - new Date(b.submitted_at).getTime();
+        return timestamp(a.submitted_at) - timestamp(b.submitted_at);
       }
       if (sortOrder === "PRIORITY") {
-        return priorityOrder[b.priority] - priorityOrder[a.priority];
+        return (priorityOrder[b.priority] ?? 0) - (priorityOrder[a.priority] ?? 0);
       }
-      return new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime();
+      return timestamp(b.submitted_at) - timestamp(a.submitted_at);
     });
   }, [grievances, query, sortOrder, statusFilter]);
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const visiblePage = Math.min(currentPage, pageCount);
+  const pageItems = filtered.slice(
+    (visiblePage - 1) * PAGE_SIZE,
+    visiblePage * PAGE_SIZE,
+  );
+  const firstVisibleItem = filtered.length === 0 ? 0 : (visiblePage - 1) * PAGE_SIZE + 1;
+  const lastVisibleItem = Math.min(visiblePage * PAGE_SIZE, filtered.length);
+  const resultsText = t("showingResults")
+    .replace("{start}", String(firstVisibleItem))
+    .replace("{end}", String(lastVisibleItem))
+    .replace("{count}", String(filtered.length));
+  const pageText = t("pageOfPages")
+    .replace("{page}", String(visiblePage))
+    .replace("{pages}", String(pageCount));
 
   const counts = {
     total: grievances.length,
@@ -123,14 +149,20 @@ export default function MyGrievances() {
               className="citizen-page__search"
               type="search"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setCurrentPage(1);
+              }}
               placeholder={t("searchGrievances")}
             />
           </label>
           <select
             className="citizen-page__select"
             value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+            onChange={(event) => {
+              setStatusFilter(event.target.value as StatusFilter);
+              setCurrentPage(1);
+            }}
             aria-label={t("status")}
           >
             <option value="ALL">{t("allStatuses")}</option>
@@ -142,7 +174,10 @@ export default function MyGrievances() {
           <select
             className="citizen-page__select"
             value={sortOrder}
-            onChange={(event) => setSortOrder(event.target.value as SortOrder)}
+            onChange={(event) => {
+              setSortOrder(event.target.value as SortOrder);
+              setCurrentPage(1);
+            }}
             aria-label={t("sortLatest")}
           >
             <option value="LATEST">{t("sortLatest")}</option>
@@ -175,6 +210,7 @@ export default function MyGrievances() {
           onAction={() => {
             setLoading(true);
             setError("");
+            setGrievances([]);
             setAttempt((value) => value + 1);
           }}
         />
@@ -192,49 +228,73 @@ export default function MyGrievances() {
           onAction={clearFilters}
         />
       ) : (
-        <div className="citizen-page__table-wrap">
-          <table className="citizen-page__table">
-            <thead>
-              <tr>
-                <th>{t("reference")}</th>
-                <th>{t("grievance")}</th>
-                <th>{t("date")}</th>
-                <th>{t("status")}</th>
-                <th>{t("action")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((item) => (
-                <tr key={item.grievance_id}>
-                  <td>
-                    <span className="citizen-mono">{item.tracking_number}</span>
-                  </td>
-                  <td>
-                    <strong>{item.title}</strong>
-                    <div className="citizen-table-sub">
-                      {item.category} · {item.subcategory} · {item.department_name}
-                    </div>
-                  </td>
-                  <td>{formatDate(item.submitted_at)}</td>
-                  <td>
-                    <div className="citizen-meta-row">
-                      <StatusBadge status={item.status} overdue={item.is_overdue} />
-                      <PriorityBadge priority={item.priority} />
-                    </div>
-                  </td>
-                  <td>
-                    <Link
-                      to={`/citizen/grievance/${item.grievance_id}`}
-                      className="citizen-page__button secondary"
-                    >
-                      {t("viewDetails")}<ArrowRight size={15} aria-hidden="true" />
-                    </Link>
-                  </td>
+        <>
+          <div className="citizen-page__table-wrap">
+            <table className="citizen-page__table">
+              <thead>
+                <tr>
+                  <th>{t("reference")}</th>
+                  <th>{t("grievance")}</th>
+                  <th>{t("date")}</th>
+                  <th>{t("status")}</th>
+                  <th>{t("action")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {pageItems.map((item) => (
+                  <tr key={item.grievance_id}>
+                    <td>
+                      <span className="citizen-mono">{item.tracking_number || t("notAvailable")}</span>
+                    </td>
+                    <td>
+                      <strong>{item.title || t("notAvailable")}</strong>
+                      <div className="citizen-table-sub">
+                        {item.category || t("notAvailable")} · {item.subcategory || t("notAvailable")} · {item.department_name || t("notAvailable")}
+                      </div>
+                    </td>
+                    <td>{formatDate(item.submitted_at)}</td>
+                    <td>
+                      <div className="citizen-meta-row">
+                        <StatusBadge status={item.status} overdue={item.is_overdue} />
+                        <PriorityBadge priority={item.priority} />
+                      </div>
+                    </td>
+                    <td>
+                      <Link
+                        to={`/citizen/grievance/${encodeURIComponent(item.grievance_id)}`}
+                        className="citizen-page__button secondary"
+                      >
+                        {t("viewDetails")}<ArrowRight size={15} aria-hidden="true" />
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <nav className="citizen-page__pagination" aria-label={t("grievancePagination")}>
+            <span>{resultsText}</span>
+            <div>
+              <button
+                type="button"
+                className="citizen-page__button secondary"
+                disabled={visiblePage <= 1}
+                onClick={() => setCurrentPage(visiblePage - 1)}
+              >
+                {t("previousPage")}
+              </button>
+              <span aria-live="polite">{pageText}</span>
+              <button
+                type="button"
+                className="citizen-page__button secondary"
+                disabled={visiblePage >= pageCount}
+                onClick={() => setCurrentPage(visiblePage + 1)}
+              >
+                {t("nextPage")}
+              </button>
+            </div>
+          </nav>
+        </>
       )}
     </CitizenPageShell>
   );

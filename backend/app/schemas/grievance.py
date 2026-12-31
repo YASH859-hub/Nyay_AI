@@ -298,7 +298,7 @@ class StaffAssignmentSummary(BaseModel):
     assignment_id: UUID
     officer_membership_id: UUID
     officer_display_name: str | None = None
-    assigned_by_membership_id: UUID
+    assigned_by_membership_id: UUID | None = None
     assigned_by_display_name: str | None = None
     department_id: str
     assigned_at: datetime

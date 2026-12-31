@@ -302,7 +302,7 @@ export default function DepartmentQueue() {
   }, [page, status, priority, categoryId, overdue]);
 
   useEffect(() => {
-    void loadQueue();
+    void Promise.resolve().then(loadQueue);
   }, [loadQueue]);
 
   const categories = useMemo(() => {

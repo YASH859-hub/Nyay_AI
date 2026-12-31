@@ -1,7 +1,7 @@
 -- ============================================================
 -- NYAY SAATHI
 -- E07 — GRIEVANCE ESCALATION STATE AND APPEND-ONLY HISTORY
--- MIGRATION 019
+-- MIGRATION 020
 --
 -- Stores stage, assignment, and policy-window state with immutable transitions.
 -- The original SLA deadline remains authoritative on app.grievances;
@@ -27,19 +27,19 @@ SET LOCAL search_path = pg_catalog;
 DO $prereq$
 BEGIN
     IF pg_catalog.to_regclass('app.grievances') IS NULL THEN
-        RAISE EXCEPTION 'Migration 019 requires app.grievances (migration 006).';
+        RAISE EXCEPTION 'Migration 020 requires app.grievances (migration 006).';
     END IF;
     IF pg_catalog.to_regclass('app.grievance_events') IS NULL THEN
-        RAISE EXCEPTION 'Migration 019 requires app.grievance_events (migration 006).';
+        RAISE EXCEPTION 'Migration 020 requires app.grievance_events (migration 006).';
     END IF;
     IF pg_catalog.to_regclass('app.notification_outbox') IS NULL THEN
-        RAISE EXCEPTION 'Migration 019 requires app.notification_outbox (migration 010).';
+        RAISE EXCEPTION 'Migration 020 requires app.notification_outbox (migration 010).';
     END IF;
     IF pg_catalog.to_regclass('app.profiles') IS NULL
        OR pg_catalog.to_regclass('app.department_memberships') IS NULL
        OR pg_catalog.to_regclass('app.department_directory') IS NULL THEN
         RAISE EXCEPTION
-            'Migration 019 requires app.profiles, app.department_memberships, and app.department_directory.';
+            'Migration 020 requires app.profiles, app.department_memberships, and app.department_directory.';
     END IF;
     IF pg_catalog.to_regclass('public.grievance_escalation_state') IS NOT NULL
        OR pg_catalog.to_regclass('public.grievance_escalation_history') IS NOT NULL THEN

@@ -12,6 +12,7 @@ from ...core.config import get_settings
 from ...repositories import (
     CategoryRepository,
     DepartmentRepository,
+    DepartmentTaskRepository,
     GrievanceEscalationRepository,
     GrievanceFeedbackRepository,
     GrievanceRepository,
@@ -68,6 +69,7 @@ def _build_workflow_service(session: Session) -> GrievanceWorkflowService:
         feedback_repository=GrievanceFeedbackRepository(session),
         notification_outbox=NotificationOutboxService(session),
         escalation_repository=escalation_repository,
+        department_task_repository=DepartmentTaskRepository(session),
     )
 
 

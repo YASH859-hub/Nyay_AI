@@ -3,6 +3,7 @@ import { Navigate } from "react-router-dom";
 import { getCurrentUser } from "../../api/auth";
 import { getSupabase, isSupabaseConfigured, signOut } from "../../api/supabase";
 import { useLanguage } from "../../i18n/LanguageContext";
+import { requestCitizenDevicePermissions } from "../../utils/citizenPermissions";
 import StateNotice from "./StateNotice";
 import "../../citizen-pages.css";
 
@@ -15,13 +16,19 @@ type CitizenProtectedRouteProps = {
 export default function CitizenProtectedRoute({
   children,
 }: CitizenProtectedRouteProps) {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const configured = isSupabaseConfigured();
   const isLocalDevPreview = !configured && import.meta.env.DEV;
   const [status, setStatus] = useState<AuthStatus>(() =>
     configured ? "checking" : isLocalDevPreview ? "authorized" : "unauthenticated",
   );
   const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (status === "authorized") {
+      void requestCitizenDevicePermissions(language);
+    }
+  }, [status, language]);
 
   useEffect(() => {
     if (!configured) return;

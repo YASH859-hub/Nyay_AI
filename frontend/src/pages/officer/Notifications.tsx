@@ -12,15 +12,17 @@ import {
   type StaffNotificationUnreadEventDetail,
 } from "../../api/staff-notifications";
 import { useAuth } from "../../auth/AuthContext";
+import { useLanguage } from "../../i18n/LanguageContext";
+import type { Language, TranslationKey } from "../../i18n/translations";
 import "./notifications.css";
 
 type Filter = "all" | "unread";
 
-function formatNotificationDate(value: string) {
+function formatNotificationDate(value: string, language: Language, unavailable: string) {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Date unavailable";
+  if (Number.isNaN(date.getTime())) return unavailable;
 
-  return new Intl.DateTimeFormat("en-IN", {
+  return new Intl.DateTimeFormat(language === "hi" ? "hi-IN" : language === "mr" ? "mr-IN" : "en-IN", {
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -29,21 +31,22 @@ function formatNotificationDate(value: string) {
   }).format(date);
 }
 
-function eventLabel(event: StaffNotification["event_type"]) {
-  const labels: Record<StaffNotification["event_type"], string> = {
-    GRIEVANCE_REGISTERED: "New grievance",
-    GRIEVANCE_ASSIGNED: "Assignment",
-    SLA_WARNING: "SLA warning",
-    RESOLUTION_PROPOSED: "Resolution",
-    GRIEVANCE_REOPENED: "Reopened",
-    REMINDER: "Reminder",
-    ESCALATION: "Escalation",
+function eventLabel(event: StaffNotification["event_type"], t: (key: TranslationKey) => string) {
+  const keys: Record<StaffNotification["event_type"], TranslationKey> = {
+    GRIEVANCE_REGISTERED: "newGrievanceNotification",
+    GRIEVANCE_ASSIGNED: "assignmentNotification",
+    SLA_WARNING: "slaWarningNotification",
+    RESOLUTION_PROPOSED: "resolutionNotification",
+    GRIEVANCE_REOPENED: "reopenedNotification",
+    REMINDER: "reminderNotification",
+    ESCALATION: "escalationNotification",
   };
-  return labels[event];
+  return t(keys[event]);
 }
 
 export default function Notifications() {
   const navigate = useNavigate();
+  const { language, t } = useLanguage();
   const { signOut } = useAuth();
   const [items, setItems] = useState<StaffNotification[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
@@ -62,12 +65,16 @@ export default function Notifications() {
     fallbackMessage: string,
   ) => {
     if (axios.isAxiosError(caught) && caught.response?.status === 401) {
-      await signOut();
-      navigate("/login/officer", { replace: true });
+      try {
+        await signOut();
+        navigate("/login/officer", { replace: true });
+      } catch {
+        setError(t("signOutError"));
+      }
       return;
     }
     setError(fallbackMessage);
-  }, [navigate, signOut]);
+  }, [navigate, signOut, t]);
 
   const loadNotifications = useCallback(async (
     targetPage: number,
@@ -98,16 +105,16 @@ export default function Notifications() {
     } catch (caught) {
       await handleApiFailure(
         caught,
-        "Unable to load notifications. Please try again.",
+        t("notificationLoadError"),
       );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [handleApiFailure]);
+  }, [handleApiFailure, t]);
 
   useEffect(() => {
-    void loadNotifications(1, filter);
+    void Promise.resolve().then(() => loadNotifications(1, filter));
   }, [filter, loadNotifications]);
 
   const handleMarkRead = async (notification: StaffNotification) => {
@@ -120,11 +127,11 @@ export default function Notifications() {
     try {
       await staffNotificationApi.markRead(notification.id);
       await loadNotifications(page, filter, true);
-      setSuccess("Notification marked as read.");
+      setSuccess(t("notificationMarkedRead"));
     } catch (caught) {
       await handleApiFailure(
         caught,
-        "Could not update notification. Please try again.",
+        t("notificationUpdateError"),
       );
     } finally {
       setBusyId(null);
@@ -141,11 +148,11 @@ export default function Notifications() {
     try {
       await staffNotificationApi.markAllRead();
       await loadNotifications(1, filter, true);
-      setSuccess("All notifications marked as read.");
+      setSuccess(t("allNotificationsMarkedRead"));
     } catch (caught) {
       await handleApiFailure(
         caught,
-        "Could not mark all notifications as read.",
+        t("notificationMarkAllError"),
       );
     } finally {
       setMarkingAll(false);
@@ -159,7 +166,7 @@ export default function Notifications() {
       void handleMarkRead(notification);
     }
 
-    navigate(`/officer/grievances/${notification.grievance_id}`);
+    navigate(`/officer/grievances/${encodeURIComponent(notification.grievance_id)}`);
   };
 
   return (
@@ -169,13 +176,13 @@ export default function Notifications() {
 
       <header className="nt-header">
         <div>
-          <div className="nt-eyebrow"><span /> OFFICER WORKSPACE / COMMUNICATIONS</div>
-          <h1>Notifications<span>.</span></h1>
-          <p>Stay informed about important updates across your department.</p>
+          <div className="nt-eyebrow"><span /> {t("officerCommunications")}</div>
+          <h1>{t("notifications")}<span>.</span></h1>
+          <p>{t("notificationsSubtitle")}</p>
           <div className="nt-meta">
             <ShieldCheck size={15} />
-            <span>Authorised officer workspace</span><i />
-            <span>Notification centre</span>
+            <span>{t("authorizedOfficerWorkspace")}</span><i />
+            <span>{t("notificationCenter")}</span>
           </div>
         </div>
         <div className="nt-header-icon">
@@ -187,22 +194,22 @@ export default function Notifications() {
       <section className="nt-overview">
         <div className="nt-overview-icon"><Bell size={22} /></div>
         <div className="nt-overview-copy">
-          <span className="nt-overview-label">NOTIFICATION CENTRE</span>
-          <h2>Your updates, in one place.</h2>
-          <p>Important grievance and departmental notifications, delivered to your authorised inbox.</p>
+          <span className="nt-overview-label">{t("notificationCenter")}</span>
+          <h2>{t("notificationOverviewTitle")}</h2>
+          <p>{t("notificationOverviewBody")}</p>
         </div>
         <div className="nt-connection">
           <span className="nt-connection-dot" />
-          <span>Live notification service</span>
+          <span>{t("liveNotificationService")}</span>
         </div>
       </section>
 
       <section className="nt-content-panel">
         <div className="nt-panel-top">
           <div>
-            <span className="nt-section-kicker">YOUR INBOX</span>
-            <h2>All notifications</h2>
-            <p>Updates relevant to your authorised department access.</p>
+            <span className="nt-section-kicker">{t("yourInbox")}</span>
+            <h2>{t("allNotifications")}</h2>
+            <p>{t("notificationsAccessSubtitle")}</p>
           </div>
           <div className="nt-inbox-symbol"><Inbox size={21} /></div>
         </div>
@@ -214,25 +221,25 @@ export default function Notifications() {
               onClick={() => setFilter("all")}
               type="button"
             >
-              All notifications
+              {t("allNotifications")}
             </button>
             <button
               className={`nt-filter-tab ${filter === "unread" ? "nt-filter-active" : ""}`}
               onClick={() => setFilter("unread")}
               type="button"
             >
-              Unread {unreadCount > 0 && <span className="nt-unread-count">{unreadCount}</span>}
+              {t("unreadNotifications")} {unreadCount > 0 && <span className="nt-unread-count">{unreadCount}</span>}
             </button>
           </div>
 
           <div className="nt-toolbar">
-            <span className="nt-count-placeholder">{unreadCount} unread</span>
-            <button className="nt-icon-action" onClick={() => void loadNotifications(page, filter, true)} disabled={refreshing} title="Refresh">
+            <span className="nt-count-placeholder">{t("unreadCountLabel").replace("{count}", String(unreadCount))}</span>
+            <button className="nt-icon-action" onClick={() => void loadNotifications(page, filter, true)} disabled={refreshing} title={t("refresh")}>
               <RefreshCw size={15} className={refreshing ? "nt-spinning" : ""} />
             </button>
             <button className="nt-mark-all" onClick={() => void handleMarkAllRead()} disabled={!unreadCount || markingAll}>
               <CheckCheck size={14} />
-              {markingAll ? "Updating..." : "Mark all read"}
+              {markingAll ? t("updating") : t("markAllRead")}
             </button>
           </div>
         </div>
@@ -251,7 +258,7 @@ export default function Notifications() {
         {loading ? (
           <div className="nt-loading">
             <RefreshCw size={23} className="nt-spinning" />
-            <span>Loading your notifications...</span>
+            <span>{t("loadingNotifications")}</span>
           </div>
         ) : items.length === 0 ? (
           <div className="nt-empty-state">
@@ -260,16 +267,16 @@ export default function Notifications() {
               <div className="nt-empty-ring nt-ring-two" />
               <div className="nt-empty-icon"><Inbox size={34} strokeWidth={1.5} /></div>
             </div>
-            <span className="nt-empty-kicker">{filter === "unread" ? "ALL CAUGHT UP" : "INBOX CLEAR"}</span>
-            <h3>{filter === "unread" ? "No unread notifications." : "No notifications yet."}</h3>
+            <span className="nt-empty-kicker">{filter === "unread" ? t("allCaughtUp") : t("inboxClear")}</span>
+            <h3>{filter === "unread" ? t("noUnreadNotifications") : t("noNotificationsYet")}</h3>
             <p>
               {filter === "unread"
-                ? "You have read all notifications currently available to your account."
-                : "New authorised grievance and department updates will appear here."}
+                ? t("allNotificationsRead")
+                : t("newNotificationsAppear")}
             </p>
             <div className="nt-empty-security">
               <LockKeyhole size={15} />
-              <span>Notifications are restricted to authorised department access.</span>
+              <span>{t("notificationsRestricted")}</span>
             </div>
           </div>
         ) : (
@@ -284,20 +291,20 @@ export default function Notifications() {
                 </div>
                 <div className="nt-notification-body">
                   <div className="nt-notification-heading">
-                    <span className="nt-event-label">{eventLabel(notification.event_type)}</span>
-                    {!notification.is_read && <span className="nt-new-indicator">NEW</span>}
+                    <span className="nt-event-label">{eventLabel(notification.event_type, t)}</span>
+                    {!notification.is_read && <span className="nt-new-indicator">{t("newIndicator")}</span>}
                   </div>
                   <h3>{notification.title}</h3>
                   <p>{notification.message}</p>
                   <div className="nt-notification-meta">
-                    <span><Clock3 size={13} /> {formatNotificationDate(notification.created_at)}</span>
+                    <span><Clock3 size={13} /> {formatNotificationDate(notification.created_at, language, t("notAvailable"))}</span>
                     {notification.grievance_reference && (
-                      <span className="nt-reference">Reference: {notification.grievance_reference}</span>
+                      <span className="nt-reference">{t("reference")}: {notification.grievance_reference}</span>
                     )}
                   </div>
                   {notification.grievance_id && (
                     <button className="nt-open-grievance" onClick={() => handleOpenGrievance(notification)}>
-                      View grievance <ArrowUpRight size={14} />
+                      {t("viewGrievance")} <ArrowUpRight size={14} />
                     </button>
                   )}
                 </div>
@@ -306,10 +313,10 @@ export default function Notifications() {
                     className="nt-read-action"
                     onClick={() => void handleMarkRead(notification)}
                     disabled={busyId === notification.id}
-                    title="Mark as read"
+                    title={t("markAsRead")}
                   >
                     <Check size={16} />
-                    <span>{busyId === notification.id ? "Updating" : "Mark read"}</span>
+                    <span>{busyId === notification.id ? t("updating") : t("markRead")}</span>
                   </button>
                 )}
               </article>
@@ -319,17 +326,17 @@ export default function Notifications() {
 
         {!loading && totalPages > 1 && (
           <div className="nt-pagination">
-            <span>Page {page} of {totalPages}</span>
+            <span>{t("pageOfPages").replace("{page}", String(page)).replace("{pages}", String(totalPages))}</span>
             <div>
-              <button disabled={page <= 1} onClick={() => void loadNotifications(page - 1, filter)}>Previous</button>
-              <button disabled={page >= totalPages} onClick={() => void loadNotifications(page + 1, filter)}>Next</button>
+              <button disabled={page <= 1} onClick={() => void loadNotifications(page - 1, filter)}>{t("previousPage")}</button>
+              <button disabled={page >= totalPages} onClick={() => void loadNotifications(page + 1, filter)}>{t("nextPage")}</button>
             </div>
           </div>
         )}
 
         <div className="nt-panel-footer">
-          <div><ShieldCheck size={15} /><span>Nyay Saathi · Officer Communications</span></div>
-          <span>Secure notification workspace</span>
+          <div><ShieldCheck size={15} /><span>{t("officerCommunicationsFooter")}</span></div>
+          <span>{t("secureNotificationWorkspace")}</span>
         </div>
       </section>
 
