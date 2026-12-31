@@ -2,6 +2,7 @@ import {
     createContext,
     useContext,
     useEffect,
+    useRef,
     useState,
     type ReactNode,
 } from "react";
@@ -24,24 +25,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [user, setUser] = useState<CurrentUser | null>(null);
     const [session, setSession] = useState<Session | null>(null);
     const [loading, setLoading] = useState(true);
+    const loadedAuthUserIdRef = useRef<string | null>(null);
 
-    async function loadUser() {
+    async function loadUser(expectedAuthUserId?: string | null) {
         const currentUser = await getCurrentUser();
 
         if (!currentUser.is_active) {
             throw new Error("Account is inactive.");
         }
 
+        if (expectedAuthUserId) {
+            loadedAuthUserIdRef.current = expectedAuthUserId;
+        }
         setUser(currentUser);
     }
 
     async function refreshUser() {
-        await loadUser();
+        await loadUser(session?.user?.id ?? loadedAuthUserIdRef.current);
     }
 
     async function signOut() {
         await supabaseSignOut();
         clearCitizenPermissionsCache();
+        loadedAuthUserIdRef.current = null;
         setUser(null);
         setSession(null);
     }
@@ -60,10 +66,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 setSession(data.session);
 
                 if (data.session) {
-                    await loadUser();
+                    await loadUser(data.session.user?.id ?? null);
+                } else {
+                    loadedAuthUserIdRef.current = null;
                 }
             } catch {
                 if (mounted) {
+                    loadedAuthUserIdRef.current = null;
                     setUser(null);
                     setSession(null);
                 }
@@ -80,22 +89,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setSession(nextSession);
 
             if (!nextSession || event === "SIGNED_OUT") {
+                loadedAuthUserIdRef.current = null;
                 setUser(null);
                 setLoading(false);
                 return;
             }
 
-            // Avoid blanking an already-loaded workspace on background token refresh.
-            if (event !== "TOKEN_REFRESHED") {
+            const nextAuthUserId = nextSession.user?.id ?? null;
+            const sameLoadedUser = Boolean(
+                nextAuthUserId && loadedAuthUserIdRef.current === nextAuthUserId,
+            );
+
+            // Never blank/unmount an already-loaded workspace when Supabase re-emits
+            // SIGNED_IN or TOKEN_REFRESHED on tab focus for the same authenticated user.
+            if (!sameLoadedUser && event !== "TOKEN_REFRESHED") {
                 setLoading(true);
             }
 
             queueMicrotask(() => {
                 if (mounted) {
-                    void loadUser()
+                    void loadUser(nextAuthUserId)
                         .catch((err) => {
                             const status = (err as { response?: { status?: number } })?.response?.status;
                             if (status === 401 || status === 403) {
+                                loadedAuthUserIdRef.current = null;
                                 setUser(null);
                             }
                         })
