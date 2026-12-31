@@ -76,21 +76,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         const {
             data: { subscription },
-        } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+        } = supabase.auth.onAuthStateChange((event, nextSession) => {
             setSession(nextSession);
 
-            if (!nextSession) {
+            if (!nextSession || event === "SIGNED_OUT") {
                 setUser(null);
                 setLoading(false);
                 return;
             }
 
-            setLoading(true);
+            // Avoid blanking an already-loaded workspace on background token refresh.
+            if (event !== "TOKEN_REFRESHED") {
+                setLoading(true);
+            }
 
             queueMicrotask(() => {
                 if (mounted) {
                     void loadUser()
-                        .catch(() => setUser(null))
+                        .catch((err) => {
+                            const status = (err as { response?: { status?: number } })?.response?.status;
+                            if (status === 401 || status === 403) {
+                                setUser(null);
+                            }
+                        })
                         .finally(() => {
                             if (mounted) setLoading(false);
                         });

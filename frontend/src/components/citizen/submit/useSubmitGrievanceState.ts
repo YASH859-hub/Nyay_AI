@@ -41,8 +41,8 @@ function deriveConciseTitle(rawText: string): string {
   const firstClause = cleaned.split(/[.!?\n]/, 1)[0]?.trim() || cleaned;
   const candidate = firstClause.length >= TITLE_MIN_LENGTH ? firstClause : cleaned;
   const truncated =
-    candidate.length > 90
-      ? `${candidate.slice(0, 87).replace(/\s+\S*$/, "").trim()}...`
+    candidate.length > 180
+      ? `${candidate.slice(0, 177).replace(/\s+\S*$/, "").trim()}...`
       : candidate;
   return truncated.charAt(0).toUpperCase() + truncated.slice(1);
 }
@@ -106,6 +106,9 @@ const CATEGORY_KEYWORD_RULES: ReadonlyArray<{ id: string; terms: readonly string
   { id: "C029", weight: 3, terms: ["repeated", "unresolved", "multiple times", "reopened", "वारंवार", "बार-बार"] },
 ];
 
+const LANDMARK_PREPOSITION_RE =
+  /\b(?:near|beside|opposite|behind|outside|in front of|next to|close to|at)\s+(?:the\s+)?(?:bus stop|bus stand|school|hospital|clinic|park|garden|market|station|railway station|temple|chowk)\b/gi;
+
 function inferCategoryIdFromText(
   rawText: string,
   categories: CategorySummary[],
@@ -126,7 +129,10 @@ function inferCategoryIdFromText(
     if (direct) return direct.category_id;
   }
 
-  const lower = rawText.toLowerCase();
+  // Strip landmark phrases like "near the bus stop" or "opposite school" so location
+  // landmarks never override the actual defect (e.g. streetlights / pipeline / pothole).
+  const lowerFull = rawText.toLowerCase();
+  const lowerProblem = lowerFull.replace(LANDMARK_PREPOSITION_RE, " ");
   let bestId = "";
   let bestScore = 0;
 
@@ -135,8 +141,11 @@ function inferCategoryIdFromText(
     let score = 0;
     const baseWeight = rule.weight ?? 2;
     for (const term of rule.terms) {
-      if (lower.includes(term)) {
+      if (lowerProblem.includes(term)) {
         score += term.includes(" ") ? baseWeight * 2 : baseWeight;
+      } else if (lowerFull.includes(term)) {
+        // Landmark-only mention gets minimal fallback weight so it never beats a real defect.
+        score += 1;
       }
     }
     if (score > bestScore) {
@@ -146,7 +155,7 @@ function inferCategoryIdFromText(
   }
   if (bestId) return bestId;
 
-  const tokens = lower.split(/[^\p{L}\p{M}0-9]+/u).filter((w) => w.length >= 4);
+  const tokens = lowerProblem.split(/[^\p{L}\p{M}0-9]+/u).filter((w) => w.length >= 4);
   for (const cat of categories) {
     const hay = `${cat.category} ${cat.subcategory}`.toLowerCase();
     let score = 0;
