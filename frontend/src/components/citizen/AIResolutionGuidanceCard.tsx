@@ -10,6 +10,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { CitizenAIResolutionGuidance } from "../../api/citizen";
+import { useLanguage } from "../../i18n/LanguageContext";
+import SpeakButton from "./SpeakButton";
 
 type Props = {
   guidance: CitizenAIResolutionGuidance | null;
@@ -37,6 +39,7 @@ export default function AIResolutionGuidanceCard({
   error,
   onRefresh,
 }: Props) {
+  const { language } = useLanguage();
   if (loading) {
     return (
       <div
@@ -126,6 +129,13 @@ export default function AIResolutionGuidanceCard({
         <p style={{ margin: 0, fontSize: "0.9rem", lineHeight: 1.5 }}>
           {guidance.advisory_note}
         </p>
+        <div style={{ marginTop: 10 }}>
+          <SpeakButton
+            compact
+            language={language}
+            text={`${guidance.advisory_note} Official SLA target: ${guidance.expected_sla_days} day(s). Department: ${guidance.department_name}.`}
+          />
+        </div>
         <small style={{ display: "block", marginTop: 8, color: "#78350f" }}>
           Official SLA target: {guidance.expected_sla_days} day(s) · Department: {guidance.department_name}
         </small>
@@ -166,7 +176,22 @@ export default function AIResolutionGuidanceCard({
             Saathi Multi-Agent AI Analysis &amp; Predicted Resolution
           </strong>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <SpeakButton
+            compact
+            language={language}
+            text={[
+              guidance.problem_assessment || "",
+              guidance.suggested_resolution || "",
+              guidance.estimated_timeline_note || "",
+              guidance.citizen_next_steps.length > 0
+                ? `Next steps: ${guidance.citizen_next_steps.join(". ")}.`
+                : "",
+              guidance.advisory_note,
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          />
           <span
             style={{
               fontSize: "0.75rem",

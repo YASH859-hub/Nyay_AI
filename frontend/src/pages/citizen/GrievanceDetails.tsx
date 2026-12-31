@@ -5,6 +5,7 @@ import CitizenPageShell from "../../components/CitizenPageShell";
 import AIResolutionGuidanceCard from "../../components/citizen/AIResolutionGuidanceCard";
 import EvidenceGallery from "../../components/citizen/EvidenceGallery";
 import PriorityBadge from "../../components/citizen/PriorityBadge";
+import SpeakButton from "../../components/citizen/SpeakButton";
 import StateNotice from "../../components/citizen/StateNotice";
 import StatusBadge from "../../components/citizen/StatusBadge";
 import {
@@ -15,11 +16,19 @@ import {
   type GrievanceStatus,
 } from "../../api/citizen";
 import { useLanguage } from "../../i18n/LanguageContext";
+import {
+  appendSpokenReason,
+  isReasonLongEnough,
+  MAX_DISPUTE_REASON_LENGTH,
+  MIN_DISPUTE_REASON_LENGTH,
+  parseVoiceResolutionDecision,
+  type ResolutionActionMode,
+} from "../../utils/voiceDecision";
+import { VoiceRecorder } from "../../utils/voiceRecorder";
+import { Mic, Square } from "lucide-react";
+import { useRef } from "react";
 
-type ActionMode =
-  | "CONFIRM_RESOLUTION"
-  | "DISPUTE_RESOLUTION"
-  | "REOPEN_CLOSED_GRIEVANCE";
+type ActionMode = ResolutionActionMode;
 
 export default function GrievanceDetails() {
   const { id = "" } = useParams();
@@ -40,7 +49,21 @@ export default function GrievanceDetails() {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
   const [aiNonce, setAiNonce] = useState(0);
+  const voiceRecorderRef = useRef<VoiceRecorder | null>(null);
+  const [voiceConsent, setVoiceConsent] = useState(false);
+  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceTranscript, setVoiceTranscript] = useState("");
+  const [voiceFeedback, setVoiceFeedback] = useState("");
+  const [voiceIsError, setVoiceIsError] = useState(false);
+  const [voiceTargetMode, setVoiceTargetMode] = useState<"decision" | "reason">("decision");
   const notFoundText = t("grievanceNotFound");
+
+  useEffect(() => {
+    return () => {
+      voiceRecorderRef.current?.cancel();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -148,6 +171,126 @@ export default function GrievanceDetails() {
     };
     return labels[actor];
   };
+
+  async function handleVoiceDecisionStop() {
+    const recorder = voiceRecorderRef.current;
+    if (!recorder || !detail) return;
+    setVoiceRecording(false);
+    setVoiceBusy(true);
+    setVoiceFeedback("");
+    setVoiceIsError(false);
+    try {
+      const wavBlob = await recorder.stopAndConvert();
+      const formData = new FormData();
+      formData.append("file", wavBlob, "decision.wav");
+      const resp = await citizenApi.transcribeSpeech(formData, "auto", voiceConsent);
+      const data = resp.data as {
+        complaint_text?: string | null;
+        fallback?: string | null;
+        uncertainty?: string | null;
+      };
+      const spoken = data.complaint_text?.trim() || "";
+      if (!spoken) {
+        setVoiceIsError(true);
+        setVoiceFeedback(
+          data.fallback === "text_or_retry" || data.uncertainty === "unavailable"
+            ? "Speech service is unavailable right now. Please retry or select an action button below."
+            : "No speech detected. Please try again or select an action button below.",
+        );
+        return;
+      }
+      setVoiceTranscript(spoken);
+      if (voiceTargetMode === "reason") {
+        const nextReason = appendSpokenReason(reason, spoken, MAX_DISPUTE_REASON_LENGTH);
+        setReason(nextReason);
+        setActionMessage("");
+        if (!isReasonLongEnough(nextReason)) {
+          setVoiceIsError(true);
+          setVoiceFeedback(
+            `Reason is ${nextReason.trim().length} characters (minimum ${MIN_DISPUTE_REASON_LENGTH}). Tap "Add details by voice" to say more, or edit the text below. Nothing was submitted.`,
+          );
+        } else {
+          setVoiceIsError(false);
+          setVoiceFeedback(
+            "Reason updated from your voice (NOT submitted yet). Review or edit if needed, then click Submit to confirm.",
+          );
+        }
+        return;
+      }
+      const availableModes = detail.available_actions.filter(
+        (a): a is ActionMode =>
+          a === "CONFIRM_RESOLUTION" ||
+          a === "DISPUTE_RESOLUTION" ||
+          a === "REOPEN_CLOSED_GRIEVANCE",
+      );
+      const parsed = parseVoiceResolutionDecision(spoken, availableModes);
+      if (parsed.decision === "UNCLEAR") {
+        setVoiceIsError(true);
+        setVoiceFeedback(
+          "Could not determine whether you want to accept, dispute, or reopen. Please speak clearly again or choose a button below. Nothing was submitted.",
+        );
+        return;
+      }
+      setActionMode(parsed.decision);
+      setActionMessage("");
+      if (parsed.decision === "CONFIRM_RESOLUTION") {
+        setComment(spoken.slice(0, 1000));
+        setVoiceFeedback(
+          "Prepared: Confirm Resolution (NOT submitted yet). Please review and click Submit to confirm.",
+        );
+      } else {
+        const nextReason = appendSpokenReason(reason, spoken, MAX_DISPUTE_REASON_LENGTH);
+        setReason(nextReason);
+        const label =
+          parsed.decision === "DISPUTE_RESOLUTION"
+            ? "Dispute Resolution"
+            : "Reopen Grievance";
+        if (!isReasonLongEnough(nextReason)) {
+          setVoiceIsError(true);
+          setVoiceFeedback(
+            `Prepared: ${label} (NOT submitted yet). Your spoken reason is only ${nextReason.trim().length} characters (minimum ${MIN_DISPUTE_REASON_LENGTH}). Tap "Add details by voice" to explain more without typing.`,
+          );
+        } else {
+          setVoiceIsError(false);
+          setVoiceFeedback(
+            `Prepared: ${label} (NOT submitted yet). Edit your reason if needed or add more by voice, then click Submit to confirm.`,
+          );
+        }
+      }
+    } catch {
+      setVoiceIsError(true);
+      setVoiceFeedback("Voice transcription failed. Please retry or choose an action button below.");
+    } finally {
+      voiceRecorderRef.current = null;
+      setVoiceBusy(false);
+    }
+  }
+
+  async function handleVoiceDecisionStart(target: "decision" | "reason" = "decision") {
+    if (!voiceConsent || voiceRecording || voiceBusy) return;
+    setVoiceTargetMode(target);
+    setVoiceFeedback("");
+    setVoiceTranscript("");
+    setVoiceIsError(false);
+    const recorder = new VoiceRecorder();
+    voiceRecorderRef.current = recorder;
+    try {
+      await recorder.start(() => {
+        void handleVoiceDecisionStop();
+      });
+      setVoiceRecording(true);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : "";
+      setVoiceIsError(true);
+      if (code === "MICROPHONE_PERMISSION_DENIED") {
+        setVoiceFeedback("Microphone permission denied. Allow microphone access or choose a button below.");
+      } else if (code === "MICROPHONE_NOT_FOUND") {
+        setVoiceFeedback("No microphone detected. Please choose an action button below.");
+      } else {
+        setVoiceFeedback("Voice recording is unavailable in this browser. Please choose an action button below.");
+      }
+    }
+  }
 
   async function submitAction() {
     if (!detail?.resolution || !actionMode) return;
@@ -283,7 +426,13 @@ export default function GrievanceDetails() {
 
           {detail.resolution && (
             <section className="citizen-page__card citizen-section-gap">
-              <h2 className="citizen-section-title">{t("resolution")}</h2>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                <h2 className="citizen-section-title" style={{ margin: 0 }}>{t("resolution")}</h2>
+                <SpeakButton
+                  language={language}
+                  text={`${t("resolution")}. ${detail.resolution.public_resolution_summary}. ${t("resolvedWithinSla")}: ${detail.resolution.resolved_within_sla ? t("yesLabel") : t("noLabel")}.`}
+                />
+              </div>
               <p style={{ margin: 0, lineHeight: 1.65 }}>
                 {detail.resolution.public_resolution_summary}
               </p>
@@ -307,6 +456,69 @@ export default function GrievanceDetails() {
           {detail.available_actions.length > 0 && detail.resolution && (
             <section className="citizen-page__card citizen-section-gap">
               <h2 className="citizen-section-title">{t("availableActions")}</h2>
+              <div
+                style={{
+                  padding: "12px",
+                  borderRadius: 10,
+                  background: "#f8fafc",
+                  border: "1px solid #cbd5e1",
+                  marginBottom: 14,
+                  display: "grid",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                  <strong style={{ fontSize: "0.9rem", color: "#0f2547" }}>
+                    Respond by voice (accept, dispute, or reopen)
+                  </strong>
+                  <SpeakButton
+                    compact
+                    language={language}
+                    text="Say whether you accept the resolution, want to dispute it, or want to reopen the grievance. Nothing is submitted until you confirm."
+                  />
+                </div>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.85rem" }}>
+                  <input
+                    type="checkbox"
+                    checked={voiceConsent}
+                    onChange={(event) => setVoiceConsent(event.target.checked)}
+                  />
+                  <span>I consent to transcribing my voice response (audio is not stored).</span>
+                </label>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {!voiceRecording ? (
+                    <button
+                      type="button"
+                      className="citizen-page__button secondary"
+                      disabled={!voiceConsent || voiceBusy}
+                      onClick={() => void handleVoiceDecisionStart()}
+                    >
+                      <Mic size={15} aria-hidden="true" />
+                      {voiceBusy ? t("pleaseWait") : "Speak choice"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="citizen-page__button"
+                      onClick={() => void handleVoiceDecisionStop()}
+                    >
+                      <Square size={14} aria-hidden="true" />
+                      Stop &amp; review
+                    </button>
+                  )}
+                </div>
+                {voiceTranscript && (
+                  <small style={{ color: "#334155" }}>
+                    Heard: <em>&ldquo;{voiceTranscript}&rdquo;</em>
+                  </small>
+                )}
+                {voiceFeedback && (
+                  <StateNotice
+                    variant={voiceIsError ? "error" : "info"}
+                    message={voiceFeedback}
+                  />
+                )}
+              </div>
               <div className="citizen-page__actions" style={{ justifyContent: "flex-start" }}>
                 {detail.available_actions.includes("CONFIRM_RESOLUTION") && (
                   <button
@@ -375,16 +587,51 @@ export default function GrievanceDetails() {
                     </>
                   )}
                   {actionMode !== "CONFIRM_RESOLUTION" && (
-                    <label>
-                      {t("actionReason")}
-                      <textarea
-                        className="citizen-page__textarea"
-                        value={reason}
-                        onChange={(event) => setReason(event.target.value)}
-                        minLength={10}
-                        maxLength={2000}
-                      />
-                    </label>
+                    <div style={{ display: "grid", gap: 8 }}>
+                      <label>
+                        {t("actionReason")}
+                        <textarea
+                          className="citizen-page__textarea"
+                          value={reason}
+                          onChange={(event) => setReason(event.target.value)}
+                          minLength={MIN_DISPUTE_REASON_LENGTH}
+                          maxLength={MAX_DISPUTE_REASON_LENGTH}
+                        />
+                      </label>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                        <small style={{ color: isReasonLongEnough(reason) ? "#065f46" : "#92400e", fontSize: "0.78rem" }}>
+                          {reason.trim().length} / {MAX_DISPUTE_REASON_LENGTH} chars
+                          {isReasonLongEnough(reason) ? " (ready to review & submit)" : ` (minimum ${MIN_DISPUTE_REASON_LENGTH} required)`}
+                        </small>
+                        {!voiceRecording ? (
+                          <button
+                            type="button"
+                            className="citizen-page__button secondary"
+                            style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }}
+                            disabled={!voiceConsent || voiceBusy}
+                            onClick={() => void handleVoiceDecisionStart("reason")}
+                          >
+                            <Mic size={14} aria-hidden="true" />
+                            {voiceBusy ? t("pleaseWait") : reason.trim() ? "Add details by voice" : "Record reason by voice"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="citizen-page__button"
+                            style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }}
+                            onClick={() => void handleVoiceDecisionStop()}
+                          >
+                            <Square size={13} aria-hidden="true" />
+                            Stop &amp; append
+                          </button>
+                        )}
+                      </div>
+                      {!voiceConsent && (
+                        <small style={{ color: "#475569", fontSize: "0.76rem" }}>
+                          Check the voice consent box above to record or append your reason by voice.
+                        </small>
+                      )}
+                    </div>
                   )}
                   <div className="citizen-page__actions">
                     <button

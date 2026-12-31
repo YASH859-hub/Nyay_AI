@@ -24,6 +24,7 @@ from ...intelligence.orchestration import (
 from ...intelligence.orchestration.redaction import redact_text
 from ...intelligence.speech.input_handler import prepare_input
 from ...intelligence.speech.sarvam_client import MAX_BYTES as SPEECH_MAX_BYTES
+from ...intelligence.speech.title_generator import generate_title_from_transcript
 from ...repositories import (
     CategoryRepository,
     DepartmentRepository,
@@ -219,9 +220,15 @@ async def transcribe_citizen_speech(
         if isinstance(raw_transcript, str) and raw_transcript.strip()
         else None
     )
+    suggested_title = (
+        generate_title_from_transcript(safe_transcript)
+        if safe_transcript is not None
+        else None
+    )
     return AISpeechTranscribeResponse(
         source="voice",
         complaint_text=safe_transcript,
+        suggested_title=suggested_title,
         language=result.get("language"),
         language_probability=result.get("language_probability"),
         language_detection_method=result.get("language_detection_method", "explicit"),

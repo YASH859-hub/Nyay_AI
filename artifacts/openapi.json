@@ -566,6 +566,18 @@
             "title": "Source",
             "type": "string"
           },
+          "suggested_title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Title"
+          },
           "uncertainty": {
             "anyOf": [
               {

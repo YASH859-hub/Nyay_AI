@@ -314,3 +314,97 @@ def test_automatic_detection_unsupported_language():
     assert result.language is None
     assert result.language_fallback_used is True
     assert result.language_probability == 0.99
+
+
+@pytest.mark.parametrize(
+    "transcript,expected",
+    [
+        (
+            "हदगाव बाजारात पाण्याची पाइपलाइन फुटली आहे. कृपया त्वरित दुरुस्ती करा.",
+            "हदगाव बाजारात पाण्याची पाइपलाइन फुटली आहे",
+        ),
+        (
+            "मुख्य सड़क पर नाली बंद है। पानी घर के सामने भर गया है।",
+            "मुख्य सड़क पर नाली बंद है",
+        ),
+        (
+            "broken streetlight near bus stand! Please fix soon.",
+            "Broken streetlight near bus stand",
+        ),
+        ("   ", None),
+        (None, None),
+    ],
+)
+def test_generate_title_from_transcript_multilingual(transcript, expected):
+    from backend.app.intelligence.speech.title_generator import (
+        generate_title_from_transcript,
+    )
+
+    assert generate_title_from_transcript(transcript) == expected
+
+
+def test_generate_title_redacts_pii_and_respects_max_length():
+    from backend.app.intelligence.speech.title_generator import (
+        generate_title_from_transcript,
+    )
+
+    raw = "Water pipeline burst near school call +91 9876543210 immediately " + ("repair " * 25)
+    title = generate_title_from_transcript(raw, max_length=80)
+    assert title is not None
+    assert len(title) <= 80
+    assert title.endswith("...")
+    assert "9876543210" not in title
+
+
+def test_transcribe_endpoint_returns_redacted_suggested_title(monkeypatch):
+    import uuid
+    from fastapi.testclient import TestClient
+
+    import backend.app.api.v1.ai as ai_api_mod
+    from backend.app.api.auth_dependencies import get_current_user
+    from backend.app.core.config import Settings
+    from backend.app.main import app
+    from backend.app.schemas.auth import AuthenticatedUserContext
+    from backend.app.schemas.identity import PlatformRole, PreferredLanguage
+
+    citizen = AuthenticatedUserContext(
+        user_id=uuid.UUID("60000000-0000-4000-8000-000000000799"),
+        display_name="Title Voice Citizen",
+        platform_role=PlatformRole.CITIZEN,
+        preferred_language=PreferredLanguage.MARATHI,
+        taluka_name="Nanded",
+        is_active=True,
+    )
+
+    def _mock_ok(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "transcript": "नांदेड मध्ये पाण्याची पाइपलाइन फुटली आहे। माझा नंबर 9876543210.",
+                "language_code": "mr-IN",
+                "language_probability": 0.94,
+            },
+        )
+
+    app.dependency_overrides[get_current_user] = lambda: citizen
+    monkeypatch.setattr(
+        ai_api_mod, "get_settings", lambda: Settings(_env_file=None, sarvam_api_key="sarvam-test-key")
+    )
+    app.dependency_overrides[ai_api_mod.get_speech_httpx_client] = lambda: httpx.Client(
+        transport=httpx.MockTransport(_mock_ok)
+    )
+    try:
+        with TestClient(app) as client:
+            res = client.post(
+                "/api/v1/ai/speech/transcribe",
+                data={"locale": "auto", "consent": "true"},
+                files={"file": ("clip.wav", wav(), "audio/wav")},
+            )
+            assert res.status_code == 200
+            body = res.json()
+            assert body["suggested_title"] == "नांदेड मध्ये पाण्याची पाइपलाइन फुटली आहे"
+            assert "9876543210" not in (body["suggested_title"] or "")
+            assert body["needs_review"] is True
+            assert body["editable"] is True
+    finally:
+        app.dependency_overrides.clear()
