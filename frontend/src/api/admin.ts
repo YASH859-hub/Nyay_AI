@@ -440,28 +440,75 @@ export type AdminNotificationListResponse = {
   total_pages: number;
 };
 
-export type HotspotItem = {
-  hotspot_id?: string;
-  taluka_name?: string;
-  locality?: string;
-  category_id?: string;
-  category_name?: string;
-  classification?: string;
-  episode_count?: number;
-  grievance_count?: number;
-  possible_root_causes?: string[];
-  recommended_action?: string;
-  uncertainty_note?: string;
-  supporting_grievance_ids?: string[];
-  last_occurred_at?: string;
+export type HotspotGrievanceReference = {
+  grievance_id: string;
+  category_id: string;
+  department_id: string;
+  taluka: string;
+  locality: string;
+  submitted_at: string | null;
+  status: string;
+  resolved_at: string | null;
+};
+
+export type HotspotEpisodeItem = {
+  episode_id: string;
+  taluka: string;
+  locality: string;
+  issue_family: string;
+  start_date: string | null;
+  end_date: string | null;
+  report_count: number;
+  grievance_ids: string[];
+  category_ids: string[];
+  was_repaired: boolean;
+  repaired_at: string | null;
+};
+
+export type HotspotCrossCategoryLink = {
+  taluka: string;
+  locality: string;
+  category_ids: string[];
+  issue_family: string;
+  explanation: string;
+  supporting_grievance_ids: string[];
+};
+
+export type HotspotRootCauseHypothesis = {
+  hypothesis: string;
+  supporting_grievance_ids: string[];
+  cross_category_supported: boolean;
+  confidence_level: "LOW" | "MODERATE" | string;
+  uncertainty_note: string;
+};
+
+export type HotspotPreventiveInspection = {
+  taluka: string;
+  locality: string;
+  recommended_departments: string[];
+  inspection_scope: string;
+  rationale: string;
+  requires_officer_review: boolean;
+  auto_dispatched: boolean;
 };
 
 export type HotspotAnalysisResponse = {
-  hotspots?: HotspotItem[];
-  recurring_hotspots?: HotspotItem[];
-  single_burst_incidents?: HotspotItem[];
-  summary?: Record<string, unknown>;
-  [key: string]: unknown;
+  classification:
+    | "SINGLE_INCIDENT_MULTIPLE_REPORTS"
+    | "RECURRING_HOTSPOT"
+    | "SEPARATE_INCIDENTS"
+    | "INSUFFICIENT_DATA"
+    | string;
+  episodes: HotspotEpisodeItem[];
+  hotspot_localities: string[];
+  cross_category_links: HotspotCrossCategoryLink[];
+  possible_root_causes: HotspotRootCauseHypothesis[];
+  uncertainty_explanation: string;
+  preventive_inspections: HotspotPreventiveInspection[];
+  supporting_references: HotspotGrievanceReference[];
+  excluded_retry_ids: string[];
+  privacy_excluded_count: number;
+  requires_human_review: boolean;
 };
 
 export type PolicyValidationErrorItem = {
@@ -768,6 +815,8 @@ export const adminApi = {
     episode_window_days?: number;
     recurrence_gap_days?: number;
     min_hotspot_episodes?: number;
+    include_history?: boolean;
+    limit?: number;
   }) =>
     api
       .get<HotspotAnalysisResponse>("/admin/hotspots", { params })
