@@ -485,6 +485,168 @@
         "title": "AIOrchestrationResponse",
         "type": "object"
       },
+      "AISpeechSynthesizeRequest": {
+        "additionalProperties": false,
+        "description": "Strict allowlisted TTS source request (never accepts arbitrary free-form text or evidence).",
+        "properties": {
+          "grievance_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grievance Id"
+          },
+          "kind": {
+            "enum": [
+              "ui_message",
+              "grievance_title",
+              "resolution_summary"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreferredLanguage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message_key": {
+            "anyOf": [
+              {
+                "enum": [
+                  "saathi_welcome",
+                  "voice_intake_hint",
+                  "resolution_decision_prompt"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Key"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "AISpeechSynthesizeRequest",
+        "type": "object"
+      },
+      "AISpeechSynthesizeResponse": {
+        "additionalProperties": false,
+        "description": "Ephemeral in-memory audio payload for citizen playback (never persisted).",
+        "properties": {
+          "audio_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Base64"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason"
+          },
+          "language": {
+            "$ref": "#/components/schemas/PreferredLanguage"
+          },
+          "locale": {
+            "enum": [
+              "mr-IN",
+              "hi-IN",
+              "en-IN"
+            ],
+            "title": "Locale",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "original_text_preserved": {
+            "const": true,
+            "default": true,
+            "title": "Original Text Preserved",
+            "type": "boolean"
+          },
+          "provider": {
+            "default": "none",
+            "enum": [
+              "sarvam",
+              "none"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "speaker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speaker"
+          },
+          "translated": {
+            "default": false,
+            "title": "Translated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "language",
+          "locale"
+        ],
+        "title": "AISpeechSynthesizeResponse",
+        "type": "object"
+      },
       "AISpeechTranscribeResponse": {
         "additionalProperties": false,
         "description": "Editable citizen voice-to-draft transcription envelope (never auto-submits).",
@@ -15771,6 +15933,82 @@
           }
         ],
         "summary": "Resume checkpointed LangGraph citizen intake confirmation gate",
+        "tags": [
+          "AI Orchestration"
+        ]
+      }
+    },
+    "/api/v1/ai/speech/synthesize": {
+      "post": {
+        "operationId": "synthesizeCitizenSpeech",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AISpeechSynthesizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AISpeechSynthesizeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Synthesize authorized citizen-visible text via Sarvam TTS without storing audio or sending sensitive content",
         "tags": [
           "AI Orchestration"
         ]

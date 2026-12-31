@@ -387,3 +387,38 @@ test("Saathi screenshot cases: localized welcome greeting for en, hi, mr uses sa
     assert.match(html, /color:#475569/);
   });
 });
+
+test("SpeakButton stays enabled on devices without Hindi/Marathi voices when authorized server speechSource is provided", () => {
+  const enUsOnly = [
+    {
+      name: "Microsoft David - English (United States)",
+      lang: "en-US",
+      voiceURI: "david-us",
+      localService: true,
+    } as SpeechSynthesisVoice,
+  ];
+
+  for (const lang of ["hi", "mr"] as const) {
+    withSpeechEnv(lang, enUsOnly, () => {
+      const html = renderToStaticMarkup(
+        <LanguageProvider>
+          <SpeakButton
+            compact
+            language={lang}
+            preferredLanguage={lang}
+            speechSource={{
+              kind: "ui_message",
+              messageKey: "saathi_welcome",
+              language: lang,
+            }}
+            text={translations[lang].saathiWelcome}
+          />
+        </LanguageProvider>,
+      );
+      assert.doesNotMatch(html, /disabled=""/);
+      assert.doesNotMatch(html, /Microsoft David/);
+      assert.doesNotMatch(html, WARNING_COLOR_RE);
+      assert.doesNotMatch(html, /role="status"/);
+    });
+  }
+});

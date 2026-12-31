@@ -172,6 +172,15 @@ export default function TrackGrievance() {
               <SpeakButton
                 showVoiceSelector
                 preferredLanguage={detail.original_language}
+                speechSource={
+                  !detail.is_sensitive && !detail.identity_hiding
+                    ? {
+                        kind: "grievance_title",
+                        grievanceId: detail.grievance_id,
+                        language: detail.original_language,
+                      }
+                    : undefined
+                }
                 text={detail.title}
               />
               <Link

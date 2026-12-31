@@ -291,3 +291,51 @@ class CitizenResolutionSpeechTextResponse(BaseModel):
     translation_provider: str = "none"
     original_text_preserved: Literal[True] = True
     fallback_reason: str | None = None
+
+
+class AISpeechSynthesizeRequest(BaseModel):
+    """Strict allowlisted TTS source request (never accepts arbitrary free-form text or evidence)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    kind: Literal["ui_message", "grievance_title", "resolution_summary"]
+    language: PreferredLanguage | None = None
+    message_key: (
+        Literal[
+            "saathi_welcome",
+            "voice_intake_hint",
+            "resolution_decision_prompt",
+        ]
+        | None
+    ) = None
+    grievance_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_source_fields(self) -> "AISpeechSynthesizeRequest":
+        if self.kind == "ui_message":
+            if self.message_key is None or self.grievance_id is not None:
+                raise ValueError("ui_message requires message_key and forbids grievance_id.")
+            if self.language is None:
+                raise ValueError("ui_message requires language.")
+        else:
+            if self.grievance_id is None or self.message_key is not None:
+                raise ValueError(f"{self.kind} requires grievance_id and forbids message_key.")
+        return self
+
+
+class AISpeechSynthesizeResponse(BaseModel):
+    """Ephemeral in-memory audio payload for citizen playback (never persisted)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    available: StrictBool
+    provider: Literal["sarvam", "none"] = "none"
+    language: PreferredLanguage
+    locale: Literal["mr-IN", "hi-IN", "en-IN"]
+    audio_base64: str | None = Field(default=None, repr=False)
+    content_type: str | None = None
+    model: str | None = None
+    speaker: str | None = None
+    translated: StrictBool = False
+    original_text_preserved: Literal[True] = True
+    fallback_reason: str | None = None

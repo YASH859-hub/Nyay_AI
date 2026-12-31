@@ -793,6 +793,15 @@ export default function CitizenChatWorkspace() {
                           compact
                           language={displayLanguage}
                           preferredLanguage={displayLanguage ?? language}
+                          speechSource={
+                            isWelcome
+                              ? {
+                                  kind: "ui_message",
+                                  messageKey: "saathi_welcome",
+                                  language,
+                                }
+                              : undefined
+                          }
                           text={displayText}
                         />
                       </div>
