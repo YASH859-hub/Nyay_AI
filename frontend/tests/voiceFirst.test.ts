@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findBestVoice, toSpeechLocale } from "../src/utils/speechSynthesis.js";
+import {
+  findBestVoice,
+  listVoicesForLanguage,
+  matchBestVoice,
+  toSpeechLocale,
+} from "../src/utils/speechSynthesis.js";
 import {
   appendSpokenReason,
   isReasonLongEnough,
@@ -85,19 +90,79 @@ test("parseVoiceResolutionDecision handles Marathi, Hindi, and English safely", 
   );
 });
 
-test("toSpeechLocale and findBestVoice match exact locale then base language", () => {
+test("toSpeechLocale and matchBestVoice prefer exact Indian locales and never mislabel other accents", () => {
   assert.equal(toSpeechLocale("mr"), "mr-IN");
   assert.equal(toSpeechLocale("hi"), "hi-IN");
   assert.equal(toSpeechLocale("en"), "en-IN");
 
   const fakeVoices = [
-    { name: "English US", lang: "en-US" },
-    { name: "Hindi India", lang: "hi-IN" },
+    { name: "English US", lang: "en-US", voiceURI: "en-us", localService: true },
+    { name: "English GB", lang: "en-GB", voiceURI: "en-gb", localService: true },
+    { name: "English India Cloud", lang: "en-IN", voiceURI: "en-in-cloud", localService: false },
+    { name: "English India Local", lang: "en_IN", voiceURI: "en-in-local", localService: true },
+    { name: "Hindi Generic", lang: "hi", voiceURI: "hi-generic", localService: true },
+    { name: "Hindi India", lang: "hi-IN", voiceURI: "hi-in", localService: true },
   ] as SpeechSynthesisVoice[];
 
-  assert.equal(findBestVoice(fakeVoices, "hi")?.name, "Hindi India");
-  assert.equal(findBestVoice(fakeVoices, "en")?.name, "English US");
+  // Exact Indian locale beats earlier non-Indian voices; localService beats cloud tie
+  const enMatch = matchBestVoice(fakeVoices, "en");
+  assert.equal(enMatch.voice?.name, "English India Local");
+  assert.equal(enMatch.matchKind, "exact_indian");
+  assert.equal(enMatch.matchedLang, "en_IN");
+
+  const hiMatch = matchBestVoice(fakeVoices, "hi");
+  assert.equal(hiMatch.voice?.name, "Hindi India");
+  assert.equal(hiMatch.matchKind, "exact_indian");
+
+  // Missing Marathi voice fails honestly
+  const mrMatch = matchBestVoice(fakeVoices, "mr");
+  assert.equal(mrMatch.voice, null);
+  assert.equal(mrMatch.matchKind, "none");
   assert.equal(findBestVoice(fakeVoices, "mr"), null);
+
+  // When only non-Indian English is present, matchKind must NOT claim Indian
+  const nonIndianOnly = [
+    { name: "English US", lang: "en-US", voiceURI: "en-us", localService: true },
+  ] as SpeechSynthesisVoice[];
+  const enFallback = matchBestVoice(nonIndianOnly, "en");
+  assert.equal(enFallback.voice?.name, "English US");
+  assert.equal(enFallback.matchKind, "same_language_other_region");
+  assert.equal(enFallback.matchedLang, "en-US");
+
+  // Explicit preferred voice URI respected only within same language
+  assert.equal(
+    matchBestVoice(fakeVoices, "en", "en-us").voice?.name,
+    "English US",
+  );
+  assert.equal(
+    matchBestVoice(fakeVoices, "en", "en-us").matchKind,
+    "same_language_other_region",
+  );
+  assert.equal(
+    matchBestVoice(fakeVoices, "en", "hi-in").voice?.name,
+    "English India Local",
+  );
+
+  // Exact Indian voice ordered first in selector list
+  assert.deepEqual(
+    listVoicesForLanguage(fakeVoices, "hi").map((v) => v.name),
+    ["Hindi India", "Hindi Generic"],
+  );
+
+  // Empty browser voice list reports missing voice cleanly
+  assert.equal(matchBestVoice([], "en").matchKind, "none");
+  assert.equal(matchBestVoice([], "hi").matchKind, "none");
+  assert.equal(matchBestVoice([], "mr").matchKind, "none");
+});
+
+test("matchBestVoice supports exact Marathi (mr-IN) when installed", () => {
+  const withMarathi = [
+    { name: "Marathi India", lang: "mr-IN", voiceURI: "mr-in", localService: true },
+  ] as SpeechSynthesisVoice[];
+  const match = matchBestVoice(withMarathi, "mr");
+  assert.equal(match.voice?.name, "Marathi India");
+  assert.equal(match.matchKind, "exact_indian");
+  assert.equal(match.matchedLang, "mr-IN");
 });
 
 test("appendSpokenReason and isReasonLongEnough support multi-segment voice reasons without weakening min length", () => {
