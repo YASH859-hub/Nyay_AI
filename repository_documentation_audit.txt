@@ -151,8 +151,8 @@ It **never** reuses `app.grievance_workflow_audit` (reserved for authenticated h
 
 ## Database Schema (Migration 012)
 
-Migration file: `scripts/sql/migrations/012_ai_system_audit.sql`  
-Guarded rollback (disposable DBs only): `scripts/sql/rollback/012_ai_system_audit.sql`  
+Migration file: `scripts/sql/migrations/012_ai_system_audit.sql`
+Guarded rollback (disposable DBs only): `scripts/sql/rollback/012_ai_system_audit.sql`
 Read-only verification audit: `scripts/sql/verification/phase_6_5_ai_audit.sql`
 
 ### 1. `app.ai_execution_runs`
@@ -4049,7 +4049,7 @@ uv pip check
 ```
 
 ### 2. Disposable PostgreSQL 17 CI Verification (GitHub Actions)
-Workflow: `.github/workflows/phase-6-5-ai-audit-postgres.yml`  
+Workflow: `.github/workflows/phase-6-5-ai-audit-postgres.yml`
 Runs automatically on push to `dev/yash` / `develop` and pull requests targeting `develop`:
 - Fresh & repeated application of Migration 012 over disposable `pgvector/pgvector:pg17`
 - Read-only SQL audit (`scripts/sql/verification/phase_6_5_ai_audit.sql`)
@@ -6589,4 +6589,3 @@ Component implementations live as individual HTML sticker sheet files in
 - **Button** â†’ `@components/button.html` â€” `button-primary`, `button-icon`, `button-with-icon`
 - **Card** â†’ `@components/card.html` â€” `card-elevated`, `card-action`, `card-interactive`, `card-interactive-2`
 - **Table** â†’ `@components/table.html` â€” `table-standard`, `table-interactive`, `table-selectable`
-

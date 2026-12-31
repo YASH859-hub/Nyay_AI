@@ -20,6 +20,7 @@ from backend.app.schemas.auth import (
     AuthenticatedUserContext,
     DepartmentMembershipSummary,
 )
+from backend.app.schemas.common import PaginationParams
 from backend.app.schemas.identity import (
     DepartmentRole,
     PlatformRole,
@@ -65,6 +66,7 @@ class _InMemoryStaffNotificationRepo:
                 is_sensitive_masked=r.is_sensitive_masked,
                 created_at=r.created_at,
                 read_at=self._reads.get((r.id, user_id)),
+                manual_assignment_required=r.manual_assignment_required,
             )
             for r in vis
         ]
@@ -200,6 +202,33 @@ def test_staff_notifications_require_authentication():
     assert client.get("/api/v1/staff/notifications/unread-count").status_code == 401
     assert client.patch(f"/api/v1/staff/notifications/{uuid4()}/read").status_code == 401
     assert client.post("/api/v1/staff/notifications/read-all").status_code == 401
+
+
+def test_manual_escalation_copy_requests_assignment_without_case_details():
+    row = StaffNotificationRow(
+        id=uuid4(),
+        event_type="ESCALATION",
+        grievance_id=uuid4(),
+        grievance_reference="NS-2026-000104",
+        department_id="D002",
+        taluka_name=None,
+        priority="HIGH",
+        is_sensitive_masked=True,
+        created_at=datetime.now(timezone.utc),
+        read_at=None,
+        manual_assignment_required=True,
+    )
+    response = StaffNotificationService(
+        _InMemoryStaffNotificationRepo([row])
+    ).list_notifications(
+        _officer_ctx(),
+        pagination=PaginationParams(page=1, page_size=10),
+    )
+
+    assert response.items[0].event_type == "ESCALATION"
+    assert "manual assignment" in response.items[0].message
+    assert "human review" in response.items[0].message
+    assert "citizen" not in response.items[0].message.casefold()
 
 
 def test_staff_notifications_reject_citizens_and_unassigned_staff():
@@ -500,3 +529,158 @@ def test_e03_loop_escalation_copy_and_pre_014_and_supervisor_sql_scoping():
         and "replace(" in q.lower()
         for q in sess_sup.sqls
     )
+
+
+def test_e07_pre_migration_and_post_migration_sql_scoping_preserves_e03():
+    """Verify _e07_tables_present() guards E07 SQL pre-migration while preserving E03 loop scoping."""
+    from sqlalchemy.dialects import postgresql
+    from backend.app.repositories.staff_notification import StaffNotificationRepository
+
+    class _RecSession:
+        def __init__(self) -> None:
+            self.sqls: list[str] = []
+            self.commits = 0
+
+        def execute(self, stmt):
+            self.sqls.append(str(stmt.compile(dialect=postgresql.dialect())))
+
+            class _Res:
+                def scalar_one(self):
+                    return 0
+
+                def scalar_one_or_none(self):
+                    return uuid4()
+
+                def all(self):
+                    return []
+
+                def scalars(self):
+                    class _S:
+                        def all(self):
+                            return []
+
+                    return _S()
+
+            return _Res()
+
+        def commit(self) -> None:
+            self.commits += 1
+
+    uid = uuid4()
+    nid = uuid4()
+
+    # 1. Pre-E07 + pre-E03: neither optional table referenced; e03:loop: still excluded
+    sess_pre_both = _RecSession()
+    repo_pre_both = StaffNotificationRepository(sess_pre_both)  # type: ignore[arg-type]
+    repo_pre_both._e07_tables_present = lambda: False  # type: ignore[method-assign]
+    repo_pre_both._e03_tables_present = lambda: False  # type: ignore[method-assign]
+    repo_pre_both.list_notifications(
+        user_id=uid,
+        department_ids=("D002",),
+        supervisor_department_ids=("D020",),
+        page=1,
+        page_size=20,
+    )
+    repo_pre_both.mark_read(
+        notification_id=nid,
+        user_id=uid,
+        department_ids=("D002",),
+        supervisor_department_ids=("D020",),
+    )
+    repo_pre_both.mark_all_read(
+        user_id=uid,
+        department_ids=("D002",),
+        supervisor_department_ids=("D020",),
+    )
+    assert sess_pre_both.sqls
+    assert all("grievance_escalation_history" not in q for q in sess_pre_both.sqls)
+    assert all("grievance_department_tasks" not in q for q in sess_pre_both.sqls)
+    assert all(
+        "action_key" in q
+        for q in sess_pre_both.sqls
+        if q.lstrip().startswith("SELECT") and "app.notification_outbox" in q
+    )
+
+    # 2. Pre-E07 + post-E03: E07 omitted, E03 supervisor EXISTS preserved
+    sess_pre_e07_post_e03 = _RecSession()
+    repo_pre_e07_post_e03 = StaffNotificationRepository(sess_pre_e07_post_e03)  # type: ignore[arg-type]
+    repo_pre_e07_post_e03._e07_tables_present = lambda: False  # type: ignore[method-assign]
+    repo_pre_e07_post_e03._e03_tables_present = lambda: True  # type: ignore[method-assign]
+    repo_pre_e07_post_e03.list_notifications(
+        user_id=uid,
+        department_ids=("D020",),
+        supervisor_department_ids=("D020",),
+        page=1,
+        page_size=20,
+    )
+    assert all("grievance_escalation_history" not in q for q in sess_pre_e07_post_e03.sqls)
+    assert any(
+        "grievance_department_tasks" in q
+        and "ESCALATED_LOOP_BLOCKED" not in q
+        and "transfers_locked" in q
+        for q in sess_pre_e07_post_e03.sqls
+    )
+
+    # 3. Post-E07 + post-E03: both E07 history scoping and E03 loop scoping present
+    sess_post_both = _RecSession()
+    repo_post_both = StaffNotificationRepository(sess_post_both)  # type: ignore[arg-type]
+    repo_post_both._e07_tables_present = lambda: True  # type: ignore[method-assign]
+    repo_post_both._e03_tables_present = lambda: True  # type: ignore[method-assign]
+    repo_post_both.list_notifications(
+        user_id=uid,
+        department_ids=("D020",),
+        supervisor_department_ids=("D020",),
+        page=1,
+        page_size=20,
+    )
+    assert any(
+        "grievance_escalation_history" in q
+        and "manual_assignment_required" in q
+        and "target_user_id" in q
+        for q in sess_post_both.sqls
+    )
+    assert any(
+        "grievance_department_tasks" in q and "transfers_locked" in q
+        for q in sess_post_both.sqls
+    )
+    # E07-reserved action_key prefix must be excluded from generic visibility in both modes
+    assert any(
+        "action_key NOT LIKE" in q
+        for q in sess_pre_both.sqls
+        if q.lstrip().startswith("SELECT") and "app.notification_outbox" in q
+    )
+
+
+def test_settings_preserve_e03_e05_and_e07_defaults_and_validation():
+    """FIX-03 regression test: E03, E05, and E07 settings coexist without duplicate declarations."""
+    import pytest
+    from pydantic import ValidationError
+    from backend.app.core.config import Settings
+
+    s = Settings(_env_file=None)
+    # E03
+    assert s.e03_escalation_department_id == "D020"
+    # E05
+    assert s.e05_followup_enabled is True
+    assert s.e05_reminders_enabled is True
+    assert s.e05_first_reminder_hours == 24
+    assert s.e05_second_reminder_hours == 48
+    assert s.e05_final_reminder_hours == 72
+    assert s.e05_max_reminders == 3
+    assert s.e05_monitor_batch_size == 50
+    assert s.e05_human_review_after_hours == 96
+    # E07 (safe default: disabled)
+    assert s.escalation_monitor_enabled is False
+    assert s.escalation_monitor_batch_size == 50
+    assert s.escalation_monitor_poll_interval_seconds == 60.0
+    # Feature flags remain independent
+    s_e07 = Settings(_env_file=None, escalation_monitor_enabled=True)
+    assert s_e07.escalation_monitor_enabled is True
+    assert s_e07.notifications_enabled is False
+    assert s_e07.notification_dispatcher_enabled is False
+    assert s_e07.sla_monitor_enabled is False
+    # Validation bounds enforced
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, escalation_monitor_batch_size=0)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, escalation_monitor_poll_interval_seconds=0.5)

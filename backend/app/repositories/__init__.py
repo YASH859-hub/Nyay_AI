@@ -15,6 +15,18 @@ from .grievance import (
     StaffGrievanceFilters,
 )
 from .grievance_event import GrievanceEventProjectionRow, GrievanceEventRepository
+from .grievance_escalation import (
+    EscalationAssignmentError,
+    EscalationDeadlineMismatchError,
+    EscalationDueCandidate,
+    EscalationGrievanceNotFoundError,
+    EscalationStateNotFoundError,
+    EscalationStateRecord,
+    EscalationTerminalGrievanceError,
+    EscalationTransitionConflictError,
+    EscalationTransitionWriteResult,
+    GrievanceEscalationRepository,
+)
 from .grievance_feedback import (
     FeedbackProjectionRow,
     GrievanceFeedbackRepository,
@@ -79,6 +91,16 @@ __all__ = [
     "DepartmentSummary",
     "DepartmentWithCategories",
     "CategoryWithDepartment",
+    "EscalationDeadlineMismatchError",
+    "EscalationAssignmentError",
+    "EscalationDueCandidate",
+    "EscalationGrievanceNotFoundError",
+    "EscalationStateNotFoundError",
+    "EscalationStateRecord",
+    "EscalationTerminalGrievanceError",
+    "EscalationTransitionConflictError",
+    "EscalationTransitionWriteResult",
+    "GrievanceEscalationRepository",
     "HistoricalEmbeddingRepository",
     "NotificationRepository",
     "PaginatedResult",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 import uuid
 
 import pytest
@@ -15,6 +16,7 @@ from backend.app.models import (
     GrievanceAssignment,
     GrievanceCategory,
     GrievanceEvent,
+    GrievanceEscalationState,
     GrievanceResolution,
     GrievanceWorkflowAudit,
     GrievanceWorkflowRequest,
@@ -25,6 +27,7 @@ from backend.app.repositories import (
     CategoryRepository,
     DepartmentRepository,
     GrievanceEventRepository,
+    GrievanceEscalationRepository,
     GrievanceRepository,
     GrievanceWorkflowRepository,
     TalukaRepository,
@@ -47,7 +50,9 @@ from backend.app.services.exceptions import (
     InvalidStatusTransitionError,
     OfficerNotEligibleError,
     ResolutionAlreadyExistsError,
+    ServiceDataIntegrityError,
     SensitiveWorkflowRestrictedError,
+    GrievanceUnavailableError,
 )
 from backend.app.services.grievance import GrievanceService
 from backend.app.services.grievance_workflow import GrievanceWorkflowService
@@ -61,8 +66,13 @@ def _build_sqlite_services():
 
     @event.listens_for(engine, "connect")
     def _shims(dbapi_conn, _rec):
+        dbapi_conn.isolation_level = None
         dbapi_conn.create_function("btrim", 1, lambda v: v.strip() if v is not None else None)
         dbapi_conn.create_function("gen_random_uuid", 0, lambda: uuid.uuid4().hex)
+
+    @event.listens_for(engine, "begin")
+    def _begin_transaction(connection):
+        connection.exec_driver_sql("BEGIN")
 
     Base.metadata.create_all(
         engine,
@@ -74,6 +84,7 @@ def _build_sqlite_services():
             DepartmentMembership.__table__,
             Grievance.__table__,
             GrievanceEvent.__table__,
+            GrievanceEscalationState.__table__,
             GrievanceAssignment.__table__,
             GrievanceResolution.__table__,
             GrievanceWorkflowAudit.__table__,
@@ -187,9 +198,13 @@ def _build_sqlite_services():
 
     clock_val = [now]
 
-    def _open_services():
+    def _open_services(
+        *,
+        escalation_repository_type=GrievanceEscalationRepository,
+    ):
         session = Session(engine)
         wf_repo = GrievanceWorkflowRepository(session)
+        escalation_repo = escalation_repository_type(session)
         g_service = GrievanceService(
             GrievanceRepository(session),
             GrievanceEventRepository(session),
@@ -206,10 +221,307 @@ def _build_sqlite_services():
             CategoryRepository(session),
             DepartmentRepository(session),
             clock=lambda: clock_val[0],
+            escalation_repository=escalation_repo,
         )
         return session, g_service, wf_service
 
     return engine, ids, mem_ids, _ctx, clock_val, _open_services
+
+
+def test_resolution_marks_e07_state_resolved_in_workflow_transaction():
+    engine, ids, mem_ids, make_context, clock_val, open_services = (
+        _build_sqlite_services()
+    )
+    try:
+        session, grievance_service, workflow_service = open_services()
+        citizen = make_context(ids["citizen"], PlatformRole.CITIZEN)
+        supervisor = make_context(
+            ids["sup_d1"],
+            PlatformRole.STAFF,
+            (("D001", DepartmentRole.SUPERVISOR),),
+        )
+        officer = make_context(
+            ids["off_d1_a"],
+            PlatformRole.STAFF,
+            (("D001", DepartmentRole.OFFICER),),
+        )
+        receipt, _ = grievance_service.submit_grievance(
+            citizen,
+            GrievanceCreateRequest(
+                title="E07 lifecycle resolution",
+                description="Synthetic workflow lifecycle check.",
+                category_id="C001",
+                taluka_name="Nanded",
+                original_language=PreferredLanguage("en"),
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        grievance_id = receipt.grievance_id
+        escalation_repo = GrievanceEscalationRepository(session)
+        escalation_repo.create_state(
+            grievance_id=grievance_id,
+            current_stage="DUTY_OFFICER",
+            stage_entered_at=clock_val[0],
+            state_version=1,
+            policy_version="V9",
+            policy_revision="r17",
+        )
+        session.commit()
+
+        workflow_service.assign_grievance(
+            supervisor,
+            grievance_id,
+            GrievanceAssignRequest(
+                officer_membership_id=mem_ids["off_d1_a"],
+                expected_version=1,
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        workflow_service.start_work(
+            officer,
+            grievance_id,
+            GrievanceStartWorkRequest(expected_version=2),
+            idempotency_key=uuid.uuid4(),
+        )
+        workflow_service.resolve_grievance(
+            officer,
+            grievance_id,
+            GrievanceResolveRequest(
+                expected_version=3,
+                public_resolution_summary="Synthetic completed work.",
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+
+        state = escalation_repo.get_state(grievance_id)
+        assert state.escalation_status.value == "RESOLVED"
+        assert state.resolved_at.replace(tzinfo=UTC) == clock_val[0]
+        assert state.state_version == 2
+    finally:
+        engine.dispose()
+
+
+def test_resolution_rolls_back_grievance_and_e07_state_together():
+    class _FailAfterE07Update(GrievanceEscalationRepository):
+        def resolve_state_for_terminal_grievance(self, **values):
+            assert super().resolve_state_for_terminal_grievance(**values)
+            return False
+
+    engine, ids, mem_ids, make_context, clock_val, open_services = (
+        _build_sqlite_services()
+    )
+    try:
+        session, grievance_service, workflow_service = open_services(
+            escalation_repository_type=_FailAfterE07Update,
+        )
+        citizen = make_context(ids["citizen"], PlatformRole.CITIZEN)
+        supervisor = make_context(
+            ids["sup_d1"],
+            PlatformRole.STAFF,
+            (("D001", DepartmentRole.SUPERVISOR),),
+        )
+        officer = make_context(
+            ids["off_d1_a"],
+            PlatformRole.STAFF,
+            (("D001", DepartmentRole.OFFICER),),
+        )
+        receipt, _ = grievance_service.submit_grievance(
+            citizen,
+            GrievanceCreateRequest(
+                title="E07 lifecycle rollback",
+                description="Synthetic transaction rollback check.",
+                category_id="C001",
+                taluka_name="Nanded",
+                original_language=PreferredLanguage("en"),
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        grievance_id = receipt.grievance_id
+        escalation_repo = GrievanceEscalationRepository(session)
+        escalation_repo.create_state(
+            grievance_id=grievance_id,
+            current_stage="DUTY_OFFICER",
+            stage_entered_at=clock_val[0],
+            state_version=1,
+            policy_version="V9",
+            policy_revision="r17",
+        )
+        session.commit()
+
+        workflow_service.assign_grievance(
+            supervisor,
+            grievance_id,
+            GrievanceAssignRequest(
+                officer_membership_id=mem_ids["off_d1_a"],
+                expected_version=1,
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+        workflow_service.start_work(
+            officer,
+            grievance_id,
+            GrievanceStartWorkRequest(expected_version=2),
+            idempotency_key=uuid.uuid4(),
+        )
+
+        with pytest.raises(ServiceDataIntegrityError, match="E07 state changed"):
+            workflow_service.resolve_grievance(
+                officer,
+                grievance_id,
+                GrievanceResolveRequest(
+                    expected_version=3,
+                    public_resolution_summary="Synthetic completed work.",
+                ),
+                idempotency_key=uuid.uuid4(),
+            )
+
+        session.expire_all()
+        grievance = session.get(Grievance, grievance_id)
+        state = escalation_repo.get_state(grievance_id)
+        assert grievance.status == GrievanceStatus.IN_PROGRESS.value
+        assert grievance.version == 3
+        assert state.escalation_status.value == "ACTIVE"
+        assert state.state_version == 1
+        assert session.query(GrievanceResolution).filter_by(
+            grievance_id=grievance_id
+        ).count() == 0
+    finally:
+        engine.dispose()
+
+
+def test_submission_initializes_e07_state_from_active_policy_in_same_transaction(
+    monkeypatch,
+):
+    engine, ids, _mem_ids, make_context, clock_val, _open = _build_sqlite_services()
+    session = Session(engine)
+    escalation_repo = GrievanceEscalationRepository(session)
+
+    class _EffectivePolicy:
+        def __init__(self, **values):
+            self.__dict__.update(values)
+
+        def model_copy(self, *, update):
+            return _EffectivePolicy(**(self.__dict__ | update))
+
+    class _LivePolicyRepository:
+        def tables_present(self):
+            return True
+
+        def acquire_shared_policy_lock(self):
+            return None
+
+        def load_active_snapshot(self):
+            return (
+                SimpleNamespace(categories={"C001": object()}),
+                SimpleNamespace(policy_version="V9", policy_revision="r17"),
+                uuid.uuid4(),
+            )
+
+        def upsert_effective_policy(self, **_values):
+            return None
+
+    effective = _EffectivePolicy(
+        policy_version="V9",
+        policy_revision="r17",
+        effective_department_id="D001",
+        effective_department_name="Public Works",
+        effective_sla_days=5,
+        auto_resolution_eligible=True,
+        human_review_required=False,
+        requires_follow_up=False,
+        required_fields=(),
+        missing_fields=(),
+        invalid_fields=(),
+    )
+    monkeypatch.setattr(
+        "backend.app.policies.live.resolver.resolve_effective_policy",
+        lambda *_args, **_values: effective,
+    )
+    monkeypatch.setattr(
+        "backend.app.policies.live.validator.validate_dynamic_answers",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            invalid_fields=(),
+            normalized_answers={},
+        ),
+    )
+
+    class _CheckingEventRepository(GrievanceEventRepository):
+        def append_event(self, **values):
+            state = escalation_repo.get_state(values["grievance_id"])
+            assert state is not None
+            assert state.current_stage.value == "DUTY_OFFICER"
+            assert state.policy_version == "V9"
+            assert state.policy_revision == "r17"
+            assert session.in_transaction()
+            return super().append_event(**values)
+
+    service = GrievanceService(
+        GrievanceRepository(session),
+        _CheckingEventRepository(session),
+        ProfileRepository(session),
+        CategoryRepository(session),
+        DepartmentRepository(session),
+        TalukaRepository(session),
+        clock=lambda: clock_val[0],
+        live_policy_repository=_LivePolicyRepository(),
+        escalation_repository=escalation_repo,
+    )
+    receipt, replayed = service.submit_grievance(
+        make_context(ids["citizen"], PlatformRole.CITIZEN),
+        GrievanceCreateRequest(
+            title="E07 submission initialization check",
+            description="Synthetic submission for E07 state initialization.",
+            category_id="C001",
+            taluka_name="Nanded",
+            original_language=PreferredLanguage("en"),
+        ),
+        idempotency_key=uuid.uuid4(),
+    )
+
+    state = escalation_repo.get_state(receipt.grievance_id)
+    assert replayed is False
+    assert state is not None
+    assert state.current_stage.value == "DUTY_OFFICER"
+    assert state.state_version == 1
+    assert state.policy_version == "V9"
+    assert state.policy_revision == "r17"
+    assert state.escalation_rule is None
+    assert state.window_due_at is None
+    session.close()
+    engine.dispose()
+
+
+def test_submission_rolls_back_when_live_policy_is_unavailable_for_e07():
+    engine, ids, _mem_ids, make_context, clock_val, _open = _build_sqlite_services()
+    session = Session(engine)
+    service = GrievanceService(
+        GrievanceRepository(session),
+        GrievanceEventRepository(session),
+        ProfileRepository(session),
+        CategoryRepository(session),
+        DepartmentRepository(session),
+        TalukaRepository(session),
+        clock=lambda: clock_val[0],
+        escalation_repository=GrievanceEscalationRepository(session),
+    )
+
+    with pytest.raises(GrievanceUnavailableError, match="Active E01 policy"):
+        service.submit_grievance(
+            make_context(ids["citizen"], PlatformRole.CITIZEN),
+            GrievanceCreateRequest(
+                title="E07 unavailable policy check",
+                description="Submission must not persist without E01 provenance.",
+                category_id="C001",
+                taluka_name="Nanded",
+                original_language=PreferredLanguage("en"),
+            ),
+            idempotency_key=uuid.uuid4(),
+        )
+
+    assert session.query(Grievance).count() == 0
+    assert session.query(GrievanceEscalationState).count() == 0
+    session.close()
+    engine.dispose()
 
 
 def test_workflow_service_lifecycle_conflicts_and_idempotency():

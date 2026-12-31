@@ -1,6 +1,6 @@
 # Extension 05 — Frontend Integration Contract (Haroon)
 
-> **Scope:** Silent Citizens and Poor Connectivity — Offline Submission Replay, Citizen Follow-Ups, Multilingual Prompts, and Staff Human-Intervention Queue.  
+> **Scope:** Silent Citizens and Poor Connectivity — Offline Submission Replay, Citizen Follow-Ups, Multilingual Prompts, and Staff Human-Intervention Queue.
 > **Authentication:** All endpoints require `Authorization: Bearer <Supabase JWT>`.
 
 ---

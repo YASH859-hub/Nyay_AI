@@ -243,7 +243,7 @@ def _create_grievance_via_service(
         department_repository=DepartmentRepository(session),
         taluka_repository=TalukaRepository(session),
     )
-    res = svc.create_grievance(
+    receipt, replayed = svc.submit_grievance(
         _ctx(citizen_id, platform_role=PlatformRole.CITIZEN),
         GrievanceCreateRequest(
             title=title,
@@ -255,19 +255,20 @@ def _create_grievance_via_service(
         ),
         idempotency_key=uuid4(),
     )
-    return res.grievance_id
+    assert replayed is False
+    return receipt.grievance_id
 
 
 def _lookup_standard_and_sensitive_categories(session: Session) -> tuple[tuple[str, str], tuple[str, str]]:
     std = session.execute(
         text(
-            "SELECT category_id, responsible_department_id FROM app.grievance_categories "
+            "SELECT category_id, responsible_department_id FROM app.grievance_category_master "
             "WHERE sensitive IS FALSE AND identity_hiding IS FALSE ORDER BY category_id LIMIT 1"
         )
     ).one()
     sens = session.execute(
         text(
-            "SELECT category_id, responsible_department_id FROM app.grievance_categories "
+            "SELECT category_id, responsible_department_id FROM app.grievance_category_master "
             "WHERE sensitive IS TRUE OR identity_hiding IS TRUE ORDER BY category_id LIMIT 1"
         )
     ).one()
@@ -492,6 +493,7 @@ def test_pg12_to_pg22_and_pg31_to_pg39_assignment_overview_privacy_and_full_life
             wf_svc = GrievanceWorkflowService(
                 workflow_repository=GrievanceWorkflowRepository(s),
                 grievance_repository=GrievanceRepository(s),
+                category_repository=CategoryRepository(s),
                 department_repository=DepartmentRepository(s),
             )
             wf_svc.assign_grievance(
@@ -659,13 +661,12 @@ def test_pg12_to_pg22_and_pg31_to_pg39_assignment_overview_privacy_and_full_life
             wf_svc = GrievanceWorkflowService(
                 workflow_repository=GrievanceWorkflowRepository(s),
                 grievance_repository=GrievanceRepository(s),
+                category_repository=CategoryRepository(s),
                 department_repository=DepartmentRepository(s),
             )
             fb_svc = GrievanceFeedbackService(
                 feedback_repository=GrievanceFeedbackRepository(s),
-                workflow_repository=GrievanceWorkflowRepository(s),
                 grievance_repository=GrievanceRepository(s),
-                event_repository=GrievanceEventRepository(s),
             )
 
             # PG-34: Officer retrieves admin-assigned grievance
@@ -688,7 +689,7 @@ def test_pg12_to_pg22_and_pg31_to_pg39_assignment_overview_privacy_and_full_life
                 GrievanceStartWorkRequest(expected_version=3),
                 idempotency_key=uuid4(),
             )
-            assert started.new_status.value == "IN_PROGRESS"
+            assert started.status.value == "IN_PROGRESS"
 
             # PG-36: Officer resolves admin-assigned grievance
             resolved = wf_svc.resolve_grievance(
@@ -701,7 +702,7 @@ def test_pg12_to_pg22_and_pg31_to_pg39_assignment_overview_privacy_and_full_life
                 ),
                 idempotency_key=uuid4(),
             )
-            assert resolved.new_status.value == "RESOLVED"
+            assert resolved.status.value == "RESOLVED"
 
             # PG-37: Citizen confirms officer resolution -> CLOSED
             res_id = s.execute(
@@ -775,14 +776,15 @@ def test_pg23_to_pg27_profile_deactivation_and_e03_orphan_prevention():
             s.commit()
 
             gid = _create_grievance_via_service(s, citizen_id, category_id=std_cat, title="Burst pipe with E03 tasks")
-            coord = DepartmentCoordinationService(DepartmentTaskRepository(s))
+            coord = DepartmentCoordinationService(s)
             deadline = datetime.now(timezone.utc) + timedelta(days=3)
+            admin_actor = _ctx(admin_id, platform_role=PlatformRole.ADMIN, display_name="District Admin")
 
-            off_task_ctx = _ctx(off_task_id, platform_role=PlatformRole.STAFF, memberships=((dept1, DepartmentRole.OFFICER),))
             t_ready = coord.create_task(
-                off_task_ctx,
+                admin_actor,
                 gid,
                 DepartmentTaskCreateRequest(
+                    task_key="PG24-VALVE-SHUTOFF",
                     title="Shut off main water valve",
                     department_id=dept1,
                     owner_user_id=off_task_id,
@@ -791,9 +793,10 @@ def test_pg23_to_pg27_profile_deactivation_and_e03_orphan_prevention():
                 ),
             )
             t_blocked = coord.create_task(
-                _ctx(off_dept2_id, platform_role=PlatformRole.STAFF, memberships=((dept2, DepartmentRole.OFFICER),)),
+                admin_actor,
                 gid,
                 DepartmentTaskCreateRequest(
+                    task_key="PG26-ROAD-RESTORE",
                     title="Restore road asphalt after valve fix",
                     department_id=dept2,
                     owner_user_id=off_dept2_id,
@@ -802,12 +805,11 @@ def test_pg23_to_pg27_profile_deactivation_and_e03_orphan_prevention():
                 ),
             )
             coord.add_dependency(
-                _ctx(off_dept2_id, platform_role=PlatformRole.STAFF, memberships=((dept2, DepartmentRole.OFFICER),)),
-                t_blocked.task_id,
-                TaskDependencyAddRequest(prerequisite_task_id=t_ready.task_id),
+                admin_actor,
+                t_blocked.id,
+                TaskDependencyAddRequest(prerequisite_task_id=t_ready.id),
             )
 
-        admin_actor = _ctx(admin_id, platform_role=PlatformRole.ADMIN, display_name="District Admin")
         with _admin_client(SessionLocal, admin_actor, notifications_enabled=False) as (client, _):
             # PG-23: Deactivate multi-department staff with zero responsibilities succeeds cleanly (Migration 004 trigger safe!)
             r_deact = client.patch(
@@ -850,13 +852,13 @@ def test_pg23_to_pg27_profile_deactivation_and_e03_orphan_prevention():
 
             # PG-27: Transfer READY task from dept1 -> dept2 (off_dept2_id); now off_task_id can be deactivated!
             with SessionLocal() as s:
-                coord = DepartmentCoordinationService(DepartmentTaskRepository(s))
+                coord = DepartmentCoordinationService(s)
                 coord.transfer_task(
                     _ctx(off_task_id, platform_role=PlatformRole.STAFF, memberships=((dept1, DepartmentRole.OFFICER),)),
-                    t_ready.task_id,
+                    t_ready.id,
                     TaskTransferRequest(
-                        target_department_id=dept2,
-                        target_owner_user_id=off_dept2_id,
+                        to_department_id=dept2,
+                        new_owner_user_id=off_dept2_id,
                         reason="Handover to Dept2 for joint execution",
                     ),
                 )

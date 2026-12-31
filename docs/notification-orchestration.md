@@ -28,6 +28,7 @@ Feature flags default to `false` so existing FastAPI endpoints and deployments w
 - `NOTIFICATIONS_ENABLED=false`
 - `NOTIFICATION_DISPATCHER_ENABLED=false`
 - `SLA_MONITOR_ENABLED=false`
+- `ESCALATION_MONITOR_ENABLED=false`
 - `N8N_BASE_URL=http://n8n:5678` (HTTPS enforced outside private Compose / loopback networking)
 - `N8N_EVENT_SECRET` (SecretStr, must differ from `N8N_CALLBACK_SECRET`)
 - `N8N_CALLBACK_SECRET` (SecretStr, verifies `POST /api/v1/callbacks/n8n`)
@@ -37,6 +38,32 @@ Feature flags default to `false` so existing FastAPI endpoints and deployments w
 - `NOTIFICATION_RETRY_BASE_SECONDS=30`, `NOTIFICATION_RETRY_MAX_SECONDS=1800`
 - `NOTIFICATION_CALLBACK_TIMEOUT_SECONDS=60`, `NOTIFICATION_LEASE_SECONDS=60`, `NOTIFICATION_CALLBACK_MAX_BYTES=16384`
 - `SLA_MONITOR_BATCH_SIZE=50`, `SLA_MONITOR_WARNING_HOURS=24`
+- `ESCALATION_MONITOR_BATCH_SIZE=50`, `ESCALATION_MONITOR_POLL_INTERVAL_SECONDS=60`
+
+The separate E07 worker (`scripts.run_escalation_monitor`) requires migration
+`020_grievance_escalation.sql` to be applied beforehand; it checks for both
+escalation tables and never creates schema.
+
+> **Migration Numbering Resolution:** `origin/develop` owns
+> `scripts/sql/migrations/019_admin_governance.sql` (preserved untouched).
+> E07's migration was renamed from `019_grievance_escalation.sql` to
+> `020_grievance_escalation.sql` (along with matching `rollback/` and
+> `verification/` scripts). Keep `019_` exclusively for Admin Governance.
+
+With `ESCALATION_MONITOR_ENABLED=true`, new submissions initialize Duty Officer
+state in the submission transaction, and the worker lazily initializes eligible
+legacy grievances in bounded batches. Both require an available live E01 policy
+and preserve its version/revision; unavailable policy is surfaced for retry.
+The worker holds a PostgreSQL advisory lock to prevent duplicate workers.
+
+**Inbox visibility vs. external delivery:** E07 notification intents are
+strictly **inbox-only** (`channels=()`): the worker creates no
+`app.notification_deliveries` rows and does not send email, SMS, or WhatsApp
+messages. The legacy outbox column `recipient_alias="department-demo"` is
+populated only to satisfy the schema's non-null constraint and is never treated
+as a real staff recipient. Staff inbox visibility is independently restricted
+to active authorized targets (or department supervisors when manual assignment
+is required).
 
 Do **not** modify `.env` or `.env.example` templates blindly during verification; pass secrets through local runtime environments outside Git.
 
@@ -61,11 +88,45 @@ Grant non-superuser (`NOBYPASSRLS`) runtime roles only:
 
 ## Local & CI Commands
 
-```powershell
-# Offline contract verifier
-uv run python -m scripts.verify_notifications --offline
+### Install / Environment (without touching `.env`)
 
-# One-shot dispatcher & SLA monitor
+```bash
+uv venv --python 3.12
+uv pip install -r backend/requirements.txt
+# Pass secrets/flags only via process env when needed; never commit or overwrite .env
+```
+
+### Offline Verification (no paid providers, no PostgreSQL required)
+
+```bash
+# Offline notification contract verifier (idempotency, HMAC callbacks, retries, privacy)
+.venv/bin/python -m scripts.verify_notifications --offline
+
+# Simulated-clock E07 escalation, worker, and repository tests
+.venv/bin/python -m pytest -q \
+  backend/tests/test_escalation_policy.py \
+  backend/tests/test_escalation_monitor_worker.py \
+  backend/tests/test_grievance_escalation_repository.py
+
+# Multilingual speech (mr-IN, hi-IN, en-IN) mocked offline tests
+.venv/bin/python -m pytest -q backend/tests/test_speech.py
+```
+
+### Simulated-Clock E07 Escalation Demo (in-memory, no DB or external delivery)
+
+Pass an explicit `clock=lambda: current_time` to `ScheduledEscalationMonitor`
+(or `EscalationOrchestrator`) and advance `current_time` across:
+1. Original E01 `effective_deadline` → `DUTY_OFFICER` → `SUPERVISOR`
+2. `+ supervisor_window` → `SENIOR_OFFICER` (fails closed to `manual_assignment_required=True` if no eligible active supported membership exists)
+3. `+ senior_officer_window` → `HUMAN_INTERVENTION`
+Re-running at the same simulated timestamp produces zero duplicate transitions,
+and `original_sla_due_at` remains unchanged throughout.
+
+### One-shot Workers (requires applied PostgreSQL migrations)
+
+```powershell
+# One-shot dispatcher, SLA monitor, and E07 escalation monitor
 uv run python -m scripts.run_notification_dispatcher --once
 uv run python -m scripts.run_sla_monitor --once
+uv run python -m scripts.run_escalation_monitor --once
 ```

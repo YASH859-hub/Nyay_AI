@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Production-hardened multi-stage image for Nyay Saathi FastAPI backend (Azure Container Apps ready).
-# Also supports running background workers (scripts.run_notification_dispatcher / scripts.run_sla_monitor)
-# from the exact same immutable SHA-tagged image.
+# Also supports running background workers from the exact same immutable SHA-tagged image.
 
 FROM python:3.12-slim AS builder
 
@@ -53,6 +52,7 @@ COPY backend/app /srv/backend/app
 COPY data/raw /srv/data/raw
 COPY scripts/run_notification_dispatcher.py /srv/scripts/run_notification_dispatcher.py
 COPY scripts/run_sla_monitor.py /srv/scripts/run_sla_monitor.py
+COPY scripts/run_escalation_monitor.py /srv/scripts/run_escalation_monitor.py
 
 # Fail fast at image build time if bytecode compilation or FastAPI app wiring breaks
 RUN python -m compileall -q /srv/backend /srv/scripts \

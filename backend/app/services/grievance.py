@@ -20,6 +20,7 @@ from ..repositories.grievance_feedback import (
     GrievanceFeedbackRepository,
     ReopeningProjectionRow,
 )
+from ..repositories.grievance_escalation import GrievanceEscalationRepository
 from ..repositories.grievance_workflow import (
     AssignmentProjectionRow,
     GrievanceWorkflowRepository,
@@ -128,6 +129,7 @@ class GrievanceService:
         feedback_repository: GrievanceFeedbackRepository | None = None,
         notification_outbox: NotificationOutboxService | None = None,
         live_policy_repository: LivePolicyRepository | None = None,
+        escalation_repository: GrievanceEscalationRepository | None = None,
     ) -> None:
         self._grievances = grievance_repository
         self._events = event_repository
@@ -140,6 +142,7 @@ class GrievanceService:
         self._feedback = feedback_repository
         self._notifications = notification_outbox
         self._live_policy = live_policy_repository
+        self._escalation = escalation_repository
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -824,6 +827,32 @@ class GrievanceService:
                     policy_version=live_eff.policy_version,
                     invalid_codes_by_field={},
                     updated_by_user_id=citizen.user_id,
+                )
+
+        if self._escalation is not None:
+            if live_eff is None:
+                self._grievances.rollback()
+                raise GrievanceUnavailableError(
+                    "Active E01 policy is unavailable; E07 state was not initialized."
+                )
+            try:
+                initialized_state = self._escalation.ensure_initial_state(
+                    grievance_id=created_row.id,
+                    stage_entered_at=submitted_at,
+                    policy_version=live_eff.policy_version,
+                    policy_revision=live_eff.policy_revision,
+                )
+            except (
+                RepositoryValidationError,
+                RepositoryDatabaseError,
+                SQLAlchemyError,
+            ) as exc:
+                self._grievances.rollback()
+                raise self._translate_repo_error(exc) from None
+            if initialized_state is None:
+                self._grievances.rollback()
+                raise GrievanceUnavailableError(
+                    "New grievance was not eligible for E07 state initialization."
                 )
 
         event_metadata = sanitize_event_metadata(

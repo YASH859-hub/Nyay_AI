@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -12,6 +13,7 @@ from ..models.grievance_feedback import (
 )
 from ..repositories.department_coordination import DepartmentTaskRepository
 from ..repositories.grievance import GrievanceRepository
+from ..repositories.grievance_escalation import GrievanceEscalationRepository
 from ..repositories.grievance_feedback import GrievanceFeedbackRepository
 from ..repositories.pagination import (
     PaginationRequest,
@@ -87,13 +89,40 @@ class GrievanceFeedbackService:
         *,
         clock: Clock = utc_now,
         notification_outbox: NotificationOutboxService | None = None,
+        escalation_repository: GrievanceEscalationRepository | None = None,
         department_task_repository: DepartmentTaskRepository | None = None,
     ) -> None:
         self._feedback = feedback_repository
         self._grievances = grievance_repository
         self._clock = clock
         self._notifications = notification_outbox
+        self._escalations = escalation_repository
         self._department_tasks = department_task_repository
+
+    def _resolve_e07_state(
+        self,
+        grievance_id: UUID,
+        resolved_at: datetime,
+    ) -> None:
+        if self._escalations is not None and not (
+            self._escalations.resolve_state_for_terminal_grievance(
+                grievance_id=grievance_id,
+                resolved_at=resolved_at,
+            )
+        ):
+            raise ServiceDataIntegrityError(
+                "E07 state changed while resolving the grievance."
+            )
+
+    def _reactivate_e07_state(self, grievance_id: UUID) -> None:
+        if self._escalations is not None and not (
+            self._escalations.reactivate_state_for_reopened_grievance(
+                grievance_id=grievance_id,
+            )
+        ):
+            raise ServiceDataIntegrityError(
+                "E07 state changed while reopening the grievance."
+            )
 
     def _translate_repo_error(self, exc: Exception) -> Exception:
         if isinstance(exc, RepositoryValidationError):
@@ -356,6 +385,7 @@ class GrievanceFeedbackService:
             grievance.version = new_version
             grievance.updated_at = now
             self._feedback.flush()
+            self._resolve_e07_state(grievance.id, now)
 
             event_seq = self._feedback.get_next_event_sequence(grievance.id)
             confirm_event = GrievanceEvent(
@@ -565,6 +595,7 @@ class GrievanceFeedbackService:
             grievance.version = new_version
             grievance.updated_at = now
             self._feedback.flush()
+            self._reactivate_e07_state(grievance.id)
 
             event_seq = self._feedback.get_next_event_sequence(grievance.id)
             confirm_event = GrievanceEvent(
@@ -772,6 +803,7 @@ class GrievanceFeedbackService:
             grievance.version = new_version
             grievance.updated_at = now
             self._feedback.flush()
+            self._reactivate_e07_state(grievance.id)
 
             event_seq = self._feedback.get_next_event_sequence(grievance.id)
             reopen_event = GrievanceEvent(

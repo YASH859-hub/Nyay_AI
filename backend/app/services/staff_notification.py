@@ -93,6 +93,11 @@ def _build_safe_copy(row: StaffNotificationRow) -> tuple[str, str]:
         )
 
     title = _EVENT_TITLES.get(row.event_type, "Department grievance update")
+    if row.event_type == "ESCALATION" and row.manual_assignment_required:
+        return (
+            title,
+            f"Protected grievance {ref} requires manual assignment and human review.",
+        )
     if row.is_sensitive_masked:
         return (
             title,

@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
+from ...core.config import get_settings
 from ...repositories import (
     CategoryRepository,
     DepartmentRepository,
@@ -18,6 +19,7 @@ from ...repositories import (
     GrievanceWorkflowRepository,
     TalukaRepository,
 )
+from ...repositories.grievance_escalation import GrievanceEscalationRepository
 from ...repositories.live_policy import LivePolicyRepository
 from ...repositories.profile import ProfileRepository
 from ...schemas.api import ApiErrorResponse, PaginatedApiResponse
@@ -49,6 +51,11 @@ router = APIRouter(prefix="/grievances", tags=["Grievances"])
 
 
 def _build_grievance_service(session: Session) -> GrievanceService:
+    escalation_repository = (
+        GrievanceEscalationRepository(session)
+        if get_settings().escalation_monitor_enabled
+        else None
+    )
     return GrievanceService(
         GrievanceRepository(session),
         GrievanceEventRepository(session),
@@ -60,6 +67,7 @@ def _build_grievance_service(session: Session) -> GrievanceService:
         feedback_repository=GrievanceFeedbackRepository(session),
         notification_outbox=NotificationOutboxService(session),
         live_policy_repository=LivePolicyRepository(session),
+        escalation_repository=escalation_repository,
     )
 
 

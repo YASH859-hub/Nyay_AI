@@ -12,6 +12,10 @@ from .department_coordination import (
 )
 from .department_membership import DepartmentMembership
 from .grievance import Grievance
+from .grievance_escalation import (
+    GrievanceEscalationHistory,
+    GrievanceEscalationState,
+)
 from .grievance_attachment import GrievanceAttachment, GrievanceAttachmentAudit
 from .grievance_event import GrievanceEvent
 from .grievance_feedback import (
@@ -63,6 +67,8 @@ __all__ = [
     "GrievanceCategory",
     "GrievanceEffectivePolicy",
     "GrievanceEvent",
+    "GrievanceEscalationHistory",
+    "GrievanceEscalationState",
     "GrievanceFeedback",
     "GrievanceFeedbackRequest",
     "GrievanceFieldAnswer",
