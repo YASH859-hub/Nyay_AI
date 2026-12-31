@@ -400,6 +400,61 @@ export type AdminTaskListResponse = {
   table_available: boolean;
 };
 
+export type DepartmentTaskCreatePayload = {
+  task_key: string;
+  title: string;
+  department_id: string;
+  owner_user_id: string;
+  deadline_at: string;
+  is_required?: boolean;
+  prerequisite_task_ids?: string[];
+};
+
+export type DepartmentTaskActionResponse = {
+  id: string;
+  task_key: string;
+  grievance_id: string;
+  title_redacted: string;
+  department_id: string;
+  owner_user_id: string;
+  owner_role: string;
+  deadline_at: string;
+  is_required: boolean;
+  status: string;
+  transfers_locked: boolean;
+  responsible_owner_user_id: string | null;
+  responsible_owner_role: string | null;
+  responsible_department_id: string | null;
+  human_intervention_required: boolean;
+  progress_count: number;
+  transfer_leg_sequence: number;
+  version: number;
+  prerequisite_task_ids: string[];
+};
+
+export type TaskCompleteActionResponse = {
+  task: DepartmentTaskActionResponse;
+  unblocked_task_ids: string[];
+};
+
+export type TaskTransferActionResponse = {
+  task: DepartmentTaskActionResponse;
+  loop_detected: boolean;
+  loop_type: string | null;
+  transfer_entry_id: string;
+};
+
+export type TaskTransferHistoryItem = {
+  id: string;
+  task_id: string;
+  entry_type: string;
+  from_department_id: string;
+  to_department_id: string;
+  reason_redacted: string;
+  had_progress_since_previous_transfer: boolean;
+  created_at: string;
+};
+
 export type AdminFollowupListResponse = {
   items: AdminFollowupItem[];
   page: number;
@@ -798,6 +853,40 @@ export const adminApi = {
 
   listTasks: (params?: { page?: number; page_size?: number }) =>
     api.get<AdminTaskListResponse>("/admin/tasks", { params }).then((r) => r.data),
+
+  createDepartmentTask: (grievanceId: string, payload: DepartmentTaskCreatePayload) =>
+    api
+      .post<DepartmentTaskActionResponse>(
+        `/staff/grievances/${encodeURIComponent(grievanceId)}/tasks`,
+        payload,
+      )
+      .then((r) => r.data),
+
+  completeDepartmentTask: (taskId: string, completionSummary: string) =>
+    api
+      .post<TaskCompleteActionResponse>(
+        `/staff/tasks/${encodeURIComponent(taskId)}/complete`,
+        { completion_summary: completionSummary },
+      )
+      .then((r) => r.data),
+
+  transferDepartmentTask: (
+    taskId: string,
+    payload: { to_department_id: string; new_owner_user_id: string; reason: string },
+  ) =>
+    api
+      .post<TaskTransferActionResponse>(
+        `/staff/tasks/${encodeURIComponent(taskId)}/transfer`,
+        payload,
+      )
+      .then((r) => r.data),
+
+  getTaskTransferHistory: (taskId: string) =>
+    api
+      .get<{ items: TaskTransferHistoryItem[] }>(
+        `/staff/tasks/${encodeURIComponent(taskId)}/transfers`,
+      )
+      .then((r) => r.data.items),
 
   listFollowups: (params?: { page?: number; page_size?: number }) =>
     api
