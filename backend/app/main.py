@@ -1,4 +1,6 @@
 from contextlib import asynccontextmanager, contextmanager
+import logging
+import threading
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -39,6 +41,45 @@ from .services.exceptions import (
 )
 
 catalog = load_catalog()
+_logger = logging.getLogger(__name__)
+
+
+def _start_notification_worker_if_enabled():
+    """Start background outbox dispatcher daemon thread when explicitly enabled."""
+    active = get_settings()
+    if not (
+        active.notifications_enabled
+        and active.notification_dispatcher_enabled
+        and active.database_url is not None
+    ):
+        return None, None
+    try:
+        from .automation.notification_worker import NotificationWorker
+
+        worker = NotificationWorker(
+            get_session_factory(),
+            settings=active,
+            poll_interval_seconds=5.0,
+        )
+    except Exception as exc:  # pragma: no cover - defensive startup guard
+        _logger.warning("NotificationWorker init skipped: %s", type(exc).__name__)
+        return None, None
+
+    def _loop() -> None:
+        while not worker._stop_event.is_set():
+            try:
+                worker.run_once()
+            except Exception as exc:
+                _logger.warning("NotificationWorker cycle error: %s", type(exc).__name__)
+            worker._stop_event.wait(worker._poll_interval)
+
+    thread = threading.Thread(
+        target=_loop,
+        name="nyay-notification-worker",
+        daemon=True,
+    )
+    thread.start()
+    return worker, thread
 
 
 @contextmanager
@@ -60,9 +101,14 @@ async def lifespan(_: FastAPI):
         DEVEN_E03_CONSUMER,
         E03PolicyReconciler(open_writable_session=_open_e03_writable_session),
     )
+    worker, worker_thread = _start_notification_worker_if_enabled()
     try:
         yield
     finally:
+        if worker is not None:
+            worker.stop()
+        if worker_thread is not None and worker_thread.is_alive():
+            worker_thread.join(timeout=2.0)
         registry.unregister(DEVEN_E03_CONSUMER)
         shutdown_observability()
         close_postgres_checkpointer()
