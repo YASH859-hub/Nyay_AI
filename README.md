@@ -6,6 +6,7 @@
 
 [![Live App](https://img.shields.io/badge/Live%20Application-Azure%20Static%20Web%20Apps-0078D4?style=for-the-badge&logo=microsoftazure&logoColor=white)](https://happy-tree-0f5a36500.6.azurestaticapps.net/)
 [![Backend API](https://img.shields.io/badge/Backend%20API-Azure%20Container%20Apps-00897B?style=for-the-badge&logo=fastapi&logoColor=white)](https://ca-nyay-backend.lemonmoss-9485ccc0.centralindia.azurecontainerapps.io/health)
+[![AI Traces](https://img.shields.io/badge/AI%20Traceability-Langfuse%20Cloud-6D28D9?style=for-the-badge)](https://cloud.langfuse.com/project/cmy7l3rf3064mad0hsu9w6e2h/traces)
 [![Extensions](https://img.shields.io/badge/HackFusion%204.0-7%2F7%20Extensions%20Live-2E7D32?style=for-the-badge)](#all-77-hackfusion-40-extensions-e01e07)
 
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)
@@ -24,6 +25,7 @@
 <br/>
 
 **🚀 [Launch Live Application](https://happy-tree-0f5a36500.6.azurestaticapps.net/)** &nbsp;|&nbsp;
+**🔍 [AI Traceability (Langfuse)](https://cloud.langfuse.com/project/cmy7l3rf3064mad0hsu9w6e2h/traces)** &nbsp;|&nbsp;
 **📦 [Submission Package (`HackCartel/`)](./HackCartel/)** &nbsp;|&nbsp;
 **⚙️ [Installation Guide](./HackCartel/06_Setup_Instructions/Installation_Guide.md)** &nbsp;|&nbsp;
 **🔐 [Environment Config](./HackCartel/06_Setup_Instructions/Environment_Configuration.md)** &nbsp;|&nbsp;
@@ -40,6 +42,7 @@
 | **Web Application (Citizen · Officer · Supervisor · Admin)** | https://happy-tree-0f5a36500.6.azurestaticapps.net/ | Azure Static Web Apps |
 | **Backend API Health Check** | https://ca-nyay-backend.lemonmoss-9485ccc0.centralindia.azurecontainerapps.io/health | Azure Container Apps |
 | **Admin Governance & Extensions Portal** | https://happy-tree-0f5a36500.6.azurestaticapps.net/admin/dashboard | Azure Static Web Apps |
+| **AI Observability & Agent Traceability** | https://cloud.langfuse.com/project/cmy7l3rf3064mad0hsu9w6e2h/traces | Langfuse Cloud |
 
 ---
 
