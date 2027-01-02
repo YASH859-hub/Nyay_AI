@@ -292,6 +292,43 @@ def test_synthesize_endpoint_auth_privacy_translation_and_fallback(monkeypatch):
         def get_latest_resolution_projection(self, gid):
             return resolution if gid == normal_gid else None
 
+    categories = {
+        "C003": SimpleNamespace(
+            category_id="C003",
+            category="Water Supply",
+            subcategory="Pipeline Leakage",
+            responsible_department="Water Supply Department",
+            sensitive=False,
+            identity_hiding=False,
+        ),
+        "C017": SimpleNamespace(
+            category_id="C017",
+            category="Women and Child Welfare",
+            subcategory="Women Safety / Harassment Concern",
+            responsible_department="Women and Child Welfare Department",
+            sensitive=True,
+            identity_hiding=True,
+        ),
+    }
+    talukas = {
+        "nanded": SimpleNamespace(name="Nanded"),
+        "hadgaon": SimpleNamespace(name="Hadgaon"),
+    }
+
+    class _FakeCategoryRepo:
+        def __init__(self, _s):
+            pass
+
+        def get_with_department(self, cid):
+            return categories.get(cid)
+
+    class _FakeTalukaRepo:
+        def __init__(self, _s):
+            pass
+
+        def get_by_name(self, name):
+            return talukas.get(name.strip().lower())
+
     sarvam_calls: list[dict] = []
 
     def _mock_sarvam(request: httpx.Request) -> httpx.Response:
@@ -336,6 +373,8 @@ def test_synthesize_endpoint_auth_privacy_translation_and_fallback(monkeypatch):
 
     monkeypatch.setattr(ai_api_mod, "GrievanceRepository", _FakeGrievanceRepo)
     monkeypatch.setattr(ai_api_mod, "GrievanceFeedbackRepository", _FakeFeedbackRepo)
+    monkeypatch.setattr(ai_api_mod, "CategoryRepository", _FakeCategoryRepo)
+    monkeypatch.setattr(ai_api_mod, "TalukaRepository", _FakeTalukaRepo)
     app.dependency_overrides[get_reference_db] = _make_session
     app.dependency_overrides[ai_api_mod.get_tts_httpx_client] = lambda: httpx.Client(
         transport=httpx.MockTransport(_mock_sarvam)
@@ -538,6 +577,82 @@ def test_synthesize_endpoint_auth_privacy_translation_and_fallback(monkeypatch):
             assert no_hi_body["language"] == "en"
             assert no_hi_body["locale"] == "en-IN"
             assert len(sarvam_calls) == calls_before_sensitive
+
+            # 15. Static chat analysis/status messages work in mr/hi/en
+            for key in (
+                "chat_analyzing",
+                "chat_more_detail",
+                "chat_prepared_fallback",
+                "chat_policy_passed",
+                "chat_policy_invalid",
+                "chat_tracking_loading",
+                "chat_tracking_not_found",
+            ):
+                for lang, locale in (("mr", "mr-IN"), ("hi", "hi-IN")):
+                    c_res = client.post(
+                        "/api/v1/ai/speech/synthesize",
+                        json={"kind": "ui_message", "message_key": key, "language": lang},
+                    )
+                    assert c_res.status_code == 200
+                    assert c_res.json()["available"] is True
+                    assert c_res.json()["locale"] == locale
+
+            # 16. Master-grounded draft_summary localizes category/district & preserves department proper noun
+            ds_mr = client.post(
+                "/api/v1/ai/speech/synthesize",
+                json={"kind": "draft_summary", "category_id": "C003", "taluka_name": "Nanded", "language": "mr"},
+            )
+            assert ds_mr.status_code == 200
+            assert ds_mr.json()["available"] is True
+            assert ds_mr.json()["locale"] == "mr-IN"
+            assert "पाणीपुरवठा" in sarvam_calls[-1]["text"]
+            assert "Water Supply Department" in sarvam_calls[-1]["text"]
+            assert "नांदेड जिल्हा" in sarvam_calls[-1]["text"]
+            assert "Nanded, Nanded" not in sarvam_calls[-1]["text"]
+
+            ds_hi = client.post(
+                "/api/v1/ai/speech/synthesize",
+                json={"kind": "draft_summary", "category_id": "C003", "taluka_name": "Hadgaon", "language": "hi"},
+            )
+            assert ds_hi.status_code == 200
+            assert ds_hi.json()["available"] is True
+            assert ds_hi.json()["locale"] == "hi-IN"
+            assert "जल आपूर्ति" in sarvam_calls[-1]["text"]
+            assert "Water Supply Department" in sarvam_calls[-1]["text"]
+            assert "Hadgaon, नांदेड जिला" in sarvam_calls[-1]["text"]
+
+            # 17. Sensitive draft category never sent to Sarvam; unknown/arbitrary text rejected
+            calls_before_ds_guard = len(sarvam_calls)
+            ds_sens = client.post(
+                "/api/v1/ai/speech/synthesize",
+                json={"kind": "draft_summary", "category_id": "C017", "taluka_name": "Nanded", "language": "mr"},
+            )
+            assert ds_sens.status_code == 200
+            assert ds_sens.json()["available"] is False
+            assert ds_sens.json()["fallback_reason"] == "sensitive_grievance_excluded"
+            assert len(sarvam_calls) == calls_before_ds_guard
+
+            assert (
+                client.post(
+                    "/api/v1/ai/speech/synthesize",
+                    json={"kind": "draft_summary", "category_id": "C999", "language": "mr"},
+                ).status_code
+                == 404
+            )
+            assert (
+                client.post(
+                    "/api/v1/ai/speech/synthesize",
+                    json={"kind": "draft_summary", "category_id": "C003", "taluka_name": "FreeFormSecret", "language": "mr"},
+                ).status_code
+                == 422
+            )
+            assert (
+                client.post(
+                    "/api/v1/ai/speech/synthesize",
+                    json={"kind": "draft_summary", "category_id": "C003", "language": "mr", "description": "raw text"},
+                ).status_code
+                == 422
+            )
     finally:
         app.dependency_overrides.clear()
 

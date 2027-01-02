@@ -36,6 +36,7 @@ const LABELS: Record<
     stop: string;
     replay: string;
     unavailableLabel: (locale: string) => string;
+    sensitiveExcluded: string;
     failed: string;
     voiceLabel: string;
     autoVoice: (locale: string) => string;
@@ -48,6 +49,8 @@ const LABELS: Record<
     stop: "Stop",
     replay: "Replay",
     unavailableLabel: (locale) => `Playback unavailable (no ${locale} language voice installed)`,
+    sensitiveExcluded:
+      "Audio playback is skipped for privacy-protected content. Please read the text shown on screen.",
     failed: "Could not play audio. Try again or read the text shown on screen.",
     voiceLabel: "Voice",
     autoVoice: (locale) => `Auto (prefer ${locale})`,
@@ -60,6 +63,8 @@ const LABELS: Record<
     stop: "रोकें",
     replay: "फिर से सुनें",
     unavailableLabel: (locale) => `ऑडियो उपलब्ध नहीं (${locale} भाषा की आवाज़ इंस्टॉल नहीं है)`,
+    sensitiveExcluded:
+      "गोपनीयता सुरक्षा के लिए इस सामग्री का ऑडियो प्लेबैक बंद रखा गया है। कृपया स्क्रीन पर लिखा पाठ पढ़ें।",
     failed: "ऑडियो चलाया नहीं जा सका। कृपया फिर कोशिश करें या पाठ पढ़ें।",
     voiceLabel: "आवाज़",
     autoVoice: (locale) => `स्वतः (प्राथमिकता ${locale})`,
@@ -72,6 +77,8 @@ const LABELS: Record<
     stop: "थांबवा",
     replay: "पुन्हा ऐका",
     unavailableLabel: (locale) => `आवाज उपलब्ध नाही (${locale} भाषेचा आवाज उपलब्ध नाही)`,
+    sensitiveExcluded:
+      "गोपनीयतेच्या सुरक्षेसाठी या मजकुराचे ऑडिओ प्लेबॅक वगळले आहे. कृपया स्क्रीनवरील मजकूर वाचा.",
     failed: "आवाज वाजवता आला नाही. कृपया पुन्हा प्रयत्न करा किंवा मजकूर वाचा.",
     voiceLabel: "आवाज",
     autoVoice: (locale) => `आपोआप (प्राधान्य ${locale})`,
@@ -224,6 +231,7 @@ export default function SpeakButton({
       const controller = new AbortController();
       abortRef.current = controller;
       setLoadingAudio(true);
+      let serverFallbackReason: string | null = null;
       try {
         const res = await citizenApi.synthesizeSpeech(speechSource, controller.signal);
         if (controller.signal.aborted) {
@@ -251,6 +259,7 @@ export default function SpeakButton({
           serverAudioRef.current = handle;
           return;
         }
+        serverFallbackReason = data.fallback_reason ?? null;
       } catch (err) {
         if (isAbortError(err) || controller.signal.aborted) {
           return;
@@ -262,8 +271,10 @@ export default function SpeakButton({
         }
       }
 
-      // Safe fallback to same-language regional browser voice only (never cross-language).
-      if (currentCap.hasAnyLanguageVoice) {
+      // Never fall back to external/different-language voice; show honest neutral text fallback.
+      if (serverFallbackReason === "sensitive_grievance_excluded") {
+        setNotice(uiCopy.sensitiveExcluded);
+      } else if (currentCap.hasAnyLanguageVoice) {
         playWithBrowserVoice();
       } else {
         setNotice(uiCopy.unavailableLabel(requestedLocale));

@@ -33,6 +33,7 @@ from ...intelligence.speech.sarvam_tts import (
     LANGUAGE_TO_LOCALE as TTS_LANGUAGE_TO_LOCALE,
     SAFE_UI_MESSAGES,
     TTSUnavailable,
+    build_draft_summary_text,
     build_submission_confirmation_text,
     synthesize_speech,
     text_matches_tts_language,
@@ -474,6 +475,44 @@ async def synthesize_citizen_speech(
         target_lang = payload.language.value
         playback_lang = target_lang
         safe_text = SAFE_UI_MESSAGES[payload.message_key][target_lang]
+    elif payload.kind == "draft_summary":
+        assert payload.category_id is not None and payload.language is not None
+        target_lang = payload.language.value
+        category_repo = CategoryRepository(session)
+        category_row = category_repo.get_with_department(payload.category_id)
+        if category_row is None:
+            session.close()
+            raise ResourceNotFoundError("Category was not found.")
+        if category_row.sensitive or category_row.identity_hiding:
+            session.close()
+            return AISpeechSynthesizeResponse(
+                available=False,
+                provider="none",
+                language=PreferredLanguage(target_lang),
+                locale=TTS_LANGUAGE_TO_LOCALE[target_lang],
+                original_text_preserved=True,
+                fallback_reason="sensitive_grievance_excluded",
+            )
+        canonical_taluka: str | None = None
+        if payload.taluka_name is not None:
+            taluka_repo = TalukaRepository(session)
+            taluka_row = taluka_repo.get_by_name(payload.taluka_name)
+            if taluka_row is None:
+                session.close()
+                raise ServiceValidationError("Taluka was not found in the official master.")
+            canonical_taluka = str(taluka_row.name)
+        cat_id = str(category_row.category_id)
+        cat_name = str(category_row.category)
+        dept_name = str(category_row.responsible_department)
+        session.close()
+        playback_lang = target_lang
+        safe_text = build_draft_summary_text(
+            language=playback_lang,
+            category_id=cat_id,
+            category_name=cat_name,
+            department_name=dept_name,
+            taluka_name=canonical_taluka,
+        )
     else:
         assert payload.grievance_id is not None
         grievance_repo = GrievanceRepository(session)
