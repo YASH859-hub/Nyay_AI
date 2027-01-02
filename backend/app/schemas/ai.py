@@ -305,6 +305,8 @@ class AISpeechSynthesizeRequest(BaseModel):
             "saathi_welcome",
             "voice_intake_hint",
             "resolution_decision_prompt",
+            "voice_captured",
+            "voice_captured_segment",
         ]
         | None
     ) = None

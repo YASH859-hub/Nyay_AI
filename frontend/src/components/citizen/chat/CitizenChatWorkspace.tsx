@@ -22,10 +22,12 @@ import type {
   CitizenAIResolutionGuidance,
   CitizenGrievanceDetail,
   CitizenGrievanceSummary,
+  CitizenSpeechSource,
   CitizenTimelineEvent,
   PolicyEvaluateResponse,
   PolicyIntakeSchemaResponse,
 } from "../../../api/citizen";
+import { buildVoiceCapturedConfirmation } from "../../../utils/voiceConfirmation";
 import { useLanguage } from "../../../i18n/LanguageContext";
 import { getLocalizedCategoryLabel } from "../../../i18n/masterLabels";
 import SpeakButton from "../SpeakButton";
@@ -52,6 +54,7 @@ type Message = {
   sender: "assistant" | "citizen";
   text: string;
   language?: "en" | "hi" | "mr";
+  speechSource?: CitizenSpeechSource;
 };
 
 const IDLE_WAVEFORM = new Array<number>(18).fill(0.14);
@@ -265,7 +268,11 @@ export default function CitizenChatWorkspace() {
   }, []);
 
   const addAssistantMessage = useCallback(
-    (text: string, messageLanguage?: "en" | "hi" | "mr") => {
+    (
+      text: string,
+      messageLanguage?: "en" | "hi" | "mr",
+      speechSource?: CitizenSpeechSource,
+    ) => {
       setMessages((current) => [
         ...current,
         {
@@ -273,6 +280,7 @@ export default function CitizenChatWorkspace() {
           sender: "assistant",
           text,
           language: messageLanguage,
+          speechSource,
         },
       ]);
     },
@@ -428,27 +436,22 @@ export default function CitizenChatWorkspace() {
               setInput((prev) =>
                 prev.trim() ? `${prev.trim()} ${transcript}` : transcript,
               );
-              const detectedLangCode = data.language?.toLowerCase().startsWith("mr")
-                ? "mr"
-                : data.language?.toLowerCase().startsWith("hi")
-                  ? "hi"
-                  : data.language?.toLowerCase().startsWith("en")
-                    ? "en"
-                    : undefined;
-              const langNote = data.language
-                ? ` Detected language: ${data.language}${
-                    typeof data.language_probability === "number"
-                      ? ` (${Math.round(data.language_probability * 100)}%)`
-                      : ""
-                  }.`
-                : data.language_fallback_used
-                  ? " Language could not be confidently detected; your preferred language is preserved."
-                  : "";
-              const suffix =
-                result.stopReason === "max_duration"
-                  ? " (30s segment captured — tap mic again to add more, or press Send.)"
-                  : " Please review/edit the text below and press Send.";
-              addAssistantMessage(`Voice captured.${langNote}${suffix}`, detectedLangCode ?? language);
+              const confirmation = buildVoiceCapturedConfirmation({
+                detectedLanguage: data.language,
+                languageProbability: data.language_probability,
+                languageFallbackUsed: data.language_fallback_used,
+                preferredLanguage: language,
+                stopReason: result.stopReason,
+              });
+              addAssistantMessage(
+                confirmation.text,
+                confirmation.language,
+                {
+                  kind: "ui_message",
+                  messageKey: confirmation.messageKey,
+                  language: confirmation.language,
+                },
+              );
             })
             .catch(() => {
               setError("Voice transcription failed. Please retry or type your complaint.");
@@ -800,7 +803,7 @@ export default function CitizenChatWorkspace() {
                                   messageKey: "saathi_welcome",
                                   language,
                                 }
-                              : undefined
+                              : message.speechSource
                           }
                           text={displayText}
                         />

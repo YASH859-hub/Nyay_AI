@@ -92,6 +92,16 @@ SAFE_UI_MESSAGES: dict[str, dict[str, str]] = {
             "उघडायची आहे का ते सांगा. तुमच्या पुष्टीशिवाय काहीही जमा केले जाणार नाही."
         ),
     },
+    "voice_captured": {
+        "en": "Voice captured. Please review or edit the text below and press Send.",
+        "hi": "आवाज़ कैप्चर हो गई। कृपया नीचे दिए गए पाठ की समीक्षा या संपादन करें और भेजें दबाएँ।",
+        "mr": "आवाज कॅप्चर झाला. कृपया खालील मजकूर तपासा किंवा संपादित करा आणि पाठवा दाबा.",
+    },
+    "voice_captured_segment": {
+        "en": "Voice captured. 30 second segment recorded. Tap the microphone again to add more, or press Send.",
+        "hi": "आवाज़ कैप्चर हो गई। 30 सेकंड का भाग रिकॉर्ड हुआ। और जोड़ने के लिए फिर से माइक दबाएँ, या भेजें दबाएँ।",
+        "mr": "आवाज कॅप्चर झाला. 30 सेकंदांचा भाग रेकॉर्ड झाला. आणखी जोडण्यासाठी पुन्हा माईक दाबा, किंवा पाठवा दाबा.",
+    },
 }
 
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
