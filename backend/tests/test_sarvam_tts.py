@@ -468,5 +468,18 @@ def test_synthesize_endpoint_auth_privacy_translation_and_fallback(monkeypatch):
             assert sarvam_calls[-1]["text"] == mr_translation
             assert resolution.public_resolution_summary == stored_en_summary
             assert sessions[-1].closed is True
+
+            # 11. Allowlisted voice_captured & voice_captured_segment UI messages work in mr/hi/en
+            for key in ("voice_captured", "voice_captured_segment"):
+                for lang, locale in (("mr", "mr-IN"), ("hi", "hi-IN"), ("en", "en-IN")):
+                    vc_res = client.post(
+                        "/api/v1/ai/speech/synthesize",
+                        json={"kind": "ui_message", "message_key": key, "language": lang},
+                    )
+                    assert vc_res.status_code == 200
+                    vc_body = vc_res.json()
+                    assert vc_body["available"] is True
+                    assert vc_body["locale"] == locale
+                    assert vc_body["language"] == lang
     finally:
         app.dependency_overrides.clear()
