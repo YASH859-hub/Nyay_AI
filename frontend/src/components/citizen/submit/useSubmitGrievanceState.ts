@@ -171,6 +171,66 @@ function inferCategoryIdFromText(
   return bestScore > 0 ? bestId : "";
 }
 
+const DRAFT_STORAGE_KEY = "nyay_saathi_citizen_grievance_draft_v1";
+
+type PersistedDraftPayload = {
+  title: string;
+  description: string;
+  language?: "en" | "hi" | "mr" | null;
+  aiDraft: SubmitFormState["aiDraft"];
+  location: SubmitFormState["location"];
+  confirmed: boolean;
+  idempotencyKey: string;
+  step: SubmitStep;
+  pendingOfflineSubmit: boolean;
+  policyContext: { revision: string; answers: Record<string, unknown> } | null;
+};
+
+function loadPersistedDraft(): PersistedDraftPayload | null {
+  try {
+    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedDraftPayload>;
+    if (!parsed || (!parsed.title?.trim() && !parsed.description?.trim())) {
+      return null;
+    }
+    const restoredLang =
+      parsed.language === "en" || parsed.language === "hi" || parsed.language === "mr"
+        ? parsed.language
+        : null;
+    return {
+      title: parsed.title ?? "",
+      description: parsed.description ?? "",
+      language: restoredLang,
+      aiDraft: parsed.aiDraft ?? null,
+      location: parsed.location ?? {
+        status: "idle",
+        district: "Nanded",
+        talukaName: "",
+        locality: "",
+        locationDescription: "",
+        confirmed: false,
+        isPreviewOnly: false,
+      },
+      confirmed: Boolean(parsed.confirmed),
+      idempotencyKey: parsed.idempotencyKey || crypto.randomUUID(),
+      step: parsed.step === "review" ? "review" : "form",
+      pendingOfflineSubmit: Boolean(parsed.pendingOfflineSubmit),
+      policyContext: parsed.policyContext ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function clearPersistedDraft(): void {
+  try {
+    window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+  } catch {
+    // Ignore storage quota / private mode failures
+  }
+}
+
 function createInitialState(language: "en" | "hi" | "mr"): SubmitFormState {
   const cached = getCitizenPermissionsSnapshot().cachedLocation;
   return {
@@ -199,12 +259,28 @@ function createInitialState(language: "en" | "hi" | "mr"): SubmitFormState {
 
 export function useSubmitGrievanceState() {
   const { language, t } = useLanguage();
-  const [languageOverride, setLanguageOverride] = useState<"en" | "hi" | "mr" | null>(null);
-  const effectiveLanguage = languageOverride ?? language;
-  const [step, setStep] = useState<SubmitStep>("form");
-  const [state, setState] = useState<SubmitFormState>(() =>
-    createInitialState(language),
+  const [restoredDraft] = useState<PersistedDraftPayload | null>(() =>
+    typeof window !== "undefined" ? loadPersistedDraft() : null,
   );
+
+  const [languageOverride, setLanguageOverride] = useState<"en" | "hi" | "mr" | null>(
+    () => restoredDraft?.language ?? null,
+  );
+  const effectiveLanguage = languageOverride ?? language;
+  const [step, setStep] = useState<SubmitStep>(() => restoredDraft?.step ?? "form");
+  const [state, setState] = useState<SubmitFormState>(() => {
+    const base = createInitialState(restoredDraft?.language ?? language);
+    if (!restoredDraft) return base;
+    return {
+      ...base,
+      title: restoredDraft.title,
+      description: restoredDraft.description,
+      aiDraft: restoredDraft.aiDraft,
+      location: restoredDraft.location,
+      confirmed: restoredDraft.confirmed,
+      idempotencyKey: restoredDraft.idempotencyKey,
+    };
+  });
   const [talukaOptions, setTalukaOptions] = useState<string[]>([]);
   const [categories, setCategories] = useState<CategorySummary[]>([]);
   const [analyzing, setAnalyzing] = useState(false);
@@ -212,11 +288,19 @@ export function useSubmitGrievanceState() {
   const [submitError, setSubmitError] = useState("");
   const [errors, setErrors] = useState<SubmitValidationErrors>({});
   const [submitting, setSubmitting] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true,
+  );
+  const [pendingOfflineSubmit, setPendingOfflineSubmit] = useState<boolean>(
+    () => Boolean(restoredDraft?.pendingOfflineSubmit),
+  );
+  const [draftRestored, setDraftRestored] = useState<boolean>(() => Boolean(restoredDraft));
   const [policyContext, setPolicyContext] = useState<{
     revision: string;
     answers: Record<string, unknown>;
-  } | null>(null);
+  } | null>(() => restoredDraft?.policyContext ?? null);
   const urlsRef = useRef<string[]>([]);
+  const submitGrievanceRef = useRef<() => Promise<SubmittedReceipt | null>>(async () => null);
 
   useEffect(() => {
     const urls = urlsRef.current;
@@ -224,6 +308,67 @@ export function useSubmitGrievanceState() {
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, []);
+
+  // E05: Persist unfinished grievance draft + locked idempotencyKey + detected language automatically.
+  useEffect(() => {
+    if (step === "receipt" || state.receipt) {
+      clearPersistedDraft();
+      return;
+    }
+    if (!state.title.trim() && !state.description.trim()) {
+      clearPersistedDraft();
+      return;
+    }
+    try {
+      const payload: PersistedDraftPayload = {
+        title: state.title,
+        description: state.description,
+        language: languageOverride,
+        aiDraft: state.aiDraft,
+        location: state.location,
+        confirmed: state.confirmed,
+        idempotencyKey: state.idempotencyKey,
+        step,
+        pendingOfflineSubmit,
+        policyContext,
+      };
+      window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage failures
+    }
+  }, [
+    step,
+    state.receipt,
+    state.title,
+    state.description,
+    languageOverride,
+    state.aiDraft,
+    state.location,
+    state.confirmed,
+    state.idempotencyKey,
+    pendingOfflineSubmit,
+    policyContext,
+  ]);
+
+  // E05: Monitor online/offline state and auto-retry queued submission on reconnect.
+  useEffect(() => {
+    const handleOffline = () => setIsOnline(false);
+    const handleOnline = () => {
+      setIsOnline(true);
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isOnline && pendingOfflineSubmit && !submitting && !state.receipt) {
+      void submitGrievanceRef.current();
+    }
+  }, [isOnline, pendingOfflineSubmit, submitting, state.receipt]);
 
   useEffect(() => {
     let active = true;
@@ -772,6 +917,15 @@ export function useSubmitGrievanceState() {
     }
 
     const submitLanguage = overrideLanguage ?? effectiveLanguage;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setIsOnline(false);
+      setPendingOfflineSubmit(true);
+      setSubmitError(
+        "No internet connection — your grievance is saved pending and will automatically submit once you reconnect (producing only one tracking number).",
+      );
+      return null;
+    }
+
     setSubmitting(true);
     setSubmitError("");
     try {
@@ -817,6 +971,9 @@ export function useSubmitGrievanceState() {
         }
       }
 
+      setPendingOfflineSubmit(false);
+      setDraftRestored(false);
+      clearPersistedDraft();
       const receipt: SubmittedReceipt = {
         grievanceId: data.grievance_id,
         trackingNumber: data.tracking_number,
@@ -837,17 +994,35 @@ export function useSubmitGrievanceState() {
       setStep("receipt");
       window.scrollTo({ top: 0, behavior: "smooth" });
       return receipt;
-    } catch {
-      setSubmitError("We could not submit your grievance. Please check your details and try again.");
+    } catch (err) {
+      const hasHttpResponse = Boolean(
+        (err as { response?: { status?: number } })?.response?.status,
+      );
+      if (!hasHttpResponse || (typeof navigator !== "undefined" && !navigator.onLine)) {
+        setPendingOfflineSubmit(true);
+        setSubmitError(
+          "Connection dropped during submission — your grievance is saved pending with the same submission key and will automatically retry when your device reconnects.",
+        );
+      } else {
+        setPendingOfflineSubmit(false);
+        setSubmitError("We could not submit your grievance. Please check your details and try again.");
+      }
       return null;
     } finally {
       setSubmitting(false);
     }
   }
 
+  useEffect(() => {
+    submitGrievanceRef.current = () => submitGrievance();
+  });
+
   function resetAll() {
     urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     urlsRef.current = [];
+    clearPersistedDraft();
+    setPendingOfflineSubmit(false);
+    setDraftRestored(false);
     setLanguageOverride(null);
     setState(createInitialState(language));
     setPolicyContext(null);
@@ -877,6 +1052,10 @@ export function useSubmitGrievanceState() {
     submitError,
     errors,
     submitting,
+    isOnline,
+    pendingOfflineSubmit,
+    draftRestored,
+    dismissDraftRestored: () => setDraftRestored(false),
     setTitle,
     setDescription,
     clearText,
