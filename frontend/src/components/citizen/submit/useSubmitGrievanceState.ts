@@ -16,6 +16,7 @@ import {
   TITLE_MIN_LENGTH,
   type SelectedEvidenceItem,
   type SubmitFormState,
+  type SubmittedReceipt,
   type SubmitStep,
   type SubmitValidationErrors,
 } from "./submitTypes";
@@ -175,6 +176,7 @@ const DRAFT_STORAGE_KEY = "nyay_saathi_citizen_grievance_draft_v1";
 type PersistedDraftPayload = {
   title: string;
   description: string;
+  language?: "en" | "hi" | "mr" | null;
   aiDraft: SubmitFormState["aiDraft"];
   location: SubmitFormState["location"];
   confirmed: boolean;
@@ -192,9 +194,14 @@ function loadPersistedDraft(): PersistedDraftPayload | null {
     if (!parsed || (!parsed.title?.trim() && !parsed.description?.trim())) {
       return null;
     }
+    const restoredLang =
+      parsed.language === "en" || parsed.language === "hi" || parsed.language === "mr"
+        ? parsed.language
+        : null;
     return {
       title: parsed.title ?? "",
       description: parsed.description ?? "",
+      language: restoredLang,
       aiDraft: parsed.aiDraft ?? null,
       location: parsed.location ?? {
         status: "idle",
@@ -252,15 +259,17 @@ function createInitialState(language: "en" | "hi" | "mr"): SubmitFormState {
 
 export function useSubmitGrievanceState() {
   const { language, t } = useLanguage();
-  const initialDraftRef = useRef<PersistedDraftPayload | null>(null);
-  if (initialDraftRef.current === null && typeof window !== "undefined") {
-    initialDraftRef.current = loadPersistedDraft();
-  }
-  const restoredDraft = initialDraftRef.current;
+  const [restoredDraft] = useState<PersistedDraftPayload | null>(() =>
+    typeof window !== "undefined" ? loadPersistedDraft() : null,
+  );
 
+  const [languageOverride, setLanguageOverride] = useState<"en" | "hi" | "mr" | null>(
+    () => restoredDraft?.language ?? null,
+  );
+  const effectiveLanguage = languageOverride ?? language;
   const [step, setStep] = useState<SubmitStep>(() => restoredDraft?.step ?? "form");
   const [state, setState] = useState<SubmitFormState>(() => {
-    const base = createInitialState(language);
+    const base = createInitialState(restoredDraft?.language ?? language);
     if (!restoredDraft) return base;
     return {
       ...base,
@@ -291,7 +300,7 @@ export function useSubmitGrievanceState() {
     answers: Record<string, unknown>;
   } | null>(() => restoredDraft?.policyContext ?? null);
   const urlsRef = useRef<string[]>([]);
-  const submitGrievanceRef = useRef<() => Promise<void>>(async () => {});
+  const submitGrievanceRef = useRef<() => Promise<SubmittedReceipt | null>>(async () => null);
 
   useEffect(() => {
     const urls = urlsRef.current;
@@ -300,7 +309,7 @@ export function useSubmitGrievanceState() {
     };
   }, []);
 
-  // E05: Persist unfinished grievance draft + locked idempotencyKey automatically.
+  // E05: Persist unfinished grievance draft + locked idempotencyKey + detected language automatically.
   useEffect(() => {
     if (step === "receipt" || state.receipt) {
       clearPersistedDraft();
@@ -314,6 +323,7 @@ export function useSubmitGrievanceState() {
       const payload: PersistedDraftPayload = {
         title: state.title,
         description: state.description,
+        language: languageOverride,
         aiDraft: state.aiDraft,
         location: state.location,
         confirmed: state.confirmed,
@@ -331,6 +341,7 @@ export function useSubmitGrievanceState() {
     state.receipt,
     state.title,
     state.description,
+    languageOverride,
     state.aiDraft,
     state.location,
     state.confirmed,
@@ -419,8 +430,12 @@ export function useSubmitGrievanceState() {
     return unsubscribe;
   }, []);
 
-  async function analyzeWithAi(overrideText?: string): Promise<AnalyzeIntakeOutcome> {
+  async function analyzeWithAi(
+    overrideText?: string,
+    overrideLocale?: "en" | "hi" | "mr",
+  ): Promise<AnalyzeIntakeOutcome> {
     const rawText = (overrideText ?? state.description).trim();
+    const requestLocale = overrideLocale ?? effectiveLanguage;
     if (rawText.length < 5) {
       const msg = t("submitValDesc");
       setAiError(msg);
@@ -440,7 +455,7 @@ export function useSubmitGrievanceState() {
     try {
       const response = await citizenApi.analyzeIntake({
         raw_text: rawText,
-        locale: language,
+        locale: requestLocale,
         title: state.title.trim().length >= TITLE_MIN_LENGTH ? state.title.trim() : undefined,
         taluka_hint: explicitTalukaHint,
         suggested_device_taluka: cachedDeviceTaluka,
@@ -884,28 +899,31 @@ export function useSubmitGrievanceState() {
   function continueToReview() {
     if (!validateForm()) return;
     setSubmitError("");
-    setState((prev) => ({ ...prev, language }));
+    setState((prev) => ({ ...prev, language: effectiveLanguage }));
     setStep("review");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  async function submitGrievance() {
+  async function submitGrievance(
+    overrideLanguage?: "en" | "hi" | "mr",
+  ): Promise<SubmittedReceipt | null> {
     if (!state.confirmed) {
       setErrors((prev) => ({ ...prev, confirmation: t("submitValConfirmation") }));
-      return;
+      return null;
     }
     if (!state.aiDraft?.categoryId) {
       setErrors((prev) => ({ ...prev, category: t("submitValCategory") }));
-      return;
+      return null;
     }
 
+    const submitLanguage = overrideLanguage ?? effectiveLanguage;
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       setIsOnline(false);
       setPendingOfflineSubmit(true);
       setSubmitError(
         "No internet connection — your grievance is saved pending and will automatically submit once you reconnect (producing only one tracking number).",
       );
-      return;
+      return null;
     }
 
     setSubmitting(true);
@@ -917,7 +935,7 @@ export function useSubmitGrievanceState() {
           description: state.description.trim(),
           category_id: state.aiDraft.categoryId,
           taluka_name: state.location.talukaName,
-          original_language: language,
+          original_language: submitLanguage,
           location_description: state.location.locationDescription.trim() || null,
           ...(policyContext ? {
             policy_revision: policyContext.revision,
@@ -930,6 +948,10 @@ export function useSubmitGrievanceState() {
         grievance_id: string;
         tracking_number: string;
         status: string;
+        department_name?: string;
+        original_language?: "en" | "hi" | "mr";
+        is_sensitive?: boolean;
+        identity_hiding?: boolean;
         sla_days?: number;
         sla_due_at?: string;
       };
@@ -952,20 +974,26 @@ export function useSubmitGrievanceState() {
       setPendingOfflineSubmit(false);
       setDraftRestored(false);
       clearPersistedDraft();
+      const receipt: SubmittedReceipt = {
+        grievanceId: data.grievance_id,
+        trackingNumber: data.tracking_number,
+        status: data.status,
+        departmentName: data.department_name ?? (state.aiDraft?.departmentName || undefined),
+        originalLanguage: data.original_language ?? submitLanguage,
+        isSensitive: Boolean(data.is_sensitive || data.identity_hiding),
+        slaDays: data.sla_days ?? state.aiDraft?.slaDays,
+        slaDueAt: data.sla_due_at,
+        uploadedEvidenceCount,
+        failedEvidenceCount,
+      };
       setState((prev) => ({
         ...prev,
-        receipt: {
-          grievanceId: data.grievance_id,
-          trackingNumber: data.tracking_number,
-          status: data.status,
-          slaDays: data.sla_days,
-          slaDueAt: data.sla_due_at,
-          uploadedEvidenceCount,
-          failedEvidenceCount,
-        },
+        language: receipt.originalLanguage ?? submitLanguage,
+        receipt,
       }));
       setStep("receipt");
       window.scrollTo({ top: 0, behavior: "smooth" });
+      return receipt;
     } catch (err) {
       const hasHttpResponse = Boolean(
         (err as { response?: { status?: number } })?.response?.status,
@@ -979,12 +1007,15 @@ export function useSubmitGrievanceState() {
         setPendingOfflineSubmit(false);
         setSubmitError("We could not submit your grievance. Please check your details and try again.");
       }
+      return null;
     } finally {
       setSubmitting(false);
     }
   }
 
-  submitGrievanceRef.current = submitGrievance;
+  useEffect(() => {
+    submitGrievanceRef.current = () => submitGrievance();
+  });
 
   function resetAll() {
     urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
@@ -992,6 +1023,7 @@ export function useSubmitGrievanceState() {
     clearPersistedDraft();
     setPendingOfflineSubmit(false);
     setDraftRestored(false);
+    setLanguageOverride(null);
     setState(createInitialState(language));
     setPolicyContext(null);
     setErrors({});
@@ -1006,7 +1038,13 @@ export function useSubmitGrievanceState() {
     setStep,
     setPolicyContext: (revision: string, answers: Record<string, unknown>) =>
       setPolicyContext({ revision, answers }),
-    state: { ...state, language },
+    setOriginalLanguage: (nextLang: "en" | "hi" | "mr" | null) => {
+      setLanguageOverride(nextLang);
+      if (nextLang) {
+        setState((prev) => ({ ...prev, language: nextLang }));
+      }
+    },
+    state: { ...state, language: effectiveLanguage },
     talukaOptions,
     categories,
     analyzing,

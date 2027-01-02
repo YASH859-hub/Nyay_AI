@@ -63,3 +63,56 @@ export function buildVoiceCapturedConfirmation(params: {
     messageKey: isSegment ? "voice_captured_segment" : "voice_captured",
   };
 }
+
+export function localizeStatusLabel(status: string, language: Language): string {
+  const copy = translations[language];
+  const normalized = status.trim().toUpperCase();
+  switch (normalized) {
+    case "SUBMITTED":
+      return copy.statusSubmitted;
+    case "ASSIGNED":
+      return copy.statusAssigned;
+    case "IN_PROGRESS":
+      return copy.statusInProgress;
+    case "REOPENED":
+      return copy.statusReopened;
+    case "RESOLVED":
+      return copy.statusResolved;
+    case "CLOSED":
+      return copy.statusClosed;
+    default:
+      return status.replaceAll("_", " ");
+  }
+}
+
+/**
+ * Build faithful post-submit spoken confirmation text from actual backend receipt
+ * fields only. Never invents status, department, deadline, or resolution outcomes.
+ */
+export function buildSubmissionConfirmationText(params: {
+  language: Language;
+  trackingNumber: string;
+  status: string;
+  departmentName?: string | null;
+  slaDays?: number | null;
+}): { text: string; language: Language } {
+  const lang = params.language;
+  const copy = translations[lang];
+  const localizedStatus = localizeStatusLabel(params.status, lang);
+  const parts = [
+    copy.submissionConfirmedBase
+      .replace("{tracking}", params.trackingNumber.trim())
+      .replace("{status}", localizedStatus),
+  ];
+
+  const cleanDept = params.departmentName?.trim();
+  if (cleanDept) {
+    parts.push(copy.submissionDeptClause.replace("{department}", cleanDept));
+  }
+
+  if (typeof params.slaDays === "number" && Number.isFinite(params.slaDays) && params.slaDays > 0) {
+    parts.push(copy.submissionSlaClause.replace("{days}", String(params.slaDays)));
+  }
+
+  return { text: parts.join(" "), language: lang };
+}

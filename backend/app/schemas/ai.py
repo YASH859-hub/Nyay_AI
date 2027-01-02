@@ -298,7 +298,7 @@ class AISpeechSynthesizeRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    kind: Literal["ui_message", "grievance_title", "resolution_summary"]
+    kind: Literal["ui_message", "grievance_title", "resolution_summary", "submission_confirmation"]
     language: PreferredLanguage | None = None
     message_key: (
         Literal[

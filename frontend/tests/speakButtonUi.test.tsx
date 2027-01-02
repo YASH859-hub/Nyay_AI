@@ -5,7 +5,10 @@ import SpeakButton from "../src/components/citizen/SpeakButton";
 import { LanguageProvider } from "../src/i18n/LanguageContext";
 import { translations, type Language } from "../src/i18n/translations";
 import { resolveTextSpeechLanguage } from "../src/utils/speechSynthesis";
-import { buildVoiceCapturedConfirmation } from "../src/utils/voiceConfirmation";
+import {
+  buildSubmissionConfirmationText,
+  buildVoiceCapturedConfirmation,
+} from "../src/utils/voiceConfirmation";
 
 class FakeUtterance {
   text: string;
@@ -498,6 +501,79 @@ test("Voice captured confirmation SpeakButton matches hi-IN, mr-IN, and en-IN wi
       </LanguageProvider>,
     );
 
+    assert.doesNotMatch(html, /disabled=""/);
+    assert.match(html, /Microsoft David - English \(United States\) \(en-US\)/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+    assert.doesNotMatch(html, /translation|अनुवाद|भाषांतर/i);
+  });
+});
+
+test("Post-submit confirmation SpeakButton speaks Hindi/Marathi via Sarvam source and keeps English in English without warnings", () => {
+  const enUsOnly = [
+    {
+      name: "Microsoft David - English (United States)",
+      lang: "en-US",
+      voiceURI: "Microsoft David - English (United States)",
+      localService: true,
+    } as SpeechSynthesisVoice,
+  ];
+
+  for (const lang of ["hi", "mr"] as const) {
+    const confirm = buildSubmissionConfirmationText({
+      language: lang,
+      trackingNumber: "NS-2027-000123",
+      status: "SUBMITTED",
+      departmentName: "Water Supply Department",
+      slaDays: 7,
+    });
+    withSpeechEnv("en", enUsOnly, () => {
+      const html = renderToStaticMarkup(
+        <LanguageProvider>
+          <SpeakButton
+            compact
+            language={confirm.language}
+            preferredLanguage={confirm.language}
+            speechSource={{
+              kind: "submission_confirmation",
+              grievanceId: "80000000-0000-4000-8000-000000000010",
+              language: confirm.language,
+            }}
+            text={confirm.text}
+          />
+        </LanguageProvider>,
+      );
+      assert.doesNotMatch(html, /disabled=""/);
+      assert.doesNotMatch(html, /Microsoft David/);
+      assert.doesNotMatch(html, WARNING_COLOR_RE);
+      assert.doesNotMatch(html, /role="status"/);
+      assert.doesNotMatch(html, /translation|अनुवाद|भाषांतर/i);
+    });
+  }
+
+  const enConfirm = buildSubmissionConfirmationText({
+    language: "en",
+    trackingNumber: "NS-2027-000123",
+    status: "SUBMITTED",
+    departmentName: "Water Supply Department",
+    slaDays: 7,
+  });
+  withSpeechEnv("hi", enUsOnly, () => {
+    const html = renderToStaticMarkup(
+      <LanguageProvider>
+        <SpeakButton
+          compact
+          language={enConfirm.language}
+          preferredLanguage={enConfirm.language}
+          speechSource={{
+            kind: "submission_confirmation",
+            grievanceId: "80000000-0000-4000-8000-000000000010",
+            language: enConfirm.language,
+          }}
+          text={enConfirm.text}
+        />
+      </LanguageProvider>,
+    );
     assert.doesNotMatch(html, /disabled=""/);
     assert.match(html, /Microsoft David - English \(United States\) \(en-US\)/);
     assert.doesNotMatch(html, WARNING_COLOR_RE);
