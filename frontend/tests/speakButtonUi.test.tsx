@@ -5,6 +5,7 @@ import SpeakButton from "../src/components/citizen/SpeakButton";
 import { LanguageProvider } from "../src/i18n/LanguageContext";
 import { translations, type Language } from "../src/i18n/translations";
 import { resolveTextSpeechLanguage } from "../src/utils/speechSynthesis";
+import { buildVoiceCapturedConfirmation } from "../src/utils/voiceConfirmation";
 
 class FakeUtterance {
   text: string;
@@ -421,4 +422,86 @@ test("SpeakButton stays enabled on devices without Hindi/Marathi voices when aut
       assert.doesNotMatch(html, /role="status"/);
     });
   }
+});
+
+test("Voice captured confirmation SpeakButton matches hi-IN, mr-IN, and en-IN without translation-missing notice", () => {
+  const enUsOnly = [
+    {
+      name: "Microsoft David - English (United States)",
+      lang: "en-US",
+      voiceURI: "Microsoft David - English (United States)",
+      localService: true,
+    } as SpeechSynthesisVoice,
+  ];
+
+  // Hindi and Marathi confirmations: localized text + speechSource enables Sarvam TTS,
+  // zero translation-missing notice, zero orange/red warning, never shows en-US voice.
+  for (const [detectedLocale, expectedLang] of [
+    ["hi-IN", "hi"],
+    ["mr-IN", "mr"],
+  ] as const) {
+    const confirmation = buildVoiceCapturedConfirmation({
+      detectedLanguage: detectedLocale,
+      languageProbability: 0.96,
+      preferredLanguage: "en",
+      stopReason: "manual",
+    });
+    assert.equal(confirmation.language, expectedLang);
+
+    withSpeechEnv("en", enUsOnly, () => {
+      const html = renderToStaticMarkup(
+        <LanguageProvider>
+          <SpeakButton
+            compact
+            language={confirmation.language}
+            preferredLanguage={confirmation.language}
+            speechSource={{
+              kind: "ui_message",
+              messageKey: confirmation.messageKey,
+              language: confirmation.language,
+            }}
+            text={confirmation.text}
+          />
+        </LanguageProvider>,
+      );
+
+      assert.doesNotMatch(html, /disabled=""/);
+      assert.doesNotMatch(html, /Microsoft David/);
+      assert.doesNotMatch(html, WARNING_COLOR_RE);
+      assert.doesNotMatch(html, /role="status"/);
+      assert.doesNotMatch(html, /translation|अनुवाद|भाषांतर/i);
+    });
+  }
+
+  // English confirmation on Hindi UI: stays English, uses en-US neutrally, no false translation notice.
+  const enConfirmation = buildVoiceCapturedConfirmation({
+    detectedLanguage: "en-IN",
+    languageProbability: 0.95,
+    preferredLanguage: "hi",
+    stopReason: "manual",
+  });
+  assert.equal(enConfirmation.language, "en");
+  withSpeechEnv("hi", enUsOnly, () => {
+    const html = renderToStaticMarkup(
+      <LanguageProvider>
+        <SpeakButton
+          compact
+          language={enConfirmation.language}
+          preferredLanguage={enConfirmation.language}
+          speechSource={{
+            kind: "ui_message",
+            messageKey: enConfirmation.messageKey,
+            language: enConfirmation.language,
+          }}
+          text={enConfirmation.text}
+        />
+      </LanguageProvider>,
+    );
+
+    assert.doesNotMatch(html, /disabled=""/);
+    assert.match(html, /Microsoft David - English \(United States\) \(en-US\)/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
+    assert.doesNotMatch(html, /translation|अनुवाद|भाषांतर/i);
+  });
 });
