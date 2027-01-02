@@ -225,7 +225,20 @@ export type CitizenSpeechSource =
         | "voice_intake_hint"
         | "resolution_decision_prompt"
         | "voice_captured"
-        | "voice_captured_segment";
+        | "voice_captured_segment"
+        | "chat_analyzing"
+        | "chat_more_detail"
+        | "chat_prepared_fallback"
+        | "chat_policy_passed"
+        | "chat_policy_invalid"
+        | "chat_tracking_loading"
+        | "chat_tracking_not_found";
+      language: Language;
+    }
+  | {
+      kind: "draft_summary";
+      categoryId: string;
+      talukaName?: string | null;
       language: Language;
     }
   | {
@@ -356,11 +369,18 @@ export const citizenApi = {
             message_key: source.messageKey,
             language: source.language,
           }
-        : {
-            kind: source.kind,
-            grievance_id: source.grievanceId,
-            ...(source.language ? { language: source.language } : {}),
-          };
+        : source.kind === "draft_summary"
+          ? {
+              kind: "draft_summary" as const,
+              category_id: source.categoryId,
+              language: source.language,
+              ...(source.talukaName ? { taluka_name: source.talukaName } : {}),
+            }
+          : {
+              kind: source.kind,
+              grievance_id: source.grievanceId,
+              ...(source.language ? { language: source.language } : {}),
+            };
     return api.post<CitizenSpeechSynthesizeResponse>(
       "/ai/speech/synthesize",
       payload,

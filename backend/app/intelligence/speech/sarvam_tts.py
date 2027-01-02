@@ -102,6 +102,41 @@ SAFE_UI_MESSAGES: dict[str, dict[str, str]] = {
         "hi": "आवाज़ कैप्चर हो गई। 30 सेकंड का भाग रिकॉर्ड हुआ। और जोड़ने के लिए फिर से माइक दबाएँ, या भेजें दबाएँ।",
         "mr": "आवाज कॅप्चर झाला. 30 सेकंदांचा भाग रेकॉर्ड झाला. आणखी जोडण्यासाठी पुन्हा माईक दाबा, किंवा पाठवा दाबा.",
     },
+    "chat_analyzing": {
+        "en": "Analysing your complaint and preparing your grievance details...",
+        "hi": "आपकी शिकायत का विश्लेषण किया जा रहा है और विवरण तैयार हो रहा है...",
+        "mr": "तुमच्या तक्रारीचे विश्लेषण करून तपशील तयार केले जात आहेत...",
+    },
+    "chat_more_detail": {
+        "en": "Please explain your problem in a little more detail (at least 20 characters, including locality or issue details).",
+        "hi": "कृपया अपनी समस्या का थोड़ा अधिक विवरण दें (कम से कम 20 अक्षर, स्थान या समस्या के विवरण सहित)।",
+        "mr": "कृपया तुमची समस्या थोडी अधिक सविस्तर सांगा (किमान 20 अक्षरे, परिसर किंवा समस्येच्या तपशिलासह).",
+    },
+    "chat_prepared_fallback": {
+        "en": "I saved your complaint description, but could not auto-classify everything. Please pick the category and taluka in the form below.",
+        "hi": "मैंने आपकी शिकायत का विवरण सहेज लिया है, लेकिन सभी जानकारी अपने आप वर्गीकृत नहीं हो सकी। कृपया नीचे श्रेणी और तालुका चुनें।",
+        "mr": "मी तुमचे तक्रार वर्णन जतन केले आहे, पण सर्व तपशील आपोआप वर्गीकृत होऊ शकले नाहीत. कृपया खाली श्रेणी आणि तालुका निवडा.",
+    },
+    "chat_policy_passed": {
+        "en": "All policy questions passed validation. You can now review and confirm your grievance.",
+        "hi": "सभी नीति प्रश्न सत्यापित हो गए हैं। अब आप अपनी शिकायत की समीक्षा और पुष्टि कर सकते हैं।",
+        "mr": "सर्व धोरण प्रश्न यशस्वीपणे तपासले गेले आहेत. आता तुम्ही तक्रारीचे पुनरावलोकन करून पुष्टी करू शकता.",
+    },
+    "chat_policy_invalid": {
+        "en": "Some required policy answers are missing or invalid. Please check the highlighted questions.",
+        "hi": "कुछ आवश्यक नीति उत्तर अधूरे या अमान्य हैं। कृपया चिह्नित प्रश्नों की जाँच करें।",
+        "mr": "काही आवश्यक धोरण उत्तरे अपूर्ण किंवा अमान्य आहेत. कृपया चिन्हांकित प्रश्न तपासा.",
+    },
+    "chat_tracking_loading": {
+        "en": "I am retrieving your grievance status...",
+        "hi": "मैं आपकी शिकायत की स्थिति प्राप्त कर रहा हूँ...",
+        "mr": "मी तुमच्या तक्रारीची स्थिती तपासत आहे...",
+    },
+    "chat_tracking_not_found": {
+        "en": "I could not find that grievance. Please check the tracking number and try again.",
+        "hi": "मुझे वह शिकायत नहीं मिली। कृपया ट्रैकिंग नंबर जाँचकर फिर से प्रयास करें।",
+        "mr": "मला ती तक्रार सापडली नाही. कृपया ट्रॅकिंग क्रमांक तपासून पुन्हा प्रयत्न करा.",
+    },
 }
 
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
@@ -166,6 +201,88 @@ def build_submission_confirmation_text(
         parts.append(f"Department: {clean_dept}.")
     if has_sla:
         parts.append(f"Official SLA target: {sla_days} day(s).")
+    return " ".join(parts)
+
+
+# Display-only Hindi/Marathi category names mirroring frontend/src/i18n/masterLabels.ts.
+_CATEGORY_LABELS_LOCALIZED: dict[str, dict[str, str]] = {
+    "C001": {"hi": "सड़कें और बुनियादी ढांचा", "mr": "रस्ते आणि पायाभूत सुविधा"},
+    "C002": {"hi": "सड़कें और बुनियादी ढांचा", "mr": "रस्ते आणि पायाभूत सुविधा"},
+    "C003": {"hi": "जल आपूर्ति", "mr": "पाणीपुरवठा"},
+    "C004": {"hi": "जल आपूर्ति", "mr": "पाणीपुरवठा"},
+    "C005": {"hi": "जल आपूर्ति", "mr": "पाणीपुरवठा"},
+    "C006": {"hi": "स्वच्छता और कचरा प्रबंधन", "mr": "स्वच्छता आणि कचरा व्यवस्थापन"},
+    "C007": {"hi": "स्वच्छता और कचरा प्रबंधन", "mr": "स्वच्छता आणि कचरा व्यवस्थापन"},
+    "C008": {"hi": "जल निकासी और बाढ़", "mr": "निचरा आणि पूर"},
+    "C009": {"hi": "स्ट्रीट लाइट और बिजली", "mr": "पथदिवे आणि वीज"},
+    "C010": {"hi": "स्ट्रीट लाइट और बिजली", "mr": "पथदिवे आणि वीज"},
+    "C011": {"hi": "सार्वजनिक स्वास्थ्य सेवाएं", "mr": "सार्वजनिक आरोग्य सेवा"},
+    "C012": {"hi": "सार्वजनिक स्वास्थ्य सेवाएं", "mr": "सार्वजनिक आरोग्य सेवा"},
+    "C013": {"hi": "राजस्व और भूमि अभिलेख", "mr": "महसूल आणि भूमी अभिलेख"},
+    "C014": {"hi": "राजस्व और भूमि अभिलेख", "mr": "महसूल आणि भूमी अभिलेख"},
+    "C015": {"hi": "ग्रामीण नागरिक सेवाएं", "mr": "ग्रामीण नागरी सेवा"},
+    "C016": {"hi": "नगर नागरिक सेवाएं", "mr": "नगर नागरी सेवा"},
+    "C019": {"hi": "सामाजिक कल्याण", "mr": "सामाजिक कल्याण"},
+    "C020": {"hi": "शिक्षा", "mr": "शिक्षण"},
+    "C021": {"hi": "परिवहन", "mr": "वाहतूक"},
+    "C022": {"hi": "कृषि", "mr": "कृषी"},
+    "C023": {"hi": "कृषि", "mr": "कृषी"},
+    "C024": {"hi": "पशुपालन", "mr": "पशुसंवर्धन"},
+    "C025": {"hi": "खाद्य और नागरिक आपूर्ति", "mr": "अन्न आणि नागरी पुरवठा"},
+    "C027": {"hi": "आपदा प्रबंधन", "mr": "आपत्ती व्यवस्थापन"},
+    "C028": {"hi": "जिला समन्वय", "mr": "जिल्हा समन्वय"},
+    "C029": {"hi": "जिला समन्वय", "mr": "जिल्हा समन्वय"},
+}
+
+
+def build_draft_summary_text(
+    *,
+    language: str,
+    category_id: str,
+    category_name: str,
+    department_name: str,
+    taluka_name: str | None = None,
+) -> str:
+    """Build safe spoken draft summary strictly from authoritative master fields.
+
+    Never includes raw citizen title, description, address, or evidence.
+    Preserves official department proper nouns and avoids duplicate 'Nanded, Nanded'.
+    """
+    lang, _ = normalize_tts_language(language)
+    localized_cat = _CATEGORY_LABELS_LOCALIZED.get(category_id, {}).get(lang, category_name.strip())
+    clean_dept = department_name.strip()
+    clean_taluka = taluka_name.strip() if isinstance(taluka_name, str) and taluka_name.strip() else None
+
+    if lang == "mr":
+        parts = [
+            "मी तुमच्या तक्रारीचे तपशील तयार केले आहेत.",
+            f"श्रेणी: {localized_cat} ({clean_dept}).",
+        ]
+        if clean_taluka:
+            loc = "नांदेड जिल्हा" if clean_taluka.casefold() == "nanded" else f"{clean_taluka}, नांदेड जिल्हा"
+            parts.append(f"ठिकाण: {loc}.")
+        parts.append("कृपया खालील सारांश तपासा, बदल करण्यासाठी संपादित करा निवडा आणि पुढे जाण्यासाठी पुष्टी करा.")
+        return " ".join(parts)
+
+    if lang == "hi":
+        parts = [
+            "मैंने आपकी शिकायत का विवरण तैयार कर दिया है।",
+            f"श्रेणी: {localized_cat} ({clean_dept})।",
+        ]
+        if clean_taluka:
+            loc = "नांदेड जिला" if clean_taluka.casefold() == "nanded" else f"{clean_taluka}, नांदेड जिला"
+            parts.append(f"स्थान: {loc}।")
+        parts.append("कृपया नीचे दिया गया सारांश देखें, बदलने के लिए संपादित करें चुनें और आगे बढ़ने के लिए पुष्टि करें।")
+        return " ".join(parts)
+
+    parts = [
+        "I have prepared your grievance details.",
+        f"Category: {category_name.strip()} ({clean_dept}).",
+    ]
+    if clean_taluka:
+        loc = "Nanded District" if clean_taluka.casefold() == "nanded" else f"{clean_taluka}, Nanded District"
+        parts.append(f"Location: {loc}.")
+    parts.append("Please review the summary below, click Edit if you want to change anything, and confirm to continue.")
     return " ".join(parts)
 
 

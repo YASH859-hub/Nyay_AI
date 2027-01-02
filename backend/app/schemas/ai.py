@@ -298,7 +298,13 @@ class AISpeechSynthesizeRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    kind: Literal["ui_message", "grievance_title", "resolution_summary", "submission_confirmation"]
+    kind: Literal[
+        "ui_message",
+        "grievance_title",
+        "resolution_summary",
+        "submission_confirmation",
+        "draft_summary",
+    ]
     language: PreferredLanguage | None = None
     message_key: (
         Literal[
@@ -307,20 +313,47 @@ class AISpeechSynthesizeRequest(BaseModel):
             "resolution_decision_prompt",
             "voice_captured",
             "voice_captured_segment",
+            "chat_analyzing",
+            "chat_more_detail",
+            "chat_prepared_fallback",
+            "chat_policy_passed",
+            "chat_policy_invalid",
+            "chat_tracking_loading",
+            "chat_tracking_not_found",
         ]
         | None
     ) = None
     grievance_id: UUID | None = None
+    category_id: str | None = Field(default=None, min_length=1, max_length=64)
+    taluka_name: str | None = Field(default=None, min_length=1, max_length=100)
 
     @model_validator(mode="after")
     def validate_source_fields(self) -> "AISpeechSynthesizeRequest":
         if self.kind == "ui_message":
-            if self.message_key is None or self.grievance_id is not None:
-                raise ValueError("ui_message requires message_key and forbids grievance_id.")
+            if (
+                self.message_key is None
+                or self.grievance_id is not None
+                or self.category_id is not None
+                or self.taluka_name is not None
+            ):
+                raise ValueError("ui_message requires message_key only.")
             if self.language is None:
                 raise ValueError("ui_message requires language.")
+        elif self.kind == "draft_summary":
+            if (
+                self.category_id is None
+                or self.language is None
+                or self.grievance_id is not None
+                or self.message_key is not None
+            ):
+                raise ValueError("draft_summary requires category_id and language.")
         else:
-            if self.grievance_id is None or self.message_key is not None:
+            if (
+                self.grievance_id is None
+                or self.message_key is not None
+                or self.category_id is not None
+                or self.taluka_name is not None
+            ):
                 raise ValueError(f"{self.kind} requires grievance_id and forbids message_key.")
         return self
 

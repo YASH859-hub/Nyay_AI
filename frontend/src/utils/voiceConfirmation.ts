@@ -1,3 +1,4 @@
+import { getLocalizedCategoryLabel } from "../i18n/masterLabels";
 import { translations, type Language } from "../i18n/translations";
 
 export type VoiceCapturedMessageKey = "voice_captured" | "voice_captured_segment";
@@ -115,4 +116,84 @@ export function buildSubmissionConfirmationText(params: {
   }
 
   return { text: parts.join(" "), language: lang };
+}
+
+const SENSITIVE_CATEGORY_IDS = new Set(["C017", "C018", "C026", "C030"]);
+
+export function isSensitiveDraftCategory(categoryId?: string | null): boolean {
+  if (!categoryId) return false;
+  return SENSITIVE_CATEGORY_IDS.has(categoryId.trim().toUpperCase());
+}
+
+/**
+ * Format taluka + district cleanly in the requested language without repeating
+ * "Nanded, Nanded" when the taluka itself is Nanded.
+ */
+export function buildDraftSummaryLocationLabel(
+  talukaName: string,
+  language: Language,
+  locationDescription?: string | null,
+): string {
+  const cleanTaluka = talukaName.trim();
+  const district = translations[language].districtLabel;
+  const base =
+    cleanTaluka.toLowerCase() === "nanded"
+      ? district
+      : `${cleanTaluka}, ${district}`;
+  const cleanDesc = locationDescription?.trim();
+  return cleanDesc ? `${base} — ${cleanDesc}` : base;
+}
+
+/**
+ * Build citizen-visible draft summary text with localized category labels and
+ * accurate proper nouns (department name, taluka), avoiding "Nanded, Nanded".
+ */
+export function buildDraftSummaryDisplayText(params: {
+  language: Language;
+  title?: string | null;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  subcategory?: string | null;
+  departmentName?: string | null;
+  talukaName?: string | null;
+  locationDescription?: string | null;
+  clarificationQuestion?: string | null;
+}): string {
+  const copy = translations[params.language];
+  const lines: string[] = [];
+
+  if (params.title?.trim()) {
+    lines.push(`${copy.submitTitleLabel}: ${params.title.trim()}`);
+  }
+  if (params.categoryName?.trim() || params.categoryId?.trim()) {
+    const locCat = params.categoryId
+      ? getLocalizedCategoryLabel(
+          params.categoryId,
+          params.categoryName || params.categoryId,
+          params.subcategory || "",
+          params.language,
+        )
+      : { category: params.categoryName || "", subcategory: params.subcategory || "" };
+    const catText = locCat.subcategory
+      ? `${locCat.category} — ${locCat.subcategory}`
+      : locCat.category;
+    const deptSuffix = params.departmentName?.trim()
+      ? ` (${params.departmentName.trim()})`
+      : "";
+    lines.push(`${copy.category}: ${catText}${deptSuffix}`);
+  }
+  if (params.talukaName?.trim()) {
+    const locText = buildDraftSummaryLocationLabel(
+      params.talukaName,
+      params.language,
+      params.locationDescription,
+    );
+    lines.push(`${copy.location}: ${locText}`);
+  }
+
+  const extraHint = params.clarificationQuestion?.trim()
+    ? ` ${params.clarificationQuestion.trim()}`
+    : ` ${copy.chatPreparedReviewHint}`;
+
+  return `${copy.chatPreparedPrefix}\n${lines.join(" • ")}.${extraHint}`;
 }

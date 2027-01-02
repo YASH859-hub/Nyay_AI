@@ -30,8 +30,10 @@ import type {
 } from "../../../api/citizen";
 import { translations, type Language } from "../../../i18n/translations";
 import {
+  buildDraftSummaryDisplayText,
   buildSubmissionConfirmationText,
   buildVoiceCapturedConfirmation,
+  isSensitiveDraftCategory,
   localizeStatusLabel,
   normalizeDetectedVoiceLanguage,
 } from "../../../utils/voiceConfirmation";
@@ -560,7 +562,11 @@ export default function CitizenChatWorkspace() {
     if (trackingMatch) {
       const trackingNumber = trackingMatch[1];
       try {
-        addAssistantMessage(respCopy.chatTrackingLoading, respLang);
+        addAssistantMessage(respCopy.chatTrackingLoading, respLang, {
+          kind: "ui_message",
+          messageKey: "chat_tracking_loading",
+          language: respLang,
+        });
         const detailResponse = await citizenApi.trackGrievance(trackingNumber);
         const grievance = detailResponse.data;
         const timelineResponse = await citizenApi.getTimeline(
@@ -579,7 +585,11 @@ export default function CitizenChatWorkspace() {
           gLang,
         );
       } catch {
-        addAssistantMessage(respCopy.chatTrackingNotFound, respLang);
+        addAssistantMessage(respCopy.chatTrackingNotFound, respLang, {
+          kind: "ui_message",
+          messageKey: "chat_tracking_not_found",
+          language: respLang,
+        });
       }
       return;
     }
@@ -587,41 +597,53 @@ export default function CitizenChatWorkspace() {
     form.setDescription(text);
 
     if (text.length < 20) {
-      addAssistantMessage(respCopy.chatMoreDetail, respLang);
+      addAssistantMessage(respCopy.chatMoreDetail, respLang, {
+        kind: "ui_message",
+        messageKey: "chat_more_detail",
+        language: respLang,
+      });
       return;
     }
 
-    addAssistantMessage(respCopy.chatAnalyzing, respLang);
+    addAssistantMessage(respCopy.chatAnalyzing, respLang, {
+      kind: "ui_message",
+      messageKey: "chat_analyzing",
+      language: respLang,
+    });
     const outcome = await form.analyzeWithAi(text, respLang);
 
-    const summaryLines: string[] = [];
-    if (outcome.title) summaryLines.push(`${respCopy.submitTitleLabel}: ${outcome.title}`);
-    if (outcome.categoryName) {
-      summaryLines.push(
-        `${respCopy.category}: ${outcome.categoryName}${
-          outcome.departmentName ? ` (${outcome.departmentName})` : ""
-        }`,
-      );
-    }
-    if (outcome.talukaName) {
-      summaryLines.push(
-        `${respCopy.location}: ${outcome.talukaName}, Nanded${
-          outcome.locationDescription ? ` — ${outcome.locationDescription}` : ""
-        }`,
-      );
-    }
-
-    if (summaryLines.length > 0) {
-      const extraHint =
-        outcome.clarificationQuestions.length > 0
-          ? ` ${outcome.clarificationQuestions[0]}`
-          : ` ${respCopy.chatPreparedReviewHint}`;
+    if (outcome.title || outcome.categoryName || outcome.talukaName) {
+      const summaryText = buildDraftSummaryDisplayText({
+        language: respLang,
+        title: outcome.title,
+        categoryId: outcome.categoryId,
+        categoryName: outcome.categoryName,
+        subcategory: outcome.subcategory,
+        departmentName: outcome.departmentName,
+        talukaName: outcome.talukaName,
+        locationDescription: outcome.locationDescription,
+        clarificationQuestion: outcome.clarificationQuestions[0],
+      });
+      const safeDraftSpeechSource: CitizenSpeechSource | undefined =
+        outcome.categoryId && !isSensitiveDraftCategory(outcome.categoryId)
+          ? {
+              kind: "draft_summary",
+              categoryId: outcome.categoryId,
+              talukaName: outcome.talukaName ?? null,
+              language: respLang,
+            }
+          : undefined;
       addAssistantMessage(
-        `${respCopy.chatPreparedPrefix}\n${summaryLines.join(" • ")}.${extraHint}`,
+        summaryText,
         outcome.clarificationQuestions.length > 0 ? undefined : respLang,
+        safeDraftSpeechSource,
       );
     } else if (outcome.errorMessage) {
-      addAssistantMessage(respCopy.chatPreparedFallback, respLang);
+      addAssistantMessage(respCopy.chatPreparedFallback, respLang, {
+        kind: "ui_message",
+        messageKey: "chat_prepared_fallback",
+        language: respLang,
+      });
     }
 
     // Show clean summary view when all key fields were auto-filled; open editor if anything is missing.
@@ -646,9 +668,17 @@ export default function CitizenChatWorkspace() {
         response.data.missing_fields.length > 0 ||
         response.data.invalid_fields.length > 0
       ) {
-        addAssistantMessage(respCopy.chatPolicyInvalid, respLang);
+        addAssistantMessage(respCopy.chatPolicyInvalid, respLang, {
+          kind: "ui_message",
+          messageKey: "chat_policy_invalid",
+          language: respLang,
+        });
       } else {
-        addAssistantMessage(respCopy.chatPolicyPassed, respLang);
+        addAssistantMessage(respCopy.chatPolicyPassed, respLang, {
+          kind: "ui_message",
+          messageKey: "chat_policy_passed",
+          language: respLang,
+        });
       }
     } catch {
       setError("Policy evaluation failed. Please try again.");

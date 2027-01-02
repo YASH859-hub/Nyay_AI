@@ -6,6 +6,7 @@ import { LanguageProvider } from "../src/i18n/LanguageContext";
 import { translations, type Language } from "../src/i18n/translations";
 import { resolveTextSpeechLanguage } from "../src/utils/speechSynthesis";
 import {
+  buildDraftSummaryDisplayText,
   buildSubmissionConfirmationText,
   buildVoiceCapturedConfirmation,
 } from "../src/utils/voiceConfirmation";
@@ -579,5 +580,92 @@ test("Post-submit confirmation SpeakButton speaks Hindi/Marathi via Sarvam sourc
     assert.doesNotMatch(html, WARNING_COLOR_RE);
     assert.doesNotMatch(html, /role="status"/);
     assert.doesNotMatch(html, /translation|अनुवाद|भाषांतर/i);
+  });
+});
+
+test("Screenshot reproduction: Marathi and Hindi analysis/summary bubbles stay enabled via safe TTS and sensitive draft falls back cleanly", () => {
+  const enUsOnly = [
+    {
+      name: "Microsoft David - English (United States)",
+      lang: "en-US",
+      voiceURI: "david-us",
+      localService: true,
+    } as SpeechSynthesisVoice,
+  ];
+
+  for (const lang of ["mr", "hi"] as const) {
+    // 1. "तुमच्या तक्रारीचे विश्लेषण..." bubble stays enabled with ui_message chat_analyzing
+    withSpeechEnv(lang, enUsOnly, () => {
+      const html = renderToStaticMarkup(
+        <LanguageProvider>
+          <SpeakButton
+            compact
+            language={lang}
+            preferredLanguage={lang}
+            speechSource={{
+              kind: "ui_message",
+              messageKey: "chat_analyzing",
+              language: lang,
+            }}
+            text={translations[lang].chatAnalyzing}
+          />
+        </LanguageProvider>,
+      );
+      assert.doesNotMatch(html, /disabled=""/);
+      assert.doesNotMatch(html, /Microsoft David/);
+      assert.doesNotMatch(html, WARNING_COLOR_RE);
+      assert.doesNotMatch(html, /role="status"/);
+    });
+
+    // 2. Draft summary bubble stays enabled with master-grounded draft_summary source
+    const summaryText = buildDraftSummaryDisplayText({
+      language: lang,
+      title: lang === "mr" ? "नांदेड स्टेशनजवळ एक पाण्याची पाईप फुटली आहे." : "पाइपलाइन फट गई है।",
+      categoryId: "C003",
+      categoryName: "Water Supply",
+      subcategory: "Pipeline Leakage",
+      departmentName: "Water Supply Department",
+      talukaName: "Nanded",
+    });
+    withSpeechEnv(lang, enUsOnly, () => {
+      const html = renderToStaticMarkup(
+        <LanguageProvider>
+          <SpeakButton
+            compact
+            language={lang}
+            preferredLanguage={lang}
+            speechSource={{
+              kind: "draft_summary",
+              categoryId: "C003",
+              talukaName: "Nanded",
+              language: lang,
+            }}
+            text={summaryText}
+          />
+        </LanguageProvider>,
+      );
+      assert.doesNotMatch(html, /disabled=""/);
+      assert.doesNotMatch(html, /Microsoft David/);
+      assert.doesNotMatch(html, WARNING_COLOR_RE);
+      assert.doesNotMatch(html, /role="status"/);
+    });
+  }
+
+  // 3. Honest no-audio fallback when sensitive draft omits speechSource and device has no mr/hi voice
+  withSpeechEnv("mr", enUsOnly, () => {
+    const html = renderToStaticMarkup(
+      <LanguageProvider>
+        <SpeakButton
+          compact
+          language="mr"
+          preferredLanguage="mr"
+          text="मी तुमच्या तक्रारीचे तपशील तयार केले आहेत."
+        />
+      </LanguageProvider>,
+    );
+    assert.match(html, /disabled=""/);
+    assert.doesNotMatch(html, /Microsoft David/);
+    assert.doesNotMatch(html, WARNING_COLOR_RE);
+    assert.doesNotMatch(html, /role="status"/);
   });
 });

@@ -489,6 +489,19 @@
         "additionalProperties": false,
         "description": "Strict allowlisted TTS source request (never accepts arbitrary free-form text or evidence).",
         "properties": {
+          "category_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
           "grievance_id": {
             "anyOf": [
               {
@@ -506,7 +519,8 @@
               "ui_message",
               "grievance_title",
               "resolution_summary",
-              "submission_confirmation"
+              "submission_confirmation",
+              "draft_summary"
             ],
             "title": "Kind",
             "type": "string"
@@ -529,7 +543,14 @@
                   "voice_intake_hint",
                   "resolution_decision_prompt",
                   "voice_captured",
-                  "voice_captured_segment"
+                  "voice_captured_segment",
+                  "chat_analyzing",
+                  "chat_more_detail",
+                  "chat_prepared_fallback",
+                  "chat_policy_passed",
+                  "chat_policy_invalid",
+                  "chat_tracking_loading",
+                  "chat_tracking_not_found"
                 ],
                 "type": "string"
               },
@@ -538,6 +559,19 @@
               }
             ],
             "title": "Message Key"
+          },
+          "taluka_name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taluka Name"
           }
         },
         "required": [

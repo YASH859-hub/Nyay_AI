@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveTextSpeechLanguage } from "../src/utils/speechSynthesis.js";
 import {
+  buildDraftSummaryDisplayText,
   buildSubmissionConfirmationText,
   buildVoiceCapturedConfirmation,
+  isSensitiveDraftCategory,
   localizeStatusLabel,
   normalizeDetectedVoiceLanguage,
 } from "../src/utils/voiceConfirmation.js";
@@ -189,4 +191,55 @@ test("buildSubmissionConfirmationText produces genuine Hindi, Marathi, and Engli
   );
   assert.equal(untranslated.contentLanguage, "en");
   assert.equal(untranslated.translationMissing, true);
+});
+
+test("buildDraftSummaryDisplayText localizes category/district in mr/hi/en and avoids Nanded, Nanded", () => {
+  const mrSummary = buildDraftSummaryDisplayText({
+    language: "mr",
+    title: "नांदेड स्टेशनजवळ एक पाण्याची पाईप फुटली आहे.",
+    categoryId: "C003",
+    categoryName: "Water Supply",
+    subcategory: "Pipeline Leakage",
+    departmentName: "Water Supply Department",
+    talukaName: "Nanded",
+  });
+  assert.match(mrSummary, /पाणीपुरवठा — पाइपलाइन गळती \(Water Supply Department\)/);
+  assert.match(mrSummary, /ठिकाण: नांदेड जिल्हा/);
+  assert.doesNotMatch(mrSummary, /Nanded, Nanded/);
+  assert.doesNotMatch(mrSummary, /श्रेणी: Water Supply/);
+  assert.equal(resolveTextSpeechLanguage(mrSummary, "mr").contentLanguage, "mr");
+  assert.equal(resolveTextSpeechLanguage(mrSummary, "mr").translationMissing, false);
+
+  const hiSummary = buildDraftSummaryDisplayText({
+    language: "hi",
+    title: "हदगाव में पानी की पाइपलाइन फट गई है।",
+    categoryId: "C003",
+    categoryName: "Water Supply",
+    subcategory: "Pipeline Leakage",
+    departmentName: "Water Supply Department",
+    talukaName: "Hadgaon",
+  });
+  assert.match(hiSummary, /जल आपूर्ति — पाइपलाइन लीकेज \(Water Supply Department\)/);
+  assert.match(hiSummary, /स्थान: Hadgaon, नांदेड जिला/);
+  assert.equal(resolveTextSpeechLanguage(hiSummary, "hi").contentLanguage, "hi");
+  assert.equal(resolveTextSpeechLanguage(hiSummary, "hi").translationMissing, false);
+
+  const enSummary = buildDraftSummaryDisplayText({
+    language: "en",
+    title: "Water pipe burst near Nanded station.",
+    categoryId: "C003",
+    categoryName: "Water Supply",
+    subcategory: "Pipeline Leakage",
+    departmentName: "Water Supply Department",
+    talukaName: "Nanded",
+  });
+  assert.match(enSummary, /Water Supply — Pipeline Leakage \(Water Supply Department\)/);
+  assert.match(enSummary, /Location: Nanded District/);
+  assert.doesNotMatch(enSummary, /Nanded, Nanded/);
+
+  assert.equal(isSensitiveDraftCategory("C017"), true);
+  assert.equal(isSensitiveDraftCategory("C018"), true);
+  assert.equal(isSensitiveDraftCategory("C026"), true);
+  assert.equal(isSensitiveDraftCategory("C030"), true);
+  assert.equal(isSensitiveDraftCategory("C003"), false);
 });
