@@ -236,6 +236,24 @@ export type EvidenceComparisonResponse = {
   resolution_cycles: EvidenceComparisonCycleResponse[];
 };
 
+export type EvidenceAssessmentPairResponse = {
+  before_attachment_id: string;
+  after_attachment_id: string;
+  assessment: string;
+  possible_reuse: boolean;
+  location_consistency: string;
+  timestamp_consistency: string;
+  quality_observations: string[];
+  observations: string[];
+  repair_proven: boolean;
+  officer_note: string | null;
+};
+
+export type EvidenceAssessmentResponse = {
+  grievance_id: string;
+  pairs: EvidenceAssessmentPairResponse[];
+};
+
 export type StaffQueueParams = {
   page?: number;
   page_size?: number;
@@ -449,6 +467,11 @@ export const staffApi = {
   getEvidenceComparison: (grievanceId: string) =>
     api.get<EvidenceComparisonResponse>(
       `/grievances/${encodeURIComponent(grievanceId)}/evidence-comparison`,
+    ),
+
+  getEvidenceAssessment: (grievanceId: string) =>
+    api.get<EvidenceAssessmentResponse>(
+      `/staff/grievances/${encodeURIComponent(grievanceId)}/evidence-assessment`,
     ),
 
   uploadResolutionEvidence: (

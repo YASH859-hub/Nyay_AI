@@ -1006,6 +1006,62 @@ export default function CitizenChatWorkspace() {
                   });
                 }}
               />
+              {form.draftRestored && (
+                <div
+                  role="status"
+                  style={{
+                    marginTop: 12,
+                    padding: "10px 14px",
+                    borderRadius: 10,
+                    background: "#eff6ff",
+                    border: "1px solid #bfdbfe",
+                    color: "#1e40af",
+                    fontSize: 13,
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 10,
+                  }}
+                >
+                  <span>
+                    Saved draft resumed automatically with the same submission key (zero duplicates).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={form.dismissDraftRestored}
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      color: "#1e40af",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+              {(!form.isOnline || form.pendingOfflineSubmit) && (
+                <div
+                  role="status"
+                  style={{
+                    marginTop: 12,
+                    padding: "12px 14px",
+                    borderRadius: 10,
+                    background: "#fffbeb",
+                    border: "1px solid #fde68a",
+                    color: "#92400e",
+                    fontSize: 13,
+                  }}
+                >
+                  <strong>
+                    {!form.isOnline
+                      ? "Offline — Submission Queued:"
+                      : "Reconnected — Retrying Queued Submission:"}
+                  </strong>{" "}
+                  Your grievance is saved locally and will automatically submit once internet is back, creating exactly one tracking number.
+                </div>
+              )}
               {form.submitError && (
                 <p className="saathi-error" role="alert">
                   {form.submitError}

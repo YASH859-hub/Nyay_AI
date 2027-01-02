@@ -74,6 +74,7 @@ export default function OfficerDashboard() {
 
   const [items, setItems] = useState<StaffGrievanceQueueItem[]>([]);
   const [totalItems, setTotalItems] = useState(0);
+  const [resolvedClosedTotal, setResolvedClosedTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -85,10 +86,14 @@ export default function OfficerDashboard() {
     setError("");
 
     try {
-      const firstResponse = await staffApi.getAssignedToMe({
-        page: 1,
-        page_size: 100,
-      });
+      const [firstResponse, resolvedRes, closedRes] = await Promise.all([
+        staffApi.getAssignedToMe({
+          page: 1,
+          page_size: 100,
+        }),
+        staffApi.getStaffQueue({ status: "RESOLVED", page: 1, page_size: 1 }).catch(() => null),
+        staffApi.getStaffQueue({ status: "CLOSED", page: 1, page_size: 1 }).catch(() => null),
+      ]);
       const firstData = firstResponse.data;
       const allItems = [...firstData.items];
       for (let page = 2; page <= firstData.total_pages; page += 1) {
@@ -118,9 +123,13 @@ export default function OfficerDashboard() {
       }
       setItems(allItems);
       setTotalItems(firstData.total_items);
+      setResolvedClosedTotal(
+        (resolvedRes?.data.total_items ?? 0) + (closedRes?.data.total_items ?? 0),
+      );
     } catch {
       setItems([]);
       setTotalItems(0);
+      setResolvedClosedTotal(0);
       setError(t("assignedQueueLoadError"));
     } finally {
       setLoading(false);
@@ -141,9 +150,12 @@ export default function OfficerDashboard() {
       (item) => item.status === "IN_PROGRESS"
     ).length;
 
-    const resolved = items.filter(
-      (item) => item.status === "RESOLVED" || item.status === "CLOSED"
-    ).length;
+    const resolved = Math.max(
+      resolvedClosedTotal,
+      items.filter(
+        (item) => item.status === "RESOLVED" || item.status === "CLOSED"
+      ).length,
+    );
 
     const overdue = items.filter((item) => item.is_overdue).length;
 
@@ -156,7 +168,7 @@ export default function OfficerDashboard() {
     const withinSla = items.length - overdue - dueSoon;
 
     return { pending, inProgress, resolved, overdue, dueSoon, withinSla };
-  }, [items]);
+  }, [items, resolvedClosedTotal]);
 
   const urgentItems = useMemo(
     () =>
