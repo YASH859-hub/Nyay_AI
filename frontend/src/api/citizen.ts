@@ -237,6 +237,11 @@ export type CitizenSpeechSource =
       kind: "resolution_summary";
       grievanceId: string;
       language?: Language;
+    }
+  | {
+      kind: "submission_confirmation";
+      grievanceId: string;
+      language?: Language;
     };
 
 export type CitizenSpeechSynthesizeResponse = {

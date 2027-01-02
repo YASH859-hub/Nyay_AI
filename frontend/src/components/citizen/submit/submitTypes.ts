@@ -43,6 +43,9 @@ export type SubmittedReceipt = {
   grievanceId: string;
   trackingNumber: string;
   status: string;
+  departmentName?: string;
+  originalLanguage?: Language;
+  isSensitive?: boolean;
   slaDays?: number;
   slaDueAt?: string;
   uploadedEvidenceCount: number;

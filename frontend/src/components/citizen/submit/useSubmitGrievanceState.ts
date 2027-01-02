@@ -16,6 +16,7 @@ import {
   TITLE_MIN_LENGTH,
   type SelectedEvidenceItem,
   type SubmitFormState,
+  type SubmittedReceipt,
   type SubmitStep,
   type SubmitValidationErrors,
 } from "./submitTypes";
@@ -198,6 +199,8 @@ function createInitialState(language: "en" | "hi" | "mr"): SubmitFormState {
 
 export function useSubmitGrievanceState() {
   const { language, t } = useLanguage();
+  const [languageOverride, setLanguageOverride] = useState<"en" | "hi" | "mr" | null>(null);
+  const effectiveLanguage = languageOverride ?? language;
   const [step, setStep] = useState<SubmitStep>("form");
   const [state, setState] = useState<SubmitFormState>(() =>
     createInitialState(language),
@@ -282,8 +285,12 @@ export function useSubmitGrievanceState() {
     return unsubscribe;
   }, []);
 
-  async function analyzeWithAi(overrideText?: string): Promise<AnalyzeIntakeOutcome> {
+  async function analyzeWithAi(
+    overrideText?: string,
+    overrideLocale?: "en" | "hi" | "mr",
+  ): Promise<AnalyzeIntakeOutcome> {
     const rawText = (overrideText ?? state.description).trim();
+    const requestLocale = overrideLocale ?? effectiveLanguage;
     if (rawText.length < 5) {
       const msg = t("submitValDesc");
       setAiError(msg);
@@ -303,7 +310,7 @@ export function useSubmitGrievanceState() {
     try {
       const response = await citizenApi.analyzeIntake({
         raw_text: rawText,
-        locale: language,
+        locale: requestLocale,
         title: state.title.trim().length >= TITLE_MIN_LENGTH ? state.title.trim() : undefined,
         taluka_hint: explicitTalukaHint,
         suggested_device_taluka: cachedDeviceTaluka,
@@ -747,21 +754,24 @@ export function useSubmitGrievanceState() {
   function continueToReview() {
     if (!validateForm()) return;
     setSubmitError("");
-    setState((prev) => ({ ...prev, language }));
+    setState((prev) => ({ ...prev, language: effectiveLanguage }));
     setStep("review");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  async function submitGrievance() {
+  async function submitGrievance(
+    overrideLanguage?: "en" | "hi" | "mr",
+  ): Promise<SubmittedReceipt | null> {
     if (!state.confirmed) {
       setErrors((prev) => ({ ...prev, confirmation: t("submitValConfirmation") }));
-      return;
+      return null;
     }
     if (!state.aiDraft?.categoryId) {
       setErrors((prev) => ({ ...prev, category: t("submitValCategory") }));
-      return;
+      return null;
     }
 
+    const submitLanguage = overrideLanguage ?? effectiveLanguage;
     setSubmitting(true);
     setSubmitError("");
     try {
@@ -771,7 +781,7 @@ export function useSubmitGrievanceState() {
           description: state.description.trim(),
           category_id: state.aiDraft.categoryId,
           taluka_name: state.location.talukaName,
-          original_language: language,
+          original_language: submitLanguage,
           location_description: state.location.locationDescription.trim() || null,
           ...(policyContext ? {
             policy_revision: policyContext.revision,
@@ -784,6 +794,10 @@ export function useSubmitGrievanceState() {
         grievance_id: string;
         tracking_number: string;
         status: string;
+        department_name?: string;
+        original_language?: "en" | "hi" | "mr";
+        is_sensitive?: boolean;
+        identity_hiding?: boolean;
         sla_days?: number;
         sla_due_at?: string;
       };
@@ -803,22 +817,29 @@ export function useSubmitGrievanceState() {
         }
       }
 
+      const receipt: SubmittedReceipt = {
+        grievanceId: data.grievance_id,
+        trackingNumber: data.tracking_number,
+        status: data.status,
+        departmentName: data.department_name ?? (state.aiDraft?.departmentName || undefined),
+        originalLanguage: data.original_language ?? submitLanguage,
+        isSensitive: Boolean(data.is_sensitive || data.identity_hiding),
+        slaDays: data.sla_days ?? state.aiDraft?.slaDays,
+        slaDueAt: data.sla_due_at,
+        uploadedEvidenceCount,
+        failedEvidenceCount,
+      };
       setState((prev) => ({
         ...prev,
-        receipt: {
-          grievanceId: data.grievance_id,
-          trackingNumber: data.tracking_number,
-          status: data.status,
-          slaDays: data.sla_days,
-          slaDueAt: data.sla_due_at,
-          uploadedEvidenceCount,
-          failedEvidenceCount,
-        },
+        language: receipt.originalLanguage ?? submitLanguage,
+        receipt,
       }));
       setStep("receipt");
       window.scrollTo({ top: 0, behavior: "smooth" });
+      return receipt;
     } catch {
       setSubmitError("We could not submit your grievance. Please check your details and try again.");
+      return null;
     } finally {
       setSubmitting(false);
     }
@@ -827,6 +848,7 @@ export function useSubmitGrievanceState() {
   function resetAll() {
     urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     urlsRef.current = [];
+    setLanguageOverride(null);
     setState(createInitialState(language));
     setPolicyContext(null);
     setErrors({});
@@ -841,7 +863,13 @@ export function useSubmitGrievanceState() {
     setStep,
     setPolicyContext: (revision: string, answers: Record<string, unknown>) =>
       setPolicyContext({ revision, answers }),
-    state: { ...state, language },
+    setOriginalLanguage: (nextLang: "en" | "hi" | "mr" | null) => {
+      setLanguageOverride(nextLang);
+      if (nextLang) {
+        setState((prev) => ({ ...prev, language: nextLang }));
+      }
+    },
+    state: { ...state, language: effectiveLanguage },
     talukaOptions,
     categories,
     analyzing,

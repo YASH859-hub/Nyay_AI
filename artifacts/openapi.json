@@ -505,7 +505,8 @@
             "enum": [
               "ui_message",
               "grievance_title",
-              "resolution_summary"
+              "resolution_summary",
+              "submission_confirmation"
             ],
             "title": "Kind",
             "type": "string"

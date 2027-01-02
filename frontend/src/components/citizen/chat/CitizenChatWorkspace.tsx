@@ -22,12 +22,19 @@ import type {
   CitizenAIResolutionGuidance,
   CitizenGrievanceDetail,
   CitizenGrievanceSummary,
+  CitizenResolutionSpeechText,
   CitizenSpeechSource,
   CitizenTimelineEvent,
   PolicyEvaluateResponse,
   PolicyIntakeSchemaResponse,
 } from "../../../api/citizen";
-import { buildVoiceCapturedConfirmation } from "../../../utils/voiceConfirmation";
+import { translations, type Language } from "../../../i18n/translations";
+import {
+  buildSubmissionConfirmationText,
+  buildVoiceCapturedConfirmation,
+  localizeStatusLabel,
+  normalizeDetectedVoiceLanguage,
+} from "../../../utils/voiceConfirmation";
 import { useLanguage } from "../../../i18n/LanguageContext";
 import { getLocalizedCategoryLabel } from "../../../i18n/masterLabels";
 import SpeakButton from "../SpeakButton";
@@ -185,7 +192,9 @@ export default function CitizenChatWorkspace() {
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceConsentGranted, setVoiceConsentGranted] = useState(false);
   const [showVoiceConsentBar, setShowVoiceConsentBar] = useState(false);
+  const [voiceDetectedLanguage, setVoiceDetectedLanguage] = useState<Language | null>(null);
   const [isEditingDetails, setIsEditingDetails] = useState(false);
+  const activeResponseLanguage: Language = voiceDetectedLanguage ?? language;
 
   const [permissions, setPermissions] = useState<CitizenPermissionsSnapshot>(() =>
     getCitizenPermissionsSnapshot(),
@@ -209,6 +218,33 @@ export default function CitizenChatWorkspace() {
   const [aiGuidanceLoading, setAiGuidanceLoading] = useState(false);
   const [aiGuidanceError, setAiGuidanceError] = useState("");
   const [aiGuidanceNonce, setAiGuidanceNonce] = useState(0);
+  const [resolutionSpeechText, setResolutionSpeechText] =
+    useState<CitizenResolutionSpeechText | null>(null);
+
+  const selectedResolutionGrievanceId = selectedGrievance?.resolution
+    ? selectedGrievance.grievance_id
+    : "";
+  const selectedResolutionId = selectedGrievance?.resolution?.resolution_id ?? "";
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadSpeechText = async () => {
+      if (!selectedResolutionGrievanceId || !selectedResolutionId) {
+        setResolutionSpeechText(null);
+        return;
+      }
+      try {
+        const res = await citizenApi.getResolutionSpeechText(selectedResolutionGrievanceId);
+        if (!cancelled) setResolutionSpeechText(res.data);
+      } catch {
+        if (!cancelled) setResolutionSpeechText(null);
+      }
+    };
+    void Promise.resolve().then(loadSpeechText);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedResolutionGrievanceId, selectedResolutionId]);
 
   const activeGuidanceGrievanceId =
     selectedGrievance?.grievance_id ||
@@ -436,11 +472,16 @@ export default function CitizenChatWorkspace() {
               setInput((prev) =>
                 prev.trim() ? `${prev.trim()} ${transcript}` : transcript,
               );
+              const detectedLangCode = normalizeDetectedVoiceLanguage(data.language);
+              if (detectedLangCode) {
+                setVoiceDetectedLanguage(detectedLangCode);
+                form.setOriginalLanguage(detectedLangCode);
+              }
               const confirmation = buildVoiceCapturedConfirmation({
                 detectedLanguage: data.language,
                 languageProbability: data.language_probability,
                 languageFallbackUsed: data.language_fallback_used,
-                preferredLanguage: language,
+                preferredLanguage: activeResponseLanguage,
                 stopReason: result.stopReason,
               });
               addAssistantMessage(
@@ -510,6 +551,8 @@ export default function CitizenChatWorkspace() {
     setError("");
 
     // Existing grievance tracking must never enter new-grievance intake.
+    const respLang = activeResponseLanguage;
+    const respCopy = translations[respLang];
     const trackingMatch = text.match(
       /\btrack(?:\s+my\s+grievance)?\s*[:#-]?\s*([A-Za-z0-9-]{5,})/i,
     );
@@ -517,7 +560,7 @@ export default function CitizenChatWorkspace() {
     if (trackingMatch) {
       const trackingNumber = trackingMatch[1];
       try {
-        addAssistantMessage("I am retrieving your grievance status...");
+        addAssistantMessage(respCopy.chatTrackingLoading, respLang);
         const detailResponse = await citizenApi.trackGrievance(trackingNumber);
         const grievance = detailResponse.data;
         const timelineResponse = await citizenApi.getTimeline(
@@ -526,13 +569,17 @@ export default function CitizenChatWorkspace() {
         );
         setSelectedGrievance(grievance);
         setTimeline(timelineResponse.data.items);
+        const gLang = grievance.original_language ?? respLang;
+        const gCopy = translations[gLang];
         addAssistantMessage(
-          `Your grievance ${grievance.tracking_number} is currently ${grievance.status.replaceAll("_", " ")}. Department: ${grievance.department_name}.`,
+          gCopy.chatTrackingStatus
+            .replace("{tracking}", grievance.tracking_number)
+            .replace("{status}", localizeStatusLabel(grievance.status, gLang))
+            .replace("{department}", grievance.department_name),
+          gLang,
         );
       } catch {
-        addAssistantMessage(
-          "I could not find that grievance. Please check the tracking number and try again.",
-        );
+        addAssistantMessage(respCopy.chatTrackingNotFound, respLang);
       }
       return;
     }
@@ -540,27 +587,25 @@ export default function CitizenChatWorkspace() {
     form.setDescription(text);
 
     if (text.length < 20) {
-      addAssistantMessage(
-        "Please explain your problem in a little more detail (at least 20 characters, including locality or issue details).",
-      );
+      addAssistantMessage(respCopy.chatMoreDetail, respLang);
       return;
     }
 
-    addAssistantMessage("Analysing your complaint and preparing your grievance details...");
-    const outcome = await form.analyzeWithAi(text);
+    addAssistantMessage(respCopy.chatAnalyzing, respLang);
+    const outcome = await form.analyzeWithAi(text, respLang);
 
     const summaryLines: string[] = [];
-    if (outcome.title) summaryLines.push(`Title: ${outcome.title}`);
+    if (outcome.title) summaryLines.push(`${respCopy.submitTitleLabel}: ${outcome.title}`);
     if (outcome.categoryName) {
       summaryLines.push(
-        `Category: ${outcome.categoryName}${
+        `${respCopy.category}: ${outcome.categoryName}${
           outcome.departmentName ? ` (${outcome.departmentName})` : ""
         }`,
       );
     }
     if (outcome.talukaName) {
       summaryLines.push(
-        `Location: ${outcome.talukaName}, Nanded${
+        `${respCopy.location}: ${outcome.talukaName}, Nanded${
           outcome.locationDescription ? ` — ${outcome.locationDescription}` : ""
         }`,
       );
@@ -569,15 +614,14 @@ export default function CitizenChatWorkspace() {
     if (summaryLines.length > 0) {
       const extraHint =
         outcome.clarificationQuestions.length > 0
-          ? ` Note: ${outcome.clarificationQuestions[0]}`
-          : " Please review the summary below, click Edit if you want to change anything, and confirm to continue.";
+          ? ` ${outcome.clarificationQuestions[0]}`
+          : ` ${respCopy.chatPreparedReviewHint}`;
       addAssistantMessage(
-        `I have prepared your grievance details:\n${summaryLines.join(" • ")}.${extraHint}`,
+        `${respCopy.chatPreparedPrefix}\n${summaryLines.join(" • ")}.${extraHint}`,
+        outcome.clarificationQuestions.length > 0 ? undefined : respLang,
       );
     } else if (outcome.errorMessage) {
-      addAssistantMessage(
-        "I saved your complaint description, but could not auto-classify everything. Please pick the category and taluka in the form below.",
-      );
+      addAssistantMessage(respCopy.chatPreparedFallback, respLang);
     }
 
     // Show clean summary view when all key fields were auto-filled; open editor if anything is missing.
@@ -596,17 +640,15 @@ export default function CitizenChatWorkspace() {
         answers,
       });
       setEvaluation(response.data);
+      const respLang = activeResponseLanguage;
+      const respCopy = translations[respLang];
       if (
         response.data.missing_fields.length > 0 ||
         response.data.invalid_fields.length > 0
       ) {
-        addAssistantMessage(
-          "Some required policy answers are missing or invalid. Please check the highlighted questions.",
-        );
+        addAssistantMessage(respCopy.chatPolicyInvalid, respLang);
       } else {
-        addAssistantMessage(
-          "All policy questions passed validation. You can now review and confirm your grievance.",
-        );
+        addAssistantMessage(respCopy.chatPolicyPassed, respLang);
       }
     } catch {
       setError("Policy evaluation failed. Please try again.");
@@ -763,9 +805,12 @@ export default function CitizenChatWorkspace() {
               className="saathi-language"
               aria-label="Select language"
               value={language}
-              onChange={(event) =>
-                setLanguage(event.target.value as "en" | "hi" | "mr")
-              }
+              onChange={(event) => {
+                const next = event.target.value as "en" | "hi" | "mr";
+                setVoiceDetectedLanguage(null);
+                form.setOriginalLanguage(null);
+                setLanguage(next);
+              }}
             >
               <option value="en">English</option>
               <option value="hi">हिन्दी</option>
@@ -856,12 +901,48 @@ export default function CitizenChatWorkspace() {
                         border: "1px solid #a7f3d0",
                       }}
                     >
-                      <strong style={{ display: "block", color: "#065f46", marginBottom: 6 }}>
-                        Official Officer Resolution
-                      </strong>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: 8,
+                          marginBottom: 6,
+                        }}
+                      >
+                        <strong style={{ color: "#065f46" }}>
+                          Official Officer Resolution
+                        </strong>
+                        <SpeakButton
+                          compact
+                          showVoiceSelector
+                          language={resolutionSpeechText?.playback_language}
+                          preferredLanguage={selectedGrievance.original_language}
+                          speechSource={
+                            !selectedGrievance.is_sensitive &&
+                            !selectedGrievance.identity_hiding
+                              ? {
+                                  kind: "resolution_summary",
+                                  grievanceId: selectedGrievance.grievance_id,
+                                  language: selectedGrievance.original_language,
+                                }
+                              : undefined
+                          }
+                          text={
+                            resolutionSpeechText?.playback_text ??
+                            selectedGrievance.resolution.public_resolution_summary
+                          }
+                        />
+                      </div>
                       <p style={{ margin: 0, color: "#064e3b" }}>
                         {selectedGrievance.resolution.public_resolution_summary}
                       </p>
+                      {resolutionSpeechText?.translated && (
+                        <small style={{ display: "block", marginTop: 6, color: "#065f46", fontSize: "0.75rem" }}>
+                          Voice playback translated to {resolutionSpeechText.playback_language} ({resolutionSpeechText.translation_provider}). Official text above is unchanged.
+                        </small>
+                      )}
                     </div>
                   )}
 
@@ -869,6 +950,7 @@ export default function CitizenChatWorkspace() {
                     guidance={aiGuidance}
                     loading={aiGuidanceLoading}
                     error={aiGuidanceError}
+                    grievanceLanguage={selectedGrievance.original_language}
                     onRefresh={() => setAiGuidanceNonce((n) => n + 1)}
                   />
 
@@ -899,7 +981,30 @@ export default function CitizenChatWorkspace() {
                   form.setStep("form");
                   setIsEditingDetails(true);
                 }}
-                onSubmit={() => void form.submitGrievance()}
+                onSubmit={() => {
+                  void form.submitGrievance(activeResponseLanguage).then((receipt) => {
+                    if (!receipt) return;
+                    const confirmLang = receipt.originalLanguage ?? activeResponseLanguage;
+                    const confirmation = buildSubmissionConfirmationText({
+                      language: confirmLang,
+                      trackingNumber: receipt.trackingNumber,
+                      status: receipt.status,
+                      departmentName: receipt.departmentName,
+                      slaDays: receipt.slaDays,
+                    });
+                    addAssistantMessage(
+                      confirmation.text,
+                      confirmation.language,
+                      !receipt.isSensitive
+                        ? {
+                            kind: "submission_confirmation",
+                            grievanceId: receipt.grievanceId,
+                            language: confirmation.language,
+                          }
+                        : undefined,
+                    );
+                  });
+                }}
               />
               {form.submitError && (
                 <p className="saathi-error" role="alert">
@@ -915,6 +1020,7 @@ export default function CitizenChatWorkspace() {
                 state={form.state}
                 onReset={() => {
                   form.resetAll();
+                  setVoiceDetectedLanguage(null);
                   schemaKeyRef.current = "";
                   setSchema(null);
                   setAnswers({});
@@ -927,6 +1033,9 @@ export default function CitizenChatWorkspace() {
                 guidance={aiGuidance}
                 loading={aiGuidanceLoading}
                 error={aiGuidanceError}
+                grievanceLanguage={
+                  form.state.receipt.originalLanguage ?? activeResponseLanguage
+                }
                 onRefresh={() => setAiGuidanceNonce((n) => n + 1)}
               />
             </section>

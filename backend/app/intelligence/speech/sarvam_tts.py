@@ -107,6 +107,67 @@ SAFE_UI_MESSAGES: dict[str, dict[str, str]] = {
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
 
+_STATUS_LABELS: dict[str, dict[str, str]] = {
+    "SUBMITTED": {"en": "Submitted", "hi": "दर्ज की गई", "mr": "नोंदवली"},
+    "ASSIGNED": {"en": "Assigned", "hi": "सौंपी गई", "mr": "नियुक्त"},
+    "IN_PROGRESS": {"en": "In Progress", "hi": "प्रगति पर", "mr": "प्रगतीपथावर"},
+    "REOPENED": {"en": "Reopened", "hi": "फिर से खोली गई", "mr": "पुन्हा उघडली"},
+    "RESOLVED": {"en": "Resolved", "hi": "समाधान हुआ", "mr": "निकाली"},
+    "CLOSED": {"en": "Closed", "hi": "बंद", "mr": "बंद"},
+}
+
+
+def build_submission_confirmation_text(
+    *,
+    language: str,
+    tracking_number: str,
+    status: str,
+    department_name: str | None = None,
+    sla_days: int | None = None,
+) -> str:
+    """Build faithful post-submit spoken confirmation from persisted grievance fields only.
+
+    Never invents status, department, deadline, or resolution outcomes.
+    """
+    lang, _ = normalize_tts_language(language)
+    clean_tracking = tracking_number.strip()
+    raw_status = status.strip().upper()
+    localized_status = _STATUS_LABELS.get(raw_status, {}).get(lang, status.strip())
+    clean_dept = department_name.strip() if isinstance(department_name, str) and department_name.strip() else None
+    has_sla = isinstance(sla_days, int) and not isinstance(sla_days, bool) and sla_days > 0
+
+    if lang == "hi":
+        parts = [
+            f"आपकी शिकायत दर्ज कर ली गई है। ट्रैकिंग नंबर {clean_tracking}।",
+            f"स्थिति: {localized_status}।",
+        ]
+        if clean_dept:
+            parts.append(f"विभाग: {clean_dept}।")
+        if has_sla:
+            parts.append(f"आधिकारिक समय सीमा: {sla_days} दिन।")
+        return " ".join(parts)
+
+    if lang == "mr":
+        parts = [
+            f"तुमची तक्रार नोंदवली गेली आहे. ट्रॅकिंग क्रमांक {clean_tracking}.",
+            f"स्थिती: {localized_status}.",
+        ]
+        if clean_dept:
+            parts.append(f"विभाग: {clean_dept}.")
+        if has_sla:
+            parts.append(f"अधिकृत कालमर्यादा: {sla_days} दिवस.")
+        return " ".join(parts)
+
+    parts = [
+        f"Your grievance has been submitted. Tracking number {clean_tracking}.",
+        f"Status: {localized_status}.",
+    ]
+    if clean_dept:
+        parts.append(f"Department: {clean_dept}.")
+    if has_sla:
+        parts.append(f"Official SLA target: {sla_days} day(s).")
+    return " ".join(parts)
+
 
 class TTSUnavailable(Exception):
     """Sanitized failure code for unavailable or rejected server-side TTS."""

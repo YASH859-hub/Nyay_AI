@@ -33,6 +33,7 @@ from ...intelligence.speech.sarvam_tts import (
     LANGUAGE_TO_LOCALE as TTS_LANGUAGE_TO_LOCALE,
     SAFE_UI_MESSAGES,
     TTSUnavailable,
+    build_submission_confirmation_text,
     synthesize_speech,
     text_matches_tts_language,
 )
@@ -513,6 +514,21 @@ async def synthesize_citizen_speech(
                 )
             playback_lang = requested_lang
             safe_text = raw_title
+        elif payload.kind == "submission_confirmation":
+            tracking_number = str(grievance.tracking_number)
+            status_val = str(grievance.status)
+            dept_name = redact_text(str(grievance.department_name)).strip() if getattr(grievance, "department_name", None) else None
+            raw_sla = getattr(grievance, "resolved_sla_days", getattr(grievance, "sla_days", None))
+            sla_days = int(raw_sla) if isinstance(raw_sla, int) and not isinstance(raw_sla, bool) and raw_sla > 0 else None
+            session.close()
+            playback_lang = requested_lang
+            safe_text = build_submission_confirmation_text(
+                language=playback_lang,
+                tracking_number=tracking_number,
+                status=status_val,
+                department_name=dept_name,
+                sla_days=sla_days,
+            )
         else:
             feedback_repo = GrievanceFeedbackRepository(session)
             latest_res = feedback_repo.get_latest_resolution_projection(payload.grievance_id)

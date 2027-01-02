@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveTextSpeechLanguage } from "../src/utils/speechSynthesis.js";
 import {
+  buildSubmissionConfirmationText,
   buildVoiceCapturedConfirmation,
+  localizeStatusLabel,
   normalizeDetectedVoiceLanguage,
 } from "../src/utils/voiceConfirmation.js";
 
@@ -122,4 +124,69 @@ test("buildVoiceCapturedConfirmation handles max_duration segments, fallback, an
     resolveTextSpeechLanguage(fallbackOnMr.text, fallbackOnMr.language).translationMissing,
     false,
   );
+});
+
+test("buildSubmissionConfirmationText produces genuine Hindi, Marathi, and English text without inventing fields", () => {
+  const hi = buildSubmissionConfirmationText({
+    language: "hi",
+    trackingNumber: "NS-2027-000123",
+    status: "SUBMITTED",
+    departmentName: "Water Supply Department",
+    slaDays: 7,
+  });
+  assert.equal(hi.language, "hi");
+  assert.match(hi.text, /आपकी शिकायत दर्ज कर ली गई है/);
+  assert.match(hi.text, /NS-2027-000123/);
+  assert.match(hi.text, /दर्ज की गई/);
+  assert.match(hi.text, /Water Supply Department/);
+  assert.match(hi.text, /7 दिन/);
+  const hiLang = resolveTextSpeechLanguage(hi.text, hi.language);
+  assert.equal(hiLang.contentLanguage, "hi");
+  assert.equal(hiLang.translationMissing, false);
+
+  const mr = buildSubmissionConfirmationText({
+    language: "mr",
+    trackingNumber: "NS-2027-000124",
+    status: "SUBMITTED",
+    departmentName: "Water Supply Department",
+    slaDays: 5,
+  });
+  assert.equal(mr.language, "mr");
+  assert.match(mr.text, /तुमची तक्रार नोंदवली गेली आहे/);
+  assert.match(mr.text, /नोंदवली/);
+  const mrLang = resolveTextSpeechLanguage(mr.text, mr.language);
+  assert.equal(mrLang.contentLanguage, "mr");
+  assert.equal(mrLang.translationMissing, false);
+
+  const en = buildSubmissionConfirmationText({
+    language: "en",
+    trackingNumber: "NS-2027-000125",
+    status: "SUBMITTED",
+    departmentName: "Water Supply Department",
+    slaDays: 7,
+  });
+  assert.equal(en.language, "en");
+  assert.match(en.text, /^Your grievance has been submitted\./);
+  const enLang = resolveTextSpeechLanguage(en.text, en.language);
+  assert.equal(enLang.contentLanguage, "en");
+  assert.equal(enLang.translationMissing, false);
+
+  // Missing optional fields must NEVER be invented
+  const minimalHi = buildSubmissionConfirmationText({
+    language: "hi",
+    trackingNumber: "NS-2027-000999",
+    status: "SUBMITTED",
+    departmentName: null,
+    slaDays: null,
+  });
+  assert.doesNotMatch(minimalHi.text, /विभाग|समय सीमा|समाधान हुआ/);
+  assert.equal(localizeStatusLabel("IN_PROGRESS", "hi"), "प्रगति पर");
+
+  // Untranslated English officer resolution must NEVER be mislabeled as Hindi
+  const untranslated = resolveTextSpeechLanguage(
+    "Replaced the burst water pipeline section and restored supply.",
+    "hi",
+  );
+  assert.equal(untranslated.contentLanguage, "en");
+  assert.equal(untranslated.translationMissing, true);
 });

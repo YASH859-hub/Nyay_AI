@@ -481,5 +481,79 @@ def test_synthesize_endpoint_auth_privacy_translation_and_fallback(monkeypatch):
                     assert vc_body["available"] is True
                     assert vc_body["locale"] == locale
                     assert vc_body["language"] == lang
+
+            # 12. submission_confirmation uses actual persisted DB record fields & genuine target-language text
+            grievances[normal_gid].tracking_number = "NS-2027-000123"
+            grievances[normal_gid].status = "SUBMITTED"
+            grievances[normal_gid].department_name = "Water Supply Department"
+            grievances[normal_gid].sla_days = 7
+
+            for lang, locale, expected_phrase, expected_status in (
+                ("hi", "hi-IN", "आपकी शिकायत दर्ज कर ली गई है", "दर्ज की गई"),
+                ("mr", "mr-IN", "तुमची तक्रार नोंदवली गेली आहे", "नोंदवली"),
+                ("en", "en-IN", "Your grievance has been submitted", "Submitted"),
+            ):
+                sc_res = client.post(
+                    "/api/v1/ai/speech/synthesize",
+                    json={
+                        "kind": "submission_confirmation",
+                        "grievance_id": str(normal_gid),
+                        "language": lang,
+                    },
+                )
+                assert sc_res.status_code == 200
+                sc_body = sc_res.json()
+                assert sc_body["available"] is True
+                assert sc_body["locale"] == locale
+                assert sc_body["language"] == lang
+                sent_text = sarvam_calls[-1]["text"]
+                assert expected_phrase in sent_text
+                assert expected_status in sent_text
+                assert "NS-2027-000123" in sent_text
+                assert "Water Supply Department" in sent_text
+                assert "7" in sent_text
+
+            # 13. submission_confirmation excludes sensitive and identity-hiding grievances
+            calls_before_sensitive = len(sarvam_calls)
+            for gid in (sensitive_gid, hidden_gid):
+                s_sc = client.post(
+                    "/api/v1/ai/speech/synthesize",
+                    json={"kind": "submission_confirmation", "grievance_id": str(gid)},
+                )
+                assert s_sc.status_code == 200
+                assert s_sc.json()["available"] is False
+                assert s_sc.json()["fallback_reason"] == "sensitive_grievance_excluded"
+            assert len(sarvam_calls) == calls_before_sensitive
+
+            # 14. Failed/unavailable Hindi translation never mislabels English resolution as hi-IN
+            app.dependency_overrides[ai_api_mod.get_resolution_translation_llm_client] = lambda: None
+            no_hi_tr = client.post(
+                "/api/v1/ai/speech/synthesize",
+                json={"kind": "resolution_summary", "grievance_id": str(normal_gid), "language": "hi"},
+            )
+            assert no_hi_tr.status_code == 200
+            no_hi_body = no_hi_tr.json()
+            assert no_hi_body["available"] is False
+            assert no_hi_body["translated"] is False
+            assert no_hi_body["language"] == "en"
+            assert no_hi_body["locale"] == "en-IN"
+            assert len(sarvam_calls) == calls_before_sensitive
     finally:
         app.dependency_overrides.clear()
+
+
+def test_build_submission_confirmation_never_invents_missing_fields():
+    from backend.app.intelligence.speech.sarvam_tts import build_submission_confirmation_text
+
+    hi_minimal = build_submission_confirmation_text(
+        language="hi",
+        tracking_number="NS-2027-000999",
+        status="SUBMITTED",
+        department_name=None,
+        sla_days=None,
+    )
+    assert "NS-2027-000999" in hi_minimal
+    assert "दर्ज की गई" in hi_minimal
+    assert "विभाग" not in hi_minimal
+    assert "समय सीमा" not in hi_minimal
+    assert "समाधान हुआ" not in hi_minimal
